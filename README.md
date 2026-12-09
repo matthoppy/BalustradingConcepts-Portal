@@ -14,6 +14,8 @@ The live Worker is [https://portal.balustrading.co.nz](https://portal.balustradi
 
 Admins add roles under Staff and tick Invoicing, Financial reports, Cost prices, Labour rates and pricing rules, Company settings, and Staff. The built-in Admin role keeps every permission. The Office role can invoice and see sell totals, and cannot see cost prices, markups, labour rates, system parameters, company settings, or staff. Staff accounts are invites: the person sets their own password from a one-time link that expires after 7 days. Pending links are on the Staff page. Job type (Residential, Commercial, Pool fence, Heat pump cover) drives the barrier warnings. Only the customer and the job type are required on a new job. Safa-Slat is an active style.
 
+Home after login is the dashboard: pipeline counts, quotes out, win rate, this week's measures and installs, glass and purchase orders still open, and overdue dates. Sell totals need the financials permission. Cost and margin need the costs permission. Schedule has day, week, and month views. Drag a booking to another day or hour. Each person has My schedule, and a secret iCal link on the calendar page. Do not share that link.
+
 ## Run it locally
 
 ```bash

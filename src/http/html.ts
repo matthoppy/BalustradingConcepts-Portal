@@ -17,7 +17,7 @@ export function money(n: number | null | undefined): string {
 export function page(title: string, body: string, user: SessionUser | null, notice?: string): string {
   const links: string[] = [];
   if (user) {
-    links.push(`<a href="/app">Jobs</a>`, `<a href="/app/customers">Customers</a>`);
+    links.push(`<a href="/app">Home</a>`, `<a href="/app/jobs">Jobs</a>`, `<a href="/app/schedule">Schedule</a>`, `<a href="/app/customers">Customers</a>`);
     if (can(user, "costs")) links.push(`<a href="/app/pricebook">Price book</a>`);
     if (can(user, "pricing_rules")) links.push(`<a href="/app/systems">Systems</a>`);
     if (can(user, "settings") || can(user, "invoicing") || can(user, "pricing_rules")) links.push(`<a href="/app/settings">Settings</a>`);
@@ -73,6 +73,17 @@ export function page(title: string, body: string, user: SessionUser | null, noti
     .placeholder { background:#fff6d8; padding:0.45rem 0.7rem; }
     .row { display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center; }
     .status { display:inline-block; padding:0.1rem 0.4rem; border:1px solid var(--line); background:white; font-size:0.82rem; }
+    .cal-legend, .cal-key { display:inline-flex; gap:0.4rem; align-items:center; margin-right:0.8rem; }
+    .cal-week, .cal-month { display:grid; gap:0.4rem; }
+    .cal-week { grid-template-columns:repeat(7, minmax(0, 1fr)); }
+    .cal-month { grid-template-columns:repeat(7, minmax(0, 1fr)); }
+    .cal-col, .cal-cell, .cal-hour { background:white; border:1px solid var(--line); min-height:5.5rem; padding:0.35rem; }
+    .cal-hour { display:grid; grid-template-columns:3.2rem 1fr; min-height:3.2rem; }
+    .cal-out { opacity:0.55; }
+    .cal-event { display:block; background:#f4f8fd; margin:0.25rem 0; padding:0.25rem 0.35rem; text-decoration:none; color:var(--ink); font-size:0.82rem; }
+    .cal-event span { display:block; }
+    .mine-card { background:white; border:1px solid var(--line); padding:0.9rem 1rem; margin:0 0 0.7rem; }
+    .mine-kind { font-weight:700; margin:0 0 0.3rem; }
     .login-card { max-width:28rem; margin:2rem auto; }
     .login-card img { height:64px; width:auto; margin-bottom:0.6rem; }
     svg.elevation { width:100%; height:auto; background:white; border:1px solid var(--line); }
@@ -80,6 +91,9 @@ export function page(title: string, body: string, user: SessionUser | null, noti
     footer.site { background:var(--footer); color:#eee; padding:0.8rem 1rem; font-size:0.85rem; }
     @media (max-width:700px) {
       table { display:block; overflow-x:auto; }
+      .cal-week, .cal-month { grid-template-columns:1fr; }
+      .mine-card { font-size:1.05rem; }
+      .mine-card .button { padding:0.7rem 1rem; }
       nav a { display:inline-block; margin:0.15rem 0.7rem 0.15rem 0; }
       .logo { height:36px; }
       .span-2 { grid-column:auto; }

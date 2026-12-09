@@ -5,7 +5,18 @@ import { isProduction, sessionSecret } from "./env";
 import { dxfFilename, paneToDxf } from "./glass/dxf";
 import { glassOrderPdf, pdfFilename } from "./glass/pdf";
 import { zipStore } from "./glass/zip";
-import { readSession, signSession, verifyPassword, type SessionUser } from "./http/auth";
+import {
+  hashPassword,
+  LOGIN_WINDOW_MINUTES,
+  passwordProblem,
+  readSession,
+  SESSION_DAYS,
+  signSession,
+  timingSafeEqualString,
+  tooManyAttempts,
+  verifyPassword,
+  type SessionUser,
+} from "./http/auth";
 import {
   designItem,
   loadSettings,
@@ -51,7 +62,7 @@ app.use("/app/*", async (c, next) => {
   await next();
 });
 
-function html(c: Context<AppVars>, title: string, body: string, status: 200 | 500 | 502 = 200) {
+function html(c: Context<AppVars>, title: string, body: string, status: 200 | 403 | 500 | 502 = 200) {
   return c.html(page(title, body, c.get("user"), c.req.query("notice")), status);
 }
 
@@ -72,7 +83,65 @@ async function formOf(c: { req: { parseBody: () => Promise<Record<string, string
   return out;
 }
 
-app.get("/app/login", (c) => {
+function clientIp(c: { req: { header: (name: string) => string | undefined } }): string {
+  return c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+}
+
+function requireAdmin(c: Context<AppVars>): Response | null {
+  if (c.get("user").role === "admin") return null;
+  return c.html(page("Not allowed", `<h1>Admin only</h1><p>This action needs an admin role.</p>`, c.get("user")), 403);
+}
+
+async function bootstrapClosed(db: D1Database): Promise<boolean> {
+  const row = await one<{ used_at: string | null; staff: number }>(
+    db,
+    "SELECT b.used_at AS used_at, (SELECT COUNT(*) FROM staff_users) AS staff FROM bootstrap b WHERE b.id = 1",
+  );
+  return !row || row.used_at != null || row.staff > 0;
+}
+
+async function isLocked(db: D1Database, buckets: string[]): Promise<boolean> {
+  for (const bucket of buckets) {
+    const row = await one<{ n: number }>(
+      db,
+      `SELECT COUNT(*) AS n FROM login_attempts WHERE bucket = ? AND attempted_at > datetime('now', ?)`,
+      bucket,
+      `-${LOGIN_WINDOW_MINUTES} minutes`,
+    );
+    if (tooManyAttempts(row?.n ?? 0)) return true;
+  }
+  return false;
+}
+
+async function recordAttempt(db: D1Database, buckets: string[]): Promise<void> {
+  await db.prepare("DELETE FROM login_attempts WHERE attempted_at <= datetime('now', '-1 day')").run();
+  for (const bucket of buckets) {
+    await db.prepare("INSERT INTO login_attempts (bucket) VALUES (?)").bind(bucket).run();
+  }
+}
+
+function setupPage(notice?: string): string {
+  return page(
+    "Set up admin",
+    `<h1>Create the first admin</h1>
+    <p>This page works once. The token is the Worker secret <code>SETUP_TOKEN</code>. After a successful save it is rejected.</p>
+    <form method="post" action="/setup" class="card grid">
+      <div><label>Setup token</label><input name="token" type="password" autocomplete="off" required></div>
+      <div><label>Your name</label><input name="name" autocomplete="name" required></div>
+      <div><label>Email</label><input name="email" type="email" autocomplete="username" required></div>
+      <div><label>Password</label><input name="password" type="password" autocomplete="new-password" required></div>
+      <div><label>Confirm password</label><input name="confirm" type="password" autocomplete="new-password" required></div>
+      <div><button type="submit">Create admin</button></div>
+    </form>
+    <p class="muted">Use at least 12 characters. The password is stored as a PBKDF2 hash.</p>`,
+    null,
+    notice,
+  );
+}
+
+app.get("/app/login", async (c) => {
+  const staff = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM staff_users");
+  const firstRun = (staff?.n ?? 0) === 0;
   return c.html(
     page(
       "Log in",
@@ -82,7 +151,7 @@ app.get("/app/login", (c) => {
         <div><label>Password</label><input name="password" type="password" autocomplete="current-password" required></div>
         <div><button type="submit">Log in</button></div>
       </form>
-      <p class="muted">Demo only: office@example.com / bcl-demo-2026. Delete this user before any real deployment.</p>`,
+      ${firstRun ? `<p class="muted">No staff account exists yet. An admin creates the first one at <a href="/setup">/setup</a>.</p>` : ""}`,
       null,
       c.req.query("notice"),
     ),
@@ -93,27 +162,72 @@ app.post("/app/login", async (c) => {
   const secret = sessionSecret(c.env);
   if (!secret) return c.text("Set SESSION_SECRET before running in production.", 500);
   const body = await formOf(c);
+  const email = (body.email || "").trim().toLowerCase();
+  const ip = clientIp(c);
+  if (await isLocked(c.env.DB, [`ip:${ip}`, `email:${email}`])) {
+    return c.redirect(go("/app/login", "Too many attempts. Wait 15 minutes and try again."));
+  }
   const user = await one<{ id: number; password_hash: string }>(
     c.env.DB,
     "SELECT id, password_hash FROM staff_users WHERE email = ?",
-    (body.email || "").trim().toLowerCase(),
+    email,
   );
   if (!user || !(await verifyPassword(body.password || "", user.password_hash))) {
+    await recordAttempt(c.env.DB, [`ip:${ip}`, `email:${email || "blank"}`]);
     return c.redirect(go("/app/login", "Email or password is wrong."));
   }
+  await c.env.DB.prepare("DELETE FROM login_attempts WHERE bucket = ? OR bucket = ?").bind(`ip:${ip}`, `email:${email}`).run();
   setCookie(c, "bcl_session", await signSession(user.id, secret), {
     httpOnly: true,
     sameSite: "Lax",
     secure: secureCookie(c),
     path: "/",
-    maxAge: 14 * 24 * 60 * 60,
+    maxAge: SESSION_DAYS * 24 * 60 * 60,
   });
   return c.redirect("/app");
 });
 
 app.get("/app/logout", (c) => {
-  deleteCookie(c, "bcl_session", { path: "/" });
+  deleteCookie(c, "bcl_session", { path: "/", secure: secureCookie(c) });
   return c.redirect("/app/login");
+});
+
+app.get("/setup", async (c) => {
+  if (await bootstrapClosed(c.env.DB)) return c.text("Setup is closed.", 404);
+  return c.html(setupPage(c.req.query("notice")), 200);
+});
+
+app.post("/setup", async (c) => {
+  if (await bootstrapClosed(c.env.DB)) return c.text("Setup is closed.", 404);
+  const ip = clientIp(c);
+  if (await isLocked(c.env.DB, [`setup:${ip}`])) {
+    return c.redirect(go("/setup", "Too many attempts. Wait 15 minutes and try again."));
+  }
+  const expected = c.env.SETUP_TOKEN?.trim() ?? "";
+  if (!expected) return c.html(setupPage("SETUP_TOKEN is not set on this Worker."), 200);
+  const body = await formOf(c);
+  const token = body.token || "";
+  if (!timingSafeEqualString(token, expected)) {
+    await recordAttempt(c.env.DB, [`setup:${ip}`]);
+    return c.redirect(go("/setup", "Setup token was not accepted."));
+  }
+  const problem = passwordProblem(body.password || "");
+  if (problem) return c.redirect(go("/setup", problem));
+  if (body.password !== body.confirm) return c.redirect(go("/setup", "The two passwords do not match."));
+  const email = (body.email || "").trim().toLowerCase();
+  const name = (body.name || "").trim();
+  if (!email.includes("@") || !name) return c.redirect(go("/setup", "Name and email are required."));
+  if (await bootstrapClosed(c.env.DB)) return c.text("Setup is closed.", 404);
+  const passwordHash = await hashPassword(body.password || "");
+  await run(
+    c.env.DB,
+    "INSERT INTO staff_users (email, name, role, password_hash, is_demo) VALUES (?, ?, 'admin', ?, 0)",
+    email,
+    name,
+    passwordHash,
+  );
+  await run(c.env.DB, "UPDATE bootstrap SET used_at = datetime('now') WHERE id = 1 AND used_at IS NULL");
+  return c.redirect(go("/app/login", "Admin account created. Sign in with that email and password."));
 });
 
 app.get("/app", async (c) => {
@@ -760,13 +874,15 @@ app.get("/app/systems/:code", async (c) => {
     <div class="info">${esc(system.decisionNotes)}</div>
     <form method="post" action="/app/systems/${esc(system.code)}" class="card grid">
       ${params}${caps}
-      <div><button type="submit">Save parameters</button></div>
+      ${c.get("user").role === "admin" ? `<div><button type="submit">Save parameters</button></div>` : `<p>Changing rules needs an admin.</p>`}
     </form>
     <p class="muted">Stair infill length stays the vertical formula. Post top cuts follow the steeper adjacent bay while stairPostTopFollowsPitch is 1. These are the assumptions pending Matt.</p>`,
   );
 });
 
 app.post("/app/systems/:code", async (c) => {
+  const denied = requireAdmin(c);
+  if (denied) return denied;
   const code = c.req.param("code");
   const system = await loadSystem(c.env.DB, code);
   const body = await formOf(c);
@@ -817,16 +933,18 @@ app.get("/app/settings", async (c) => {
       <div><label>Xero sales account</label><input name="xero_sales_account" value="${esc(settings.xero_sales_account)}"></div>
       <div><label>Deposit fraction</label><input name="deposit_pct" value="${settings.deposit_pct}"></div>
       ${labour.map((row) => `<div><label>${esc(row.name)} $/h${row.placeholder ? " · placeholder" : ""}</label><input name="labour_${esc(row.area)}" value="${row.rate_per_hour}"></div>`).join("")}
-      <div><button type="submit">Save settings</button></div>
+      ${c.get("user").role === "admin" ? `<div><button type="submit">Save settings</button></div>` : `<p>Settings can be viewed by staff. Saving them needs an admin.</p>`}
     </form>
     <h2>Xero</h2>
     <p>${xero?.tenant_name ? `Connected to ${esc(xero.tenant_name)}.` : "Not connected."} Invoices are created as drafts. Nothing is sent to a customer from here.</p>
-    <p class="noprint"><a class="button quiet" href="/app/settings/xero/connect">Connect Xero</a></p>
+    ${c.get("user").role === "admin" ? `<p class="noprint"><a class="button quiet" href="/app/settings/xero/connect">Connect Xero</a></p>` : ""}
     <p class="muted">Needs XERO_CLIENT_ID, XERO_CLIENT_SECRET and XERO_REDIRECT_URI in the worker environment. Scopes: offline_access, accounting.transactions, accounting.contacts.</p>`,
   );
 });
 
 app.post("/app/settings", async (c) => {
+  const denied = requireAdmin(c);
+  if (denied) return denied;
   const body = await formOf(c);
   await run(
     c.env.DB,
@@ -855,6 +973,8 @@ app.post("/app/settings", async (c) => {
 });
 
 app.get("/app/settings/xero/connect", (c) => {
+  const denied = requireAdmin(c);
+  if (denied) return denied;
   const clientId = c.env.XERO_CLIENT_ID?.trim();
   const redirectUri = c.env.XERO_REDIRECT_URI?.trim();
   if (!clientId || !redirectUri) return c.redirect(go("/app/settings", "Set XERO_CLIENT_ID and XERO_REDIRECT_URI first."));
@@ -864,6 +984,8 @@ app.get("/app/settings/xero/connect", (c) => {
 });
 
 app.get("/app/settings/xero/callback", async (c) => {
+  const denied = requireAdmin(c);
+  if (denied) return denied;
   const state = c.req.query("state");
   const code = c.req.query("code");
   if (!state || state !== getCookie(c, "xero_state") || !code) {

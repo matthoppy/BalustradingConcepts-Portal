@@ -1,4 +1,5 @@
--- Reference data and clearly fake demo records. No real customers.
+-- Reference data only. No customers, jobs, or staff passwords.
+-- The first admin is created at /setup with the SETUP_TOKEN secret.
 
 INSERT INTO customer_classes (code, name, discount_pct) VALUES
   ('home_owner', 'Home Owner', 0),
@@ -51,50 +52,3 @@ INSERT INTO components (code, description, unit) VALUES
   ('POLISH-L', 'Polish left', 'each'),
   ('POLISH-R', 'Polish right', 'each'),
   ('DRILL-HOLE-BOT', 'Bottom rail drill', 'each');
-
--- Fake staff login. Delete this user before any real deployment.
--- Password: bcl-demo-2026
-INSERT INTO staff_users (email, name, role, password_hash, is_demo) VALUES (
-  'office@example.com',
-  'Demo Office',
-  'admin',
-  'pbkdf2$sha256$100000$ChssPU5fYHGCk6S1xtfo+Q==$6guXLmJD+ElaTkPFEPCO8oQzZz/VI0g2Kf+hyiDBoRw=',
-  1
-);
-
-INSERT INTO customers (name, class_code, phone, email, notes, is_demo) VALUES
-  ('Hana Blake (DEMO)', 'home_owner', '021 000 0001', 'hana.blake.demo@example.com', 'Fake home owner. Grey Lynn. Not a real person.', 1),
-  ('Kauri Demo Builders', 'builder', '09 000 0002', 'estimating.demo@example.com', 'Fake builder account for the class discount.', 1),
-  ('Harbour Demo Construction', 'construction', '09 000 0003', 'projects.demo@example.com', 'Fake construction account.', 1);
-
-INSERT INTO sites (customer_id, name, address, notes) VALUES
-  (1, 'Grey Lynn deck', '12 Example Lane, Grey Lynn, Auckland', 'Fictional address'),
-  (2, 'Demo show home', '4 Sample Road, Henderson, Auckland', 'Fictional address');
-
-INSERT INTO contacts (customer_id, name, role, phone, email) VALUES
-  (1, 'Hana Blake (DEMO)', 'Owner', '021 000 0001', 'hana.blake.demo@example.com'),
-  (2, 'Ari Demo', 'Estimator', '09 000 0002', 'estimating.demo@example.com');
-
-INSERT INTO jobs (number, customer_id, site_id, title, status, occupancy, children_present, notes, is_demo) VALUES
-  ('BC-00001', 1, 1, 'Demo deck balustrade', 'lead', 'housing', 1, 'Opens onto the Avon worked example. Fake job.', 1),
-  ('BC-00002', 2, 2, 'Demo stair and landing', 'measure', 'housing', 1, 'Use this to try a mixed stair run. Fake job.', 1);
-
-INSERT INTO job_events (job_id, status, note) VALUES
-  (1, 'lead', 'Demo seed'),
-  (2, 'measure', 'Demo seed');
-
-UPDATE job_counter SET next_no = 3 WHERE id = 1;
-
-INSERT INTO quotes (job_id, number) VALUES (1, 'Q-00001');
-UPDATE quote_counter SET next_no = 2 WHERE id = 1;
-
-INSERT INTO quote_versions (quote_id, version_no, status, notes, valid_days) VALUES
-  (1, 1, 'draft', 'Avon worked example, item shape 242778. Recalculates while this version is a draft.', 30);
-
-INSERT INTO quote_items (version_id, sort_order, system_code, description, input_json) VALUES (
-  1,
-  1,
-  'avon',
-  'Front deck, top fix concrete',
-  '{"heightMm":1000,"fixing":"top","substrate":"concrete","posts":5,"wallEnds":0,"gapMm":0,"plaMm":0,"capProfile":"PRR","postProfile":"VPH2","glassCode":"06CLTGH","glassThicknessMm":6,"glassLaminated":false,"glassInterlayer":"none","finishGroup":"PC1","occupancy":"housing","childrenPresent":true,"edgework":"flat polish","sections":[{"lengthMm":3900}]}'
-);

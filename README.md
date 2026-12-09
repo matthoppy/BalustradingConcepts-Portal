@@ -10,7 +10,7 @@ The October notes in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) and [docs/sche
 
 This MVP is staff-only, so it runs as one Cloudflare Worker: [Hono](https://hono.dev), D1 for the database, and an R2 binding for later file storage. Glass files are generated on request and are not stored. A customer portal, if it is built later, can add row-level security then. Until Matt asks for it, a second vendor is not worth the moving parts.
 
-Do not deploy this, and do not point `database_id` at a production database. The id in `wrangler.jsonc` is a local placeholder.
+The live Worker is `bcl-portal` on its `workers.dev` hostname. It has no custom domain. `database_id` in `wrangler.jsonc` stays a local placeholder, so a plain `wrangler deploy` from this file is not how production is published.
 
 ## Run it locally
 
@@ -23,7 +23,7 @@ cp .dev.vars.example .dev.vars
 npm run dev
 ```
 
-Open http://localhost:8787. The demo login is **office@example.com** / **bcl-demo-2026**. It is fake. Delete that user and set a real `SESSION_SECRET` before any deployment.
+Open http://localhost:8787/setup. Set `SETUP_TOKEN` in `.dev.vars` to a value you choose, then create the admin on that page. There is no seeded password. Sessions last 14 days. Login and setup each lock for 15 minutes after 8 failures.
 
 `npm test` runs the designer, pricing, cutting, password and Xero payload tests. `npm run typecheck` regenerates Worker types and checks TypeScript.
 
@@ -32,7 +32,8 @@ Migrations:
 | File | Contents |
 | --- | --- |
 | `migrations/0001_schema.sql` | Tables |
-| `migrations/0002_seed.sql` | Classes, settings, placeholder labour, demo people |
+| `migrations/0002_seed.sql` | Classes, settings, placeholder labour. No customers or passwords |
+| `migrations/0005_auth.sql` | Login attempts and the one-time setup flag |
 | `migrations/0003_systems.sql` | System rules, generated from `src/designer/catalogue.ts` |
 | `migrations/0004_pricebook.sql` | Generated costs. The workbook is not committed |
 
@@ -87,7 +88,9 @@ The app uses the confidential-client code flow (no PKCE), scopes `offline_access
 
 ## Auth
 
-Passwords are PBKDF2-SHA256, 100,000 iterations. The session cookie is HMAC-SHA256, HttpOnly, SameSite=Lax, and Secure on HTTPS. In production the worker refuses to log anyone in until `SESSION_SECRET` is set. Locally, an empty secret falls back to a fixed dev value so `wrangler dev` works. CSRF for this MVP is SameSite=Lax only.
+Passwords are PBKDF2-SHA256, 100,000 iterations. The session cookie is HMAC-SHA256, HttpOnly, SameSite=Lax, Secure on HTTPS, and expires after 14 days. Login and the one-time setup each stop for 15 minutes after 8 failures from the same IP or email. Settings, system rules and Xero connect require the admin role. Staff can quote and run jobs. In production the worker refuses to log anyone in until `SESSION_SECRET` is set. Locally, an empty secret falls back to a fixed dev value so `wrangler dev` works. CSRF for this MVP is SameSite=Lax only.
+
+The first admin is created at `/setup`. The token is the Worker secret `SETUP_TOKEN`. Cloudflare does not show secret values after they are saved. Replace that secret in the dashboard with a value you choose, submit it once on `/setup`, and the database then marks setup closed.
 
 ## Not in this version
 

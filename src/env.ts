@@ -2,6 +2,8 @@
 declare global {
   interface Env {
     SESSION_SECRET?: string;
+    /** One-time token for the first admin. Write-only on Cloudflare. */
+    SETUP_TOKEN?: string;
     XERO_CLIENT_ID?: string;
     XERO_CLIENT_SECRET?: string;
     XERO_REDIRECT_URI?: string;

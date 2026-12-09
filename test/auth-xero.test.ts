@@ -1,29 +1,40 @@
 import { describe, expect, it } from "vitest";
-import { readSession, signSession, verifyPassword } from "../src/http/auth";
+import { hashPassword, passwordProblem, readSession, signSession, timingSafeEqualString, tooManyAttempts, verifyPassword } from "../src/http/auth";
 import { allocateBarCosts, priceBom, type MarkupSettings, type PriceLookup } from "../src/pricing";
 import { buildXeroInvoice, depositLines } from "../src/xero";
 
-const DEMO_HASH = "pbkdf2$sha256$100000$ChssPU5fYHGCk6S1xtfo+Q==$6guXLmJD+ElaTkPFEPCO8oQzZz/VI0g2Kf+hyiDBoRw=";
-
 describe("staff passwords", () => {
-  it("accepts the documented demo password and rejects another", async () => {
-    expect(await verifyPassword("bcl-demo-2026", DEMO_HASH)).toBe(true);
-    expect(await verifyPassword("wrong-password", DEMO_HASH)).toBe(false);
+  it("hashes a password and rejects a different one", async () => {
+    const stored = await hashPassword("a-local-test-secret");
+    expect(stored.startsWith("pbkdf2$sha256$100000$")).toBe(true);
+    expect(await verifyPassword("a-local-test-secret", stored)).toBe(true);
+    expect(await verifyPassword("another-local-test-secret", stored)).toBe(false);
   });
 
-  it("round-trips a session cookie", async () => {
+  it("requires 12 characters and locks after 8 attempts", () => {
+    expect(passwordProblem("short")).toMatch(/12/);
+    expect(passwordProblem("long-enough-pw")).toBeNull();
+    expect(tooManyAttempts(7)).toBe(false);
+    expect(tooManyAttempts(8)).toBe(true);
+    expect(timingSafeEqualString("same-token", "same-token")).toBe(true);
+    expect(timingSafeEqualString("same-token", "other-token")).toBe(false);
+  });
+
+  it("round-trips a session cookie and rejects an expired one", async () => {
     const token = await signSession(7, "test-secret");
     expect(await readSession(token, "test-secret")).toBe(7);
     expect(await readSession(token, "other-secret")).toBeNull();
     expect(await readSession(token + "x", "test-secret")).toBeNull();
+    const expired = await signSession(7, "test-secret", Date.now() - 15 * 24 * 60 * 60 * 1000);
+    expect(await readSession(expired, "test-secret")).toBeNull();
   });
 });
 
 describe("Xero drafts", () => {
   it("builds an exclusive ACCREC draft with NZ GST", () => {
     const invoice = buildXeroInvoice({
-      contactName: "Hana Blake (DEMO)",
-      contactEmail: "hana.blake.demo@example.com",
+      contactName: "Example Builder",
+      contactEmail: "accounts@example.com",
       reference: "BC-00001 Q-00001 v1",
       date: "2026-12-09",
       dueDate: "2027-01-08",

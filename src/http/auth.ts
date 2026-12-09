@@ -30,6 +30,29 @@ function b64urlDecode(value: string): Uint8Array {
   return b64ToBytes(padded);
 }
 
+export const LOGIN_ATTEMPT_LIMIT = 8;
+export const LOGIN_WINDOW_MINUTES = 15;
+export const SESSION_DAYS = 14;
+
+export function tooManyAttempts(count: number): boolean {
+  return count >= LOGIN_ATTEMPT_LIMIT;
+}
+
+export function passwordProblem(password: string): string | null {
+  if (password.length < 12) return "Use at least 12 characters.";
+  return null;
+}
+
+/** Constant-time string compare. Length differs without leaking which one was longer beyond a single bit. */
+export function timingSafeEqualString(a: string, b: string): boolean {
+  const left = new TextEncoder().encode(a);
+  const right = new TextEncoder().encode(b);
+  const length = Math.max(left.length, right.length);
+  let diff = left.length === right.length ? 0 : 1;
+  for (let i = 0; i < length; i += 1) diff |= (left[i] ?? 0) ^ (right[i] ?? 0);
+  return diff === 0;
+}
+
 export async function hashPassword(password: string, salt = crypto.getRandomValues(new Uint8Array(16))): Promise<string> {
   const digest = await pbkdf2(password, salt);
   return `pbkdf2$sha256$${ITERATIONS}$${bytesToB64(salt)}$${bytesToB64(digest)}`;
@@ -56,7 +79,7 @@ async function pbkdf2(password: string, salt: Uint8Array, iterations = ITERATION
 }
 
 export async function signSession(userId: number, secret: string, now = Date.now()): Promise<string> {
-  const body = b64url(new TextEncoder().encode(JSON.stringify({ uid: userId, exp: now + 14 * 24 * 60 * 60 * 1000 })));
+  const body = b64url(new TextEncoder().encode(JSON.stringify({ uid: userId, exp: now + SESSION_DAYS * 24 * 60 * 60 * 1000 })));
   const sig = b64url(new Uint8Array(await hmac(secret, body)));
   return `${body}.${sig}`;
 }

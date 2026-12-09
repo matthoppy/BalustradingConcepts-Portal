@@ -17,6 +17,7 @@ import {
   moveBooking,
   myBookings,
   myScheduleHtml,
+  resolveJobNumber,
   readBookingForm,
   saveBooking,
   shiftBooking,
@@ -475,6 +476,7 @@ app.get("/app/schedule/new", async (c) => {
   const date = c.req.query("date") || aucklandToday();
   const jobId = Number(c.req.query("job") || 0);
   const kind = c.req.query("kind") || "measure";
+  const q = c.req.query("q") || "";
   const meta = kindMeta(kind);
   const address = jobId ? await defaultAddress(c.env.DB, jobId) : "";
   const endHour = String(9 + Math.floor(meta.minutes / 60)).padStart(2, "0");
@@ -482,12 +484,16 @@ app.get("/app/schedule/new", async (c) => {
   return html(
     c,
     "New booking",
-    `<h1>New booking</h1>${bookingFormHtml("/app/schedule", await jobChoices(c.env.DB), await staffChoices(c.env.DB), { jobId, kind, date, start: "09:00", end: `${endHour}:${endMin}`, address, notes: "", staffIds: [c.get("user").id] }, [])}`,
+    `<h1>New booking</h1>
+    <form method="get" action="/app/schedule/new" class="row"><input name="q" value="${esc(q)}" placeholder="Find a job by number or title"><input type="hidden" name="date" value="${esc(date)}"><input type="hidden" name="job" value="${jobId || ""}"><button class="ghost" type="submit">Find</button></form>
+    ${bookingFormHtml("/app/schedule", await jobChoices(c.env.DB, jobId, q), await staffChoices(c.env.DB), { jobId, kind, date, start: "09:00", end: `${endHour}:${endMin}`, address, notes: "", staffIds: [c.get("user").id] }, [])}`,
   );
 });
 
 app.post("/app/schedule", async (c) => {
-  const parsed = readBookingForm(await bookingBody(c));
+  const body = await bookingBody(c);
+  await resolveJobNumber(c.env.DB, body);
+  const parsed = readBookingForm(body);
   if (!parsed.draft) {
     return html(c, "New booking", `<h1>New booking</h1>${bookingFormHtml("/app/schedule", await jobChoices(c.env.DB), await staffChoices(c.env.DB), { jobId: 0, kind: "measure", date: aucklandToday(), start: "09:00", end: "10:00", address: "", notes: "", staffIds: [] }, parsed.errors)}`);
   }
@@ -514,13 +520,15 @@ app.get("/app/schedule/:id", async (c) => {
   return html(
     c,
     "Booking",
-    `<h1>${esc(kindMeta(booking.kind).label)}</h1>${bookingFormHtml(`/app/schedule/${booking.id}`, await jobChoices(c.env.DB), await staffChoices(c.env.DB), { jobId: booking.job_id, kind: booking.kind, date: booking.starts_at.slice(0, 10), start: booking.starts_at.slice(11, 16), end: booking.ends_at.slice(11, 16), address: booking.address || "", notes: booking.notes || "", staffIds }, [])}`,
+    `<h1>${esc(kindMeta(booking.kind).label)}</h1>${bookingFormHtml(`/app/schedule/${booking.id}`, await jobChoices(c.env.DB, booking.job_id), await staffChoices(c.env.DB), { jobId: booking.job_id, kind: booking.kind, date: booking.starts_at.slice(0, 10), start: booking.starts_at.slice(11, 16), end: booking.ends_at.slice(11, 16), address: booking.address || "", notes: booking.notes || "", staffIds }, [])}`,
   );
 });
 
 app.post("/app/schedule/:id", async (c) => {
   const id = Number(c.req.param("id"));
-  const parsed = readBookingForm(await bookingBody(c));
+  const body = await bookingBody(c);
+  await resolveJobNumber(c.env.DB, body);
+  const parsed = readBookingForm(body);
   if (!parsed.draft) return c.redirect(go(`/app/schedule/${id}`, parsed.errors[0] || "Check the booking."));
   const saved = await saveBooking(c.env.DB, parsed.draft, c.get("user").name, c.get("user").id, id);
   if ("errors" in saved) return c.redirect(go(`/app/schedule/${id}`, saved.errors[0]));

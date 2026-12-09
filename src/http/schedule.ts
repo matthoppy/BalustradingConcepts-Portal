@@ -426,7 +426,8 @@ export function bookingFormHtml(
     .join("");
   return `<form method="post" action="${esc(action)}" class="card grid">
     ${errors.map((error) => `<div class="warn span-2">${esc(error)}</div>`).join("")}
-    <div class="span-2"><label>Job</label><select name="job_id" required><option value="">Choose</option>${jobOptions}</select></div>
+    <div class="span-2"><label>Job</label><select name="job_id"><option value="">Choose a recent job</option>${jobOptions}</select></div>
+    <div class="span-2"><label>Or job number</label><input name="job_number" placeholder="BC-00001"></div>
     <div><label>Type</label><select name="kind">${kinds}</select></div>
     <div><label>Date</label><input type="date" name="date" value="${esc(value.date)}" required></div>
     <div><label>Start</label><input type="time" name="start" value="${esc(value.start)}" required></div>
@@ -438,8 +439,39 @@ export function bookingFormHtml(
   </form>`;
 }
 
-export async function jobChoices(db: D1Database): Promise<Array<{ id: number; number: string; title: string }>> {
-  return many(db, "SELECT id, number, title FROM jobs ORDER BY updated_at DESC LIMIT 300");
+/** Recent jobs for the dropdown, plus the job already on the form, or a search. */
+export async function jobChoices(
+  db: D1Database,
+  includeId = 0,
+  query = "",
+): Promise<Array<{ id: number; number: string; title: string }>> {
+  const q = query.trim();
+  const rows = q
+    ? await many<{ id: number; number: string; title: string }>(
+        db,
+        "SELECT id, number, title FROM jobs WHERE number LIKE ? OR title LIKE ? ORDER BY number LIMIT 50",
+        `%${q}%`,
+        `%${q}%`,
+      )
+    : await many<{ id: number; number: string; title: string }>(
+        db,
+        "SELECT id, number, title FROM jobs ORDER BY updated_at DESC LIMIT 80",
+      );
+  if (includeId > 0 && !rows.some((row) => row.id === includeId)) {
+    const extra = await one<{ id: number; number: string; title: string }>(db, "SELECT id, number, title FROM jobs WHERE id = ?", includeId);
+    if (extra) rows.unshift(extra);
+  }
+  return rows;
+}
+
+/** A typed job number books that job when the dropdown does not include it. */
+export async function resolveJobNumber(db: D1Database, body: Record<string, string | string[]>): Promise<void> {
+  const current = Number(body.job_id);
+  if (Number.isInteger(current) && current > 0) return;
+  const number = String(body.job_number || "").trim();
+  if (!number) return;
+  const row = await one<{ id: number }>(db, "SELECT id FROM jobs WHERE number = ? COLLATE NOCASE", number);
+  if (row) body.job_id = String(row.id);
 }
 
 export async function staffChoices(db: D1Database): Promise<Array<{ id: number; name: string }>> {

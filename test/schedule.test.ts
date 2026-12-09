@@ -106,6 +106,19 @@ describe("schedule", () => {
     expect(after.status).toBe("quote_sent");
     expect(after.measure_date).toBe("2026-12-12");
     expect(after.starts_at).toBe("2026-12-12 09:30");
+
+    const byNumber = db.prepare("SELECT number FROM jobs WHERE id = ?").get(other) as { number: string };
+    const numbered = await post(db, "/app/schedule", matt.cookie, {
+      job_number: byNumber.number,
+      kind: "delivery",
+      date: "2026-12-15",
+      start: "13:00",
+      end: "14:00",
+      staff_id: String(matt.id),
+    });
+    expect(numbered.status).toBe(302);
+    const delivered = db.prepare("SELECT delivery_date FROM jobs WHERE id = ?").get(other) as { delivery_date: string };
+    expect(delivered.delivery_date).toBe("2026-12-15");
   });
 
   it("gives each person a secret calendar feed and hides the token from the feed", async () => {

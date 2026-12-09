@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "bcl-portal",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-09",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "traces": {
+      "enabled": true
+    }
+  },
+  // Placeholder id for local D1. Replace it when a staging database is created.
+  // Do not point this at a production database without Matt's OK.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "bcl-portal",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "FILES",
+      "bucket_name": "bcl-portal-files"
+    }
+  ],
+  "vars": {
+    "ENVIRONMENT": "development"
+  }
+}

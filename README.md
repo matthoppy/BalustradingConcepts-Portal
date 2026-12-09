@@ -1,16 +1,115 @@
-# Balustrading Concepts Portal
+# Balustrading Concepts portal
 
-CRM and customer portal for Balustrading Concepts (Auckland), to be served at
-`portal.balustrading.co.nz`.
+Staff CRM for quoting and manufacturing balustrades. It replaces the day-to-day of Soft Tech V6 for the office: customers, jobs, a rules-based designer, pricing, a cutting list, a Glasslines glass order, purchase orders, and a Xero draft-invoice scaffold.
 
-It covers the full job flow: website enquiry → site survey → per-metre quote → online acceptance and
-50% deposit → Unex order → install → final invoice, with Xero for accounts.
+This is a staff tool. There is no customer login.
 
-## Docs
+## Stack
 
-- [Requirements](docs/REQUIREMENTS.md) — draft v0.1, including open questions
-- [Draft database schema](docs/schema-draft.sql) — Postgres / Supabase
+The October notes in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) and [docs/schema-draft.sql](docs/schema-draft.sql) proposed Next.js and Supabase, so a future customer portal could use row-level security. Nothing in that stack was built.
 
-## Status
+This MVP is staff-only, so it runs as one Cloudflare Worker: [Hono](https://hono.dev), D1 for the database, and an R2 binding for later file storage. Glass files are generated on request and are not stored. A customer portal, if it is built later, can add row-level security then. Until Matt asks for it, a second vendor is not worth the moving parts.
 
-Requirements stage. No application code yet.
+Do not deploy this, and do not point `database_id` at a production database. The id in `wrangler.jsonc` is a local placeholder.
+
+## Run it locally
+
+```bash
+npm install
+npm run seed:systems
+python3 scripts/import_pricebook.py /path/to/pricebook-summary.xlsx
+npx wrangler d1 migrations apply bcl-portal --local
+cp .dev.vars.example .dev.vars
+npm run dev
+```
+
+Open http://localhost:8787. The demo login is **office@example.com** / **bcl-demo-2026**. It is fake. Delete that user and set a real `SESSION_SECRET` before any deployment.
+
+`npm test` runs the designer, pricing, cutting, password and Xero payload tests. `npm run typecheck` regenerates Worker types and checks TypeScript.
+
+Migrations:
+
+| File | Contents |
+| --- | --- |
+| `migrations/0001_schema.sql` | Tables |
+| `migrations/0002_seed.sql` | Classes, settings, placeholder labour, demo people |
+| `migrations/0003_systems.sql` | System rules, generated from `src/designer/catalogue.ts` |
+| `migrations/0004_pricebook.sql` | Generated costs. The workbook is not committed |
+
+After the systems migration, edits made under Systems live in D1. Regenerating `0003` does not overwrite a database that has already been migrated.
+
+## What you can do
+
+- Customers, contacts and sites. Customer class sets the discount: Home Owner and Maintenance 0%, Builder 5%, Construction 10%, Project 15%, Special Project 20%.
+- Jobs from lead through measure, quote sent, accepted, deposit paid, in production, installed, invoiced and paid. Lost and cancelled sit beside that list.
+- Quotes with versions. A draft recalculates. Sent and accepted versions keep the stored price. A new version copies the inputs and calculates again. A manual discount replaces the class discount and cannot exceed 35%.
+- Designer for each Unex style BCL still sells, plus Boundaryline, Extreme and handrails. Inactive 2026 styles stay in the admin list and out of the quote dropdown. Wilton is omitted.
+- Mixed flat and stair runs. Pitch is an angle, or a step count with riser and tread. The elevation is to scale. Rails, channels and posts carry saw angles. Raked glass is a parallelogram in the DXF and the PDF.
+- Cutting list per profile, 3.5 mm kerf, reusable offcuts from 500 mm, using the offcut store before a new bar.
+- Glass order for Glasslines: one DXF per pane and a PDF, named `BC-00001_GlassOrder_YYYYMMDD.pdf`, `BC-00001_P1_850x914_06CLTGH.dxf`, and `BC-00001_Glass_DXF.zip`. Customer names are not written into those files.
+- A printable purchase order for bars and hardware. Glass stays on the Glasslines order.
+- Settings for markups, GST, kerf, offcut length, cut-length or full-bar extrusion cost, and the labour placeholders.
+- Xero: OAuth connect, contact sync, and a draft invoice or a deposit invoice. Tokens stay in D1. No invoice is sent to a customer from this app.
+
+## Designer rules
+
+Rules are data on each system, not a shared macro with a style switch. The formula language is a small parser (`src/designer/formula.ts`). It does not use `eval`.
+
+Worked level examples the tests lock to the V6 predicted column:
+
+| Job | What matches | What does not |
+| --- | --- | --- |
+| Avon 242778, 3900 × 1000, top fix concrete, PRR, 6 mm | Posts, rails, channels, glass 825 × 914, plates BSLR, fixings, seals, glazing 40 min | SRD 7.70 m against V6 7.40 m. Fab 155 min and install 206.5 min against the note's rounded 154 and 206, and against V6 170 and 250 |
+| Finline 241960, 3000 × 1100, face fix, one wall end | Channels, 29 fins at 1273 mm, one APQ2, coach screws | Fab 178.4 and install 218 against the note's 178 and 217, and against V6 153 and 166. Fin length follows `finAddFace` (173, not the supplier 164) |
+| Ascot 242926, 2100 × 1100, top fix, double joist | Posts, VRE, bottom rail, 16 balusters, BSMB, screws | DRI2 is the fleet deduction, bay − 42 = 1008 mm. V6 stored bay − 22 = 1028 mm. Fab 107 and install 118 against the note's 106 and 120, and against V6 128 and 165. This top-fix example still uses coach screws, which is what the stored job did |
+
+The stair example is not a stored V6 bill, because V6 stair runs were drawn in SketchUp. The test is a 3-4-5 Ascot flight: 1200 mm landing, six steps of 180 / 240, 1200 mm landing, height 900 mm from the pitch line. Slope is 1800 mm, pitch 36.87°. Caps, bottom rails, balusters and post tops are asserted, including the parallelogram glass path on an Avon flight. Assumptions are listed in [docs/designer-defaults.md](docs/designer-defaults.md).
+
+NZBC F4 checks warn and do not block a save. Stair height is 900 mm measured vertically from the pitch line. The stair triangle warns when the perpendicular gap under the rail is over 150 mm.
+
+## Pricing and labour
+
+Sell price is cost times the markup (aluminium and hardware ×2, glass ×2.5, labour ×2), then the discount, then 15% GST. Money is rounded half-up to the cent. A missing cost is $0 and marked on the line. Several hardware codes in the designer have no price in the workbook (ANGG, PRCT, VECT, SWL6 and the placeholder screw codes).
+
+Extrusions default to cut length. Purchase orders still list full bars. Edge polish is measured and rated at $0/m until Settings has a real rate.
+
+Labour rates are placeholders, highlighted in Settings: workshop $60/h, install $80/h, delivery and outwork $90/h.
+
+## Xero
+
+Set these in `.dev.vars` or as Worker secrets. Do not commit them.
+
+- `XERO_CLIENT_ID`
+- `XERO_CLIENT_SECRET`
+- `XERO_REDIRECT_URI` — `http://localhost:8787/app/settings/xero/callback` locally
+
+The app uses the confidential-client code flow (no PKCE), scopes `offline_access accounting.transactions accounting.contacts`, and creates `ACCREC` drafts with amounts exclusive of GST (`OUTPUT2`, 15%). The sales account defaults to `200`. Change it in Settings to match the chart of accounts. A deposit invoice is 50% of the ex-GST nett. The live connection has not been tested against a Xero organisation.
+
+## Auth
+
+Passwords are PBKDF2-SHA256, 100,000 iterations. The session cookie is HMAC-SHA256, HttpOnly, SameSite=Lax, and Secure on HTTPS. In production the worker refuses to log anyone in until `SESSION_SECRET` is set. Locally, an empty secret falls back to a fixed dev value so `wrangler dev` works. CSRF for this MVP is SameSite=Lax only.
+
+## Not in this version
+
+- No production deploy, no DNS change, no production database.
+- Xero is a scaffold: draft invoices only, no payment webhooks, no branded invoice PDF.
+- Boundaryline, Extreme, handrails, Keston fin lengths and several partial styles do not calculate a full bill. The quote can carry a manual price.
+- Pack sizes are unknown, so purchase-order quantities are the exact count, not a carton.
+- The R2 bucket is bound and unused. Glass files are downloaded, not stored.
+- The longer pipeline in the October requirements (Stripe, a customer portal, supplier portals) is not built.
+
+## Questions for Matt
+
+1. Are the labour minutes and the placeholder hourly rates close enough to use, or should the coefficients change?
+2. Ascot inner rail: fleet deduction is 42 mm (this app) and the stored job used 22 mm. Which is the rule? The same question applies to the bottom-rail deduction, which moves between about 130 and 210 mm in the old jobs.
+3. Ascot top fix on the stored job uses coach screws, not threaded rod. Is that right for concrete as well as timber?
+4. Spectra counted no horizontal AIR in V6. Should this app keep counting it? The DRH end length is marked unconfirmed.
+5. Stair assumptions: vertical infill length, post top cut following the steeper bay, mitre only when chosen, cap deduction split across the outer ends, and one plate type for a mixed landing-and-stair run. Which of those should change?
+6. Glasslines: are the layer names CUT, HOLES, CUTOUTS and TEXT what the cutter expects, and is the parallelogram outline (plumb ends, vertical height) the shape they want to cut?
+7. Do Camden, Hampton, Metropolis, Henley, Safa-Slat, Surreal, Arena-Points or GlasStrut still get quoted? Wilton is left out entirely.
+8. The fixing-spec maximum post spacing is only seeded for Ascot and Windsor. What are the others?
+9. What is the edge-polish rate per metre?
+10. Should quote cost stay on cut length, or move to the full bar?
+11. The workbook's kg/m column is 0 or 1, so it was not imported. Stock lengths 4600 and 5200 were ignored. Is that right?
+12. Viridian, Metro and Pilkington glass rows are flagged legacy. Are any of them still ordered?
+13. Xero account code 200 and tax type OUTPUT2 need confirming against the live chart of accounts.

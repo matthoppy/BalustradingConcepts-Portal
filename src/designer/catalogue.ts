@@ -1,0 +1,361 @@
+import type { Rule, SystemDef } from "./types";
+
+const POST_LEN =
+  '(postProfile == "APS" || postProfile == "APE" || postProfile == "APQ2") ? H + pla : (fixing == "top" ? (postProfile == "VPE" ? H - postTopDropVpe : H - postTopDropVph) : H + pla - postFaceDeduct)';
+
+const CAP_LEN = "sectionLength - (isFirstSection ? capDeduct / 2 : 0) - (isLastSection ? capDeduct / 2 : 0)";
+
+function ends(param: string): string {
+  return `sectionLength - (isFirstSection ? ${param} / 2 : 0) - (isLastSection ? ${param} / 2 : 0)`;
+}
+
+const POST_PARAMS = {
+  capDeduct: 40,
+  postTopDropVph: 37,
+  postTopDropVpe: 38,
+  postFaceDeduct: 25,
+  underspace: 68,
+  /** 1 = posts on a raked segment get an angled top cut. 0 = square tops. */
+  stairPostTopFollowsPitch: 1,
+};
+
+const S_MAX_ASCOT: SystemDef["sMaxMm"] = {
+  VPH2: [[1000, 1250], [1100, 1130], [1200, 930]],
+  VPE: [[1000, 1500], [1100, 1360], [1200, 1110]],
+  VPM2: [[1000, 990], [1100, 900], [1200, 740]],
+};
+
+const S_MAX_WINDSOR: SystemDef["sMaxMm"] = {
+  VPH2: [[1000, 1250], [1100, 1130], [1200, 930]],
+  VPE: [[1000, 1410], [1100, 1360], [1200, 1110]],
+};
+
+function plates(): Rule[] {
+  return [
+    { id: "plate-same", scope: "run", group: "hardware", productFrom: "inlinePlate", description: "Base plate", qty: "posts", when: 'inlinePlate != "NONE" && inlinePlate == cornerPlate', unit: "each" },
+    { id: "plate-inline", scope: "run", group: "hardware", productFrom: "inlinePlate", description: "Base plate", qty: "posts - corners", when: 'inlinePlate != "NONE" && inlinePlate != cornerPlate && (posts - corners) > 0', unit: "each" },
+    { id: "plate-corner", scope: "run", group: "hardware", productFrom: "cornerPlate", description: "Corner base plate", qty: "corners", when: 'cornerPlate != "NONE" && cornerPlate != inlinePlate && corners > 0', unit: "each" },
+  ];
+}
+
+const ascot: SystemDef = {
+  code: "ascot",
+  name: "Ascot",
+  family: "framed_baluster",
+  active: true,
+  completeness: "complete",
+  postless: false,
+  usesGlass: false,
+  summary: "Square balusters in a punched rail between posts. 115 mm centres, pattern centred so both end gaps match.",
+  decisionNotes: "Bottom-rail deduction defaults to bay − 130 (the worked example). Fleet jobs vary from about 130 to 210. Inner rail DRI2 defaults to bay − 42; some V6 jobs are bay − 22. Both are overridable per run. Stair infill length stays the vertical deduction; ends are cut at the pitch.",
+  sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
+  defaults: { heightMm: 1000, gapMm: 115, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+  parameters: { ...POST_PARAMS, bottomDeduct: 130, innerDeduct: 42, balusterDrop: 117, punchedPitch: 115, balusterWidth: 16, maxClearGap: 100, endGapMin: 55, endGapMax: 100, postWidthForCount: 50 },
+  sMaxMm: S_MAX_ASCOT,
+  rules: [
+    { id: "ascot-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+    { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Inner top rail, punched 115 mm", qty: "1", length: "bay - innerDeduct", unit: "mm", role: "topInner", notes: "Fleet default bay − 42. Override inner deduction for the bay − 22 jobs." },
+    { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Bottom rail, punched 115 mm", qty: "1", length: "bay - bottomDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "Worked-example default bay − 130. Not stable across the fleet." },
+    { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Bottom infill clip", qty: "1", length: "bay - bottomDeduct", unit: "mm" },
+    { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - balusterDrop", unit: "mm", role: "infill", draw: "punched" },
+    { id: "ascot-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+    ...plates(),
+    { id: "ascot-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", unit: "each", notes: "The top-fix worked example still carries coach screws. Confirm before switching concrete top-fix to rod." },
+    { id: "ascot-washer", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", unit: "each" },
+    { id: "ascot-cap-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "2", unit: "each" },
+    { id: "ascot-grub", scope: "run", group: "hardware", code: "ANGG", description: "Grub screw", qty: "2 * panelCount", unit: "each" },
+    { id: "ascot-screw", scope: "run", pass: 2, group: "hardware", code: "SCREW-6G-CSK", description: "Baluster screw", qty: "2 * infillCount", unit: "each" },
+    { id: "ascot-drill", scope: "run", pass: 2, group: "milling", code: "DRILL-HOLE-BAL", description: "Drill baluster hole", qty: "2 * infillCount", unit: "each" },
+    { id: "ascot-fab", scope: "run", pass: 2, group: "labour", code: "FAB", description: "Fabrication", qty: "8 * infillCount - 7 * posts", unit: "min", notes: "Approximate. Placeholder rate." },
+    { id: "ascot-install", scope: "run", pass: 2, group: "labour", code: "INSTALL", description: "Installation", qty: "10 * infillCount - 14 * posts", unit: "min", notes: "Approximate. Placeholder rate." },
+  ],
+};
+
+const avon: SystemDef = {
+  code: "avon",
+  name: "Avon",
+  family: "framed_glass",
+  active: true,
+  completeness: "complete",
+  postless: false,
+  usesGlass: true,
+  summary: "Framed glass. Bottom rail and glazing bead between posts. Glass height depends on the top rail.",
+  decisionNotes: "Glass height follows V6, not the supplier sheet: PRR is H − 86, VRE H − 105, VRR H − 119. Bottom rail is bay − 61 face fix and bay − 90 top fix. PZT is bay − 42 internal and bay + 18 at the run ends. On stairs the glass is a parallelogram: width along the slope, height vertical.",
+  sharedBlocks: ["posted-cap-40", "post-family", "glazing-inner-end", "base-plate-matrix"],
+  defaults: { heightMm: 1000, gapMm: 0, fixing: "face", posts: 5, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "06CLTGH", glassThicknessMm: 6, substrate: "concrete", finishGroup: "PC1" },
+  parameters: { ...POST_PARAMS, bottomDeductFace: 61, bottomDeductTop: 90, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 60, glassHeightDrop: 86 },
+  glassHeightByCap: { PRR: 86, VRE: 105, VRR: 119 },
+  rules: [
+    { id: "avon-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+    { id: "avon-bottom", scope: "bay", group: "cut", code: "VRL3", description: "Bottom rail", qty: "1", length: 'bay - (fixing == "face" ? bottomDeductFace : bottomDeductTop)', unit: "mm", role: "bottomRail", exportAs: "bottomRail" },
+    { id: "avon-pzt", scope: "bay", group: "cut", code: "PZT", description: "Glazing inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", exportAs: "topInner" },
+    { id: "avon-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane", qty: "1", width: "bottomRail - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
+    { id: "avon-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+    { id: "avon-air", scope: "bay", group: "hardware", code: "AIR", description: "Infill clip", qty: "2", unit: "each" },
+    ...plates(),
+    { id: "avon-rod", scope: "run", group: "hardware", code: "SDSM610150", description: "M10 threaded rod", qty: "2 * posts", when: 'fixing == "top"', unit: "each" },
+    { id: "avon-dome", scope: "run", group: "hardware", code: "NTDM610", description: "M10 dome nut", qty: "2 * posts", when: 'fixing == "top"', unit: "each" },
+    { id: "avon-washer10", scope: "run", group: "hardware", code: "WASHER-M10", description: "M10 washer", qty: "2 * posts", when: 'fixing == "top"', unit: "each" },
+    { id: "avon-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
+    { id: "avon-washer8", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
+    { id: "avon-grub", scope: "run", group: "hardware", code: "ANGG", description: "Grub screw", qty: "2 * panelCount", unit: "each" },
+    { id: "avon-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "2", unit: "each" },
+    { id: "avon-wedge", scope: "run", group: "hardware", code: "SWL6", description: "Wedge, 6 mm glass", qty: "sumBottomRail / 1000", unit: "m" },
+    { id: "avon-seal", scope: "run", group: "hardware", code: "SRG40", description: "Retained back seal", qty: "sumBottomRail / 1000", unit: "m" },
+    { id: "avon-srd", scope: "run", group: "hardware", code: "SRD", description: "Retained double seal", qty: "2 * sumTopInner / 1000", unit: "m", notes: "V6 was about 4% under 2 × the PZT length on the worked example." },
+    { id: "avon-edge", scope: "run", group: "edgework", code: "EWORK-FP", description: "Flat polish, two vertical edges", qty: "2 * (H - glassHeightDrop) * panelCount / 1000", unit: "m" },
+    { id: "avon-8g", scope: "run", group: "hardware", code: "SCREW-8G-PAN", description: "8G pan screw", qty: "4 * panelCount", unit: "each" },
+    { id: "avon-10g", scope: "run", group: "hardware", code: "SCREW-10G-PAN", description: "10G pan screw", qty: "4 * panelCount", unit: "each" },
+    { id: "avon-polish-l", scope: "run", group: "milling", code: "POLISH-L", description: "Polish left edge", qty: "panelCount", unit: "each" },
+    { id: "avon-polish-r", scope: "run", group: "milling", code: "POLISH-R", description: "Polish right edge", qty: "panelCount", unit: "each" },
+    { id: "avon-drill-bot", scope: "run", group: "milling", code: "DRILL-HOLE-BOT", description: "Drill bottom rail", qty: "4 * panelCount", unit: "each" },
+    { id: "avon-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "10 * panelCount", unit: "min" },
+    { id: "avon-fab", scope: "run", group: "labour", code: "FAB", description: "Fabrication", qty: "45 * panelCount - 5 * posts", unit: "min", notes: "Approximate." },
+    { id: "avon-install", scope: "run", group: "labour", code: "INSTALL", description: "Installation", qty: "71 * panelCount - 15.5 * posts", unit: "min", notes: "Approximate." },
+  ],
+};
+
+const finline: SystemDef = {
+  code: "finline",
+  name: "Finline",
+  family: "postless_fin",
+  active: true,
+  completeness: "complete",
+  postless: true,
+  usesGlass: false,
+  summary: "Side-fixed channel and a row of fins. The old V6 name was Postless. Not the same system as Topline.",
+  decisionNotes: "Fin length defaults to the V6 figure: H + 173 side fix, H − 8 top fix. The supplier sheet is H + 164. finAddFace and finAddTop are settings. One end is often a wall, so extrusion posts are posts minus wall ends.",
+  sharedBlocks: ["equal-gap-count", "fin-centres"],
+  defaults: { heightMm: 1100, gapMm: 100, fixing: "face", posts: 2, wallEnds: 1, plaMm: 0, capProfile: "CRT", postProfile: "APQ2", glassCode: "", glassThicknessMm: 0, substrate: "double_joist", finishGroup: "PC1" },
+  parameters: { ...POST_PARAMS, capDeduct: 0, finAddFace: 173, finAddTop: -8, channelDeduct: 50, endGapMin: 55, endGapMax: 100, postWidthForCount: 50, finWidth: 12 },
+  finCentresMax: [[1000, 110], [1100, 100], [1200, 75]],
+  rules: [
+    { id: "fin-crt", scope: "section", group: "cut", code: "CRT", description: "Top rail, outer", qty: "1", length: "sectionLength", unit: "mm", role: "cap" },
+    { id: "fin-crh", scope: "section", group: "cut", code: "CRH", description: "Top rail, inner", qty: "1", length: "sectionLength", unit: "mm" },
+    { id: "fin-cbc", scope: "section", group: "cut", code: "CBC", description: "Backing channel", qty: "1", length: ends("channelDeduct"), unit: "mm" },
+    { id: "fin-cfc", scope: "section", group: "cut", code: "CFC", description: "Front cover channel", qty: "1", length: ends("channelDeduct"), unit: "mm" },
+    { id: "fin-ctl", scope: "bay", group: "cut", code: "CTL", description: "Fin", qty: "balusterCount(bay, postWidthForCount, gap, endGapMin, endGapMax)", length: 'H + (fixing == "face" ? finAddFace : finAddTop)', unit: "mm", role: "infill", draw: "even" },
+    { id: "fin-post", scope: "run", group: "cut", code: "APQ2", description: "End post", qty: "extrusionPosts", length: "H + pla", unit: "mm", role: "post" },
+    { id: "fin-air", scope: "run", group: "cut", code: "AIR", description: "Post insert", qty: "extrusionPosts", length: "H", unit: "mm" },
+    { id: "fin-zpr", scope: "run", pass: 2, group: "hardware", code: "ZPR", description: "Punch rail", qty: "2 * infillCount", unit: "each" },
+    { id: "fin-10g", scope: "run", pass: 2, group: "hardware", code: "SCREW-10G", description: "10G screw", qty: "2 * infillCount", unit: "each" },
+    { id: "fin-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * extrusionPosts", unit: "each" },
+    { id: "fin-washer", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * extrusionPosts", unit: "each" },
+    { id: "fin-fab", scope: "run", pass: 2, group: "labour", code: "FAB", description: "Fabrication", qty: "19.6 * posts + 4.8 * infillCount", unit: "min", notes: "Approximate. Uses the stated post count, including a wall end." },
+    { id: "fin-install", scope: "run", pass: 2, group: "labour", code: "INSTALL", description: "Installation", qty: "36.5 * posts + 5 * infillCount", unit: "min", notes: "Approximate." },
+  ],
+};
+
+const siena: SystemDef = {
+  code: "siena",
+  name: "Siena",
+  family: "framed_glass",
+  active: true,
+  completeness: "complete",
+  postless: false,
+  usesGlass: true,
+  summary: "Glass runs up into the top rail and is held by bubble rubber. Unex spelling is Siena; V6 said Sienna.",
+  decisionNotes: "Glass height defaults to the V6 figure H − 86, which includes the bite into the top rail. Width is bay − 56. Bubble rubber (SRD) is 2 × the inner top rail. Post length for the recess posts is H + the post-length adjustment — confirm.",
+  sharedBlocks: ["posted-cap-40", "glazing-inner-end", "base-plate-matrix"],
+  defaults: { heightMm: 1000, gapMm: 0, fixing: "face", posts: 4, wallEnds: 0, plaMm: 0, capProfile: "PRR", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
+  parameters: { ...POST_PARAMS, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 56, glassHeightDrop: 86 },
+  rules: [
+    { id: "siena-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+    { id: "siena-pzt", scope: "bay", group: "cut", code: "PZT", description: "Glazing inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", exportAs: "topInner" },
+    { id: "siena-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, into the top rail", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
+    { id: "siena-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+    { id: "siena-srd", scope: "run", group: "hardware", code: "SRD", description: "Bubble rubber, both sides of the glass", qty: "2 * sumTopInner / 1000", unit: "m" },
+    { id: "siena-srg", scope: "run", group: "hardware", code: "SRG40", description: "Back seal at the posts", qty: "posts * H / 1000", unit: "m", notes: "Per metre of post recess. Confirm the both-sides count." },
+    { id: "siena-wedge", scope: "run", group: "hardware", code: "SWL8", description: "Wedge, 8 mm glass", qty: "posts * H / 1000", unit: "m" },
+    ...plates(),
+    { id: "siena-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "2", unit: "each" },
+    { id: "siena-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "10 * panelCount", unit: "min", notes: "Placeholder, same minutes as Avon. Not a V6 fit for Siena." },
+  ],
+};
+
+const spectra: SystemDef = {
+  code: "spectra",
+  name: "Spectra",
+  family: "framed_glass",
+  active: true,
+  completeness: "partial",
+  postless: false,
+  usesGlass: true,
+  summary: "Glass with a gap under the top rail. The top rail has an infill; the glass does not run up into it.",
+  decisionNotes: "Glass height defaults to V6 H − 196. An AIR infill is generated for the top rail because that is the Spectra detail; V6 did not count a horizontal AIR piece. DRH length reuses the glazing-rail end formula — confirm for Spectra.",
+  sharedBlocks: ["posted-cap-40", "base-plate-matrix"],
+  defaults: { heightMm: 1030, gapMm: 0, fixing: "top", posts: 3, wallEnds: 0, plaMm: 0, capProfile: "VRE", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
+  parameters: { ...POST_PARAMS, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 56, glassHeightDrop: 196 },
+  rules: [
+    { id: "spectra-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+    { id: "spectra-drh", scope: "bay", group: "cut", code: "DRH", description: "Inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", notes: "Length formula copied from the Avon/Siena glazing rail. Confirm." },
+    { id: "spectra-air", scope: "section", group: "cut", code: "AIR", description: "Top-rail infill", qty: "1", length: CAP_LEN, unit: "mm", notes: "Added because Spectra has an infill and a gap. V6 did not list this piece." },
+    { id: "spectra-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, gap under the top rail", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
+    { id: "spectra-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+    ...plates(),
+    { id: "spectra-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "2", unit: "each" },
+    { id: "spectra-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "20 * panelCount", unit: "min" },
+  ],
+};
+
+const windsor: SystemDef = {
+  code: "windsor",
+  name: "Windsor",
+  family: "framed_baluster",
+  active: true,
+  completeness: "partial",
+  postless: false,
+  usesGlass: false,
+  summary: "Balusters with a mid-rail adaptor. Punched at 115 mm like Ascot. Bottom rail defaults to bay − 90.",
+  decisionNotes: "Baluster length uses the Ascot H − 117 figure and is marked partial. The three V6 Windsor checks did not match the punched-hole count (end gap 102 mm).",
+  sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
+  defaults: { heightMm: 1100, gapMm: 115, fixing: "top", posts: 5, wallEnds: 0, plaMm: 0, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+  parameters: { ...POST_PARAMS, bottomDeduct: 90, innerDeduct: 42, innerEndAdd: 18, balusterDrop: 117, punchedPitch: 115, balusterWidth: 16, maxClearGap: 100 },
+  sMaxMm: S_MAX_WINDSOR,
+  rules: [
+    { id: "wind-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+    { id: "wind-drh", scope: "bay", group: "cut", code: "DRH", description: "Inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm" },
+    { id: "wind-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Bottom rail, punched", qty: "1", length: "bay - bottomDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail" },
+    { id: "wind-diap", scope: "bay", group: "cut", code: "DIAP", description: "Infill adaptor, punched", qty: "1", length: "bay - bottomDeduct", unit: "mm" },
+    { id: "wind-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - balusterDrop", unit: "mm", role: "infill", draw: "punched", notes: "Length not confirmed for Windsor." },
+    { id: "wind-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+    ...plates(),
+  ],
+};
+
+const topline: SystemDef = {
+  code: "topline",
+  name: "Topline",
+  family: "postless_fin",
+  active: true,
+  completeness: "partial",
+  postless: true,
+  usesGlass: false,
+  summary: "Top-fixed fin system on a mounting rail. Fins stop at the rail. Different from Finline, which is side-fixed.",
+  decisionNotes: "Fin length defaults to the V6 figure H − 8. The supplier sheet is H − 38, and some V6 jobs already match the supplier. finDrop is the setting.",
+  sharedBlocks: ["equal-gap-count", "fin-centres"],
+  defaults: { heightMm: 1000, gapMm: 100, fixing: "top", posts: 0, wallEnds: 0, plaMm: 0, capProfile: "CRT", postProfile: "", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+  parameters: { ...POST_PARAMS, finDrop: 8, angleDeduct: 25, endGapMin: 55, endGapMax: 100, postWidthForCount: 50, finWidth: 12 },
+  finCentresMax: [[1000, 110], [1100, 100], [1200, 75]],
+  rules: [
+    { id: "top-crt", scope: "section", group: "cut", code: "CRT", description: "Top rail, outer", qty: "1", length: "sectionLength", unit: "mm" },
+    { id: "top-crh", scope: "section", group: "cut", code: "CRH", description: "Top rail, inner", qty: "1", length: "sectionLength", unit: "mm" },
+    { id: "top-angle", scope: "section", group: "cut", code: "E927", description: "Mounting angle", qty: "1", length: ends("angleDeduct"), unit: "mm" },
+    { id: "top-fin", scope: "bay", group: "cut", code: "CTL", description: "Fin", qty: "balusterCount(bay, postWidthForCount, gap, endGapMin, endGapMax)", length: "H - finDrop", unit: "mm", role: "infill", draw: "even" },
+  ],
+};
+
+const keston: SystemDef = {
+  code: "keston",
+  name: "Keston",
+  family: "fin_style",
+  active: true,
+  completeness: "partial",
+  postless: false,
+  usesGlass: false,
+  summary: "40 × 16 mm fins between posts, with a smaller gap under the bottom rail.",
+  decisionNotes: "Fin count uses the equal-gap rule. Fin cut length is not confirmed, so no fin bars are generated — only the count, as a note.",
+  sharedBlocks: ["posted-cap-40", "post-family", "equal-gap-count", "base-plate-matrix"],
+  defaults: { heightMm: 1030, gapMm: 100, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+  parameters: { ...POST_PARAMS, endGapMin: 55, endGapMax: 100, postWidthForCount: 50 },
+  rules: [
+    { id: "kes-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+    { id: "kes-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+    { id: "kes-fins", scope: "bay", group: "note", code: "DTF", description: "Fins — length not confirmed", qty: "balusterCount(bay, postWidthForCount, gap, endGapMin, endGapMax)", unit: "each" },
+    ...plates(),
+  ],
+};
+
+const vetro: SystemDef = {
+  code: "vetro",
+  name: "Vetro",
+  family: "semi_frameless",
+  active: true,
+  completeness: "partial",
+  postless: false,
+  usesGlass: true,
+  summary: "Semi-frameless. Rail-free Vetro wants SentryGlas laminated glass, 11.2 or 13.2 mm.",
+  decisionNotes: "Glass is bay − 44 by H − 68. Rail-free laminated rule is decision D2 and warns rather than blocks. Face fix on a double joist uses base plate BEMF; other face fix has no plate.",
+  sharedBlocks: ["base-plate-matrix"],
+  defaults: { heightMm: 1030, gapMm: 0, fixing: "face", posts: 4, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "APS", glassCode: "13.2SGP", glassThicknessMm: 13.2, substrate: "concrete", finishGroup: "PC1" },
+  parameters: { ...POST_PARAMS, glassWidthDeduct: 44, glassHeightDrop: 68 },
+  rules: [
+    { id: "vetro-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
+    { id: "vetro-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: "H + pla", unit: "mm", role: "post" },
+    { id: "vetro-aia", scope: "bay", group: "cut", code: "AIA", description: "Underspace insert", qty: "1", length: "bay", unit: "mm", notes: "Length not confirmed; using the bay width." },
+    ...plates(),
+    { id: "vetro-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "20 * panelCount", unit: "min" },
+  ],
+};
+
+const panorama: SystemDef = {
+  code: "panorama",
+  name: "Panorama",
+  family: "postless_glass",
+  active: true,
+  completeness: "partial",
+  postless: true,
+  usesGlass: true,
+  summary: "Postless channel. Glass drops into the side-fixed channel.",
+  decisionNotes: "Glass height defaults to the V6 figure H + 93. The supplier sheet is H + 98. Channel AZS and cover are the full segment length. Glass width is the segment length − 10.",
+  sharedBlocks: [],
+  defaults: { heightMm: 1000, gapMm: 0, fixing: "face", posts: 0, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "", glassCode: "12CLTGH", glassThicknessMm: 12, substrate: "concrete", finishGroup: "PC1" },
+  parameters: { ...POST_PARAMS, glassWidthDeduct: 10, glassHeightDrop: -93 },
+  rules: [
+    { id: "pan-azs", scope: "section", group: "cut", code: "AZS", description: "Face-fix channel", qty: "1", length: "sectionLength", unit: "mm" },
+    { id: "pan-cover", scope: "section", group: "cut", code: "AVS150-13", description: "Front cover", qty: "1", length: "sectionLength", unit: "mm" },
+    { id: "pan-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, into the channel", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
+  ],
+};
+
+function shell(code: string, name: string, family: string, active: boolean, summary: string): SystemDef {
+  return {
+    code,
+    name,
+    family,
+    active,
+    completeness: "incomplete",
+    postless: false,
+    usesGlass: false,
+    summary,
+    decisionNotes: active
+      ? "BCL product. No Unex deduction set was in the V6 extract, so nothing is calculated yet."
+      : "In the supplier range. Not quoted by BCL in 2026, so it stays inactive until Matt says otherwise. Wilton is omitted entirely.",
+    sharedBlocks: [],
+    defaults: { heightMm: 1000, gapMm: 0, fixing: "face", posts: 2, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+    parameters: { ...POST_PARAMS },
+    rules: [],
+  };
+}
+
+export const SYSTEMS: SystemDef[] = [
+  ascot,
+  avon,
+  finline,
+  siena,
+  spectra,
+  windsor,
+  topline,
+  keston,
+  vetro,
+  panorama,
+  shell("boundaryline", "Boundaryline", "bcl", true, "BCL's own boundary fence. Rules not in the Unex extract."),
+  shell("extreme", "Extreme", "bcl", true, "BCL heavy-duty barrier. Rules not in the Unex extract."),
+  shell("handrail", "Handrail", "bcl", true, "Handrail only. Price it as a manual line until rules are added."),
+  shell("camden", "Camden", "framed_glass", false, "Supplier style. One V6 entry; not current at BCL."),
+  shell("metropolis", "Metropolis", "framed_glass", false, "Quoted in 2025 only. Inactive until Matt confirms."),
+  shell("hampton", "Hampton", "other", false, "Supplier range, not quoted by BCL in 2026."),
+  shell("henley", "Henley", "other", false, "Supplier range, not quoted by BCL in 2026."),
+  shell("safa-slat", "Safa-Slat", "other", false, "Supplier range, not quoted by BCL in 2026."),
+  shell("surreal", "Surreal", "other", false, "Supplier range, not quoted by BCL in 2026."),
+  shell("arena-points", "Arena-Points", "other", false, "Supplier range, not quoted by BCL in 2026."),
+  shell("glasstrut", "GlasStrut", "other", false, "Supplier range, not quoted by BCL in 2026."),
+];
+
+export function getSystem(code: string): SystemDef | undefined {
+  return SYSTEMS.find((system) => system.code === code);
+}
+
+export function activeSystems(): SystemDef[] {
+  return SYSTEMS.filter((system) => system.active);
+}

@@ -1,0 +1,83 @@
+const ITERATIONS = 100000;
+
+export interface SessionUser {
+  id: number;
+  email: string;
+  name: string;
+  role: string;
+}
+
+function bytesToB64(bytes: Uint8Array): string {
+  let raw = "";
+  for (const byte of bytes) raw += String.fromCharCode(byte);
+  return btoa(raw);
+}
+
+function b64ToBytes(value: string): Uint8Array {
+  const raw = atob(value);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+function b64url(bytes: Uint8Array): string {
+  return bytesToB64(bytes).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function b64urlDecode(value: string): Uint8Array {
+  const pad = (4 - (value.length % 4)) % 4;
+  const padded = value.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat(pad);
+  return b64ToBytes(padded);
+}
+
+export async function hashPassword(password: string, salt = crypto.getRandomValues(new Uint8Array(16))): Promise<string> {
+  const digest = await pbkdf2(password, salt);
+  return `pbkdf2$sha256$${ITERATIONS}$${bytesToB64(salt)}$${bytesToB64(digest)}`;
+}
+
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const parts = stored.split("$");
+  if (parts.length !== 5 || parts[0] !== "pbkdf2" || parts[1] !== "sha256") return false;
+  const iterations = Number(parts[2]);
+  if (!Number.isFinite(iterations) || iterations < 1) return false;
+  const salt = b64ToBytes(parts[3] ?? "");
+  const expected = b64ToBytes(parts[4] ?? "");
+  const digest = await pbkdf2(password, salt, iterations);
+  if (digest.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < digest.length; i += 1) diff |= digest[i]! ^ expected[i]!;
+  return diff === 0;
+}
+
+async function pbkdf2(password: string, salt: Uint8Array, iterations = ITERATIONS): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256);
+  return new Uint8Array(bits);
+}
+
+export async function signSession(userId: number, secret: string, now = Date.now()): Promise<string> {
+  const body = b64url(new TextEncoder().encode(JSON.stringify({ uid: userId, exp: now + 14 * 24 * 60 * 60 * 1000 })));
+  const sig = b64url(new Uint8Array(await hmac(secret, body)));
+  return `${body}.${sig}`;
+}
+
+export async function readSession(token: string | undefined, secret: string): Promise<number | null> {
+  if (!token) return null;
+  const [body, sig] = token.split(".");
+  if (!body || !sig) return null;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const ok = await crypto.subtle.verify("HMAC", key, b64urlDecode(sig), new TextEncoder().encode(body));
+  if (!ok) return null;
+  try {
+    const payload = JSON.parse(new TextDecoder().decode(b64urlDecode(body))) as { uid?: number; exp?: number };
+    if (!payload.uid || !payload.exp || payload.exp < Date.now()) return null;
+    return payload.uid;
+  } catch {
+    return null;
+  }
+}
+
+async function hmac(secret: string, data: string): Promise<ArrayBuffer> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
+}

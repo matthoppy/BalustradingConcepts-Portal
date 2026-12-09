@@ -1,0 +1,320 @@
+import { optimiseCuts } from "../cutting";
+import { getSystem } from "../designer/catalogue";
+import { design } from "../designer/engine";
+import type { DesignInput, DesignResult, SectionInput, SystemDef } from "../designer/types";
+import { allocateBarCosts, priceBom, resolveDiscount, type MarkupSettings, type PricedQuote, type PriceLookup } from "../pricing";
+import { many, one } from "./db";
+
+export interface SettingsRow {
+  gst: number;
+  markup_aluminium: number;
+  markup_hardware: number;
+  markup_glass: number;
+  markup_labour: number;
+  max_discount: number;
+  kerf_mm: number;
+  min_offcut_mm: number;
+  extrusion_cost_basis: string;
+  edge_polish_per_m: number;
+  quote_valid_days: number;
+  xero_sales_account: string;
+  deposit_pct: number;
+}
+
+interface SystemRow {
+  definition_json: string;
+}
+
+export function markupsOf(settings: SettingsRow): MarkupSettings {
+  return {
+    aluminium: settings.markup_aluminium,
+    hardware: settings.markup_hardware,
+    glass: settings.markup_glass,
+    labour: settings.markup_labour,
+    gst: settings.gst,
+    maxDiscount: settings.max_discount,
+    edgePolishPerM: settings.edge_polish_per_m,
+  };
+}
+
+export async function loadSettings(db: D1Database): Promise<SettingsRow> {
+  const row = await one<SettingsRow>(db, "SELECT * FROM settings WHERE id = 1");
+  if (!row) throw new Error("Settings row is missing. Apply migrations.");
+  return row;
+}
+
+export async function loadSystem(db: D1Database, code: string): Promise<SystemDef> {
+  const row = await one<SystemRow>(db, "SELECT definition_json FROM systems WHERE code = ?", code);
+  if (row?.definition_json) return JSON.parse(row.definition_json) as SystemDef;
+  const known = getSystem(code);
+  if (known) return known;
+  return {
+    code,
+    name: code,
+    family: "manual",
+    active: true,
+    completeness: "incomplete",
+    postless: false,
+    usesGlass: false,
+    summary: "No rules for this code.",
+    decisionNotes: "",
+    sharedBlocks: [],
+    defaults: {
+      heightMm: 1000,
+      gapMm: 0,
+      fixing: "face",
+      posts: 2,
+      wallEnds: 0,
+      plaMm: 0,
+      capProfile: "",
+      postProfile: "",
+      glassCode: "",
+      glassThicknessMm: 0,
+      substrate: "concrete",
+      finishGroup: "PC1",
+    },
+    parameters: {},
+    rules: [],
+  };
+}
+
+export async function buildLookup(db: D1Database): Promise<PriceLookup> {
+  const profiles = await many<{ code: string; finish_group: string; cost_per_m: number | null }>(
+    db,
+    `SELECT p.code, pp.finish_group, pp.cost_per_m
+     FROM profile_prices pp JOIN profiles p ON p.id = pp.profile_id
+     WHERE pp.effective_to IS NULL OR pp.effective_to > date('now')`,
+  );
+  const byCode = new Map<string, Map<string, number>>();
+  for (const row of profiles) {
+    if (row.cost_per_m == null) continue;
+    const finishes = byCode.get(row.code) ?? new Map<string, number>();
+    finishes.set(row.finish_group, row.cost_per_m);
+    byCode.set(row.code, finishes);
+  }
+  const components = await many<{ code: string; cost_each: number | null }>(
+    db,
+    `SELECT c.code, cp.cost_each FROM component_prices cp
+     JOIN components c ON c.id = cp.component_id
+     WHERE cp.effective_to IS NULL OR cp.effective_to > date('now')`,
+  );
+  const componentCost = new Map(components.filter((row) => row.cost_each != null).map((row) => [row.code, row.cost_each as number]));
+  const fills = await many<{ code: string; cost_per_m2: number | null }>(
+    db,
+    "SELECT code, cost_per_m2 FROM fills WHERE unusable = 0",
+  );
+  const glassCost = new Map(fills.filter((row) => row.cost_per_m2 != null).map((row) => [row.code, row.cost_per_m2 as number]));
+  const labour = await many<{ area: string; rate_per_hour: number }>(db, "SELECT area, rate_per_hour FROM labour_rates");
+  const labourCost = new Map(labour.map((row) => [row.area, row.rate_per_hour]));
+
+  return {
+    extrusionPerM(code, finish) {
+      const finishes = byCode.get(code);
+      if (!finishes) return null;
+      return finishes.get(finish) ?? finishes.get("LENGTH") ?? finishes.get("MILL") ?? null;
+    },
+    componentEach(code) {
+      return componentCost.get(code) ?? null;
+    },
+    glassPerM2(code) {
+      return glassCost.get(code) ?? null;
+    },
+    labourPerHour(area) {
+      return labourCost.get(area) ?? labourCost.get("fabrication") ?? 0;
+    },
+  };
+}
+
+export async function priceDesign(
+  db: D1Database,
+  result: DesignResult,
+  settings: SettingsRow,
+  finishGroup: string,
+  discountPct: number,
+  manualSell: number | null,
+): Promise<PricedQuote> {
+  const lookup = await buildLookup(db);
+  const markups = markupsOf(settings);
+  const lines = [...result.lines];
+  if (manualSell != null && manualSell > 0) {
+    lines.push({
+      group: "hardware",
+      code: "MANUAL",
+      description: "Manual price (entered as the sell price, no markup)",
+      qty: 1,
+      unit: "each",
+      category: "other",
+      notes: "Entered sell price. Use this for systems that do not calculate yet.",
+    });
+  }
+  let priced = priceBom(lines, lookup, markups, discountPct, finishGroup);
+  if (manualSell != null && manualSell > 0) {
+    const manual = priced.lines.find((row) => row.line.code === "MANUAL");
+    if (manual) {
+      manual.cost = manualSell;
+      manual.sell = manualSell;
+      manual.unitCost = manualSell;
+      manual.missingPrice = false;
+    }
+    const gross = round2(priced.lines.reduce((sum, row) => sum + row.sell, 0));
+    const cost = round2(priced.lines.reduce((sum, row) => sum + row.cost, 0));
+    const discountAmount = round2(gross * discountPct);
+    const nett = round2(gross - discountAmount);
+    const gst = round2(nett * settings.gst);
+    priced = { lines: priced.lines, cost, gross, discountPct, discountAmount, nett, gst, total: round2(nett + gst) };
+  }
+  if (settings.extrusion_cost_basis === "full_bars") {
+    const barCost = await barCostByCode(db, result, lookup, finishGroup, settings);
+    priced = allocateBarCosts(priced, barCost, markups);
+  }
+  return priced;
+}
+
+async function barCostByCode(
+  db: D1Database,
+  result: DesignResult,
+  lookup: PriceLookup,
+  finishGroup: string,
+  settings: SettingsRow,
+): Promise<Map<string, number>> {
+  const costs = new Map<string, number>();
+  const groups = new Map<string, Array<{ lengthMm: number; qty: number }>>();
+  for (const line of result.lines) {
+    if (line.category !== "aluminium" || !line.lengthMm) continue;
+    const list = groups.get(line.code) ?? [];
+    list.push({ lengthMm: line.lengthMm, qty: line.qty });
+    groups.set(line.code, list);
+  }
+  for (const [code, pieces] of groups) {
+    const rate = lookup.extrusionPerM(code, finishGroup);
+    if (rate == null) continue;
+    const profile = await one<{ stock_length_mm: number }>(db, "SELECT stock_length_mm FROM profiles WHERE code = ?", code);
+    const stock = profile?.stock_length_mm ?? 6000;
+    const offcuts = await many<{ id: number; length_mm: number }>(
+      db,
+      "SELECT id, length_mm FROM offcuts WHERE profile_code = ? AND status = 'available' ORDER BY length_mm",
+      code,
+    );
+    const plan = optimiseCuts({
+      stockLengthMm: stock,
+      kerfMm: settings.kerf_mm,
+      minOffcutMm: settings.min_offcut_mm,
+      offcuts: offcuts.map((row) => ({ id: row.id, lengthMm: row.length_mm })),
+      pieces,
+    });
+    const bars = plan.bars.filter((bar) => bar.source === "bar").length;
+    costs.set(code, round2(bars * (stock / 1000) * rate));
+  }
+  return costs;
+}
+
+export function parseDesignForm(body: Record<string, string>): { input: DesignInput; description: string; manualSell: number | null; error?: string } {
+  const sections: SectionInput[] = [];
+  for (let i = 0; i < 4; i += 1) {
+    const prefix = `s${i}_`;
+    const entry = body[prefix + "pitch_entry"] === "steps" ? "steps" : "angle";
+    const section: SectionInput = {
+      lengthMm: num(body[prefix + "length"]),
+      lengthKind: body[prefix + "length_kind"] === "horizontal" ? "horizontal" : "slope",
+      pitchEntry: entry,
+      pitchDeg: num(body[prefix + "pitch"]),
+      stepCount: num(body[prefix + "steps"]),
+      riserMm: num(body[prefix + "riser"]),
+      treadMm: num(body[prefix + "tread"]),
+      transitionAfter: body[prefix + "transition"] === "mitre" ? "mitre" : "post",
+      cornerAfter: body[prefix + "corner"] === "1",
+    };
+    const bays = body[prefix + "bays"]?.trim();
+    if (bays) section.bays = num(bays);
+    if (entry === "steps" ? (section.stepCount ?? 0) > 0 : section.lengthMm > 0) sections.push(section);
+  }
+  if (sections.length === 0) {
+    return { input: blankInput(), description: "", manualSell: null, error: "Enter at least one segment length, or a step count with riser and tread." };
+  }
+  const input: DesignInput = {
+    heightMm: num(body.height) || 1000,
+    fixing: body.fixing === "top" ? "top" : "face",
+    substrate: body.substrate || "concrete",
+    posts: Math.max(0, num(body.posts)),
+    wallEnds: Math.max(0, num(body.wall_ends)),
+    gapMm: num(body.gap),
+    plaMm: num(body.pla),
+    capProfile: (body.cap || "").trim(),
+    postProfile: (body.post || "").trim(),
+    glassCode: (body.glass || "").trim(),
+    glassThicknessMm: num(body.thickness),
+    glassLaminated: body.laminated === "1",
+    glassInterlayer: body.interlayer || "none",
+    sideRail: body.side_rail === "1",
+    finishGroup: body.finish || "PC1",
+    occupancy: body.occupancy === "pool" || body.occupancy === "other" ? body.occupancy : "housing",
+    childrenPresent: body.children !== "0",
+    colourName: body.colour || "",
+    edgework: body.edgework || "flat polish",
+    sections,
+    holes: parseHoles(body.holes || ""),
+    cutouts: parseCutouts(body.cutouts || ""),
+  };
+  if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num(body.bottom_deduct);
+  if ((body.inner_deduct ?? "").trim()) input.innerDeductMm = num(body.inner_deduct);
+  if ((body.plate ?? "").trim()) input.basePlateOverride = body.plate.trim();
+  const manualRaw = body.manual_sell?.trim();
+  const manualSell = manualRaw ? num(manualRaw) : null;
+  return { input, description: (body.description || "").trim(), manualSell };
+}
+
+function parseHoles(text: string): DesignInput["holes"] {
+  const holes = [];
+  for (const line of text.split("\n")) {
+    const [x, y, d] = line.split(",").map((part) => Number(part.trim()));
+    if (x && y && d) holes.push({ xMm: x, yMm: y, diameterMm: d });
+  }
+  return holes;
+}
+
+function parseCutouts(text: string): DesignInput["cutouts"] {
+  const cutouts = [];
+  for (const line of text.split("\n")) {
+    const [x, y, w, h] = line.split(",").map((part) => Number(part.trim()));
+    if ([x, y, w, h].every((n) => Number.isFinite(n) && n !== 0)) cutouts.push({ xMm: x!, yMm: y!, widthMm: w!, heightMm: h! });
+  }
+  return cutouts;
+}
+
+function num(value: string | undefined): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+export function blankInput(): DesignInput {
+  return {
+    heightMm: 1000,
+    fixing: "top",
+    substrate: "concrete",
+    posts: 2,
+    wallEnds: 0,
+    gapMm: 115,
+    plaMm: 0,
+    capProfile: "",
+    postProfile: "",
+    glassCode: "",
+    glassThicknessMm: 0,
+    glassLaminated: false,
+    glassInterlayer: "none",
+    finishGroup: "PC1",
+    occupancy: "housing",
+    childrenPresent: true,
+    edgework: "flat polish",
+    sections: [{ lengthMm: 0 }],
+  };
+}
+
+export function designItem(system: SystemDef, input: DesignInput): DesignResult {
+  return design(system, input);
+}
+
+export { resolveDiscount };

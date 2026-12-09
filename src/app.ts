@@ -1,0 +1,1930 @@
+import { Hono, type Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { optimiseCuts } from "./cutting";
+import { applyBarrier } from "./designer/checks";
+import { hostAllowed, originAllowed, secureCookie, sessionSecret } from "./env";
+import { FAVICON_PNG, LOGO_PNG } from "./http/brand-assets";
+import { hashInviteToken, inviteTokensMatch, newInviteToken } from "./http/invites";
+import { dxfFilename, paneToDxf } from "./glass/dxf";
+import { glassOrderPdf, pdfFilename } from "./glass/pdf";
+import { zipStore } from "./glass/zip";
+import {
+  hashPassword,
+  LOGIN_WINDOW_MINUTES,
+  passwordProblem,
+  readSession,
+  SESSION_DAYS,
+  signSession,
+  timingSafeEqualString,
+  tooManyAttempts,
+  verifyPassword,
+  type SessionUser,
+} from "./http/auth";
+import {
+  designItem,
+  loadSettings,
+  loadSystem,
+  parseDesignForm,
+  priceDesign,
+  resolveDiscount,
+  type SettingsRow,
+} from "./http/calc";
+import { many, nextNumber, one, run } from "./http/db";
+import { esc, JOB_STATUSES, money, page, statusLabel } from "./http/html";
+import {
+  contactsHtml,
+  customerFieldsFromBody,
+  customerFormHtml,
+  emailProblem,
+  jobFormHtml,
+  loadContacts,
+  loadCustomer,
+  loadJobRecord,
+  loadParties,
+  parseJobForm,
+  phoneProblem,
+  saveJob,
+  upsertCustomerRecord,
+  type JobRecord,
+  type JobTypeOption,
+} from "./http/jobs";
+import { can, parsePermissions, permissionsFromForm, permissionsJson, PERMISSIONS, type PermissionKey } from "./http/permissions";
+import { designerView, quoteLinks } from "./http/views";
+import type { BarrierRule, DesignInput, DesignResult } from "./designer/types";
+import type { PricedQuote } from "./pricing";
+import { buildXeroInvoice, depositLines, quoteLines, xeroAuthorizeUrl } from "./xero";
+
+type AppVars = { Bindings: Env; Variables: { user: SessionUser } };
+
+export const app = new Hono<AppVars>();
+
+app.use("*", async (c, next) => {
+  if (!hostAllowed(c.req.url, c.env)) return c.text("This host is not allowed.", 421);
+  if (!originAllowed(c.req.url, c.req.header("origin"), c.env)) return c.text("This origin is not allowed.", 403);
+  await next();
+});
+
+app.onError((err, c) => {
+  console.error(JSON.stringify({ message: err.message, path: c.req.path }));
+  let user: SessionUser | null = null;
+  try {
+    user = c.get("user");
+  } catch {
+    user = null;
+  }
+  return c.html(page("Error", `<h1>Something went wrong</h1><p>${esc(err.message)}</p>`, user), 500);
+});
+
+app.get("/", (c) => c.redirect("/app"));
+
+function pngBytes(encoded: string): Response {
+  const raw = atob(encoded);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+  return new Response(bytes, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } });
+}
+
+app.get("/favicon.ico", () => pngBytes(FAVICON_PNG));
+app.get("/brand/logo.png", () => pngBytes(LOGO_PNG));
+
+app.use("/app/*", async (c, next) => {
+  if (c.req.path === "/app/login" || c.req.path === "/app/logout") return next();
+  const secret = sessionSecret(c.env);
+  if (!secret) return c.text("Set SESSION_SECRET before running in production.", 500);
+  const userId = await readSession(getCookie(c, "bcl_session"), secret);
+  if (!userId) return c.redirect("/app/login");
+  const row = await one<{ id: number; email: string; name: string; role_name: string; built_in: string | null; permissions: string | null }>(
+    c.env.DB,
+    `SELECT u.id, u.email, u.name, COALESCE(r.name, u.role) AS role_name, r.built_in AS built_in, r.permissions AS permissions
+     FROM staff_users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = ?`,
+    userId,
+  );
+  if (!row) return c.redirect("/app/login");
+  const admin = row.built_in === "admin";
+  c.set("user", { id: row.id, email: row.email, name: row.name, role: row.role_name, admin, permissions: parsePermissions(row.permissions, admin) });
+  await next();
+});
+
+function html(c: Context<AppVars>, title: string, body: string, status: 200 | 400 | 403 | 500 | 502 = 200) {
+  return c.html(page(title, body, c.get("user"), c.req.query("notice")), status);
+}
+
+function go(path: string, notice?: string): string {
+  if (!notice) return path;
+  const join = path.includes("?") ? "&" : "?";
+  return `${path}${join}notice=${encodeURIComponent(notice)}`;
+}
+
+async function formParts(c: { req: { parseBody: (options?: { all?: boolean }) => Promise<Record<string, string | File | Array<string | File>>> } }): Promise<{ fields: Record<string, string>; files: File[] }> {
+  const body = await c.req.parseBody({ all: true });
+  const fields: Record<string, string> = {};
+  const files: File[] = [];
+  for (const [key, value] of Object.entries(body)) {
+    const list = Array.isArray(value) ? value : [value];
+    for (const item of list) {
+      if (typeof item === "string") fields[key] = item;
+      else if (item instanceof File && item.size > 0) files.push(item);
+    }
+  }
+  return { fields, files };
+}
+
+async function formOf(c: { req: { parseBody: (options?: { all?: boolean }) => Promise<Record<string, string | File | Array<string | File>>> } }): Promise<Record<string, string>> {
+  return (await formParts(c)).fields;
+}
+
+function contactProblems(body: Record<string, string>): string | null {
+  return phoneProblem(body.phone || "") || phoneProblem(body.mobile || "") || emailProblem(body.email || "");
+}
+
+async function staffOptions(db: D1Database): Promise<Array<{ id: number; name: string }>> {
+  return many(db, "SELECT id, name FROM staff_users ORDER BY name");
+}
+
+async function jobTypes(db: D1Database): Promise<JobTypeOption[]> {
+  return many<JobTypeOption>(db, "SELECT code, name, barrier, active FROM job_types ORDER BY sort_order, name");
+}
+
+function barrierOfJob(value: string | null | undefined): BarrierRule {
+  if (value === "other" || value === "pool" || value === "none" || value === "housing") return value;
+  return "housing";
+}
+
+async function jobEditor(c: Context<AppVars>, job: JobRecord | null, errors: string[]): Promise<string> {
+  const customers = await many<{ id: number; name: string }>(c.env.DB, "SELECT id, name FROM customers ORDER BY name");
+  const customer = job ? await loadCustomer(c.env.DB, job.customer_id) : null;
+  const parties = job ? await loadParties(c.env.DB, job.id) : {};
+  return jobFormHtml({
+    action: job ? `/app/jobs/${job.id}` : "/app/jobs",
+    customers,
+    staff: await staffOptions(c.env.DB),
+    jobTypes: await jobTypes(c.env.DB),
+    job,
+    customer,
+    parties,
+    errors,
+  });
+}
+
+async function renderJobForm(c: Context<AppVars>, job: JobRecord | null, errors: string[], status: 200 | 400 = 200): Promise<Response> {
+  return html(c, job ? job.number : "New job", `<h1>${job ? esc(job.number) : "New job"}</h1>${await jobEditor(c, job, errors)}`, status);
+}
+
+const MAX_UPLOADS = 8;
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+
+async function storeUploads(env: Env, jobId: number, files: File[]): Promise<string | null> {
+  const accepted = files.filter((file) => file.size > 0 && file.size <= MAX_UPLOAD_BYTES && (file.type.startsWith("image/") || file.type === "application/pdf")).slice(0, MAX_UPLOADS);
+  if (!accepted.length) return null;
+  if (!env.FILES) return "The job was saved. File storage is not connected, so the photos were not kept.";
+  for (const file of accepted) {
+    const safe = file.name.replace(/[^\w.\-]+/g, "_").slice(0, 80) || "file";
+    const key = `jobs/${jobId}/${crypto.randomUUID()}-${safe}`;
+    await env.FILES.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+    await run(env.DB, "INSERT INTO job_files (job_id, r2_key, filename, content_type, size_bytes) VALUES (?, ?, ?, ?, ?)", jobId, key, file.name, file.type, file.size);
+  }
+  return null;
+}
+
+async function saveJobRequest(c: Context<AppVars>, jobId: number | null): Promise<Response> {
+  const { fields, files } = await formParts(c);
+  const types = await jobTypes(c.env.DB);
+  const parsed = parseJobForm(fields, types);
+  if (!parsed.draft) {
+    const job = jobId ? await loadJob(c.env.DB, jobId) : null;
+    if (jobId && !job) return c.notFound();
+    return renderJobForm(c, job, parsed.errors, 400);
+  }
+  const saved = await saveJob(c.env.DB, parsed.draft, c.get("user").name, jobId);
+  if ("errors" in saved) {
+    const job = jobId ? await loadJob(c.env.DB, jobId) : null;
+    return renderJobForm(c, job, saved.errors);
+  }
+  const uploadNote = await storeUploads(c.env, saved.id, files);
+  return c.redirect(go(`/app/jobs/${saved.id}`, uploadNote || "Saved."));
+}
+
+function clientIp(c: { req: { header: (name: string) => string | undefined } }): string {
+  return c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+}
+
+function deny(c: Context<AppVars>, key: PermissionKey): Response | null {
+  if (can(c.get("user"), key)) return null;
+  return c.html(page("Not allowed", `<h1>Not allowed</h1><p>Your role does not include this.</p>`, c.get("user")), 403);
+}
+
+async function bootstrapClosed(db: D1Database): Promise<boolean> {
+  const row = await one<{ used_at: string | null; staff: number }>(
+    db,
+    "SELECT b.used_at AS used_at, (SELECT COUNT(*) FROM staff_users) AS staff FROM bootstrap b WHERE b.id = 1",
+  );
+  return !row || row.used_at != null || row.staff > 0;
+}
+
+async function isLocked(db: D1Database, buckets: string[]): Promise<boolean> {
+  for (const bucket of buckets) {
+    const row = await one<{ n: number }>(
+      db,
+      `SELECT COUNT(*) AS n FROM login_attempts WHERE bucket = ? AND attempted_at > datetime('now', ?)`,
+      bucket,
+      `-${LOGIN_WINDOW_MINUTES} minutes`,
+    );
+    if (tooManyAttempts(row?.n ?? 0)) return true;
+  }
+  return false;
+}
+
+async function recordAttempt(db: D1Database, buckets: string[]): Promise<void> {
+  await db.prepare("DELETE FROM login_attempts WHERE attempted_at <= datetime('now', '-1 day')").run();
+  for (const bucket of buckets) {
+    await db.prepare("INSERT INTO login_attempts (bucket) VALUES (?)").bind(bucket).run();
+  }
+}
+
+function setupPage(notice?: string): string {
+  return page(
+    "Set up admin",
+    `<div class="login-card"><img src="/brand/logo.png" alt="Balustrading Concepts"><h1>Create the first admin</h1>
+    <p>This page works once. The token is the Worker secret <code>SETUP_TOKEN</code>. After a successful save it is rejected.</p>
+    <form method="post" action="/setup" class="card grid">
+      <div><label>Setup token</label><input name="token" type="password" autocomplete="off" required></div>
+      <div><label>Your name</label><input name="name" autocomplete="name" required></div>
+      <div><label>Email</label><input name="email" type="email" autocomplete="username" required></div>
+      <div><label>Password</label><input name="password" type="password" autocomplete="new-password" required></div>
+      <div><label>Confirm password</label><input name="confirm" type="password" autocomplete="new-password" required></div>
+      <div><button type="submit">Create admin</button></div>
+    </form>
+    <p class="muted">Use at least 12 characters. The password is stored as a PBKDF2 hash.</p></div>`,
+    null,
+    notice,
+  );
+}
+
+app.get("/app/login", async (c) => {
+  const staff = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM staff_users");
+  const firstRun = (staff?.n ?? 0) === 0;
+  return c.html(
+    page(
+      "Log in",
+      `<div class="login-card"><img src="/brand/logo.png" alt="Balustrading Concepts"><h1>Staff login</h1>
+      <form method="post" action="/app/login" class="card grid">
+        <div><label>Email</label><input name="email" type="email" autocomplete="username" required></div>
+        <div><label>Password</label><input name="password" type="password" autocomplete="current-password" required></div>
+        <div><button type="submit">Log in</button></div>
+      </form>
+      ${firstRun ? `<p class="muted">No staff account exists yet. An admin creates the first one at <a href="/setup">/setup</a>.</p>` : ""}</div>`,
+      null,
+      c.req.query("notice"),
+    ),
+  );
+});
+
+app.post("/app/login", async (c) => {
+  const secret = sessionSecret(c.env);
+  if (!secret) return c.text("Set SESSION_SECRET before running in production.", 500);
+  const body = await formOf(c);
+  const email = (body.email || "").trim().toLowerCase();
+  const ip = clientIp(c);
+  if (await isLocked(c.env.DB, [`ip:${ip}`, `email:${email}`])) {
+    return c.redirect(go("/app/login", "Too many attempts. Wait 15 minutes and try again."));
+  }
+  const user = await one<{ id: number; password_hash: string }>(
+    c.env.DB,
+    "SELECT id, password_hash FROM staff_users WHERE email = ?",
+    email,
+  );
+  if (!user || !(await verifyPassword(body.password || "", user.password_hash))) {
+    await recordAttempt(c.env.DB, [`ip:${ip}`, `email:${email || "blank"}`]);
+    return c.redirect(go("/app/login", "Email or password is wrong."));
+  }
+  await c.env.DB.prepare("DELETE FROM login_attempts WHERE bucket = ? OR bucket = ?").bind(`ip:${ip}`, `email:${email}`).run();
+  setCookie(c, "bcl_session", await signSession(user.id, secret), {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: secureCookie(c.req.url, c.env),
+    path: "/",
+    maxAge: SESSION_DAYS * 24 * 60 * 60,
+  });
+  return c.redirect("/app");
+});
+
+app.get("/app/logout", (c) => {
+  deleteCookie(c, "bcl_session", { path: "/", secure: secureCookie(c.req.url, c.env) });
+  return c.redirect("/app/login");
+});
+
+app.get("/setup", async (c) => {
+  if (await bootstrapClosed(c.env.DB)) return c.text("Setup is closed.", 404);
+  return c.html(setupPage(c.req.query("notice")), 200);
+});
+
+app.post("/setup", async (c) => {
+  if (await bootstrapClosed(c.env.DB)) return c.text("Setup is closed.", 404);
+  const ip = clientIp(c);
+  if (await isLocked(c.env.DB, [`setup:${ip}`])) {
+    return c.redirect(go("/setup", "Too many attempts. Wait 15 minutes and try again."));
+  }
+  const expected = c.env.SETUP_TOKEN?.trim() ?? "";
+  if (!expected) return c.html(setupPage("SETUP_TOKEN is not set on this Worker."), 200);
+  const body = await formOf(c);
+  const token = body.token || "";
+  if (!timingSafeEqualString(token, expected)) {
+    await recordAttempt(c.env.DB, [`setup:${ip}`]);
+    return c.redirect(go("/setup", "Setup token was not accepted."));
+  }
+  const problem = passwordProblem(body.password || "");
+  if (problem) return c.redirect(go("/setup", problem));
+  if (body.password !== body.confirm) return c.redirect(go("/setup", "The two passwords do not match."));
+  const email = (body.email || "").trim().toLowerCase();
+  const name = (body.name || "").trim();
+  if (!email.includes("@") || !name) return c.redirect(go("/setup", "Name and email are required."));
+  if (await bootstrapClosed(c.env.DB)) return c.text("Setup is closed.", 404);
+  const passwordHash = await hashPassword(body.password || "");
+  await run(
+    c.env.DB,
+    "INSERT INTO staff_users (email, name, role, role_id, password_hash, is_demo) SELECT ?, ?, 'admin', id, ?, 0 FROM roles WHERE built_in = 'admin'",
+    email,
+    name,
+    passwordHash,
+  );
+  await run(c.env.DB, "UPDATE bootstrap SET used_at = datetime('now') WHERE id = 1 AND used_at IS NULL");
+  return c.redirect(go("/app/login", "Admin account created. Sign in with that email and password."));
+});
+
+app.get("/invite/:token", async (c) => {
+  const invite = await findInvite(c.env.DB, c.req.param("token"));
+  if (!invite || invite.state !== "open") return c.html(inviteClosed(invite?.state ?? "missing"), 200);
+  return c.html(inviteForm(c.req.param("token"), invite.name), 200);
+});
+
+app.post("/invite/:token", async (c) => {
+  const token = c.req.param("token");
+  const ip = clientIp(c);
+  if (await isLocked(c.env.DB, [`invite:${ip}`])) {
+    return c.html(inviteForm(token, "", "Too many attempts. Wait 15 minutes and try again."), 200);
+  }
+  const invite = await findInvite(c.env.DB, token);
+  if (!invite || invite.state !== "open") {
+    await recordAttempt(c.env.DB, [`invite:${ip}`]);
+    return c.html(inviteClosed(invite?.state ?? "missing"), 200);
+  }
+  const body = await formOf(c);
+  const problem = passwordProblem(body.password || "");
+  if (problem) return c.html(inviteForm(token, invite.name, problem), 200);
+  if (body.password !== body.confirm) return c.html(inviteForm(token, invite.name, "The two passwords do not match."), 200);
+  const existing = await one<{ id: number }>(c.env.DB, "SELECT id FROM staff_users WHERE email = ?", invite.email);
+  if (existing) return c.html(inviteForm(token, invite.name, "That email already has an account. Sign in instead."), 200);
+  const role = await one<{ id: number; built_in: string | null }>(c.env.DB, "SELECT id, built_in FROM roles WHERE id = ?", invite.role_id);
+  if (!role) return c.html(inviteClosed("missing"), 200);
+  const passwordHash = await hashPassword(body.password || "");
+  await run(
+    c.env.DB,
+    "INSERT INTO staff_users (email, name, role, role_id, password_hash, is_demo) VALUES (?, ?, ?, ?, ?, 0)",
+    invite.email,
+    invite.name,
+    role.built_in === "admin" ? "admin" : "staff",
+    role.id,
+    passwordHash,
+  );
+  await run(c.env.DB, "UPDATE staff_invites SET accepted_at = datetime('now') WHERE id = ? AND accepted_at IS NULL", invite.id);
+  return c.redirect(go("/app/login", "Password saved. Sign in with your email."));
+});
+
+app.get("/app", async (c) => {
+  const jobs = await many<{ id: number; number: string; title: string; status: string; customer: string }>(
+    c.env.DB,
+    `SELECT j.id, j.number, j.title, j.status, c.name AS customer
+     FROM jobs j JOIN customers c ON c.id = j.customer_id
+     ORDER BY j.updated_at DESC LIMIT 40`,
+  );
+  const counts = await many<{ status: string; n: number }>(c.env.DB, "SELECT status, COUNT(*) AS n FROM jobs GROUP BY status");
+  return html(
+    c,
+    "Jobs",
+    `<h1>Jobs</h1>
+    <p class="row">${JOB_STATUSES.map((status) => {
+      const n = counts.find((row) => row.status === status)?.n ?? 0;
+      return `<a class="status" href="/app?status=${status}">${esc(statusLabel(status))} ${n}</a>`;
+    }).join("")}</p>
+    <p class="noprint"><a class="button" href="/app/jobs/new">New job</a></p>
+    <table><thead><tr><th>Job</th><th>Customer</th><th>Title</th><th>Status</th></tr></thead>
+    <tbody>${jobs
+      .filter((job) => !c.req.query("status") || job.status === c.req.query("status"))
+      .map(
+        (job) =>
+          `<tr><td><a href="/app/jobs/${job.id}">${esc(job.number)}</a></td><td>${esc(job.customer)}</td><td>${esc(job.title)}</td><td>${esc(statusLabel(job.status))}</td></tr>`,
+      )
+      .join("")}</tbody></table>`,
+  );
+});
+
+app.get("/app/customers", async (c) => {
+  const q = (c.req.query("q") || "").trim();
+  const rows = await many<{ id: number; code: string | null; name: string; class_code: string; email: string | null }>(
+    c.env.DB,
+    q
+      ? "SELECT id, code, name, class_code, email FROM customers WHERE name LIKE ? OR email LIKE ? OR code LIKE ? ORDER BY name LIMIT 50"
+      : "SELECT id, code, name, class_code, email FROM customers ORDER BY name LIMIT 50",
+    ...(q ? [`%${q}%`, `%${q}%`, `%${q}%`] : []),
+  );
+  return html(
+    c,
+    "Customers",
+    `<h1>Customers</h1>
+    <form class="row noprint" method="get"><input name="q" value="${esc(q)}" placeholder="Search"><button type="submit">Search</button> <a class="button" href="/app/customers/new">New customer</a></form>
+    <table><thead><tr><th>Code</th><th>Name</th><th>Class</th><th>Email</th></tr></thead><tbody>
+    ${rows.map((row) => `<tr><td>${esc(row.code ?? "")}</td><td><a href="/app/customers/${row.id}">${esc(row.name)}</a></td><td>${esc(row.class_code)}</td><td>${esc(row.email ?? "")}</td></tr>`).join("")}
+    </tbody></table>`,
+  );
+});
+
+app.get("/app/customers/new", async (c) => {
+  const staff = await staffOptions(c.env.DB);
+  return html(c, "New customer", `<h1>New customer</h1>${customerFormHtml("/app/customers", null, staff)}`);
+});
+
+app.post("/app/customers", async (c) => {
+  const body = await formOf(c);
+  const parsed = customerFieldsFromBody(body);
+  if (!("values" in parsed)) return html(c, "New customer", `<h1>New customer</h1><div class="warn">${parsed.errors.map((error) => `<div>${esc(error)}</div>`).join("")}</div>${customerFormHtml("/app/customers", null, await staffOptions(c.env.DB))}`, 200);
+  const saved = await upsertCustomerRecord(c.env.DB, null, parsed.values);
+  if ("error" in saved) return html(c, "New customer", `<div class="warn">${esc(saved.error)}</div>${customerFormHtml("/app/customers", null, await staffOptions(c.env.DB))}`);
+  return c.redirect(`/app/customers/${saved.id}`);
+});
+
+app.get("/app/customers/:id", async (c) => {
+  const customer = await loadCustomer(c.env.DB, Number(c.req.param("id")));
+  if (!customer) return c.notFound();
+  const contacts = await loadContacts(c.env.DB, customer.id);
+  const staff = await staffOptions(c.env.DB);
+  return html(c, customer.name, `<h1>${esc(customer.name)}</h1>${customerFormHtml(`/app/customers/${customer.id}`, customer, staff)}${contactsHtml(customer.id, contacts)}`);
+});
+
+app.post("/app/customers/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const body = await formOf(c);
+  const parsed = customerFieldsFromBody(body);
+  if (!("values" in parsed)) {
+    const customer = await loadCustomer(c.env.DB, id);
+    if (!customer) return c.notFound();
+    return html(c, "Customer", `<div class="warn">${parsed.errors.map((error) => `<div>${esc(error)}</div>`).join("")}</div>${customerFormHtml(`/app/customers/${id}`, customer, await staffOptions(c.env.DB))}`);
+  }
+  const saved = await upsertCustomerRecord(c.env.DB, id, parsed.values);
+  if ("error" in saved) return c.redirect(go(`/app/customers/${id}`, saved.error));
+  return c.redirect(go(`/app/customers/${id}`, "Saved."));
+});
+
+app.post("/app/customers/:id/contacts", async (c) => {
+  const id = Number(c.req.param("id"));
+  const body = await formOf(c);
+  const problem = contactProblems(body);
+  if (problem) return c.redirect(go(`/app/customers/${id}`, problem));
+  await run(
+    c.env.DB,
+    "INSERT INTO contacts (customer_id, name, role, phone, mobile, email, use_for_email) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    id,
+    body.name || "Contact",
+    body.role || null,
+    body.phone || null,
+    body.mobile || null,
+    body.email || null,
+    body.use_for_email === "1" ? 1 : 0,
+  );
+  return c.redirect(`/app/customers/${id}`);
+});
+
+app.post("/app/customers/:id/contacts/:contactId", async (c) => {
+  const id = Number(c.req.param("id"));
+  const contactId = Number(c.req.param("contactId"));
+  const body = await formOf(c);
+  const problem = contactProblems(body);
+  if (problem) return c.redirect(go(`/app/customers/${id}`, problem));
+  await run(
+    c.env.DB,
+    "UPDATE contacts SET name = ?, role = ?, phone = ?, mobile = ?, email = ?, use_for_email = ? WHERE id = ? AND customer_id = ?",
+    body.name || "Contact",
+    body.role || null,
+    body.phone || null,
+    body.mobile || null,
+    body.email || null,
+    body.use_for_email === "1" ? 1 : 0,
+    contactId,
+    id,
+  );
+  return c.redirect(go(`/app/customers/${id}`, "Contact saved."));
+});
+
+app.post("/app/customers/:id/contacts/:contactId/delete", async (c) => {
+  const id = Number(c.req.param("id"));
+  await run(c.env.DB, "DELETE FROM contacts WHERE id = ? AND customer_id = ?", Number(c.req.param("contactId")), id);
+  return c.redirect(go(`/app/customers/${id}`, "Contact deleted."));
+});
+
+app.get("/app/jobs/new", async (c) => renderJobForm(c, null, []));
+
+app.post("/app/jobs", async (c) => saveJobRequest(c, null));
+
+app.get("/app/jobs/:id", async (c) => {
+  const job = await loadJob(c.env.DB, Number(c.req.param("id")));
+  if (!job) return c.notFound();
+  const quotes = await many<{ id: number; number: string; version_id: number; version_no: number; status: string; sell_total: number | null }>(
+    c.env.DB,
+    `SELECT q.id, q.number, v.id AS version_id, v.version_no, v.status, v.sell_total
+     FROM quotes q JOIN quote_versions v ON v.quote_id = q.id
+     WHERE q.job_id = ? ORDER BY q.id, v.version_no`,
+    job.id,
+  );
+  const events = await many<{ status: string; note: string | null; actor_name: string | null; created_at: string }>(
+    c.env.DB,
+    "SELECT status, note, actor_name, created_at FROM job_events WHERE job_id = ? ORDER BY id DESC LIMIT 20",
+    job.id,
+  );
+  const files = await many<{ id: number; filename: string }>(c.env.DB, "SELECT id, filename FROM job_files WHERE job_id = ? ORDER BY id", job.id);
+  const contacts = await loadContacts(c.env.DB, job.customer_id);
+  const seeMoney = can(c.get("user"), "financials");
+  const form = await jobEditor(c, job, []);
+  return html(
+    c,
+    job.number,
+    `<h1>${esc(job.number)} · ${esc(job.title)}</h1>
+    <p>${esc(job.customer)} · <span class="status">${esc(statusLabel(job.status))}</span> · ${esc(job.job_type_name)}</p>
+    ${form}
+    ${contactsHtml(job.customer_id, contacts)}
+    <h2>Quotes</h2>
+    <p class="noprint"><form method="post" action="/app/jobs/${job.id}/quotes"><button type="submit">New quote</button></form></p>
+    <table><thead><tr><th>Quote</th><th>Version</th><th>Status</th>${seeMoney ? "<th>Total incl GST</th>" : ""}</tr></thead><tbody>
+    ${quotes
+      .map(
+        (row) =>
+          `<tr><td><a href="/app/jobs/${job.id}/quotes/${row.version_id}">${esc(row.number)}</a></td><td>${row.version_no}</td><td>${esc(statusLabel(row.status))}</td>${seeMoney ? `<td>${money(row.sell_total)}</td>` : ""}</tr>`,
+      )
+      .join("")}
+    </tbody></table>
+    <h2>Files</h2>
+    <ul>${files.map((file) => `<li><a href="/app/jobs/${job.id}/files/${file.id}">${esc(file.filename)}</a></li>`).join("") || "<li class='muted'>None yet</li>"}</ul>
+    <h2>Activity</h2>
+    <ul>${events.map((event) => `<li>${esc(event.created_at)} · ${esc(event.actor_name ?? "")} · ${esc(statusLabel(event.status))} ${esc(event.note ?? "")}</li>`).join("")}</ul>
+    <form method="post" action="/app/jobs/${job.id}/notes" class="card noprint"><label>Add a note</label><textarea name="note"></textarea><p><button type="submit">Add note</button></p></form>`,
+  );
+});
+
+app.post("/app/jobs/:id", async (c) => saveJobRequest(c, Number(c.req.param("id"))));
+
+app.post("/app/jobs/:id/notes", async (c) => {
+  const id = Number(c.req.param("id"));
+  const job = await loadJob(c.env.DB, id);
+  if (!job) return c.notFound();
+  const body = await formOf(c);
+  const note = (body.note || "").trim();
+  if (note) await run(c.env.DB, "INSERT INTO job_events (job_id, status, note, actor_name) VALUES (?, ?, ?, ?)", id, job.status, note, c.get("user").name);
+  return c.redirect(`/app/jobs/${id}`);
+});
+
+app.get("/app/jobs/:id/files/:fileId", async (c) => {
+  const file = await one<{ r2_key: string; filename: string; content_type: string | null }>(
+    c.env.DB,
+    "SELECT r2_key, filename, content_type FROM job_files WHERE id = ? AND job_id = ?",
+    Number(c.req.param("fileId")),
+    Number(c.req.param("id")),
+  );
+  if (!file) return c.notFound();
+  const bucket = c.env.FILES;
+  if (!bucket) return c.text("File storage is not connected.", 404);
+  const object = await bucket.get(file.r2_key);
+  if (!object) return c.notFound();
+  return new Response(object.body, {
+    headers: {
+      "content-type": object.httpMetadata?.contentType || file.content_type || "application/octet-stream",
+      "content-disposition": `inline; filename="${file.filename.replaceAll('"', "")}"`,
+    },
+  });
+});
+
+app.post("/app/jobs/:id/quotes", async (c) => {
+  const jobId = Number(c.req.param("id"));
+  const settings = await loadSettings(c.env.DB);
+  const number = await nextNumber(c.env.DB, "quote_counter", "Q-");
+  const quoteId = await run(c.env.DB, "INSERT INTO quotes (job_id, number) VALUES (?, ?)", jobId, number);
+  const versionId = await run(
+    c.env.DB,
+    "INSERT INTO quote_versions (quote_id, version_no, status, valid_days) VALUES (?, 1, 'draft', ?)",
+    quoteId,
+    settings.quote_valid_days,
+  );
+  return c.redirect(`/app/jobs/${jobId}/quotes/${versionId}`);
+});
+
+app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  const items = await many<{ id: number; description: string | null; system_code: string; price_json: string | null }>(
+    c.env.DB,
+    "SELECT id, description, system_code, price_json FROM quote_items WHERE version_id = ? ORDER BY sort_order, id",
+    ctx.version.id,
+  );
+  const systems = await many<{ code: string; name: string }>(c.env.DB, "SELECT code, name FROM systems WHERE active = 1 ORDER BY name");
+  const discount = await discountFor(c.env.DB, ctx);
+  const seeMoney = can(c.get("user"), "financials");
+  const seeCost = can(c.get("user"), "costs");
+  const canInvoice = can(c.get("user"), "invoicing");
+  return html(
+    c,
+    ctx.quote.number,
+    `<h1>${esc(ctx.quote.number)} · v${ctx.version.version_no}</h1>
+    <p><a href="/app/jobs/${ctx.job.id}">${esc(ctx.job.number)}</a> · ${esc(ctx.customer.name)}${seeMoney ? ` · class discount ${(ctx.classPct * 100).toFixed(0)}%` : ""} · <span class="status">${esc(statusLabel(ctx.version.status))}</span></p>
+    ${seeMoney ? (discount.error ? `<div class="warn">${esc(discount.error)}</div>` : `<p>Discount applied: ${(discount.pct * 100).toFixed(1)}%${ctx.version.manual_discount ? " (manual, replaces the class discount)" : " (customer class)"}</p>`) : ""}
+    ${seeMoney && ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/discount" class="row noprint"><label>Manual discount %</label><input name="discount" value="${ctx.version.manual_discount ? String((ctx.version.discount_pct ?? 0) * 100) : ""}" placeholder="blank = class" style="max-width:8rem"><button type="submit">Save discount</button></form>` : ""}
+    <table><thead><tr><th>Run</th><th>System</th>${seeMoney ? "<th>Sell ex GST</th>" : ""}</tr></thead><tbody>
+    ${items
+      .map((item) => {
+        const priced = item.price_json ? (JSON.parse(item.price_json) as PricedQuote) : null;
+        return `<tr><td><a href="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items/${item.id}">${esc(item.description || "Run")}</a></td><td>${esc(item.system_code)}</td>${seeMoney ? `<td>${money(priced?.nett ?? null)}</td>` : ""}</tr>`;
+      })
+      .join("")}
+    </tbody></table>
+    ${seeMoney || seeCost ? `<p class="card">${seeCost ? `Cost ${money(ctx.version.cost_total)} · ` : ""}${seeMoney ? `Sell ${money(ctx.version.gross_total)} · Nett ${money(ctx.version.nett_total)} · GST ${money(ctx.version.gst_total)} · <strong>Total ${money(ctx.version.sell_total)}</strong>` : ""}</p>` : ""}
+    ${ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items" class="row noprint"><select name="system">${systems.map((row) => `<option value="${esc(row.code)}">${esc(row.name)}</option>`).join("")}</select><button type="submit">Add run</button></form>` : ""}
+    <p class="noprint row">
+      ${ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/send"><button type="submit">Mark sent</button></form>` : ""}
+      <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/copy"><button class="quiet" type="submit">New version</button></form>
+      ${ctx.version.status !== "accepted" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/accept"><button type="submit">Accept</button></form>` : ""}
+      ${canInvoice ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="invoice"><button class="quiet" type="submit">Draft Xero invoice</button></form>
+      <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="deposit"><button class="quiet" type="submit">Deposit invoice</button></form>` : ""}
+      <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/po"><button class="quiet" type="submit">Purchase order</button></form>
+    </p>
+    ${quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status)}
+    <p class="muted">${esc(ctx.version.notes ?? "")}</p>`,
+  );
+});
+
+app.post("/app/jobs/:jobId/quotes/:versionId/items", async (c) => {
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx || ctx.version.status !== "draft") return c.redirect(go(`/app/jobs/${c.req.param("jobId")}`, "Only a draft can be edited."));
+  const body = await formOf(c);
+  const system = await loadSystem(c.env.DB, body.system || "ascot");
+  const input = applyBarrier(
+    {
+      heightMm: system.defaults.heightMm,
+      fixing: system.defaults.fixing,
+      substrate: system.defaults.substrate,
+      posts: system.defaults.posts,
+      wallEnds: system.defaults.wallEnds,
+      gapMm: system.defaults.gapMm,
+      plaMm: system.defaults.plaMm,
+      capProfile: system.defaults.capProfile,
+      postProfile: system.defaults.postProfile,
+      glassCode: system.defaults.glassCode,
+      glassThicknessMm: system.defaults.glassThicknessMm,
+      finishGroup: system.defaults.finishGroup,
+      occupancy: "housing",
+      childrenPresent: true,
+      edgework: "flat polish",
+      glassInterlayer: system.code === "vetro" ? "SGP" : "none",
+      glassLaminated: system.code === "vetro",
+      slatCode: system.code === "safa-slat" ? "SAF" : undefined,
+      slatAxis: system.code === "safa-slat" ? "horizontal" : undefined,
+      sections: [{ lengthMm: 3000 }],
+    },
+    barrierOfJob(ctx.job.barrier),
+  );
+  const sort = await one<{ n: number }>(c.env.DB, "SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM quote_items WHERE version_id = ?", ctx.version.id);
+  const id = await run(
+    c.env.DB,
+    "INSERT INTO quote_items (version_id, sort_order, system_code, description, input_json) VALUES (?, ?, ?, ?, ?)",
+    ctx.version.id,
+    sort?.n ?? 1,
+    system.code,
+    system.name,
+    JSON.stringify(input),
+  );
+  return c.redirect(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items/${id}`);
+});
+
+app.get("/app/jobs/:jobId/quotes/:versionId/items/:itemId", async (c) => renderItem(c, false));
+
+app.post("/app/jobs/:jobId/quotes/:versionId/items/:itemId", async (c) => renderItem(c, true));
+
+app.post("/app/jobs/:jobId/quotes/:versionId/discount", async (c) => {
+  const denied = deny(c, "financials");
+  if (denied) return denied;
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx || ctx.version.status !== "draft") return c.redirect(go(`/app/jobs/${c.req.param("jobId")}`, "Only a draft can be edited."));
+  const body = await formOf(c);
+  const settings = await loadSettings(c.env.DB);
+  const raw = (body.discount || "").trim();
+  if (!raw) {
+    await run(c.env.DB, "UPDATE quote_versions SET discount_pct = NULL, manual_discount = 0 WHERE id = ?", ctx.version.id);
+  } else {
+    const pct = Number(raw) / 100;
+    const check = resolveDiscount(ctx.classPct, pct, settings.max_discount);
+    if (check.error) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, check.error));
+    await run(c.env.DB, "UPDATE quote_versions SET discount_pct = ?, manual_discount = 1 WHERE id = ?", pct, ctx.version.id);
+  }
+  await recalcVersion(c.env.DB, ctx.version.id);
+  return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Discount saved."));
+});
+
+app.post("/app/jobs/:jobId/quotes/:versionId/send", async (c) => {
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  await recalcVersion(c.env.DB, ctx.version.id);
+  await run(c.env.DB, "UPDATE quote_versions SET status = 'sent' WHERE id = ?", ctx.version.id);
+  if (ctx.job.status === "lead" || ctx.job.status === "measure") {
+    await run(c.env.DB, "UPDATE jobs SET status = 'quote_sent', updated_at = datetime('now') WHERE id = ?", ctx.job.id);
+    await run(c.env.DB, "INSERT INTO job_events (job_id, status, note) VALUES (?, 'quote_sent', ?)", ctx.job.id, ctx.quote.number);
+  }
+  return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Marked sent. Prices are now frozen."));
+});
+
+app.post("/app/jobs/:jobId/quotes/:versionId/accept", async (c) => {
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
+  await run(c.env.DB, "UPDATE quote_versions SET status = 'superseded' WHERE quote_id = ? AND id != ? AND status != 'superseded'", ctx.quote.id, ctx.version.id);
+  await run(c.env.DB, "UPDATE quote_versions SET status = 'accepted' WHERE id = ?", ctx.version.id);
+  await run(c.env.DB, "UPDATE jobs SET status = 'accepted', updated_at = datetime('now') WHERE id = ?", ctx.job.id);
+  await run(c.env.DB, "INSERT INTO job_events (job_id, status, note) VALUES (?, 'accepted', ?)", ctx.job.id, ctx.quote.number);
+  return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Accepted."));
+});
+
+app.post("/app/jobs/:jobId/quotes/:versionId/copy", async (c) => {
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  const latest = await one<{ n: number }>(c.env.DB, "SELECT MAX(version_no) AS n FROM quote_versions WHERE quote_id = ?", ctx.quote.id);
+  const versionId = await run(
+    c.env.DB,
+    "INSERT INTO quote_versions (quote_id, version_no, status, discount_pct, manual_discount, valid_days, notes) VALUES (?, ?, 'draft', ?, ?, ?, ?)",
+    ctx.quote.id,
+    (latest?.n ?? 1) + 1,
+    ctx.version.discount_pct,
+    ctx.version.manual_discount,
+    ctx.version.valid_days,
+    ctx.version.notes,
+  );
+  const items = await many<{ system_code: string; description: string | null; input_json: string; manual_sell: number | null; sort_order: number }>(
+    c.env.DB,
+    "SELECT system_code, description, input_json, manual_sell, sort_order FROM quote_items WHERE version_id = ?",
+    ctx.version.id,
+  );
+  for (const item of items) {
+    await run(
+      c.env.DB,
+      "INSERT INTO quote_items (version_id, sort_order, system_code, description, input_json, manual_sell) VALUES (?, ?, ?, ?, ?, ?)",
+      versionId,
+      item.sort_order,
+      item.system_code,
+      item.description,
+      item.input_json,
+      item.manual_sell,
+    );
+  }
+  await recalcVersion(c.env.DB, versionId);
+  return c.redirect(`/app/jobs/${ctx.job.id}/quotes/${versionId}`);
+});
+
+app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
+  const settings = await loadSettings(c.env.DB);
+  const plans = await cutPlans(c.env.DB, ctx.version.id, settings);
+  const blocks = plans
+    .map((plan) => {
+      const rows = plan.plan.bars
+        .map(
+          (bar, index) =>
+            `<tr><td>${index + 1}</td><td>${bar.source === "offcut" ? "offcut" : "new bar"}</td><td>${bar.stockMm}</td><td>${bar.pieces.map((piece) => `${piece.lengthMm} mm${piece.endAngleDeg ? ` @ ${piece.endAngleDeg}°` : ""}`).join(", ")}</td><td>${Math.round(bar.leftoverMm)}${bar.reusable ? " reusable" : ""}</td></tr>`,
+        )
+        .join("");
+      return `<h2>${esc(plan.code)} · stock ${plan.stock} mm</h2>
+        <p>${plan.plan.bars.filter((bar) => bar.source === "bar").length} new bars · waste ${plan.plan.wasteMm.toFixed(0)} mm (${plan.plan.wastePercent.toFixed(1)}%) · kerf ${settings.kerf_mm} mm</p>
+        <table><thead><tr><th>#</th><th>Source</th><th>Stock</th><th>Cuts</th><th>Left</th></tr></thead><tbody>${rows}</tbody></table>
+        ${plan.plan.unplaced.length ? `<div class="warn">${plan.plan.unplaced.length} pieces longer than the stock and the offcuts.</div>` : ""}`;
+    })
+    .join("");
+  return html(
+    c,
+    "Cutting list",
+    `<h1>Cutting list ${esc(ctx.job.number)}</h1>
+    <p class="muted">Offcuts of at least ${settings.min_offcut_mm} mm are offered back to the store and are used before a new bar. This page does not include a customer name so it can be printed for the workshop.</p>
+    ${blocks || "<p>No extrusion cuts on this quote.</p>"}
+    <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/offcuts" class="noprint"><button type="submit">Save reusable offcuts and mark used ones</button></form>
+    ${quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status)}`,
+  );
+});
+
+app.post("/app/jobs/:jobId/quotes/:versionId/offcuts", async (c) => {
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  const settings = await loadSettings(c.env.DB);
+  const plans = await cutPlans(c.env.DB, ctx.version.id, settings);
+  for (const plan of plans) {
+    for (const id of plan.plan.consumedOffcutIds) {
+      await run(c.env.DB, "UPDATE offcuts SET status = 'used' WHERE id = ? AND status = 'available'", id);
+    }
+    for (const offcut of plan.plan.newOffcuts) {
+      await run(c.env.DB, "INSERT INTO offcuts (profile_code, length_mm, status, source_job) VALUES (?, ?, 'available', ?)", plan.code, Math.round(offcut.lengthMm), ctx.job.number);
+    }
+  }
+  return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/cutting`, "Offcut store updated."));
+});
+
+app.get("/app/jobs/:jobId/quotes/:versionId/glass.pdf", async (c) => {
+  const file = await glassFile(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!file) return c.notFound();
+  if (file.panes.length === 0) return c.redirect(go(`/app/jobs/${file.jobId}/quotes/${file.versionId}`, "This quote has no glass panes."));
+  const date = new Date().toISOString().slice(0, 10);
+  const bytes = glassOrderPdf({ jobNumber: file.jobNumber, orderDate: date, panes: file.panes });
+  return new Response(bytes, {
+    headers: {
+      "content-type": "application/pdf",
+      "content-disposition": `attachment; filename="${pdfFilename(file.jobNumber, date)}"`,
+    },
+  });
+});
+
+app.get("/app/jobs/:jobId/quotes/:versionId/glass.zip", async (c) => {
+  const file = await glassFile(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!file) return c.notFound();
+  if (file.panes.length === 0) return c.redirect(go(`/app/jobs/${file.jobId}/quotes/${file.versionId}`, "This quote has no glass panes."));
+  const zip = zipStore(file.panes.map((pane) => ({ name: dxfFilename(file.jobNumber, pane), data: paneToDxf(pane, `${file.jobNumber}_${pane.id}`) })));
+  return new Response(zip, {
+    headers: {
+      "content-type": "application/zip",
+      "content-disposition": `attachment; filename="${file.jobNumber}_Glass_DXF.zip"`,
+    },
+  });
+});
+
+app.post("/app/jobs/:jobId/quotes/:versionId/po", async (c) => {
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
+  const settings = await loadSettings(c.env.DB);
+  const plans = await cutPlans(c.env.DB, ctx.version.id, settings);
+  const number = await nextNumber(c.env.DB, "po_counter", "PO-");
+  const poId = await run(
+    c.env.DB,
+    "INSERT INTO purchase_orders (job_id, quote_version_id, number, supplier_name, notes) VALUES (?, ?, ?, ?, ?)",
+    ctx.job.id,
+    ctx.version.id,
+    number,
+    "Price book suppliers",
+    "Extrusions are full bars from the cutting list. Glass is the separate Glasslines order, not this PO.",
+  );
+  for (const plan of plans) {
+    const bars = plan.plan.bars.filter((bar) => bar.source === "bar").length;
+    if (bars > 0) {
+      await run(
+        c.env.DB,
+        "INSERT INTO purchase_order_lines (po_id, code, description, qty, unit, length_mm, notes) VALUES (?, ?, ?, ?, 'bar', ?, ?)",
+        poId,
+        plan.code,
+        plan.description,
+        bars,
+        plan.stock,
+        `Saw kerf ${settings.kerf_mm} mm included in the cutting list.`,
+      );
+    }
+  }
+  const items = await many<{ result_json: string }>(c.env.DB, "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL", ctx.version.id);
+  const hardware = new Map<string, { qty: number; description: string; unit: string }>();
+  for (const item of items) {
+    const result = JSON.parse(item.result_json) as DesignResult;
+    for (const line of result.lines) {
+      if (line.category !== "hardware") continue;
+      const current = hardware.get(line.code) ?? { qty: 0, description: line.description, unit: line.unit };
+      current.qty += line.qty;
+      hardware.set(line.code, current);
+    }
+  }
+  for (const [code, line] of hardware) {
+    await run(
+      c.env.DB,
+      "INSERT INTO purchase_order_lines (po_id, code, description, qty, unit) VALUES (?, ?, ?, ?, ?)",
+      poId,
+      code,
+      line.description,
+      Math.round(line.qty * 100) / 100,
+      line.unit,
+    );
+  }
+  return c.redirect(`/app/purchase-orders/${poId}`);
+});
+
+app.get("/app/purchase-orders/:id", async (c) => {
+  const showCosts = can(c.get("user"), "costs");
+  const po = await one<{ id: number; number: string; supplier_name: string; notes: string | null; job_number: string | null }>(
+    c.env.DB,
+    `SELECT po.id, po.number, po.supplier_name, po.notes, j.number AS job_number
+     FROM purchase_orders po LEFT JOIN jobs j ON j.id = po.job_id WHERE po.id = ?`,
+    Number(c.req.param("id")),
+  );
+  if (!po) return c.notFound();
+  const lines = await many<{ code: string; description: string | null; qty: number; unit: string; length_mm: number | null; notes: string | null }>(
+    c.env.DB,
+    "SELECT code, description, qty, unit, length_mm, notes FROM purchase_order_lines WHERE po_id = ? ORDER BY id",
+    po.id,
+  );
+  const unitCosts = new Map<string, string>();
+  if (showCosts) {
+    for (const line of lines) {
+      const profile = await one<{ cost_per_m: number | null }>(
+        c.env.DB,
+        `SELECT pp.cost_per_m FROM profile_prices pp JOIN profiles p ON p.id = pp.profile_id
+         WHERE p.code = ? ORDER BY pp.effective_from DESC LIMIT 1`,
+        line.code,
+      );
+      const component = profile
+        ? null
+        : await one<{ cost_each: number | null }>(
+            c.env.DB,
+            `SELECT cp.cost_each FROM component_prices cp JOIN components c ON c.id = cp.component_id
+             WHERE c.code = ? ORDER BY cp.effective_from DESC LIMIT 1`,
+            line.code,
+          );
+      const amount = profile?.cost_per_m != null && line.length_mm ? (profile.cost_per_m * line.length_mm) / 1000 : component?.cost_each;
+      if (amount != null) unitCosts.set(line.code, money(amount));
+    }
+  }
+  return html(
+    c,
+    po.number,
+    `<h1>${esc(po.number)}</h1>
+    <p>${esc(po.supplier_name)} · job ${esc(po.job_number ?? "")}</p>
+    <p>${esc(po.notes ?? "")}</p>
+    <table><thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Unit</th><th>Length</th>${showCosts ? "<th>Unit cost</th>" : ""}</tr></thead><tbody>
+    ${lines.map((line) => `<tr><td>${esc(line.code)}</td><td>${esc(line.description ?? "")}<div class="muted">${esc(line.notes ?? "")}</div></td><td>${line.qty}</td><td>${esc(line.unit)}</td><td>${line.length_mm ?? ""}</td>${showCosts ? `<td>${unitCosts.get(line.code) ?? ""}</td>` : ""}</tr>`).join("")}
+    </tbody></table>
+    <p class="muted noprint">Print this page. Nothing is emailed.</p>`,
+  );
+});
+
+app.get("/app/pricebook", async (c) => {
+  const denied = deny(c, "costs");
+  if (denied) return denied;
+  const q = (c.req.query("q") || "").trim();
+  const like = `%${q.replaceAll("%", "")}%`;
+  const profiles = q
+    ? await many<{ code: string; description: string | null; stock_length_mm: number }>(
+        c.env.DB,
+        "SELECT code, description, stock_length_mm FROM profiles WHERE code LIKE ? OR description LIKE ? ORDER BY code LIMIT 30",
+        like,
+        like,
+      )
+    : [];
+  const components = q
+    ? await many<{ code: string; description: string | null }>(
+        c.env.DB,
+        "SELECT code, description FROM components WHERE code LIKE ? OR description LIKE ? ORDER BY code LIMIT 30",
+        like,
+        like,
+      )
+    : [];
+  const fills = q
+    ? await many<{ code: string; description: string | null; cost_per_m2: number | null; legacy: number; preferred: number }>(
+        c.env.DB,
+        "SELECT code, description, cost_per_m2, legacy, preferred FROM fills WHERE code LIKE ? OR description LIKE ? ORDER BY preferred DESC, code LIMIT 30",
+        like,
+        like,
+      )
+    : await many<{ code: string; description: string | null; cost_per_m2: number | null; legacy: number; preferred: number }>(
+        c.env.DB,
+        "SELECT code, description, cost_per_m2, legacy, preferred FROM fills WHERE preferred = 1 ORDER BY thickness_mm LIMIT 40",
+      );
+  return html(
+    c,
+    "Price book",
+    `<h1>Price book</h1>
+    <form class="row" method="get"><input name="q" value="${esc(q)}" placeholder="Code or description"><button type="submit">Search</button></form>
+    <h2>Preferred glass</h2>
+    <table><thead><tr><th>Code</th><th>Description</th><th>$/m²</th></tr></thead><tbody>
+    ${fills.map((row) => `<tr><td>${esc(row.code)}</td><td>${esc(row.description ?? "")}${row.legacy ? " · legacy" : ""}${row.preferred ? "" : ""}</td><td>${row.cost_per_m2 == null ? "confirm" : money(row.cost_per_m2)}</td></tr>`).join("")}
+    </tbody></table>
+    ${
+      q
+        ? `<h2>Extrusions</h2><table><tbody>${profiles.map((row) => `<tr><td>${esc(row.code)}</td><td>${esc(row.description ?? "")}</td><td>stock ${row.stock_length_mm} mm</td></tr>`).join("")}</tbody></table>
+           <h2>Components</h2><table><tbody>${components.map((row) => `<tr><td>${esc(row.code)}</td><td>${esc(row.description ?? "")}</td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">Search for an extrusion or component. The glass list above is the preferred clear-glass sheet, plus the SentryGlas placeholders.</p>`
+    }`,
+  );
+});
+
+app.get("/app/systems", async (c) => {
+  const denied = deny(c, "pricing_rules");
+  if (denied) return denied;
+  const rows = await many<{ code: string; name: string; active: number; completeness: string; family: string }>(
+    c.env.DB,
+    "SELECT code, name, active, completeness, family FROM systems ORDER BY active DESC, name",
+  );
+  return html(
+    c,
+    "Systems",
+    `<h1>Systems</h1>
+    <p class="muted">Inactive styles stay out of the quote dropdown. Wilton is not in this list. Rules are data: open a system to change a deduction.</p>
+    <table><thead><tr><th>System</th><th>Family</th><th>State</th><th>Rules</th></tr></thead><tbody>
+    ${rows.map((row) => `<tr><td><a href="/app/systems/${esc(row.code)}">${esc(row.name)}</a></td><td>${esc(row.family)}</td><td>${row.active ? "active" : "inactive"}</td><td>${esc(row.completeness)}</td></tr>`).join("")}
+    </tbody></table>`,
+  );
+});
+
+app.get("/app/systems/:code", async (c) => {
+  const denied = deny(c, "pricing_rules");
+  if (denied) return denied;
+  const system = await loadSystem(c.env.DB, c.req.param("code"));
+  const params = Object.entries(system.parameters)
+    .map(
+      ([key, value]) =>
+        `<div><label>${esc(key)}</label><input name="p_${esc(key)}" value="${value}" inputmode="decimal"></div>`,
+    )
+    .join("");
+  const caps = Object.entries(system.glassHeightByCap ?? {})
+    .map(([key, value]) => `<div><label>Glass height drop, ${esc(key)}</label><input name="g_${esc(key)}" value="${value}" inputmode="decimal"></div>`)
+    .join("");
+  return html(
+    c,
+    system.name,
+    `<h1>${esc(system.name)}</h1>
+    <p>${esc(system.summary)}</p>
+    <div class="info">${esc(system.decisionNotes)}</div>
+    <form method="post" action="/app/systems/${esc(system.code)}" class="card grid">
+      ${params}${caps}
+      ${can(c.get("user"), "pricing_rules") ? `<div><button type="submit">Save parameters</button></div>` : ""}
+    </form>
+    <p class="muted">Stair infill length stays the vertical formula. Post top cuts follow the steeper adjacent bay while stairPostTopFollowsPitch is 1. These are the assumptions pending Matt.</p>`,
+  );
+});
+
+app.post("/app/systems/:code", async (c) => {
+  const denied = deny(c, "pricing_rules");
+  if (denied) return denied;
+  const code = c.req.param("code");
+  const system = await loadSystem(c.env.DB, code);
+  const body = await formOf(c);
+  for (const [key, value] of Object.entries(body)) {
+    if (key.startsWith("p_") && key.slice(2) in system.parameters) system.parameters[key.slice(2)] = Number(value);
+    if (key.startsWith("g_") && system.glassHeightByCap && key.slice(2) in system.glassHeightByCap) {
+      system.glassHeightByCap[key.slice(2)] = Number(value);
+    }
+  }
+  await run(
+    c.env.DB,
+    "UPDATE systems SET definition_json = ?, name = ?, summary = ?, decision_notes = ?, active = ?, completeness = ? WHERE code = ?",
+    JSON.stringify(system),
+    system.name,
+    system.summary,
+    system.decisionNotes,
+    system.active ? 1 : 0,
+    system.completeness,
+    code,
+  );
+  return c.redirect(go(`/app/systems/${code}`, "Parameters saved. New calculations use these values."));
+});
+
+app.get("/app/settings", async (c) => {
+  const user = c.get("user");
+  if (!can(user, "settings") && !can(user, "invoicing") && !can(user, "pricing_rules")) {
+    return c.html(page("Not allowed", `<h1>Not allowed</h1><p>Your role does not include this.</p>`, user), 403);
+  }
+  const settings = await loadSettings(c.env.DB);
+  const seeCosts = can(user, "costs");
+  const seeRules = can(user, "pricing_rules");
+  const labour = seeRules
+    ? await many<{ area: string; name: string; rate_per_hour: number; placeholder: number }>(
+        c.env.DB,
+        "SELECT area, name, rate_per_hour, placeholder FROM labour_rates ORDER BY area",
+      )
+    : [];
+  const types = can(user, "settings") ? await jobTypes(c.env.DB) : [];
+  const xero = can(user, "invoicing") ? await one<{ tenant_name: string | null }>(c.env.DB, "SELECT tenant_name FROM xero_tokens WHERE id = 1") : null;
+  const company = can(user, "settings")
+    ? `<form method="post" action="/app/settings" class="card grid">
+      <div><label>GST</label><input name="gst" value="${settings.gst}"></div>
+      ${seeCosts ? `<div><label>Aluminium markup</label><input name="markup_aluminium" value="${settings.markup_aluminium}"></div>
+      <div><label>Hardware markup</label><input name="markup_hardware" value="${settings.markup_hardware}"></div>
+      <div><label>Glass markup</label><input name="markup_glass" value="${settings.markup_glass}"></div>
+      <div><label>Labour markup</label><input name="markup_labour" value="${settings.markup_labour}"></div>
+      <div><label>Max manual discount</label><input name="max_discount" value="${settings.max_discount}"></div>` : ""}
+      <div><label>Saw kerf mm</label><input name="kerf_mm" value="${settings.kerf_mm}"></div>
+      <div><label>Minimum reusable offcut mm</label><input name="min_offcut_mm" value="${settings.min_offcut_mm}"></div>
+      <div><label>Extrusion cost</label><select name="extrusion_cost_basis"><option ${settings.extrusion_cost_basis === "cut_length" ? "selected" : ""}>cut_length</option><option ${settings.extrusion_cost_basis === "full_bars" ? "selected" : ""}>full_bars</option></select></div>
+      <div><label>Edge polish $ / m (0 until set)</label><input name="edge_polish_per_m" value="${settings.edge_polish_per_m}"></div>
+      <div><label>Quote valid days</label><input name="quote_valid_days" value="${settings.quote_valid_days}"></div>
+      <div><label>Xero sales account</label><input name="xero_sales_account" value="${esc(settings.xero_sales_account)}"></div>
+      <div><label>Deposit fraction</label><input name="deposit_pct" value="${settings.deposit_pct}"></div>
+      <div><button type="submit">Save settings</button></div>
+    </form>
+    <h2>Job types</h2>
+    <form method="post" action="/app/job-types">
+      <table><thead><tr><th>Name</th><th>Compliance</th><th>In the list</th></tr></thead><tbody>
+      ${types
+        .map(
+          (row) => `<tr>
+            <td><input name="name_${esc(row.code)}" value="${esc(row.name)}"></td>
+            <td><select name="barrier_${esc(row.code)}">${barrierOptions(row.barrier)}</select></td>
+            <td><input type="checkbox" name="active_${esc(row.code)}" value="1" ${row.active ? "checked" : ""}></td>
+          </tr>`,
+        )
+        .join("")}
+      </tbody></table>
+      <div class="card grid">
+        <div><label>New job type</label><input name="new_name" placeholder="Name"></div>
+        <div><label>Compliance rule</label><select name="new_barrier">${barrierOptions("housing")}</select></div>
+        <div><button type="submit">Save job types</button></div>
+      </div>
+    </form>`
+    : "";
+  const rates = seeRules
+    ? `<h2>Labour rates</h2>
+      <div class="placeholder">Labour rates are placeholders for Matt. They are not from payroll.</div>
+      <form method="post" action="/app/settings/labour" class="card grid">
+        ${labour.map((row) => `<div><label>${esc(row.name)} $/h${row.placeholder ? " · placeholder" : ""}</label><input name="labour_${esc(row.area)}" value="${row.rate_per_hour}"></div>`).join("")}
+        <div><button type="submit">Save labour rates</button></div>
+      </form>`
+    : "";
+  const xeroBlock = can(user, "invoicing")
+    ? `<h2>Xero</h2>
+      <p>${xero?.tenant_name ? `Connected to ${esc(xero.tenant_name)}.` : "Not connected."} Invoices are created as drafts. Nothing is sent to a customer from here.</p>
+      <p class="noprint"><a class="button quiet" href="/app/settings/xero/connect">Connect Xero</a></p>
+      <p class="muted">Needs XERO_CLIENT_ID, XERO_CLIENT_SECRET and XERO_REDIRECT_URI in the worker environment. Scopes: offline_access, accounting.transactions, accounting.contacts.</p>`
+    : "";
+  return html(c, "Settings", `<h1>Settings</h1>${company}${rates}${xeroBlock}`);
+});
+
+function barrierOptions(selected: string): string {
+  return [
+    ["housing", "Housing F4"],
+    ["other", "Commercial F4"],
+    ["pool", "Pool F9"],
+    ["none", "No barrier check"],
+  ]
+    .map(([value, label]) => `<option value="${value}" ${value === selected ? "selected" : ""}>${label}</option>`)
+    .join("");
+}
+
+app.post("/app/job-types", async (c) => {
+  const denied = deny(c, "settings");
+  if (denied) return denied;
+  const body = await formOf(c);
+  const types = await jobTypes(c.env.DB);
+  for (const row of types) {
+    const name = (body[`name_${row.code}`] || row.name).trim() || row.name;
+    const barrier = ["housing", "other", "pool", "none"].includes(body[`barrier_${row.code}`] || "") ? body[`barrier_${row.code}`] : row.barrier;
+    const active = body[`active_${row.code}`] === "1" ? 1 : 0;
+    await run(c.env.DB, "UPDATE job_types SET name = ?, barrier = ?, active = ? WHERE code = ?", name, barrier, active, row.code);
+  }
+  const fresh = (body.new_name || "").trim();
+  if (fresh) {
+    const code = fresh.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || `type_${Date.now()}`;
+    const barrier = ["housing", "other", "pool", "none"].includes(body.new_barrier || "") ? body.new_barrier : "housing";
+    const taken = await one<{ code: string }>(c.env.DB, "SELECT code FROM job_types WHERE code = ?", code);
+    if (!taken) {
+      const sort = await one<{ n: number }>(c.env.DB, "SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM job_types");
+      await run(c.env.DB, "INSERT INTO job_types (code, name, barrier, sort_order, active) VALUES (?, ?, ?, ?, 1)", code, fresh, barrier, sort?.n ?? 5);
+    }
+  }
+  return c.redirect(go("/app/settings", "Job types saved."));
+});
+
+app.post("/app/settings/labour", async (c) => {
+  const denied = deny(c, "pricing_rules");
+  if (denied) return denied;
+  const body = await formOf(c);
+  const labour = await many<{ area: string }>(c.env.DB, "SELECT area FROM labour_rates");
+  for (const row of labour) {
+    if (body[`labour_${row.area}`] != null) {
+      await run(c.env.DB, "UPDATE labour_rates SET rate_per_hour = ? WHERE area = ?", num(body[`labour_${row.area}`], 0), row.area);
+    }
+  }
+  return c.redirect(go("/app/settings", "Labour rates saved."));
+});
+
+app.get("/app/staff", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  return html(c, "Staff", await staffPage(c, ""));
+});
+
+app.post("/app/staff", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  const body = await formOf(c);
+  const email = (body.email || "").trim().toLowerCase();
+  const name = (body.name || "").trim();
+  if (emailProblem(email) || !email || !name) return html(c, "Staff", await staffPage(c, "Name and a proper email are required."));
+  const existing = await one<{ id: number }>(c.env.DB, "SELECT id FROM staff_users WHERE email = ?", email);
+  if (existing) return html(c, "Staff", await staffPage(c, "That email already has an account."));
+  const open = await one<{ id: number }>(
+    c.env.DB,
+    `SELECT id FROM staff_invites
+     WHERE email = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > datetime('now')`,
+    email,
+  );
+  if (open) return html(c, "Staff", await staffPage(c, "That email already has an open invite. Resend or revoke it."));
+  const role = await one<{ id: number }>(c.env.DB, "SELECT id FROM roles WHERE id = ?", Number(body.role_id));
+  if (!role) return html(c, "Staff", await staffPage(c, "Choose a role."));
+  await storeInvite(c.env.DB, { name, email, roleId: role.id, createdBy: c.get("user").id });
+  return c.redirect(go("/app/staff", "Invite created. Copy the link and send it yourself. It expires in 7 days."));
+});
+
+app.post("/app/staff/invites/:id/resend", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  const id = Number(c.req.param("id"));
+  const row = await one<{ accepted_at: string | null }>(c.env.DB, "SELECT accepted_at FROM staff_invites WHERE id = ?", id);
+  if (!row) return c.redirect(go("/app/staff", "That invite is gone."));
+  if (row.accepted_at) return c.redirect(go("/app/staff", "That invite was already used."));
+  const token = newInviteToken();
+  await run(
+    c.env.DB,
+    `UPDATE staff_invites
+     SET token = ?, token_hash = ?, expires_at = datetime('now', '+7 days'), revoked_at = NULL
+     WHERE id = ?`,
+    token,
+    await hashInviteToken(token),
+    id,
+  );
+  return c.redirect(go("/app/staff", "New link ready. The previous link no longer works."));
+});
+
+app.post("/app/staff/invites/:id/revoke", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  const id = Number(c.req.param("id"));
+  await run(
+    c.env.DB,
+    "UPDATE staff_invites SET revoked_at = datetime('now') WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL",
+    id,
+  );
+  return c.redirect(go("/app/staff", "Invite revoked."));
+});
+
+app.post("/app/staff/:id", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return c.notFound();
+  const body = await formOf(c);
+  const role = await one<{ id: number; built_in: string | null }>(c.env.DB, "SELECT id, built_in FROM roles WHERE id = ?", Number(body.role_id));
+  if (!role) return c.redirect(go("/app/staff", "Choose a role."));
+  const current = await one<{ role_id: number | null }>(c.env.DB, "SELECT role_id FROM staff_users WHERE id = ?", id);
+  if (!current) return c.notFound();
+  const currentRole = await one<{ built_in: string | null }>(c.env.DB, "SELECT built_in FROM roles WHERE id = ?", current.role_id ?? 0);
+  if (currentRole?.built_in === "admin" && role.built_in !== "admin") {
+    const admins = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM staff_users u JOIN roles r ON r.id = u.role_id WHERE r.built_in = 'admin'");
+    if ((admins?.n ?? 0) <= 1) return c.redirect(go("/app/staff", "Keep at least one admin."));
+  }
+  await run(c.env.DB, "UPDATE staff_users SET role = ?, role_id = ? WHERE id = ?", role.built_in === "admin" ? "admin" : "staff", role.id, id);
+  return c.redirect(go("/app/staff", "Staff updated."));
+});
+
+app.post("/app/roles", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  const body = await formOf(c);
+  const name = (body.name || "").trim();
+  if (!name) return c.redirect(go("/app/staff", "A role needs a name."));
+  const flags = permissionsFromForm(body);
+  await run(c.env.DB, "INSERT INTO roles (name, permissions) VALUES (?, ?)", name, permissionsJson(flags));
+  return c.redirect(go("/app/staff", "Role created."));
+});
+
+app.post("/app/roles/:id", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  const id = Number(c.req.param("id"));
+  const role = await one<{ built_in: string | null }>(c.env.DB, "SELECT built_in FROM roles WHERE id = ?", id);
+  if (!role) return c.notFound();
+  if (role.built_in === "admin") return c.redirect(go("/app/staff", "The Admin role stays full access."));
+  const body = await formOf(c);
+  const name = (body.name || "").trim();
+  if (!name) return c.redirect(go("/app/staff", "A role needs a name."));
+  await run(c.env.DB, "UPDATE roles SET name = ?, permissions = ? WHERE id = ?", name, permissionsJson(permissionsFromForm(body)), id);
+  return c.redirect(go("/app/staff", "Role saved."));
+});
+
+async function staffPage(c: Context<AppVars>, notice: string): Promise<string> {
+  const people = await many<{ id: number; name: string; email: string; role_id: number | null; role_name: string }>(
+    c.env.DB,
+    `SELECT u.id, u.name, u.email, u.role_id, COALESCE(r.name, u.role) AS role_name
+     FROM staff_users u LEFT JOIN roles r ON r.id = u.role_id ORDER BY u.name`,
+  );
+  const roles = await many<{ id: number; name: string; built_in: string | null; permissions: string }>(
+    c.env.DB,
+    "SELECT id, name, built_in, permissions FROM roles ORDER BY id",
+  );
+  const roleOptions = (selected: number | null) =>
+    roles.map((role) => `<option value="${role.id}" ${role.id === selected ? "selected" : ""}>${esc(role.name)}</option>`).join("");
+  const rows = people
+    .map(
+      (person) => `<form method="post" action="/app/staff/${person.id}" class="card grid">
+        <div><label>Name</label><input value="${esc(person.name)}" disabled></div>
+        <div><label>Email</label><input value="${esc(person.email)}" disabled></div>
+        <div><label>Role</label><select name="role_id">${roleOptions(person.role_id)}</select></div>
+        <div><button type="submit">Save</button></div>
+      </form>`,
+    )
+    .join("");
+  const roleForms = roles
+    .map((role) => {
+      const flags = parsePermissions(role.permissions, role.built_in === "admin");
+      const locked = role.built_in === "admin";
+      const ticks = PERMISSIONS.map(
+        (item) =>
+          `<label class="check"><input type="checkbox" name="perm_${item.key}" value="1" ${flags[item.key] ? "checked" : ""} ${locked ? "disabled" : ""}> ${esc(item.label)}</label>`,
+      ).join("");
+      return `<form method="post" action="/app/roles/${role.id}" class="card">
+        <div class="grid">
+          <div><label>Role name</label><input name="name" value="${esc(role.name)}" ${locked ? "disabled" : ""}></div>
+        </div>
+        ${ticks}
+        ${locked ? `<p class="muted">Admin always has every permission.</p>` : `<p><button type="submit">Save role</button></p>`}
+      </form>`;
+    })
+    .join("");
+  const newTicks = PERMISSIONS.map((item) => `<label class="check"><input type="checkbox" name="perm_${item.key}" value="1"> ${esc(item.label)} <span class="muted">${esc(item.detail)}</span></label>`).join("");
+  const invites = await many<{
+    id: number;
+    name: string;
+    email: string;
+    token: string;
+    role_name: string;
+    expired: number;
+    revoked_at: string | null;
+  }>(
+    c.env.DB,
+    `SELECT i.id, i.name, i.email, i.token, r.name AS role_name,
+            CASE WHEN i.expires_at <= datetime('now') THEN 1 ELSE 0 END AS expired,
+            i.revoked_at
+     FROM staff_invites i JOIN roles r ON r.id = i.role_id
+     WHERE i.accepted_at IS NULL
+     ORDER BY i.id DESC`,
+  );
+  const origin = new URL(c.req.url).origin;
+  const pending = invites
+    .map((invite) => {
+      const link = `${origin}/invite/${invite.token}`;
+      const state = invite.revoked_at ? "Revoked" : invite.expired ? "Expired" : "Pending";
+      const copy =
+        state === "Pending"
+          ? `<div class="span-2"><label>Invite link</label><input id="invite-${invite.id}" readonly value="${esc(link)}"></div>
+             <div><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('invite-${invite.id}').value)">Copy</button></div>`
+          : `<p class="muted">${state}. Resend to make a new link. The old one stays dead.</p>`;
+      return `<div class="card">
+        <p><strong>${esc(invite.name)}</strong> · ${esc(invite.email)} · ${esc(invite.role_name)} · ${state}</p>
+        ${copy}
+        <div class="row">
+          <form method="post" action="/app/staff/invites/${invite.id}/resend"><button type="submit">Resend</button></form>
+          ${state === "Pending" ? `<form method="post" action="/app/staff/invites/${invite.id}/revoke"><button class="quiet" type="submit">Revoke</button></form>` : ""}
+        </div>
+      </div>`;
+    })
+    .join("");
+  return `${notice ? `<div class="warn">${esc(notice)}</div>` : ""}
+    <h1>Staff</h1>
+    ${rows || `<p class="muted">No one has accepted an invite yet.</p>`}
+    <h2>Pending invites</h2>
+    ${pending || `<p class="muted">No invites waiting.</p>`}
+    <h2>Invite a person</h2>
+    <form method="post" action="/app/staff" class="card grid">
+      <div><label>Name</label><input name="name" required></div>
+      <div><label>Email</label><input name="email" type="email" required></div>
+      <div><label>Role</label><select name="role_id">${roleOptions(roles.find((role) => role.name === "Office")?.id ?? null)}</select></div>
+      <div><button type="submit">Create invite</button></div>
+    </form>
+    <p class="muted">They set their own password from the link. It works once and expires after 7 days. Nothing is emailed from here.</p>
+    <h2>Roles</h2>
+    ${roleForms}
+    <h2>New role</h2>
+    <form method="post" action="/app/roles" class="card">
+      <div><label>Name</label><input name="name" required></div>
+      ${newTicks}
+      <p><button type="submit">Create role</button></p>
+    </form>`;
+}
+
+type InviteState = "open" | "expired" | "revoked" | "used" | "missing";
+
+async function storeInvite(
+  db: D1Database,
+  invite: { name: string; email: string; roleId: number; createdBy: number | null },
+): Promise<void> {
+  const token = newInviteToken();
+  await run(
+    db,
+    `INSERT INTO staff_invites (name, email, role_id, token, token_hash, expires_at, created_by)
+     VALUES (?, ?, ?, ?, ?, datetime('now', '+7 days'), ?)`,
+    invite.name,
+    invite.email,
+    invite.roleId,
+    token,
+    await hashInviteToken(token),
+    invite.createdBy,
+  );
+}
+
+async function findInvite(
+  db: D1Database,
+  token: string,
+): Promise<{ id: number; name: string; email: string; role_id: number; state: InviteState } | null> {
+  const hash = await hashInviteToken(token);
+  const row = await one<{
+    id: number;
+    name: string;
+    email: string;
+    role_id: number;
+    token_hash: string;
+    expired: number;
+    revoked_at: string | null;
+    accepted_at: string | null;
+  }>(
+    db,
+    `SELECT id, name, email, role_id, token_hash,
+            CASE WHEN expires_at <= datetime('now') THEN 1 ELSE 0 END AS expired,
+            revoked_at, accepted_at
+     FROM staff_invites WHERE token_hash = ?`,
+    hash,
+  );
+  if (!row || !inviteTokensMatch(row.token_hash, hash)) return null;
+  const state: InviteState = row.accepted_at ? "used" : row.revoked_at ? "revoked" : row.expired ? "expired" : "open";
+  return { id: row.id, name: row.name, email: row.email, role_id: row.role_id, state };
+}
+
+function inviteForm(token: string, name: string, notice?: string): string {
+  return page(
+    "Set your password",
+    `<div class="login-card"><img src="/brand/logo.png" alt="Balustrading Concepts"><h1>Set your password</h1>
+    ${name ? `<p>${esc(name)}, choose a password for your staff account. This link works once.</p>` : ""}
+    <form method="post" action="/invite/${esc(token)}" class="card grid">
+      <div><label>Password</label><input name="password" type="password" autocomplete="new-password" required></div>
+      <div><label>Confirm password</label><input name="confirm" type="password" autocomplete="new-password" required></div>
+      <div><button type="submit">Save password</button></div>
+    </form>
+    <p class="muted">At least 12 characters. The password is stored as a PBKDF2 hash.</p></div>`,
+    null,
+    notice,
+  );
+}
+
+function inviteClosed(state: InviteState): string {
+  const message =
+    state === "used"
+      ? "This invite was already used. Sign in with the password you chose."
+      : state === "expired"
+        ? "This invite has expired. Ask an admin to resend it."
+        : state === "revoked"
+          ? "This invite was revoked. Ask an admin if you still need access."
+          : "This invite link is not valid.";
+  return page(
+    "Invite",
+    `<div class="login-card"><img src="/brand/logo.png" alt="Balustrading Concepts"><h1>Invite</h1><p>${message}</p><p><a href="/app/login">Staff login</a></p></div>`,
+    null,
+  );
+}
+
+app.post("/app/settings", async (c) => {
+  const denied = deny(c, "settings");
+  if (denied) return denied;
+  const body = await formOf(c);
+  const current = await loadSettings(c.env.DB);
+  const seeCosts = can(c.get("user"), "costs");
+  await run(
+    c.env.DB,
+    `UPDATE settings SET gst=?, markup_aluminium=?, markup_hardware=?, markup_glass=?, markup_labour=?, max_discount=?, kerf_mm=?, min_offcut_mm=?, extrusion_cost_basis=?, edge_polish_per_m=?, quote_valid_days=?, xero_sales_account=?, deposit_pct=? WHERE id = 1`,
+    num(body.gst, current.gst),
+    seeCosts ? num(body.markup_aluminium, current.markup_aluminium) : current.markup_aluminium,
+    seeCosts ? num(body.markup_hardware, current.markup_hardware) : current.markup_hardware,
+    seeCosts ? num(body.markup_glass, current.markup_glass) : current.markup_glass,
+    seeCosts ? num(body.markup_labour, current.markup_labour) : current.markup_labour,
+    seeCosts ? num(body.max_discount, current.max_discount) : current.max_discount,
+    num(body.kerf_mm, current.kerf_mm),
+    num(body.min_offcut_mm, current.min_offcut_mm),
+    body.extrusion_cost_basis === "full_bars" ? "full_bars" : body.extrusion_cost_basis === "cut_length" ? "cut_length" : current.extrusion_cost_basis,
+    num(body.edge_polish_per_m, current.edge_polish_per_m),
+    num(body.quote_valid_days, current.quote_valid_days),
+    body.xero_sales_account || current.xero_sales_account,
+    num(body.deposit_pct, current.deposit_pct),
+  );
+  return c.redirect(go("/app/settings", "Settings saved."));
+});
+
+app.get("/app/settings/xero/connect", (c) => {
+  const denied = deny(c, "invoicing");
+  if (denied) return denied;
+  const clientId = c.env.XERO_CLIENT_ID?.trim();
+  const redirectUri = c.env.XERO_REDIRECT_URI?.trim();
+  if (!clientId || !redirectUri) return c.redirect(go("/app/settings", "Set XERO_CLIENT_ID and XERO_REDIRECT_URI first."));
+  const state = crypto.randomUUID();
+  setCookie(c, "xero_state", state, { httpOnly: true, sameSite: "Lax", secure: secureCookie(c.req.url, c.env), path: "/", maxAge: 600 });
+  return c.redirect(xeroAuthorizeUrl({ clientId, redirectUri, state }));
+});
+
+app.get("/app/settings/xero/callback", async (c) => {
+  const denied = deny(c, "invoicing");
+  if (denied) return denied;
+  const state = c.req.query("state");
+  const code = c.req.query("code");
+  if (!state || state !== getCookie(c, "xero_state") || !code) {
+    return c.redirect(go("/app/settings", "Xero returned no matching state."));
+  }
+  const clientId = c.env.XERO_CLIENT_ID?.trim() ?? "";
+  const secret = c.env.XERO_CLIENT_SECRET?.trim() ?? "";
+  const redirectUri = c.env.XERO_REDIRECT_URI?.trim() ?? "";
+  const tokenRes = await fetch("https://identity.xero.com/connect/token", {
+    method: "POST",
+    headers: {
+      authorization: `Basic ${btoa(`${clientId}:${secret}`)}`,
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri }),
+  });
+  if (!tokenRes.ok) return c.redirect(go("/app/settings", "Xero token exchange failed."));
+  const token = (await tokenRes.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
+  if (!token.access_token || !token.refresh_token) return c.redirect(go("/app/settings", "Xero did not return tokens."));
+  const connections = await fetch("https://api.xero.com/connections", { headers: { authorization: `Bearer ${token.access_token}` } });
+  const tenants = (await connections.json()) as Array<{ tenantId?: string; tenantName?: string }>;
+  const tenant = Array.isArray(tenants) ? tenants[0] : undefined;
+  const expires = new Date(Date.now() + (token.expires_in ?? 1800) * 1000).toISOString();
+  await c.env.DB.prepare(
+    `INSERT INTO xero_tokens (id, access_token, refresh_token, expires_at, tenant_id, tenant_name)
+     VALUES (1, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       access_token = excluded.access_token,
+       refresh_token = excluded.refresh_token,
+       expires_at = excluded.expires_at,
+       tenant_id = excluded.tenant_id,
+       tenant_name = excluded.tenant_name`,
+  )
+    .bind(token.access_token, token.refresh_token, expires, tenant?.tenantId ?? null, tenant?.tenantName ?? null)
+    .run();
+  deleteCookie(c, "xero_state", { path: "/" });
+  return c.redirect(go("/app/settings", tenant?.tenantName ? `Connected to ${tenant.tenantName}.` : "Connected, but Xero returned no organisation."));
+});
+
+app.post("/app/jobs/:jobId/quotes/:versionId/xero", async (c) => {
+  const denied = deny(c, "invoicing");
+  if (denied) return denied;
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  const body = await formOf(c);
+  const settings = await loadSettings(c.env.DB);
+  const kind = body.kind === "deposit" ? "deposit" : "invoice";
+  const today = new Date().toISOString().slice(0, 10);
+  const due = new Date(Date.now() + (ctx.version.valid_days || settings.quote_valid_days) * 86400000).toISOString().slice(0, 10);
+  const reference = `${ctx.job.number} ${ctx.quote.number} v${ctx.version.version_no}`;
+  const items = await many<{ description: string | null; price_json: string | null }>(
+    c.env.DB,
+    "SELECT description, price_json FROM quote_items WHERE version_id = ? ORDER BY sort_order, id",
+    ctx.version.id,
+  );
+  const lines =
+    kind === "deposit"
+      ? depositLines(reference, ctx.version.nett_total ?? 0, settings.deposit_pct, settings.xero_sales_account)
+      : quoteLines(
+          items.map((item) => ({
+            description: item.description || "Balustrade",
+            sellExGst: item.price_json ? (JSON.parse(item.price_json) as PricedQuote).nett : 0,
+          })),
+          settings.xero_sales_account,
+        );
+  const invoice = buildXeroInvoice({
+    contactName: ctx.customer.name,
+    contactEmail: ctx.customer.email ?? undefined,
+    reference,
+    date: today,
+    dueDate: due,
+    accountCode: settings.xero_sales_account,
+    lines,
+  });
+  const auth = await xeroAccess(c.env);
+  if ("error" in auth) {
+    return html(
+      c,
+      "Xero draft",
+      `<h1>Xero draft, not sent</h1>
+      <p>${esc(auth.error)} The payload below is what would be posted. Connect Xero in settings to create the draft.</p>
+      <pre>${esc(JSON.stringify({ Invoices: [invoice] }, null, 2))}</pre>`,
+    );
+  }
+  const contactRes = await fetch("https://api.xero.com/api.xro/2.0/Contacts", {
+    method: "POST",
+    headers: xeroHeaders(auth.token, auth.tenant),
+    body: JSON.stringify({ Contacts: [{ Name: ctx.customer.name, EmailAddress: ctx.customer.email }] }),
+  });
+  if (!contactRes.ok) return html(c, "Xero", `<h1>Contact sync failed</h1><pre>${esc(await contactRes.text())}</pre>`, 502);
+  const invoiceRes = await fetch("https://api.xero.com/api.xro/2.0/Invoices", {
+    method: "POST",
+    headers: xeroHeaders(auth.token, auth.tenant),
+    body: JSON.stringify({ Invoices: [invoice] }),
+  });
+  const payload = (await invoiceRes.json().catch(() => null)) as { Invoices?: Array<{ InvoiceID?: string }> } | null;
+  if (!invoiceRes.ok) return html(c, "Xero", `<h1>Invoice was refused</h1><pre>${esc(JSON.stringify(payload))}</pre>`, 502);
+  const invoiceId = payload?.Invoices?.[0]?.InvoiceID ?? "";
+  await run(
+    c.env.DB,
+    "INSERT INTO xero_links (job_id, quote_version_id, xero_invoice_id, kind) VALUES (?, ?, ?, ?)",
+    ctx.job.id,
+    ctx.version.id,
+    invoiceId,
+    kind,
+  );
+  return html(c, "Xero", `<h1>Draft ${kind} created</h1><p>Xero invoice ${esc(invoiceId)}. It stays a draft in Xero until someone approves it there.</p>`);
+});
+
+app.get("/app/jobs/:jobId/quotes/:versionId/po-link", (c) => c.redirect(`/app/jobs/${c.req.param("jobId")}/quotes/${c.req.param("versionId")}`));
+
+function num(value: string | undefined, fallback: number): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+async function loadJob(db: D1Database, id: number): Promise<JobRecord | null> {
+  return loadJobRecord(db, id);
+}
+
+interface VersionCtx {
+  job: JobRecord;
+  customer: { name: string; email: string | null; class_code: string };
+  quote: { id: number; number: string };
+  version: {
+    id: number;
+    quote_id: number;
+    version_no: number;
+    status: string;
+    discount_pct: number | null;
+    manual_discount: number;
+    valid_days: number | null;
+    notes: string | null;
+    cost_total: number | null;
+    gross_total: number | null;
+    nett_total: number | null;
+    gst_total: number | null;
+    sell_total: number | null;
+  };
+  classPct: number;
+}
+
+async function loadVersion(db: D1Database, jobId: number, versionId: number): Promise<VersionCtx | null> {
+  const job = await loadJob(db, jobId);
+  if (!job) return null;
+  const version = await one<VersionCtx["version"]>(
+    db,
+    `SELECT v.id, v.quote_id, v.version_no, v.status, v.discount_pct, v.manual_discount, v.valid_days, v.notes,
+            v.cost_total, v.gross_total, v.nett_total, v.gst_total, v.sell_total
+     FROM quote_versions v JOIN quotes q ON q.id = v.quote_id
+     WHERE v.id = ? AND q.job_id = ?`,
+    versionId,
+    jobId,
+  );
+  if (!version) return null;
+  const quote = await one<{ id: number; number: string }>(db, "SELECT id, number FROM quotes WHERE id = ?", version.quote_id);
+  const customer = await one<{ name: string; email: string | null; class_code: string }>(
+    db,
+    "SELECT name, email, class_code FROM customers WHERE id = ?",
+    job.customer_id,
+  );
+  const classRow = await one<{ discount_pct: number }>(db, "SELECT discount_pct FROM customer_classes WHERE code = ?", customer?.class_code ?? "home_owner");
+  if (!quote || !customer) return null;
+  return { job, customer, quote, version, classPct: classRow?.discount_pct ?? 0 };
+}
+
+async function discountFor(db: D1Database, ctx: VersionCtx) {
+  const settings = await loadSettings(db);
+  const manual = ctx.version.manual_discount ? ctx.version.discount_pct : null;
+  return resolveDiscount(ctx.classPct, manual, settings.max_discount);
+}
+
+async function recalcVersion(db: D1Database, versionId: number): Promise<void> {
+  const version = await one<{ id: number; quote_id: number; manual_discount: number; discount_pct: number | null }>(
+    db,
+    "SELECT id, quote_id, manual_discount, discount_pct FROM quote_versions WHERE id = ?",
+    versionId,
+  );
+  if (!version) return;
+  const quote = await one<{ job_id: number }>(db, "SELECT job_id FROM quotes WHERE id = ?", version.quote_id);
+  const job = quote
+    ? await one<{ customer_id: number; barrier: string | null }>(
+        db,
+        `SELECT j.customer_id, t.barrier FROM jobs j LEFT JOIN job_types t ON t.code = j.job_type_code WHERE j.id = ?`,
+        quote.job_id,
+      )
+    : null;
+  const customer = job ? await one<{ class_code: string }>(db, "SELECT class_code FROM customers WHERE id = ?", job.customer_id) : null;
+  const classRow = await one<{ discount_pct: number }>(db, "SELECT discount_pct FROM customer_classes WHERE code = ?", customer?.class_code ?? "home_owner");
+  const settings = await loadSettings(db);
+  const resolved = resolveDiscount(classRow?.discount_pct ?? 0, version.manual_discount ? version.discount_pct : null, settings.max_discount);
+  const items = await many<{ id: number; system_code: string; input_json: string; manual_sell: number | null }>(
+    db,
+    "SELECT id, system_code, input_json, manual_sell FROM quote_items WHERE version_id = ?",
+    versionId,
+  );
+  let cost = 0;
+  let gross = 0;
+  let nett = 0;
+  let gst = 0;
+  let total = 0;
+  for (const item of items) {
+    try {
+      const system = await loadSystem(db, item.system_code);
+      const input = applyBarrier(JSON.parse(item.input_json) as DesignInput, barrierOfJob(job?.barrier));
+      const result = designItem(system, input);
+      const priced = await priceDesign(db, result, settings, input.finishGroup, resolved.pct, item.manual_sell);
+      await run(db, "UPDATE quote_items SET input_json = ?, result_json = ?, price_json = ? WHERE id = ?", JSON.stringify(input), JSON.stringify(result), JSON.stringify(priced), item.id);
+      cost += priced.cost;
+      gross += priced.gross;
+      nett += priced.nett;
+      gst += priced.gst;
+      total += priced.total;
+    } catch (error) {
+      console.error(JSON.stringify({ message: error instanceof Error ? error.message : "calc failed", item: item.id }));
+    }
+  }
+  await run(
+    db,
+    "UPDATE quote_versions SET cost_total = ?, gross_total = ?, nett_total = ?, gst_total = ?, sell_total = ? WHERE id = ?",
+    round2(cost),
+    round2(gross),
+    round2(nett),
+    round2(gst),
+    round2(total),
+    versionId,
+  );
+}
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+async function renderItem(c: Context<AppVars>, saving: boolean): Promise<Response> {
+  const jobId = Number(c.req.param("jobId"));
+  const versionId = Number(c.req.param("versionId"));
+  const itemId = Number(c.req.param("itemId"));
+  const ctx = await loadVersion(c.env.DB, jobId, versionId);
+  if (!ctx) return c.notFound();
+  const item = await one<{ id: number; system_code: string; description: string | null; input_json: string; result_json: string | null; price_json: string | null; manual_sell: number | null }>(
+    c.env.DB,
+    "SELECT id, system_code, description, input_json, result_json, price_json, manual_sell FROM quote_items WHERE id = ? AND version_id = ?",
+    itemId,
+    versionId,
+  );
+  if (!item) return c.notFound();
+  const editable = ctx.version.status === "draft";
+  let error: string | undefined;
+  let systemCode = item.system_code;
+  let description = item.description ?? "";
+  let manualSell = item.manual_sell;
+  let input = JSON.parse(item.input_json) as DesignInput;
+  if (saving) {
+    if (!editable) return c.redirect(go(`/app/jobs/${jobId}/quotes/${versionId}`, "This version is frozen."));
+    const body = await formOf(c);
+    const parsed = parseDesignForm(body);
+    if (parsed.error) error = parsed.error;
+    else {
+      systemCode = body.system || systemCode;
+      description = parsed.description || description;
+      manualSell = parsed.manualSell;
+      input = applyBarrier(parsed.input, barrierOfJob(ctx.job.barrier));
+      await run(
+        c.env.DB,
+        "UPDATE quote_items SET system_code = ?, description = ?, input_json = ?, manual_sell = ? WHERE id = ?",
+        systemCode,
+        description,
+        JSON.stringify(input),
+        manualSell,
+        item.id,
+      );
+      await recalcVersion(c.env.DB, versionId);
+    }
+  } else if (editable && !error) {
+    await recalcVersion(c.env.DB, versionId);
+  }
+  const fresh = await one<{ result_json: string | null; price_json: string | null; input_json: string; system_code: string; description: string | null; manual_sell: number | null }>(
+    c.env.DB,
+    "SELECT result_json, price_json, input_json, system_code, description, manual_sell FROM quote_items WHERE id = ?",
+    item.id,
+  );
+  const system = await loadSystem(c.env.DB, fresh?.system_code ?? systemCode);
+  const shownInput = applyBarrier(fresh ? (JSON.parse(fresh.input_json) as DesignInput) : input, barrierOfJob(ctx.job.barrier));
+  const systems = await many<{ code: string; name: string; active: number; completeness: string }>(
+    c.env.DB,
+    "SELECT code, name, active, completeness FROM systems WHERE active = 1 OR code = ? ORDER BY name",
+    system.code,
+  );
+  const fills = await many<{ code: string; description: string; thickness_mm: number | null }>(
+    c.env.DB,
+    "SELECT code, description, thickness_mm FROM fills WHERE (preferred = 1 AND unusable = 0) OR code = ? ORDER BY thickness_mm",
+    shownInput.glassCode || "",
+  );
+  if (shownInput.glassCode && !fills.some((fill) => fill.code === shownInput.glassCode)) {
+    fills.unshift({ code: shownInput.glassCode, description: shownInput.glassCode, thickness_mm: shownInput.glassThicknessMm });
+  }
+  const result = fresh?.result_json ? (JSON.parse(fresh.result_json) as DesignResult) : null;
+  const priced = fresh?.price_json ? (JSON.parse(fresh.price_json) as PricedQuote) : null;
+  return html(
+    c,
+    system.name,
+    designerView({
+      action: `/app/jobs/${jobId}/quotes/${versionId}/items/${itemId}`,
+      systems,
+      fills,
+      system,
+      input: shownInput,
+      description: fresh?.description ?? description,
+      manualSell: fresh?.manual_sell ?? manualSell,
+      result,
+      priced,
+      editable,
+      showSell: can(c.get("user"), "financials"),
+      showCost: can(c.get("user"), "costs"),
+      error,
+      extraLinks: quoteLinks(jobId, versionId, ctx.version.status) + `<p class="noprint"><form method="post" action="/app/jobs/${jobId}/quotes/${versionId}/po"><button type="submit">Create purchase order</button></form></p>`,
+    }),
+  );
+}
+
+async function cutPlans(db: D1Database, versionId: number, settings: SettingsRow) {
+  const items = await many<{ result_json: string }>(db, "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL", versionId);
+  const groups = new Map<string, { description: string; pieces: Array<{ lengthMm: number; qty: number; endAngleDeg?: number }> }>();
+  for (const item of items) {
+    const result = JSON.parse(item.result_json) as DesignResult;
+    for (const line of result.lines) {
+      if (line.category !== "aluminium" || !line.lengthMm) continue;
+      const group = groups.get(line.code) ?? { description: line.description, pieces: [] };
+      group.pieces.push({ lengthMm: line.lengthMm, qty: line.qty, endAngleDeg: line.endAngle2Deg || line.endAngleDeg });
+      groups.set(line.code, group);
+    }
+  }
+  const plans = [];
+  for (const [code, group] of groups) {
+    const profile = await one<{ stock_length_mm: number; description: string | null }>(db, "SELECT stock_length_mm, description FROM profiles WHERE code = ?", code);
+    const offcuts = await many<{ id: number; length_mm: number }>(
+      db,
+      "SELECT id, length_mm FROM offcuts WHERE profile_code = ? AND status = 'available' ORDER BY length_mm",
+      code,
+    );
+    const plan = optimiseCuts({
+      stockLengthMm: profile?.stock_length_mm ?? 6000,
+      kerfMm: settings.kerf_mm,
+      minOffcutMm: settings.min_offcut_mm,
+      offcuts: offcuts.map((row) => ({ id: row.id, lengthMm: row.length_mm })),
+      pieces: group.pieces,
+    });
+    plans.push({ code, description: profile?.description || group.description, stock: profile?.stock_length_mm ?? 6000, plan });
+  }
+  return plans;
+}
+
+async function glassFile(db: D1Database, jobId: number, versionId: number) {
+  const ctx = await loadVersion(db, jobId, versionId);
+  if (!ctx) return null;
+  if (ctx.version.status === "draft") await recalcVersion(db, versionId);
+  const items = await many<{ result_json: string | null }>(db, "SELECT result_json FROM quote_items WHERE version_id = ? ORDER BY sort_order, id", versionId);
+  const panes = [];
+  let n = 1;
+  for (const item of items) {
+    if (!item.result_json) continue;
+    for (const pane of (JSON.parse(item.result_json) as DesignResult).panes) {
+      panes.push({ ...pane, id: `P${n}` });
+      n += 1;
+    }
+  }
+  return { jobNumber: ctx.job.number, jobId, versionId, panes };
+}
+
+function xeroHeaders(token: string, tenant: string): Record<string, string> {
+  return {
+    authorization: `Bearer ${token}`,
+    "xero-tenant-id": tenant,
+    accept: "application/json",
+    "content-type": "application/json",
+  };
+}
+
+async function xeroAccess(env: Env): Promise<{ token: string; tenant: string } | { error: string }> {
+  const row = await one<{ access_token: string | null; refresh_token: string | null; expires_at: string | null; tenant_id: string | null }>(
+    env.DB,
+    "SELECT access_token, refresh_token, expires_at, tenant_id FROM xero_tokens WHERE id = 1",
+  );
+  if (!row?.refresh_token || !row.tenant_id) return { error: "Xero is not connected." };
+  const fresh = row.expires_at && Date.parse(row.expires_at) > Date.now() + 30_000;
+  if (fresh && row.access_token) return { token: row.access_token, tenant: row.tenant_id };
+  const clientId = env.XERO_CLIENT_ID?.trim() ?? "";
+  const secret = env.XERO_CLIENT_SECRET?.trim() ?? "";
+  if (!clientId || !secret) return { error: "Xero client credentials are missing, so the token cannot be refreshed." };
+  const tokenRes = await fetch("https://identity.xero.com/connect/token", {
+    method: "POST",
+    headers: {
+      authorization: `Basic ${btoa(`${clientId}:${secret}`)}`,
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: row.refresh_token }),
+  });
+  if (!tokenRes.ok) return { error: "Xero token refresh failed. Connect again." };
+  const token = (await tokenRes.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
+  if (!token.access_token) return { error: "Xero token refresh returned no access token." };
+  const expires = new Date(Date.now() + (token.expires_in ?? 1800) * 1000).toISOString();
+  await env.DB.prepare("UPDATE xero_tokens SET access_token = ?, refresh_token = ?, expires_at = ? WHERE id = 1")
+    .bind(token.access_token, token.refresh_token || row.refresh_token, expires)
+    .run();
+  return { token: token.access_token, tenant: row.tenant_id };
+}

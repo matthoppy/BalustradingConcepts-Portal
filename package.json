@@ -1,0 +1,25 @@
+{
+  "name": "bcl-portal",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --var ENVIRONMENT:development",
+    "test": "vitest run",
+    "typecheck": "wrangler types --include-main-module false --strict-vars false && tsc --noEmit",
+    "db:migrate": "wrangler d1 migrations apply bcl-portal --local",
+    "db:migrate:remote": "wrangler d1 migrations apply bcl-portal --remote",
+    "deploy": "wrangler deploy",
+    "pricebook": "python3 scripts/import_pricebook.py",
+    "seed:systems": "node --experimental-strip-types scripts/emit-systems.ts",
+    "check": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "hono": "^4.11.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251209.1",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4",
+    "wrangler": "^4.54.0"
+  }
+}

@@ -1,0 +1,535 @@
+import { complianceWarnings } from "./checks";
+import { evalBool, evalNumber, type FormulaContext } from "./formula";
+import { endCapFor, resolvePlates } from "./plates";
+import { paneOutline, postTopSchedule, resolveSegments, roundAngle, type ResolvedSegment } from "./stairs";
+import type {
+  BayDrawing,
+  BomLine,
+  DesignInput,
+  DesignResult,
+  DrawingModel,
+  GlassPane,
+  LineCategory,
+  Rule,
+  SectionDrawing,
+  SectionInput,
+  SystemDef,
+} from "./types";
+
+interface BuiltBay {
+  widthMm: number;
+  pitchDeg: number;
+  index: number;
+  isFirst: boolean;
+  isLast: boolean;
+  isFirstInSection: boolean;
+  isLastInSection: boolean;
+  sectionIndex: number;
+  cutStartDeg: number;
+  cutEndDeg: number;
+}
+
+interface BuiltSection extends ResolvedSegment {
+  source: SectionInput;
+}
+
+function roundDp(n: number, dp: number): number {
+  const f = 10 ** dp;
+  return Math.round((n + Number.EPSILON) * f) / f;
+}
+
+function roundQty(unit: string, n: number): number {
+  if (unit === "m" || unit === "m2") return roundDp(n, 2);
+  if (unit === "min") return roundDp(n, 1);
+  const r = roundDp(n, 3);
+  if (Math.abs(r - Math.round(r)) < 1e-6) return Math.round(r);
+  return r;
+}
+
+function categoryOf(rule: Rule): LineCategory {
+  if (rule.category) return rule.category;
+  switch (rule.group) {
+    case "cut":
+      return "aluminium";
+    case "glass":
+      return "glass";
+    case "hardware":
+      return "hardware";
+    case "labour":
+      return "labour";
+    default:
+      return "other";
+  }
+}
+
+function layout(system: SystemDef, input: DesignInput): { sections: BuiltSection[]; bays: BuiltBay[] } {
+  const sections: BuiltSection[] = resolveSegments(input.sections);
+  const planned: Array<{ section: BuiltSection; widths: number[] }> = [];
+  for (const section of sections) {
+    if (section.source.bayWidthsMm && section.source.bayWidthsMm.length > 0) {
+      planned.push({ section, widths: section.source.bayWidthsMm });
+    } else if (section.source.bays && section.source.bays > 0) {
+      const w = section.slopeMm / section.source.bays;
+      planned.push({ section, widths: Array.from({ length: section.source.bays }, () => w) });
+    } else if (sections.length === 1 && !system.postless) {
+      const n = Math.max(1, input.posts - 1);
+      const w = section.slopeMm / n;
+      planned.push({ section, widths: Array.from({ length: n }, () => w) });
+    } else {
+      planned.push({ section, widths: [section.slopeMm] });
+    }
+  }
+  const total = planned.reduce((s, p) => s + p.widths.length, 0);
+  const bays: BuiltBay[] = [];
+  let index = 0;
+  for (const plan of planned) {
+    plan.widths.forEach((width, bayInSection) => {
+      const firstInSection = bayInSection === 0;
+      const lastInSection = bayInSection === plan.widths.length - 1;
+      bays.push({
+        widthMm: width,
+        pitchDeg: plan.section.pitchDeg,
+        index,
+        isFirst: index === 0,
+        isLast: index === total - 1,
+        isFirstInSection: firstInSection,
+        isLastInSection: lastInSection,
+        sectionIndex: plan.section.index,
+        cutStartDeg: firstInSection ? plan.section.cutStartDeg : roundAngle(plan.section.pitchDeg),
+        cutEndDeg: lastInSection ? plan.section.cutEndDeg : roundAngle(plan.section.pitchDeg),
+      });
+      index += 1;
+    });
+  }
+  return { sections, bays };
+}
+
+function bandLimit(table: Array<[number, number]> | undefined, height: number): number {
+  if (!table || table.length === 0) return 1200;
+  const sorted = [...table].sort((a, b) => a[0] - b[0]);
+  for (const [h, value] of sorted) if (height <= h) return value;
+  return sorted[sorted.length - 1]![1];
+}
+
+function prepareInput(system: SystemDef, input: DesignInput): DesignInput {
+  const next: DesignInput = { ...input, sections: input.sections.map((section) => ({ ...section })) };
+  if (system.sharedBlocks.includes("safa-slats")) {
+    if (!next.slatCode) next.slatCode = "SAF";
+    if (next.slatCode !== "STH") next.slatCode = "SAF";
+    if (!next.slatAxis) next.slatAxis = "horizontal";
+    if (!(next.gapMm > 0)) next.gapMm = 98;
+    if (!next.postProfile) next.postProfile = "VPH2";
+    if (!next.capProfile) next.capProfile = "PRR";
+  }
+  if (!system.sharedBlocks.includes("auto-posts") || next.posts >= 2 || next.sections.length !== 1) return next;
+  const section = next.sections[0]!;
+  if (section.bays || (section.bayWidthsMm && section.bayWidthsMm.length > 0)) return next;
+  const [resolved] = resolveSegments([section]);
+  const length = resolved?.slopeMm ?? section.lengthMm;
+  const key = next.slatCode || next.postProfile || "SAF";
+  const limit = bandLimit(system.sMaxMm?.[key] ?? system.sMaxMm?.SAF ?? system.sMaxMm?.VPH2, next.heightMm);
+  const bayCount = Math.max(1, Math.ceil(length / limit - 1e-9));
+  next.posts = bayCount + 1;
+  return next;
+}
+
+export function design(system: SystemDef, input: DesignInput): DesignResult {
+  input = prepareInput(system, input);
+  const { sections, bays } = layout(system, input);
+  const plates = resolvePlates(system.code, input);
+  const corners = sections.filter((s) => s.cornerAfter).length;
+  const extrusionPosts = system.postless ? Math.max(0, input.posts - (input.wallEnds || 0)) : input.posts;
+  const lengthMm = sections.reduce((s, section) => s + section.slopeMm, 0);
+
+  let glassHeightDrop = system.parameters.glassHeightDrop ?? 0;
+  const byCap = system.glassHeightByCap?.[input.capProfile];
+  if (byCap != null) glassHeightDrop = byCap;
+
+  const base: FormulaContext = {
+    ...system.parameters,
+    H: input.heightMm,
+    L: lengthMm,
+    posts: input.posts,
+    wallEnds: input.wallEnds || 0,
+    extrusionPosts,
+    corners,
+    gap: input.gapMm,
+    pla: input.plaMm || 0,
+    fixing: input.fixing,
+    postProfile: input.postProfile,
+    capProfile: input.capProfile,
+    glassCode: input.glassCode,
+    glassHeightDrop,
+    panelCount: bays.length,
+    inlinePlate: plates.inline,
+    cornerPlate: plates.corner,
+    endCapCode: endCapFor(input.capProfile),
+    slatCode: input.slatCode || "SAF",
+    slatAxis: input.slatAxis || "horizontal",
+    slatFace: (input.slatCode === "STH" ? system.parameters.slatFaceSth : system.parameters.slatFaceSaf) ?? 50,
+    screwsPerSlat: (input.slatCode === "STH" ? system.parameters.screwsPerSlatSth : system.parameters.screwsPerSlatSaf) ?? 2,
+    infillCount: 0,
+    sumBottomRail: 0,
+    sumTopInner: 0,
+  };
+
+  if (input.bottomDeductMm != null) {
+    base.bottomDeduct = input.bottomDeductMm;
+    if (input.fixing === "face") base.bottomDeductFace = input.bottomDeductMm;
+    else base.bottomDeductTop = input.bottomDeductMm;
+  }
+  if (input.innerDeductMm != null) base.innerDeduct = input.innerDeductMm;
+
+  const sums: Record<string, number> = {};
+  let infillCount = 0;
+  const raw: BomLine[] = [];
+  const bayDraw = new Map<number, BayDrawing>();
+  const bayContexts: FormulaContext[] = bays.map((bay) => {
+    bayDraw.set(bay.index, {
+      sectionIndex: bay.sectionIndex,
+      widthMm: bay.widthMm,
+      pitchDeg: bay.pitchDeg,
+      infill: [],
+    });
+    return {
+      ...base,
+      bay: bay.widthMm,
+      bayIndex: bay.index,
+      isFirst: bay.isFirst,
+      isLast: bay.isLast,
+      isEnd: bay.isFirst || bay.isLast,
+      pitch: bay.pitchDeg,
+      sectionLength: sections[bay.sectionIndex]?.slopeMm ?? bay.widthMm,
+      isFirstSection: bay.sectionIndex === 0,
+      isLastSection: bay.sectionIndex === sections.length - 1,
+    };
+  });
+  const sectionContexts: FormulaContext[] = sections.map((section) => ({
+    ...base,
+    sectionLength: section.slopeMm,
+    pitch: section.pitchDeg,
+    isFirstSection: section.isFirst,
+    isLastSection: section.isLast,
+    isFirst: section.isFirst,
+    isLast: section.isLast,
+    isEnd: section.isFirst || section.isLast,
+  }));
+
+  const syncAggregates = () => {
+    base.infillCount = infillCount;
+    base.sumBottomRail = sums.bottomRail ?? 0;
+    base.sumTopInner = sums.topInner ?? 0;
+    for (const ctx of [...bayContexts, ...sectionContexts]) {
+      ctx.infillCount = infillCount;
+      ctx.sumBottomRail = sums.bottomRail ?? 0;
+      ctx.sumTopInner = sums.topInner ?? 0;
+    }
+  };
+
+  const evaluateScope = (pass: 1 | 2) => {
+    const rules = system.rules.filter((rule) => (rule.pass ?? 1) === pass);
+    for (const scope of ["bay", "section", "run"] as const) {
+      for (const rule of rules.filter((r) => r.scope === scope)) {
+        if (scope === "bay") {
+          bays.forEach((bay, i) => {
+            const ctx = bayContexts[i]!;
+            emit(rule, ctx, bay.cutStartDeg, bay.cutEndDeg, (line, ctxAfter) => {
+              raw.push(line);
+              if (rule.role === "infill") infillCount += line.qty;
+              if (rule.exportAs) addExport(sums, rule.exportAs, line);
+              drawBay(bayDraw.get(bay.index)!, rule, line, ctxAfter, bay.widthMm);
+            });
+          });
+        } else if (scope === "section") {
+          sections.forEach((section, i) => {
+            const ctx = sectionContexts[i]!;
+            emit(rule, ctx, section.cutStartDeg, section.cutEndDeg, (line) => {
+              raw.push(line);
+              if (rule.exportAs) addExport(sums, rule.exportAs, line);
+            });
+          });
+        } else {
+          syncAggregates();
+          const ctx: FormulaContext = {
+            ...base,
+            pitch: sections.length === 1 ? sections[0]!.pitchDeg : 0,
+          };
+          const runPitch = sections.length === 1 ? sections[0]!.pitchDeg : 0;
+          emit(rule, ctx, runPitch, runPitch, (line) => raw.push(line));
+        }
+      }
+    }
+  };
+
+  evaluateScope(1);
+  syncAggregates();
+  evaluateScope(2);
+
+  const lines = splitPostTops(mergeLines(raw), bays, system);
+  const drawing = toDrawing(input, sections, bayDraw, system.postless);
+  const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
+  for (let i = 0; i < sections.length - 1; i += 1) {
+    const left = sections[i]!;
+    const right = sections[i + 1]!;
+    if (Math.abs(left.pitchDeg - right.pitchDeg) < 0.05) continue;
+    warnings.push({
+      severity: "info",
+      code: "pitch-change",
+      message:
+        left.transitionAfter === "mitre"
+          ? `Pitch changes from ${left.pitchDeg.toFixed(2)}° to ${right.pitchDeg.toFixed(2)}°. Rails are mitred at ${left.cutEndDeg.toFixed(2)}° each side.`
+          : `Pitch changes from ${left.pitchDeg.toFixed(2)}° to ${right.pitchDeg.toFixed(2)}°. A plumb post is assumed: the landing rail is cut square and the stair rail at its own pitch. Include that post in the post count.`,
+    });
+  }
+  if (sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm)) {
+    warnings.push({
+      severity: "info",
+      code: "section-bays",
+      message: "A section without a bay count was treated as one bay. Set bays per section when the posts are not evenly the whole run.",
+    });
+  }
+  if (corners > 0) {
+    warnings.push({
+      severity: "info",
+      code: "corner-posts",
+      message: "Corner: V6 splits the shared post into two posts 90 mm apart. Include both posts in the post count.",
+    });
+  }
+  const panes = buildPanes(lines, input);
+  return {
+    lines,
+    warnings,
+    drawing,
+    panes,
+    meta: {
+      lengthMm,
+      bays: bays.length,
+      posts: input.posts,
+      corners,
+      extrusionPosts,
+      inlinePlate: plates.inline,
+      cornerPlate: plates.corner,
+      panelCount: bays.length,
+      infillCount,
+    },
+  };
+}
+
+function splitPostTops(lines: BomLine[], bays: BuiltBay[], system: SystemDef): BomLine[] {
+  const follow = (system.parameters.stairPostTopFollowsPitch ?? 1) !== 0;
+  const schedule = postTopSchedule(
+    bays.map((bay) => bay.pitchDeg),
+    follow,
+  );
+  const geometric = schedule.reduce((sum, group) => sum + group.count, 0);
+  const out: BomLine[] = [];
+  for (const line of lines) {
+    if (line.role !== "post") {
+      out.push(line);
+      continue;
+    }
+    if (schedule.length <= 1) {
+      const top = schedule[0]?.topCutDeg ?? 0;
+      out.push({
+        ...line,
+        endAngleDeg: 0,
+        endAngle2Deg: top,
+        description: top > 0.05 ? `${line.description} (top cut ${top}°)` : line.description,
+      });
+      continue;
+    }
+    if (Math.round(line.qty) !== geometric) {
+      out.push({
+        ...line,
+        endAngleDeg: 0,
+        endAngle2Deg: 0,
+        notes: [line.notes, `Post count ${line.qty} does not match ${geometric} bay-boundary posts, so angled tops were not split.`]
+          .filter(Boolean)
+          .join(" "),
+      });
+      continue;
+    }
+    for (const group of schedule) {
+      out.push({
+        ...line,
+        qty: group.count,
+        endAngleDeg: 0,
+        endAngle2Deg: group.topCutDeg,
+        description:
+          group.topCutDeg > 0.05
+            ? `${line.description} (top cut ${group.topCutDeg}°)`
+            : `${line.description} (square top)`,
+      });
+    }
+  }
+  return out;
+}
+
+function addExport(sums: Record<string, number>, name: string, line: BomLine): void {
+  const length = line.lengthMm ?? 0;
+  sums[name] = (sums[name] ?? 0) + length * line.qty;
+}
+
+function emit(
+  rule: Rule,
+  ctx: FormulaContext,
+  cutStart: number,
+  cutEnd: number,
+  push: (line: BomLine, ctx: FormulaContext) => void,
+): void {
+  const label = rule.id;
+  if (rule.when && !evalBool(rule.when, ctx, label)) return;
+  const code = rule.code ?? String(ctx[rule.productFrom ?? ""] ?? "");
+  if (!code || code === "NONE" || code === "undefined") return;
+  const qty = roundQty(rule.unit, evalNumber(rule.qty, ctx, label));
+  if (!(qty > 0)) return;
+  const line: BomLine = {
+    group: rule.group,
+    code,
+    description: rule.description,
+    qty,
+    unit: rule.unit,
+    category: categoryOf(rule),
+    role: rule.role,
+    notes: rule.notes,
+    ruleId: rule.id,
+  };
+  if (rule.length) {
+    line.lengthMm = Math.round(evalNumber(rule.length, ctx, label));
+    ctx[rule.exportAs ?? "length"] = line.lengthMm;
+  }
+  if (rule.width) line.widthMm = Math.round(evalNumber(rule.width, ctx, label));
+  if (rule.height) line.heightMm = Math.round(evalNumber(rule.height, ctx, label));
+  if (rule.group === "cut" || rule.group === "glass") {
+    const pitch = rule.group === "glass" ? Number(ctx.pitch ?? 0) : cutStart;
+    const pitchEnd = rule.group === "glass" ? Number(ctx.pitch ?? 0) : cutEnd;
+    line.endAngleDeg = roundAngle(pitch);
+    line.endAngle2Deg = roundAngle(pitchEnd);
+    if (rule.group === "cut" && (!line.lengthMm || line.lengthMm <= 0)) return;
+  }
+  if (rule.exportAs && rule.length) ctx[rule.exportAs] = line.lengthMm ?? 0;
+  push(line, ctx);
+}
+
+function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext, bayWidth: number): void {
+  if (rule.role === "bottomRail" && line.lengthMm) bay.bottomRailMm = line.lengthMm;
+  if (rule.draw === "glass" && line.widthMm && line.heightMm) {
+    bay.glass = {
+      xMm: (bayWidth - line.widthMm) / 2,
+      widthMm: line.widthMm,
+      heightMm: line.heightMm,
+    };
+  }
+  if (rule.draw === "punched" && line.qty > 0) {
+    const opening = Number(ctx.bottomRail ?? bay.bottomRailMm ?? bayWidth);
+    const pitch = Number(ctx.punchedPitch ?? 115);
+    const width = Number(ctx.balusterWidth ?? 16);
+    const n = Math.round(line.qty);
+    const pattern = (n - 1) * pitch + width;
+    const endGap = (opening - pattern) / 2;
+    const offset = (bayWidth - opening) / 2;
+    bay.infill = Array.from({ length: n }, (_, i) => ({
+      xMm: offset + endGap + width / 2 + i * pitch,
+      widthMm: width,
+    }));
+  }
+  if (rule.draw === "slats" && line.qty > 0) {
+    const n = Math.round(line.qty);
+    const face = Number(ctx.slatFace ?? 50);
+    const vertical = String(ctx.slatAxis || "horizontal") === "vertical";
+    const opening = vertical
+      ? bayWidth - Number(ctx.slatDeduct ?? 0)
+      : Number(ctx.H ?? 0) - Number(ctx.bottomClear ?? 0) - Number(ctx.topClear ?? 0);
+    const end = n > 0 ? (opening - n * face) / (n + 1) : 0;
+    const step = face + end;
+    bay.infill = Array.from({ length: n }, (_, i) =>
+      vertical
+        ? { xMm: end + face / 2 + i * step, widthMm: face, axis: "up" as const }
+        : { xMm: 0, yMm: Number(ctx.bottomClear ?? 0) + end + face / 2 + i * step, widthMm: face, axis: "across" as const },
+    );
+  }
+  if (rule.draw === "even" && line.qty > 0) {
+    const n = Math.round(line.qty);
+    const width = Number(ctx.finWidth ?? 12);
+    const lights = n + 1;
+    bay.infill = Array.from({ length: n }, (_, i) => ({
+      xMm: ((i + 1) * bayWidth) / lights,
+      widthMm: width,
+    }));
+  }
+}
+
+function mergeLines(lines: BomLine[]): BomLine[] {
+  const map = new Map<string, BomLine>();
+  for (const line of lines) {
+    const key = [
+      line.group,
+      line.code,
+      line.lengthMm ?? "",
+      line.widthMm ?? "",
+      line.heightMm ?? "",
+      line.endAngleDeg ?? "",
+      line.endAngle2Deg ?? "",
+      line.unit,
+      line.description,
+    ].join("|");
+    const prev = map.get(key);
+    if (!prev) map.set(key, { ...line });
+    else prev.qty = roundQty(line.unit, prev.qty + line.qty);
+  }
+  return [...map.values()];
+}
+
+function toDrawing(
+  input: DesignInput,
+  sections: BuiltSection[],
+  bayDraw: Map<number, BayDrawing>,
+  postless: boolean,
+): DrawingModel {
+  const drawn: SectionDrawing[] = sections.map((section) => ({
+    lengthMm: section.slopeMm,
+    horizontalMm: section.horizontalMm,
+    riseMm: section.riseMm,
+    pitchDeg: section.pitchDeg,
+    cutStartDeg: section.cutStartDeg,
+    cutEndDeg: section.cutEndDeg,
+    transitionAfter: section.transitionAfter,
+    cornerAfter: section.cornerAfter,
+    bays: [...bayDraw.values()].filter((bay) => bay.sectionIndex === section.index),
+  }));
+  return { heightMm: input.heightMm, postless, sections: drawn };
+}
+
+function buildPanes(lines: BomLine[], input: DesignInput): GlassPane[] {
+  const panes: GlassPane[] = [];
+  let n = 1;
+  for (const line of lines) {
+    if (line.group !== "glass" || !line.widthMm || !line.heightMm) continue;
+    const count = Math.max(1, Math.round(line.qty));
+    for (let i = 0; i < count; i += 1) {
+      const id = `P${n}`;
+      n += 1;
+      const pitchDeg = line.endAngleDeg ?? 0;
+      const outline = paneOutline(line.widthMm, line.heightMm, pitchDeg);
+      panes.push({
+        id,
+        widthMm: line.widthMm,
+        heightMm: line.heightMm,
+        qty: 1,
+        glassCode: line.code,
+        thicknessMm: input.glassThicknessMm,
+        laminated: !!input.glassLaminated,
+        interlayer: (input.glassInterlayer ?? "none").toUpperCase(),
+        edgework: input.edgeworkByPane?.[id] ?? input.edgework ?? "flat polish",
+        standard: input.glassLaminated ? "AS/NZS 2208 Grade A laminated" : "AS/NZS 2208 toughened safety glass",
+        holes: input.holes ?? [],
+        cutouts: input.cutouts ?? [],
+        shape: Math.abs(pitchDeg) > 0.05 ? "parallelogram" : "rectangle",
+        pitchDeg,
+        outline,
+      });
+    }
+  }
+  return panes;
+}
+

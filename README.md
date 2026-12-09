@@ -10,7 +10,7 @@ The October notes in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) and [docs/sche
 
 This MVP is staff-only, so it runs as one Cloudflare Worker: [Hono](https://hono.dev), D1 for the database, and an R2 binding for later file storage. Glass files are generated on request and are not stored. A customer portal, if it is built later, can add row-level security then. Until Matt asks for it, a second vendor is not worth the moving parts.
 
-The live Worker is [https://bcl-portal.vcwvk4sm9m.workers.dev](https://bcl-portal.vcwvk4sm9m.workers.dev). It has no custom domain and no DNS record. `database_id` in `wrangler.jsonc` stays a local placeholder, so a plain `wrangler deploy` from this file is not how production is published. The first admin is created at `/setup` with the Worker secret `SETUP_TOKEN`. Cloudflare does not show that secret after it is saved, so replace it in the dashboard with a value you choose, then submit it once.
+The live Worker is [https://portal.balustrading.co.nz](https://portal.balustrading.co.nz) and [https://bcl-portal.vcwvk4sm9m.workers.dev](https://bcl-portal.vcwvk4sm9m.workers.dev). `wrangler.jsonc` points at the production D1 database `bcl-portal` and the R2 bucket `bcl-portal-files`. A push to `main` deploys that Worker. Secrets stay out of the repo. The first admin was created at `/setup`. That page is closed. See [Deploy](#deploy).
 
 Admins add roles under Staff and tick Invoicing, Financial reports, Cost prices, Labour rates and pricing rules, Company settings, and Staff. The built-in Admin role keeps every permission. The Office role can invoice and see sell totals, and cannot see cost prices, markups, labour rates, system parameters, company settings, or staff. Staff accounts are invites: the person sets their own password from a one-time link that expires after 7 days. Pending links are on the Staff page. Job type (Residential, Commercial, Pool fence, Heat pump cover) drives the barrier warnings. Only the customer and the job type are required on a new job. Safa-Slat is an active style.
 
@@ -25,19 +25,23 @@ cp .dev.vars.example .dev.vars
 npm run dev
 ```
 
-Open http://localhost:8787/setup. Set `SETUP_TOKEN` in `.dev.vars` to a value you choose, then create the admin on that page. There is no seeded password. After that, Staff → Pending invites holds the links for anyone else. Sessions last 14 days. Login, setup and invite acceptance each lock for 15 minutes after 8 failures.
+Open http://localhost:8787/setup on a new local database. Set `SETUP_TOKEN` in `.dev.vars` to a value you choose, then create the admin on that page. There is no seeded password. `npm run dev` forces `ENVIRONMENT=development` and uses the local D1 database. Do not pass `--remote`. After the local admin exists, Staff → Pending invites holds the links for anyone else. Sessions last 14 days. Login, setup and invite acceptance each lock for 15 minutes after 8 failures.
 
 `npm test` runs the designer, pricing, cutting, password and Xero payload tests. `npm run typecheck` regenerates Worker types and checks TypeScript.
 
-Migrations:
+Migrations, in the order wrangler applies them on a new database:
 
 | File | Contents |
 | --- | --- |
 | `migrations/0001_schema.sql` | Tables |
 | `migrations/0002_seed.sql` | Classes, settings, placeholder labour. No customers or passwords |
-| `migrations/0005_auth.sql` | Login attempts and the one-time setup flag |
 | `migrations/0003_systems.sql` | System rules, generated from `src/designer/catalogue.ts` |
 | `migrations/0004_pricebook.sql` | Generated costs. The workbook is not committed |
+| `migrations/0005_auth.sql` | Login attempts and the one-time setup flag |
+| `migrations/0006_roles_jobs.sql` | Roles, job types, and the fuller customer and job columns |
+| `migrations/0007_invites_safa.sql` | Staff invites, and Safa-Slat marked active |
+
+The column list for an import is [docs/schema.md](docs/schema.md). Do not commit customer or job rows.
 
 After the systems migration, edits made under Systems live in D1. Regenerating `0003` does not overwrite a database that has already been migrated.
 
@@ -92,15 +96,41 @@ The app uses the confidential-client code flow (no PKCE), scopes `offline_access
 
 Passwords are PBKDF2-SHA256, 100,000 iterations. Nobody else sets a password: the first admin chooses one at `/setup`, and later people choose one from their invite link. The session cookie is HMAC-SHA256, HttpOnly, SameSite=Lax, Secure on HTTPS, and expires after 14 days. Login, setup and invite acceptance each stop for 15 minutes after 8 failures. What a person can open depends on the ticks on their role. In production the worker refuses to log anyone in until `SESSION_SECRET` is set. Locally, an empty secret falls back to a fixed dev value so `wrangler dev` works. CSRF for this MVP is SameSite=Lax only.
 
-The first admin is created at `/setup`. The token is the Worker secret `SETUP_TOKEN`. Cloudflare does not show secret values after they are saved. Replace that secret in the dashboard with a value you choose, submit it once on `/setup`, and the database then marks setup closed.
+The first admin is created at `/setup`. The token is the Worker secret `SETUP_TOKEN`. Cloudflare does not show secret values after they are saved. Production setup is already closed. Do not clear `bootstrap.used_at`.
+
+Cookies are host-only: there is no `Domain` attribute, so a session on `portal.balustrading.co.nz` is not sent to the public website, and a session on workers.dev stays on that host. Both production hosts set `Secure`. A browser `Origin` must match the host it is calling. `https://balustrading.co.nz` is not an allowed origin.
+
+## Deploy
+
+Production is the Worker `bcl-portal`. `npx wrangler deploy` from `main` publishes it. The config keeps `workers.dev` on and attaches only `portal.balustrading.co.nz`. It does not change other DNS records.
+
+GitHub Actions runs tests on every push and pull request (`.github/workflows/ci.yml`). A push to `main` then applies any new D1 migration and deploys (`.github/workflows/deploy.yml`). That job needs a repository secret named `CLOUDFLARE_API_TOKEN`. The account id is already in the workflow.
+
+Create the token in the Cloudflare dashboard under My Profile → API Tokens. Limit it to this account. Include Workers Scripts Edit, D1 Edit, and, so later deploys can keep the custom domain, DNS Edit and Workers Routes Edit on the `balustrading.co.nz` zone only. Add it under GitHub → Settings → Secrets and variables → Actions. Then re-run the failed Deploy workflow. Do not put the token in the repo.
+
+### Migrations
+
+```bash
+npm run db:migrate          # local database
+npm run db:migrate:remote   # production bcl-portal
+```
+
+Wrangler records applied filenames in `d1_migrations` and skips them. `0001` through `0007` are already applied on production. Add a new file under `migrations/` with the next number. Do not edit a file that has already been applied, and do not delete or reseed production to make an old file run again.
+
+### Rotate secrets
+
+Dashboard → Workers & Pages → `bcl-portal` → Settings → Variables and Secrets. `wrangler deploy` keeps secrets that are already stored.
+
+- `SESSION_SECRET`: replace it and everyone signs in again. Do not commit the value.
+- `SETUP_TOKEN`: only used while no staff user exists. Setup is closed.
+- `XERO_CLIENT_ID`, `XERO_CLIENT_SECRET`, `XERO_REDIRECT_URI`: when Xero is connected, the redirect URI has to match the host used to click Connect, `https://portal.balustrading.co.nz/app/settings/xero/callback`.
 
 ## Not in this version
 
-- No production deploy, no DNS change, no production database.
 - Xero is a scaffold: draft invoices only, no payment webhooks, no branded invoice PDF.
 - Boundaryline, Extreme, handrails, Keston fin lengths and several partial styles do not calculate a full bill. The quote can carry a manual price.
 - Pack sizes are unknown, so purchase-order quantities are the exact count, not a carton.
-- The R2 bucket is bound and unused. Glass files are downloaded, not stored.
+- The R2 bucket `bcl-portal-files` stores job files uploaded on a job. Glass files are still downloaded, not stored.
 - The longer pipeline in the October requirements (Stripe, a customer portal, supplier portals) is not built.
 
 ## Questions for Matt
@@ -111,7 +141,7 @@ The first admin is created at `/setup`. The token is the Worker secret `SETUP_TO
 4. Spectra counted no horizontal AIR in V6. Should this app keep counting it? The DRH end length is marked unconfirmed.
 5. Stair assumptions: vertical infill length, post top cut following the steeper bay, mitre only when chosen, cap deduction split across the outer ends, and one plate type for a mixed landing-and-stair run. Which of those should change?
 6. Glasslines: are the layer names CUT, HOLES, CUTOUTS and TEXT what the cutter expects, and is the parallelogram outline (plumb ends, vertical height) the shape they want to cut?
-7. Do Camden, Hampton, Metropolis, Henley, Safa-Slat, Surreal, Arena-Points or GlasStrut still get quoted? Wilton is left out entirely.
+7. Do Camden, Hampton, Metropolis, Henley, Surreal, Arena-Points or GlasStrut still get quoted? Safa-Slat is an active style. Wilton is left out entirely.
 8. The fixing-spec maximum post spacing is only seeded for Ascot and Windsor. What are the others?
 9. What is the edge-polish rate per metre?
 10. Should quote cost stay on cut length, or move to the full bar?

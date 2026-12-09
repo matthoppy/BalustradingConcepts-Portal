@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --var ENVIRONMENT:development",
     "test": "vitest run",
     "typecheck": "wrangler types --include-main-module false --strict-vars false && tsc --noEmit",
     "db:migrate": "wrangler d1 migrations apply bcl-portal --local",
+    "db:migrate:remote": "wrangler d1 migrations apply bcl-portal --remote",
+    "deploy": "wrangler deploy",
     "pricebook": "python3 scripts/import_pricebook.py",
     "seed:systems": "node --experimental-strip-types scripts/emit-systems.ts",
     "check": "npm run typecheck && npm test"

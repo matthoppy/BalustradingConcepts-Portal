@@ -4,6 +4,16 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-09",
   "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  // Workers Custom Domain. Deploy creates only this hostname. workers.dev stays on.
+  "routes": [
+    {
+      "pattern": "portal.balustrading.co.nz",
+      "custom_domain": true,
+      "zone_name": "balustrading.co.nz"
+    }
+  ],
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
@@ -11,13 +21,12 @@
       "enabled": true
     }
   },
-  // Placeholder id for local D1. Replace it when a staging database is created.
-  // Do not point this at a production database without Matt's OK.
+  // Production D1. `npm run dev` stays on the local database and does not pass --remote.
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "bcl-portal",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "73c0c423-bd2b-4a75-82dd-409b55faf28a",
       "migrations_dir": "migrations"
     }
   ],
@@ -27,7 +36,9 @@
       "bucket_name": "bcl-portal-files"
     }
   ],
+  // Secrets (SESSION_SECRET, SETUP_TOKEN, Xero) stay in the dashboard or .dev.vars.
+  // `npm run dev` overrides ENVIRONMENT to development.
   "vars": {
-    "ENVIRONMENT": "development"
+    "ENVIRONMENT": "production"
   }
 }

@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { optimiseCuts } from "./cutting";
 import { applyBarrier } from "./designer/checks";
-import { isProduction, sessionSecret } from "./env";
+import { hostAllowed, originAllowed, secureCookie, sessionSecret } from "./env";
 import { FAVICON_PNG, LOGO_PNG } from "./http/brand-assets";
 import { hashInviteToken, inviteTokensMatch, newInviteToken } from "./http/invites";
 import { dxfFilename, paneToDxf } from "./glass/dxf";
@@ -58,6 +58,12 @@ type AppVars = { Bindings: Env; Variables: { user: SessionUser } };
 
 export const app = new Hono<AppVars>();
 
+app.use("*", async (c, next) => {
+  if (!hostAllowed(c.req.url, c.env)) return c.text("This host is not allowed.", 421);
+  if (!originAllowed(c.req.url, c.req.header("origin"), c.env)) return c.text("This origin is not allowed.", 403);
+  await next();
+});
+
 app.onError((err, c) => {
   console.error(JSON.stringify({ message: err.message, path: c.req.path }));
   let user: SessionUser | null = null;
@@ -107,10 +113,6 @@ function go(path: string, notice?: string): string {
   if (!notice) return path;
   const join = path.includes("?") ? "&" : "?";
   return `${path}${join}notice=${encodeURIComponent(notice)}`;
-}
-
-function secureCookie(c: { req: { url: string }; env: Env }): boolean {
-  return c.req.url.startsWith("https:") || isProduction(c.env);
 }
 
 async function formParts(c: { req: { parseBody: (options?: { all?: boolean }) => Promise<Record<string, string | File | Array<string | File>>> } }): Promise<{ fields: Record<string, string>; files: File[] }> {
@@ -299,7 +301,7 @@ app.post("/app/login", async (c) => {
   setCookie(c, "bcl_session", await signSession(user.id, secret), {
     httpOnly: true,
     sameSite: "Lax",
-    secure: secureCookie(c),
+    secure: secureCookie(c.req.url, c.env),
     path: "/",
     maxAge: SESSION_DAYS * 24 * 60 * 60,
   });
@@ -307,7 +309,7 @@ app.post("/app/login", async (c) => {
 });
 
 app.get("/app/logout", (c) => {
-  deleteCookie(c, "bcl_session", { path: "/", secure: secureCookie(c) });
+  deleteCookie(c, "bcl_session", { path: "/", secure: secureCookie(c.req.url, c.env) });
   return c.redirect("/app/login");
 });
 
@@ -1513,7 +1515,7 @@ app.get("/app/settings/xero/connect", (c) => {
   const redirectUri = c.env.XERO_REDIRECT_URI?.trim();
   if (!clientId || !redirectUri) return c.redirect(go("/app/settings", "Set XERO_CLIENT_ID and XERO_REDIRECT_URI first."));
   const state = crypto.randomUUID();
-  setCookie(c, "xero_state", state, { httpOnly: true, sameSite: "Lax", secure: secureCookie(c), path: "/", maxAge: 600 });
+  setCookie(c, "xero_state", state, { httpOnly: true, sameSite: "Lax", secure: secureCookie(c.req.url, c.env), path: "/", maxAge: 600 });
   return c.redirect(xeroAuthorizeUrl({ clientId, redirectUri, state }));
 });
 

@@ -10,7 +10,7 @@ The October notes in [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) and [docs/sche
 
 This MVP is staff-only, so it runs as one Cloudflare Worker: [Hono](https://hono.dev), D1 for the database, and an R2 binding for later file storage. Glass files are generated on request and are not stored. A customer portal, if it is built later, can add row-level security then. Until Matt asks for it, a second vendor is not worth the moving parts.
 
-The live Worker is `bcl-portal` on its `workers.dev` hostname. It has no custom domain. `database_id` in `wrangler.jsonc` stays a local placeholder, so a plain `wrangler deploy` from this file is not how production is published.
+The live Worker is [https://bcl-portal.vcwvk4sm9m.workers.dev](https://bcl-portal.vcwvk4sm9m.workers.dev). It has no custom domain and no DNS record. `database_id` in `wrangler.jsonc` stays a local placeholder, so a plain `wrangler deploy` from this file is not how production is published. The first admin is created at `/setup` with the Worker secret `SETUP_TOKEN`. Cloudflare does not show that secret after it is saved, so replace it in the dashboard with a value you choose, then submit it once.
 
 ## Run it locally
 

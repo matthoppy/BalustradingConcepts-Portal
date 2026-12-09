@@ -51,7 +51,7 @@ app.onError((err, c) => {
 app.get("/", (c) => c.redirect("/app"));
 
 app.use("/app/*", async (c, next) => {
-  if (c.req.path === "/app/login") return next();
+  if (c.req.path === "/app/login" || c.req.path === "/app/logout") return next();
   const secret = sessionSecret(c.env);
   if (!secret) return c.text("Set SESSION_SECRET before running in production.", 500);
   const userId = await readSession(getCookie(c, "bcl_session"), secret);
@@ -938,8 +938,56 @@ app.get("/app/settings", async (c) => {
     <h2>Xero</h2>
     <p>${xero?.tenant_name ? `Connected to ${esc(xero.tenant_name)}.` : "Not connected."} Invoices are created as drafts. Nothing is sent to a customer from here.</p>
     ${c.get("user").role === "admin" ? `<p class="noprint"><a class="button quiet" href="/app/settings/xero/connect">Connect Xero</a></p>` : ""}
-    <p class="muted">Needs XERO_CLIENT_ID, XERO_CLIENT_SECRET and XERO_REDIRECT_URI in the worker environment. Scopes: offline_access, accounting.transactions, accounting.contacts.</p>`,
+    <p class="muted">Needs XERO_CLIENT_ID, XERO_CLIENT_SECRET and XERO_REDIRECT_URI in the worker environment. Scopes: offline_access, accounting.transactions, accounting.contacts.</p>
+    ${await staffSection(c)}`,
   );
+});
+
+async function staffSection(c: Context<AppVars>): Promise<string> {
+  const people = await many<{ name: string; email: string; role: string }>(
+    c.env.DB,
+    "SELECT name, email, role FROM staff_users ORDER BY name",
+  );
+  const rows = people
+    .map((person) => `<tr><td>${esc(person.name)}</td><td>${esc(person.email)}</td><td>${esc(person.role)}</td></tr>`)
+    .join("");
+  const form =
+    c.get("user").role === "admin"
+      ? `<form method="post" action="/app/staff" class="card grid">
+      <div><label>Name</label><input name="name" required></div>
+      <div><label>Email</label><input name="email" type="email" required></div>
+      <div><label>Role</label><select name="role"><option value="staff">staff</option><option value="admin">admin</option></select></div>
+      <div><label>Password</label><input name="password" type="password" autocomplete="new-password" required></div>
+      <div><button type="submit">Add staff</button></div>
+    </form>`
+      : `<p>Adding a person needs an admin.</p>`;
+  return `<h2>Staff</h2>
+    <table><tr><th>Name</th><th>Email</th><th>Role</th></tr>${rows}</table>
+    ${form}
+    <p class="muted">Passwords are stored as PBKDF2 hashes. At least 12 characters.</p>`;
+}
+
+app.post("/app/staff", async (c) => {
+  const denied = requireAdmin(c);
+  if (denied) return denied;
+  const body = await formOf(c);
+  const problem = passwordProblem(body.password || "");
+  if (problem) return c.redirect(go("/app/settings", problem));
+  const email = (body.email || "").trim().toLowerCase();
+  const name = (body.name || "").trim();
+  if (!email.includes("@") || !name) return c.redirect(go("/app/settings", "Name and email are required."));
+  const role = body.role === "admin" ? "admin" : "staff";
+  const existing = await one<{ id: number }>(c.env.DB, "SELECT id FROM staff_users WHERE email = ?", email);
+  if (existing) return c.redirect(go("/app/settings", "That email already has an account."));
+  await run(
+    c.env.DB,
+    "INSERT INTO staff_users (email, name, role, password_hash, is_demo) VALUES (?, ?, ?, ?, 0)",
+    email,
+    name,
+    role,
+    await hashPassword(body.password || ""),
+  );
+  return c.redirect(go("/app/settings", "Staff account created."));
 });
 
 app.post("/app/settings", async (c) => {

@@ -1,7 +1,10 @@
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { optimiseCuts } from "./cutting";
+import { applyBarrier } from "./designer/checks";
 import { isProduction, sessionSecret } from "./env";
+import { FAVICON_PNG, LOGO_PNG } from "./http/brand-assets";
+import { hashInviteToken, inviteTokensMatch, newInviteToken } from "./http/invites";
 import { dxfFilename, paneToDxf } from "./glass/dxf";
 import { glassOrderPdf, pdfFilename } from "./glass/pdf";
 import { zipStore } from "./glass/zip";
@@ -28,8 +31,26 @@ import {
 } from "./http/calc";
 import { many, nextNumber, one, run } from "./http/db";
 import { esc, JOB_STATUSES, money, page, statusLabel } from "./http/html";
+import {
+  contactsHtml,
+  customerFieldsFromBody,
+  customerFormHtml,
+  emailProblem,
+  jobFormHtml,
+  loadContacts,
+  loadCustomer,
+  loadJobRecord,
+  loadParties,
+  parseJobForm,
+  phoneProblem,
+  saveJob,
+  upsertCustomerRecord,
+  type JobRecord,
+  type JobTypeOption,
+} from "./http/jobs";
+import { can, parsePermissions, permissionsFromForm, permissionsJson, PERMISSIONS, type PermissionKey } from "./http/permissions";
 import { designerView, quoteLinks } from "./http/views";
-import type { DesignInput, DesignResult } from "./designer/types";
+import type { BarrierRule, DesignInput, DesignResult } from "./designer/types";
 import type { PricedQuote } from "./pricing";
 import { buildXeroInvoice, depositLines, quoteLines, xeroAuthorizeUrl } from "./xero";
 
@@ -50,19 +71,35 @@ app.onError((err, c) => {
 
 app.get("/", (c) => c.redirect("/app"));
 
+function pngBytes(encoded: string): Response {
+  const raw = atob(encoded);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+  return new Response(bytes, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" } });
+}
+
+app.get("/favicon.ico", () => pngBytes(FAVICON_PNG));
+app.get("/brand/logo.png", () => pngBytes(LOGO_PNG));
+
 app.use("/app/*", async (c, next) => {
   if (c.req.path === "/app/login" || c.req.path === "/app/logout") return next();
   const secret = sessionSecret(c.env);
   if (!secret) return c.text("Set SESSION_SECRET before running in production.", 500);
   const userId = await readSession(getCookie(c, "bcl_session"), secret);
   if (!userId) return c.redirect("/app/login");
-  const user = await one<SessionUser>(c.env.DB, "SELECT id, email, name, role FROM staff_users WHERE id = ?", userId);
-  if (!user) return c.redirect("/app/login");
-  c.set("user", user);
+  const row = await one<{ id: number; email: string; name: string; role_name: string; built_in: string | null; permissions: string | null }>(
+    c.env.DB,
+    `SELECT u.id, u.email, u.name, COALESCE(r.name, u.role) AS role_name, r.built_in AS built_in, r.permissions AS permissions
+     FROM staff_users u LEFT JOIN roles r ON r.id = u.role_id WHERE u.id = ?`,
+    userId,
+  );
+  if (!row) return c.redirect("/app/login");
+  const admin = row.built_in === "admin";
+  c.set("user", { id: row.id, email: row.email, name: row.name, role: row.role_name, admin, permissions: parsePermissions(row.permissions, admin) });
   await next();
 });
 
-function html(c: Context<AppVars>, title: string, body: string, status: 200 | 403 | 500 | 502 = 200) {
+function html(c: Context<AppVars>, title: string, body: string, status: 200 | 400 | 403 | 500 | 502 = 200) {
   return c.html(page(title, body, c.get("user"), c.req.query("notice")), status);
 }
 
@@ -76,20 +113,102 @@ function secureCookie(c: { req: { url: string }; env: Env }): boolean {
   return c.req.url.startsWith("https:") || isProduction(c.env);
 }
 
-async function formOf(c: { req: { parseBody: () => Promise<Record<string, string | File>> } }): Promise<Record<string, string>> {
-  const body = await c.req.parseBody();
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(body)) if (typeof value === "string") out[key] = value;
-  return out;
+async function formParts(c: { req: { parseBody: (options?: { all?: boolean }) => Promise<Record<string, string | File | Array<string | File>>> } }): Promise<{ fields: Record<string, string>; files: File[] }> {
+  const body = await c.req.parseBody({ all: true });
+  const fields: Record<string, string> = {};
+  const files: File[] = [];
+  for (const [key, value] of Object.entries(body)) {
+    const list = Array.isArray(value) ? value : [value];
+    for (const item of list) {
+      if (typeof item === "string") fields[key] = item;
+      else if (item instanceof File && item.size > 0) files.push(item);
+    }
+  }
+  return { fields, files };
+}
+
+async function formOf(c: { req: { parseBody: (options?: { all?: boolean }) => Promise<Record<string, string | File | Array<string | File>>> } }): Promise<Record<string, string>> {
+  return (await formParts(c)).fields;
+}
+
+function contactProblems(body: Record<string, string>): string | null {
+  return phoneProblem(body.phone || "") || phoneProblem(body.mobile || "") || emailProblem(body.email || "");
+}
+
+async function staffOptions(db: D1Database): Promise<Array<{ id: number; name: string }>> {
+  return many(db, "SELECT id, name FROM staff_users ORDER BY name");
+}
+
+async function jobTypes(db: D1Database): Promise<JobTypeOption[]> {
+  return many<JobTypeOption>(db, "SELECT code, name, barrier, active FROM job_types ORDER BY sort_order, name");
+}
+
+function barrierOfJob(value: string | null | undefined): BarrierRule {
+  if (value === "other" || value === "pool" || value === "none" || value === "housing") return value;
+  return "housing";
+}
+
+async function jobEditor(c: Context<AppVars>, job: JobRecord | null, errors: string[]): Promise<string> {
+  const customers = await many<{ id: number; name: string }>(c.env.DB, "SELECT id, name FROM customers ORDER BY name");
+  const customer = job ? await loadCustomer(c.env.DB, job.customer_id) : null;
+  const parties = job ? await loadParties(c.env.DB, job.id) : {};
+  return jobFormHtml({
+    action: job ? `/app/jobs/${job.id}` : "/app/jobs",
+    customers,
+    staff: await staffOptions(c.env.DB),
+    jobTypes: await jobTypes(c.env.DB),
+    job,
+    customer,
+    parties,
+    errors,
+  });
+}
+
+async function renderJobForm(c: Context<AppVars>, job: JobRecord | null, errors: string[], status: 200 | 400 = 200): Promise<Response> {
+  return html(c, job ? job.number : "New job", `<h1>${job ? esc(job.number) : "New job"}</h1>${await jobEditor(c, job, errors)}`, status);
+}
+
+const MAX_UPLOADS = 8;
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
+
+async function storeUploads(env: Env, jobId: number, files: File[]): Promise<string | null> {
+  const accepted = files.filter((file) => file.size > 0 && file.size <= MAX_UPLOAD_BYTES && (file.type.startsWith("image/") || file.type === "application/pdf")).slice(0, MAX_UPLOADS);
+  if (!accepted.length) return null;
+  if (!env.FILES) return "The job was saved. File storage is not connected, so the photos were not kept.";
+  for (const file of accepted) {
+    const safe = file.name.replace(/[^\w.\-]+/g, "_").slice(0, 80) || "file";
+    const key = `jobs/${jobId}/${crypto.randomUUID()}-${safe}`;
+    await env.FILES.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+    await run(env.DB, "INSERT INTO job_files (job_id, r2_key, filename, content_type, size_bytes) VALUES (?, ?, ?, ?, ?)", jobId, key, file.name, file.type, file.size);
+  }
+  return null;
+}
+
+async function saveJobRequest(c: Context<AppVars>, jobId: number | null): Promise<Response> {
+  const { fields, files } = await formParts(c);
+  const types = await jobTypes(c.env.DB);
+  const parsed = parseJobForm(fields, types);
+  if (!parsed.draft) {
+    const job = jobId ? await loadJob(c.env.DB, jobId) : null;
+    if (jobId && !job) return c.notFound();
+    return renderJobForm(c, job, parsed.errors, 400);
+  }
+  const saved = await saveJob(c.env.DB, parsed.draft, c.get("user").name, jobId);
+  if ("errors" in saved) {
+    const job = jobId ? await loadJob(c.env.DB, jobId) : null;
+    return renderJobForm(c, job, saved.errors);
+  }
+  const uploadNote = await storeUploads(c.env, saved.id, files);
+  return c.redirect(go(`/app/jobs/${saved.id}`, uploadNote || "Saved."));
 }
 
 function clientIp(c: { req: { header: (name: string) => string | undefined } }): string {
   return c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
 }
 
-function requireAdmin(c: Context<AppVars>): Response | null {
-  if (c.get("user").role === "admin") return null;
-  return c.html(page("Not allowed", `<h1>Admin only</h1><p>This action needs an admin role.</p>`, c.get("user")), 403);
+function deny(c: Context<AppVars>, key: PermissionKey): Response | null {
+  if (can(c.get("user"), key)) return null;
+  return c.html(page("Not allowed", `<h1>Not allowed</h1><p>Your role does not include this.</p>`, c.get("user")), 403);
 }
 
 async function bootstrapClosed(db: D1Database): Promise<boolean> {
@@ -123,7 +242,7 @@ async function recordAttempt(db: D1Database, buckets: string[]): Promise<void> {
 function setupPage(notice?: string): string {
   return page(
     "Set up admin",
-    `<h1>Create the first admin</h1>
+    `<div class="login-card"><img src="/brand/logo.png" alt="Balustrading Concepts"><h1>Create the first admin</h1>
     <p>This page works once. The token is the Worker secret <code>SETUP_TOKEN</code>. After a successful save it is rejected.</p>
     <form method="post" action="/setup" class="card grid">
       <div><label>Setup token</label><input name="token" type="password" autocomplete="off" required></div>
@@ -133,7 +252,7 @@ function setupPage(notice?: string): string {
       <div><label>Confirm password</label><input name="confirm" type="password" autocomplete="new-password" required></div>
       <div><button type="submit">Create admin</button></div>
     </form>
-    <p class="muted">Use at least 12 characters. The password is stored as a PBKDF2 hash.</p>`,
+    <p class="muted">Use at least 12 characters. The password is stored as a PBKDF2 hash.</p></div>`,
     null,
     notice,
   );
@@ -145,13 +264,13 @@ app.get("/app/login", async (c) => {
   return c.html(
     page(
       "Log in",
-      `<h1>Staff login</h1>
+      `<div class="login-card"><img src="/brand/logo.png" alt="Balustrading Concepts"><h1>Staff login</h1>
       <form method="post" action="/app/login" class="card grid">
         <div><label>Email</label><input name="email" type="email" autocomplete="username" required></div>
         <div><label>Password</label><input name="password" type="password" autocomplete="current-password" required></div>
         <div><button type="submit">Log in</button></div>
       </form>
-      ${firstRun ? `<p class="muted">No staff account exists yet. An admin creates the first one at <a href="/setup">/setup</a>.</p>` : ""}`,
+      ${firstRun ? `<p class="muted">No staff account exists yet. An admin creates the first one at <a href="/setup">/setup</a>.</p>` : ""}</div>`,
       null,
       c.req.query("notice"),
     ),
@@ -221,13 +340,52 @@ app.post("/setup", async (c) => {
   const passwordHash = await hashPassword(body.password || "");
   await run(
     c.env.DB,
-    "INSERT INTO staff_users (email, name, role, password_hash, is_demo) VALUES (?, ?, 'admin', ?, 0)",
+    "INSERT INTO staff_users (email, name, role, role_id, password_hash, is_demo) SELECT ?, ?, 'admin', id, ?, 0 FROM roles WHERE built_in = 'admin'",
     email,
     name,
     passwordHash,
   );
   await run(c.env.DB, "UPDATE bootstrap SET used_at = datetime('now') WHERE id = 1 AND used_at IS NULL");
   return c.redirect(go("/app/login", "Admin account created. Sign in with that email and password."));
+});
+
+app.get("/invite/:token", async (c) => {
+  const invite = await findInvite(c.env.DB, c.req.param("token"));
+  if (!invite || invite.state !== "open") return c.html(inviteClosed(invite?.state ?? "missing"), 200);
+  return c.html(inviteForm(c.req.param("token"), invite.name), 200);
+});
+
+app.post("/invite/:token", async (c) => {
+  const token = c.req.param("token");
+  const ip = clientIp(c);
+  if (await isLocked(c.env.DB, [`invite:${ip}`])) {
+    return c.html(inviteForm(token, "", "Too many attempts. Wait 15 minutes and try again."), 200);
+  }
+  const invite = await findInvite(c.env.DB, token);
+  if (!invite || invite.state !== "open") {
+    await recordAttempt(c.env.DB, [`invite:${ip}`]);
+    return c.html(inviteClosed(invite?.state ?? "missing"), 200);
+  }
+  const body = await formOf(c);
+  const problem = passwordProblem(body.password || "");
+  if (problem) return c.html(inviteForm(token, invite.name, problem), 200);
+  if (body.password !== body.confirm) return c.html(inviteForm(token, invite.name, "The two passwords do not match."), 200);
+  const existing = await one<{ id: number }>(c.env.DB, "SELECT id FROM staff_users WHERE email = ?", invite.email);
+  if (existing) return c.html(inviteForm(token, invite.name, "That email already has an account. Sign in instead."), 200);
+  const role = await one<{ id: number; built_in: string | null }>(c.env.DB, "SELECT id, built_in FROM roles WHERE id = ?", invite.role_id);
+  if (!role) return c.html(inviteClosed("missing"), 200);
+  const passwordHash = await hashPassword(body.password || "");
+  await run(
+    c.env.DB,
+    "INSERT INTO staff_users (email, name, role, role_id, password_hash, is_demo) VALUES (?, ?, ?, ?, ?, 0)",
+    invite.email,
+    invite.name,
+    role.built_in === "admin" ? "admin" : "staff",
+    role.id,
+    passwordHash,
+  );
+  await run(c.env.DB, "UPDATE staff_invites SET accepted_at = datetime('now') WHERE id = ? AND accepted_at IS NULL", invite.id);
+  return c.redirect(go("/app/login", "Password saved. Sign in with your email."));
 });
 
 app.get("/app", async (c) => {
@@ -260,159 +418,109 @@ app.get("/app", async (c) => {
 
 app.get("/app/customers", async (c) => {
   const q = (c.req.query("q") || "").trim();
-  const rows = await many<{ id: number; name: string; class_code: string; email: string | null }>(
+  const rows = await many<{ id: number; code: string | null; name: string; class_code: string; email: string | null }>(
     c.env.DB,
     q
-      ? "SELECT id, name, class_code, email FROM customers WHERE name LIKE ? OR email LIKE ? ORDER BY name LIMIT 50"
-      : "SELECT id, name, class_code, email FROM customers ORDER BY name LIMIT 50",
-    ...(q ? [`%${q}%`, `%${q}%`] : []),
+      ? "SELECT id, code, name, class_code, email FROM customers WHERE name LIKE ? OR email LIKE ? OR code LIKE ? ORDER BY name LIMIT 50"
+      : "SELECT id, code, name, class_code, email FROM customers ORDER BY name LIMIT 50",
+    ...(q ? [`%${q}%`, `%${q}%`, `%${q}%`] : []),
   );
   return html(
     c,
     "Customers",
     `<h1>Customers</h1>
     <form class="row noprint" method="get"><input name="q" value="${esc(q)}" placeholder="Search"><button type="submit">Search</button> <a class="button" href="/app/customers/new">New customer</a></form>
-    <table><thead><tr><th>Name</th><th>Class</th><th>Email</th></tr></thead><tbody>
-    ${rows.map((row) => `<tr><td><a href="/app/customers/${row.id}">${esc(row.name)}</a></td><td>${esc(row.class_code)}</td><td>${esc(row.email ?? "")}</td></tr>`).join("")}
+    <table><thead><tr><th>Code</th><th>Name</th><th>Class</th><th>Email</th></tr></thead><tbody>
+    ${rows.map((row) => `<tr><td>${esc(row.code ?? "")}</td><td><a href="/app/customers/${row.id}">${esc(row.name)}</a></td><td>${esc(row.class_code)}</td><td>${esc(row.email ?? "")}</td></tr>`).join("")}
     </tbody></table>`,
   );
 });
 
-app.get("/app/customers/new", async (c) => html(c, "New customer", customerForm("/app/customers", null)));
+app.get("/app/customers/new", async (c) => {
+  const staff = await staffOptions(c.env.DB);
+  return html(c, "New customer", `<h1>New customer</h1>${customerFormHtml("/app/customers", null, staff)}`);
+});
 
 app.post("/app/customers", async (c) => {
   const body = await formOf(c);
-  const id = await run(
-    c.env.DB,
-    "INSERT INTO customers (name, class_code, phone, email, notes) VALUES (?, ?, ?, ?, ?)",
-    body.name || "Unnamed",
-    body.class_code || "home_owner",
-    body.phone || null,
-    body.email || null,
-    body.notes || null,
-  );
-  return c.redirect(`/app/customers/${id}`);
+  const parsed = customerFieldsFromBody(body);
+  if (!("values" in parsed)) return html(c, "New customer", `<h1>New customer</h1><div class="warn">${parsed.errors.map((error) => `<div>${esc(error)}</div>`).join("")}</div>${customerFormHtml("/app/customers", null, await staffOptions(c.env.DB))}`, 200);
+  const saved = await upsertCustomerRecord(c.env.DB, null, parsed.values);
+  if ("error" in saved) return html(c, "New customer", `<div class="warn">${esc(saved.error)}</div>${customerFormHtml("/app/customers", null, await staffOptions(c.env.DB))}`);
+  return c.redirect(`/app/customers/${saved.id}`);
 });
 
 app.get("/app/customers/:id", async (c) => {
-  const customer = await one<{ id: number; name: string; class_code: string; phone: string | null; email: string | null; notes: string | null }>(
-    c.env.DB,
-    "SELECT id, name, class_code, phone, email, notes FROM customers WHERE id = ?",
-    Number(c.req.param("id")),
-  );
+  const customer = await loadCustomer(c.env.DB, Number(c.req.param("id")));
   if (!customer) return c.notFound();
-  const contacts = await many<{ name: string; role: string | null; phone: string | null; email: string | null }>(
-    c.env.DB,
-    "SELECT name, role, phone, email FROM contacts WHERE customer_id = ?",
-    customer.id,
-  );
-  const sites = await many<{ id: number; name: string; address: string | null }>(
-    c.env.DB,
-    "SELECT id, name, address FROM sites WHERE customer_id = ?",
-    customer.id,
-  );
-  return html(
-    c,
-    customer.name,
-    `<h1>${esc(customer.name)}</h1>
-    ${customerForm(`/app/customers/${customer.id}`, customer)}
-    <h2>Contacts</h2>
-    <ul>${contacts.map((row) => `<li>${esc(row.name)} ${esc(row.role ?? "")} ${esc(row.phone ?? "")} ${esc(row.email ?? "")}</li>`).join("") || "<li class='muted'>None yet</li>"}</ul>
-    <form method="post" action="/app/customers/${customer.id}/contacts" class="card grid">
-      <div><label>Name</label><input name="name" required></div>
-      <div><label>Role</label><input name="role"></div>
-      <div><label>Phone</label><input name="phone"></div>
-      <div><label>Email</label><input name="email"></div>
-      <div><button type="submit">Add contact</button></div>
-    </form>
-    <h2>Sites</h2>
-    <ul>${sites.map((row) => `<li>${esc(row.name)} — ${esc(row.address ?? "")}</li>`).join("") || "<li class='muted'>None yet</li>"}</ul>
-    <form method="post" action="/app/customers/${customer.id}/sites" class="card grid">
-      <div><label>Name</label><input name="name" required></div>
-      <div><label>Address</label><input name="address"></div>
-      <div><button type="submit">Add site</button></div>
-    </form>`,
-  );
+  const contacts = await loadContacts(c.env.DB, customer.id);
+  const staff = await staffOptions(c.env.DB);
+  return html(c, customer.name, `<h1>${esc(customer.name)}</h1>${customerFormHtml(`/app/customers/${customer.id}`, customer, staff)}${contactsHtml(customer.id, contacts)}`);
 });
 
 app.post("/app/customers/:id", async (c) => {
-  const body = await formOf(c);
   const id = Number(c.req.param("id"));
-  await run(
-    c.env.DB,
-    "UPDATE customers SET name = ?, class_code = ?, phone = ?, email = ?, notes = ? WHERE id = ?",
-    body.name || "Unnamed",
-    body.class_code || "home_owner",
-    body.phone || null,
-    body.email || null,
-    body.notes || null,
-    id,
-  );
+  const body = await formOf(c);
+  const parsed = customerFieldsFromBody(body);
+  if (!("values" in parsed)) {
+    const customer = await loadCustomer(c.env.DB, id);
+    if (!customer) return c.notFound();
+    return html(c, "Customer", `<div class="warn">${parsed.errors.map((error) => `<div>${esc(error)}</div>`).join("")}</div>${customerFormHtml(`/app/customers/${id}`, customer, await staffOptions(c.env.DB))}`);
+  }
+  const saved = await upsertCustomerRecord(c.env.DB, id, parsed.values);
+  if ("error" in saved) return c.redirect(go(`/app/customers/${id}`, saved.error));
   return c.redirect(go(`/app/customers/${id}`, "Saved."));
 });
 
 app.post("/app/customers/:id/contacts", async (c) => {
-  const body = await formOf(c);
   const id = Number(c.req.param("id"));
-  await run(c.env.DB, "INSERT INTO contacts (customer_id, name, role, phone, email) VALUES (?, ?, ?, ?, ?)", id, body.name || "Contact", body.role || null, body.phone || null, body.email || null);
-  return c.redirect(`/app/customers/${id}`);
-});
-
-app.post("/app/customers/:id/sites", async (c) => {
   const body = await formOf(c);
-  const id = Number(c.req.param("id"));
-  await run(c.env.DB, "INSERT INTO sites (customer_id, name, address) VALUES (?, ?, ?)", id, body.name || "Site", body.address || null);
-  return c.redirect(`/app/customers/${id}`);
-});
-
-function customerForm(
-  action: string,
-  customer: { name: string; class_code: string; phone: string | null; email: string | null; notes: string | null } | null,
-): string {
-  const classes = ["home_owner", "maintenance", "builder", "construction", "project", "special_project"];
-  return `<form method="post" action="${action}" class="card grid">
-    <div><label>Name</label><input name="name" required value="${esc(customer?.name ?? "")}"></div>
-    <div><label>Class</label><select name="class_code">${classes.map((code) => `<option ${code === (customer?.class_code ?? "home_owner") ? "selected" : ""}>${code}</option>`).join("")}</select></div>
-    <div><label>Phone</label><input name="phone" value="${esc(customer?.phone ?? "")}"></div>
-    <div><label>Email</label><input name="email" value="${esc(customer?.email ?? "")}"></div>
-    <div><label>Notes</label><input name="notes" value="${esc(customer?.notes ?? "")}"></div>
-    <div><button type="submit">${customer ? "Save" : "Create"}</button></div>
-  </form>`;
-}
-
-app.get("/app/jobs/new", async (c) => {
-  const customers = await many<{ id: number; name: string }>(c.env.DB, "SELECT id, name FROM customers ORDER BY name");
-  return html(
-    c,
-    "New job",
-    `<h1>New job</h1>
-    <form method="post" action="/app/jobs" class="card grid">
-      <div><label>Customer</label><select name="customer_id">${customers.map((row) => `<option value="${row.id}">${esc(row.name)}</option>`).join("")}</select></div>
-      <div><label>Title</label><input name="title" required></div>
-      <div><label>Occupancy</label><select name="occupancy"><option value="housing">Housing</option><option value="other">Other building</option><option value="pool">Pool</option></select></div>
-      <div><label>Children present</label><select name="children"><option value="1">Yes</option><option value="0">No</option></select></div>
-      <div><label>Notes</label><input name="notes"></div>
-      <div><button type="submit">Create job</button></div>
-    </form>`,
-  );
-});
-
-app.post("/app/jobs", async (c) => {
-  const body = await formOf(c);
-  const number = await nextNumber(c.env.DB, "job_counter", "BC-");
-  const id = await run(
+  const problem = contactProblems(body);
+  if (problem) return c.redirect(go(`/app/customers/${id}`, problem));
+  await run(
     c.env.DB,
-    "INSERT INTO jobs (number, customer_id, title, status, occupancy, children_present, notes) VALUES (?, ?, ?, 'lead', ?, ?, ?)",
-    number,
-    Number(body.customer_id),
-    body.title || "Balustrade",
-    body.occupancy || "housing",
-    body.children === "0" ? 0 : 1,
-    body.notes || null,
+    "INSERT INTO contacts (customer_id, name, role, phone, mobile, email, use_for_email) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    id,
+    body.name || "Contact",
+    body.role || null,
+    body.phone || null,
+    body.mobile || null,
+    body.email || null,
+    body.use_for_email === "1" ? 1 : 0,
   );
-  await run(c.env.DB, "INSERT INTO job_events (job_id, status, note) VALUES (?, 'lead', 'Created')", id);
-  return c.redirect(`/app/jobs/${id}`);
+  return c.redirect(`/app/customers/${id}`);
 });
+
+app.post("/app/customers/:id/contacts/:contactId", async (c) => {
+  const id = Number(c.req.param("id"));
+  const contactId = Number(c.req.param("contactId"));
+  const body = await formOf(c);
+  const problem = contactProblems(body);
+  if (problem) return c.redirect(go(`/app/customers/${id}`, problem));
+  await run(
+    c.env.DB,
+    "UPDATE contacts SET name = ?, role = ?, phone = ?, mobile = ?, email = ?, use_for_email = ? WHERE id = ? AND customer_id = ?",
+    body.name || "Contact",
+    body.role || null,
+    body.phone || null,
+    body.mobile || null,
+    body.email || null,
+    body.use_for_email === "1" ? 1 : 0,
+    contactId,
+    id,
+  );
+  return c.redirect(go(`/app/customers/${id}`, "Contact saved."));
+});
+
+app.post("/app/customers/:id/contacts/:contactId/delete", async (c) => {
+  const id = Number(c.req.param("id"));
+  await run(c.env.DB, "DELETE FROM contacts WHERE id = ? AND customer_id = ?", Number(c.req.param("contactId")), id);
+  return c.redirect(go(`/app/customers/${id}`, "Contact deleted."));
+});
+
+app.get("/app/jobs/new", async (c) => renderJobForm(c, null, []));
+
+app.post("/app/jobs", async (c) => saveJobRequest(c, null));
 
 app.get("/app/jobs/:id", async (c) => {
   const job = await loadJob(c.env.DB, Number(c.req.param("id")));
@@ -424,43 +532,70 @@ app.get("/app/jobs/:id", async (c) => {
      WHERE q.job_id = ? ORDER BY q.id, v.version_no`,
     job.id,
   );
-  const events = await many<{ status: string; note: string | null; created_at: string }>(
+  const events = await many<{ status: string; note: string | null; actor_name: string | null; created_at: string }>(
     c.env.DB,
-    "SELECT status, note, created_at FROM job_events WHERE job_id = ? ORDER BY id DESC LIMIT 12",
+    "SELECT status, note, actor_name, created_at FROM job_events WHERE job_id = ? ORDER BY id DESC LIMIT 20",
     job.id,
   );
+  const files = await many<{ id: number; filename: string }>(c.env.DB, "SELECT id, filename FROM job_files WHERE job_id = ? ORDER BY id", job.id);
+  const contacts = await loadContacts(c.env.DB, job.customer_id);
+  const seeMoney = can(c.get("user"), "financials");
+  const form = await jobEditor(c, job, []);
   return html(
     c,
     job.number,
     `<h1>${esc(job.number)} · ${esc(job.title)}</h1>
-    <p>${esc(job.customer)} · <span class="status">${esc(statusLabel(job.status))}</span> · ${esc(job.occupancy)}${job.children_present ? " · children" : ""}</p>
-    <p class="muted">${esc(job.notes ?? "")}</p>
-    <form method="post" action="/app/jobs/${job.id}/status" class="row noprint">
-      <select name="status">${JOB_STATUSES.map((status) => `<option ${status === job.status ? "selected" : ""}>${status}</option>`).join("")}</select>
-      <button type="submit">Update status</button>
-    </form>
+    <p>${esc(job.customer)} · <span class="status">${esc(statusLabel(job.status))}</span> · ${esc(job.job_type_name)}</p>
+    ${form}
+    ${contactsHtml(job.customer_id, contacts)}
     <h2>Quotes</h2>
     <p class="noprint"><form method="post" action="/app/jobs/${job.id}/quotes"><button type="submit">New quote</button></form></p>
-    <table><thead><tr><th>Quote</th><th>Version</th><th>Status</th><th>Total incl GST</th></tr></thead><tbody>
+    <table><thead><tr><th>Quote</th><th>Version</th><th>Status</th>${seeMoney ? "<th>Total incl GST</th>" : ""}</tr></thead><tbody>
     ${quotes
       .map(
         (row) =>
-          `<tr><td><a href="/app/jobs/${job.id}/quotes/${row.version_id}">${esc(row.number)}</a></td><td>${row.version_no}</td><td>${esc(statusLabel(row.status))}</td><td>${money(row.sell_total)}</td></tr>`,
+          `<tr><td><a href="/app/jobs/${job.id}/quotes/${row.version_id}">${esc(row.number)}</a></td><td>${row.version_no}</td><td>${esc(statusLabel(row.status))}</td>${seeMoney ? `<td>${money(row.sell_total)}</td>` : ""}</tr>`,
       )
       .join("")}
     </tbody></table>
-    <h2>History</h2>
-    <ul>${events.map((event) => `<li>${esc(event.created_at)} · ${esc(statusLabel(event.status))} ${esc(event.note ?? "")}</li>`).join("")}</ul>`,
+    <h2>Files</h2>
+    <ul>${files.map((file) => `<li><a href="/app/jobs/${job.id}/files/${file.id}">${esc(file.filename)}</a></li>`).join("") || "<li class='muted'>None yet</li>"}</ul>
+    <h2>Activity</h2>
+    <ul>${events.map((event) => `<li>${esc(event.created_at)} · ${esc(event.actor_name ?? "")} · ${esc(statusLabel(event.status))} ${esc(event.note ?? "")}</li>`).join("")}</ul>
+    <form method="post" action="/app/jobs/${job.id}/notes" class="card noprint"><label>Add a note</label><textarea name="note"></textarea><p><button type="submit">Add note</button></p></form>`,
   );
 });
 
-app.post("/app/jobs/:id/status", async (c) => {
-  const body = await formOf(c);
+app.post("/app/jobs/:id", async (c) => saveJobRequest(c, Number(c.req.param("id"))));
+
+app.post("/app/jobs/:id/notes", async (c) => {
   const id = Number(c.req.param("id"));
-  const status = JOB_STATUSES.includes(body.status as (typeof JOB_STATUSES)[number]) ? body.status : "lead";
-  await run(c.env.DB, "UPDATE jobs SET status = ?, updated_at = datetime('now') WHERE id = ?", status, id);
-  await run(c.env.DB, "INSERT INTO job_events (job_id, status, note) VALUES (?, ?, 'Status change')", id, status);
+  const job = await loadJob(c.env.DB, id);
+  if (!job) return c.notFound();
+  const body = await formOf(c);
+  const note = (body.note || "").trim();
+  if (note) await run(c.env.DB, "INSERT INTO job_events (job_id, status, note, actor_name) VALUES (?, ?, ?, ?)", id, job.status, note, c.get("user").name);
   return c.redirect(`/app/jobs/${id}`);
+});
+
+app.get("/app/jobs/:id/files/:fileId", async (c) => {
+  const file = await one<{ r2_key: string; filename: string; content_type: string | null }>(
+    c.env.DB,
+    "SELECT r2_key, filename, content_type FROM job_files WHERE id = ? AND job_id = ?",
+    Number(c.req.param("fileId")),
+    Number(c.req.param("id")),
+  );
+  if (!file) return c.notFound();
+  const bucket = c.env.FILES;
+  if (!bucket) return c.text("File storage is not connected.", 404);
+  const object = await bucket.get(file.r2_key);
+  if (!object) return c.notFound();
+  return new Response(object.body, {
+    headers: {
+      "content-type": object.httpMetadata?.contentType || file.content_type || "application/octet-stream",
+      "content-disposition": `inline; filename="${file.filename.replaceAll('"', "")}"`,
+    },
+  });
 });
 
 app.post("/app/jobs/:id/quotes", async (c) => {
@@ -487,29 +622,32 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
   );
   const systems = await many<{ code: string; name: string }>(c.env.DB, "SELECT code, name FROM systems WHERE active = 1 ORDER BY name");
   const discount = await discountFor(c.env.DB, ctx);
+  const seeMoney = can(c.get("user"), "financials");
+  const seeCost = can(c.get("user"), "costs");
+  const canInvoice = can(c.get("user"), "invoicing");
   return html(
     c,
     ctx.quote.number,
     `<h1>${esc(ctx.quote.number)} · v${ctx.version.version_no}</h1>
-    <p><a href="/app/jobs/${ctx.job.id}">${esc(ctx.job.number)}</a> · ${esc(ctx.customer.name)} · class discount ${(ctx.classPct * 100).toFixed(0)}% · <span class="status">${esc(statusLabel(ctx.version.status))}</span></p>
-    ${discount.error ? `<div class="warn">${esc(discount.error)}</div>` : `<p>Discount applied: ${(discount.pct * 100).toFixed(1)}%${ctx.version.manual_discount ? " (manual, replaces the class discount)" : " (customer class)"}</p>`}
-    ${ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/discount" class="row noprint"><label>Manual discount %</label><input name="discount" value="${ctx.version.manual_discount ? String((ctx.version.discount_pct ?? 0) * 100) : ""}" placeholder="blank = class" style="max-width:8rem"><button type="submit">Save discount</button></form>` : ""}
-    <table><thead><tr><th>Run</th><th>System</th><th>Sell ex GST</th></tr></thead><tbody>
+    <p><a href="/app/jobs/${ctx.job.id}">${esc(ctx.job.number)}</a> · ${esc(ctx.customer.name)}${seeMoney ? ` · class discount ${(ctx.classPct * 100).toFixed(0)}%` : ""} · <span class="status">${esc(statusLabel(ctx.version.status))}</span></p>
+    ${seeMoney ? (discount.error ? `<div class="warn">${esc(discount.error)}</div>` : `<p>Discount applied: ${(discount.pct * 100).toFixed(1)}%${ctx.version.manual_discount ? " (manual, replaces the class discount)" : " (customer class)"}</p>`) : ""}
+    ${seeMoney && ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/discount" class="row noprint"><label>Manual discount %</label><input name="discount" value="${ctx.version.manual_discount ? String((ctx.version.discount_pct ?? 0) * 100) : ""}" placeholder="blank = class" style="max-width:8rem"><button type="submit">Save discount</button></form>` : ""}
+    <table><thead><tr><th>Run</th><th>System</th>${seeMoney ? "<th>Sell ex GST</th>" : ""}</tr></thead><tbody>
     ${items
       .map((item) => {
         const priced = item.price_json ? (JSON.parse(item.price_json) as PricedQuote) : null;
-        return `<tr><td><a href="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items/${item.id}">${esc(item.description || "Run")}</a></td><td>${esc(item.system_code)}</td><td>${money(priced?.nett ?? null)}</td></tr>`;
+        return `<tr><td><a href="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items/${item.id}">${esc(item.description || "Run")}</a></td><td>${esc(item.system_code)}</td>${seeMoney ? `<td>${money(priced?.nett ?? null)}</td>` : ""}</tr>`;
       })
       .join("")}
     </tbody></table>
-    <p class="card">Cost ${money(ctx.version.cost_total)} · Sell ${money(ctx.version.gross_total)} · Nett ${money(ctx.version.nett_total)} · GST ${money(ctx.version.gst_total)} · <strong>Total ${money(ctx.version.sell_total)}</strong></p>
+    ${seeMoney || seeCost ? `<p class="card">${seeCost ? `Cost ${money(ctx.version.cost_total)} · ` : ""}${seeMoney ? `Sell ${money(ctx.version.gross_total)} · Nett ${money(ctx.version.nett_total)} · GST ${money(ctx.version.gst_total)} · <strong>Total ${money(ctx.version.sell_total)}</strong>` : ""}</p>` : ""}
     ${ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items" class="row noprint"><select name="system">${systems.map((row) => `<option value="${esc(row.code)}">${esc(row.name)}</option>`).join("")}</select><button type="submit">Add run</button></form>` : ""}
     <p class="noprint row">
       ${ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/send"><button type="submit">Mark sent</button></form>` : ""}
       <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/copy"><button class="quiet" type="submit">New version</button></form>
       ${ctx.version.status !== "accepted" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/accept"><button type="submit">Accept</button></form>` : ""}
-      <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="invoice"><button class="quiet" type="submit">Draft Xero invoice</button></form>
-      <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="deposit"><button class="quiet" type="submit">Deposit invoice</button></form>
+      ${canInvoice ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="invoice"><button class="quiet" type="submit">Draft Xero invoice</button></form>
+      <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="deposit"><button class="quiet" type="submit">Deposit invoice</button></form>` : ""}
       <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/po"><button class="quiet" type="submit">Purchase order</button></form>
     </p>
     ${quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status)}
@@ -522,26 +660,31 @@ app.post("/app/jobs/:jobId/quotes/:versionId/items", async (c) => {
   if (!ctx || ctx.version.status !== "draft") return c.redirect(go(`/app/jobs/${c.req.param("jobId")}`, "Only a draft can be edited."));
   const body = await formOf(c);
   const system = await loadSystem(c.env.DB, body.system || "ascot");
-  const input: DesignInput = {
-    heightMm: system.defaults.heightMm,
-    fixing: system.defaults.fixing,
-    substrate: system.defaults.substrate,
-    posts: system.defaults.posts,
-    wallEnds: system.defaults.wallEnds,
-    gapMm: system.defaults.gapMm,
-    plaMm: system.defaults.plaMm,
-    capProfile: system.defaults.capProfile,
-    postProfile: system.defaults.postProfile,
-    glassCode: system.defaults.glassCode,
-    glassThicknessMm: system.defaults.glassThicknessMm,
-    finishGroup: system.defaults.finishGroup,
-    occupancy: ctx.job.occupancy === "pool" || ctx.job.occupancy === "other" ? ctx.job.occupancy : "housing",
-    childrenPresent: !!ctx.job.children_present,
-    edgework: "flat polish",
-    glassInterlayer: system.code === "vetro" ? "SGP" : "none",
-    glassLaminated: system.code === "vetro",
-    sections: [{ lengthMm: 3000 }],
-  };
+  const input = applyBarrier(
+    {
+      heightMm: system.defaults.heightMm,
+      fixing: system.defaults.fixing,
+      substrate: system.defaults.substrate,
+      posts: system.defaults.posts,
+      wallEnds: system.defaults.wallEnds,
+      gapMm: system.defaults.gapMm,
+      plaMm: system.defaults.plaMm,
+      capProfile: system.defaults.capProfile,
+      postProfile: system.defaults.postProfile,
+      glassCode: system.defaults.glassCode,
+      glassThicknessMm: system.defaults.glassThicknessMm,
+      finishGroup: system.defaults.finishGroup,
+      occupancy: "housing",
+      childrenPresent: true,
+      edgework: "flat polish",
+      glassInterlayer: system.code === "vetro" ? "SGP" : "none",
+      glassLaminated: system.code === "vetro",
+      slatCode: system.code === "safa-slat" ? "SAF" : undefined,
+      slatAxis: system.code === "safa-slat" ? "horizontal" : undefined,
+      sections: [{ lengthMm: 3000 }],
+    },
+    barrierOfJob(ctx.job.barrier),
+  );
   const sort = await one<{ n: number }>(c.env.DB, "SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM quote_items WHERE version_id = ?", ctx.version.id);
   const id = await run(
     c.env.DB,
@@ -560,6 +703,8 @@ app.get("/app/jobs/:jobId/quotes/:versionId/items/:itemId", async (c) => renderI
 app.post("/app/jobs/:jobId/quotes/:versionId/items/:itemId", async (c) => renderItem(c, true));
 
 app.post("/app/jobs/:jobId/quotes/:versionId/discount", async (c) => {
+  const denied = deny(c, "financials");
+  if (denied) return denied;
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx || ctx.version.status !== "draft") return c.redirect(go(`/app/jobs/${c.req.param("jobId")}`, "Only a draft can be edited."));
   const body = await formOf(c);
@@ -766,6 +911,7 @@ app.post("/app/jobs/:jobId/quotes/:versionId/po", async (c) => {
 });
 
 app.get("/app/purchase-orders/:id", async (c) => {
+  const showCosts = can(c.get("user"), "costs");
   const po = await one<{ id: number; number: string; supplier_name: string; notes: string | null; job_number: string | null }>(
     c.env.DB,
     `SELECT po.id, po.number, po.supplier_name, po.notes, j.number AS job_number
@@ -778,20 +924,43 @@ app.get("/app/purchase-orders/:id", async (c) => {
     "SELECT code, description, qty, unit, length_mm, notes FROM purchase_order_lines WHERE po_id = ? ORDER BY id",
     po.id,
   );
+  const unitCosts = new Map<string, string>();
+  if (showCosts) {
+    for (const line of lines) {
+      const profile = await one<{ cost_per_m: number | null }>(
+        c.env.DB,
+        `SELECT pp.cost_per_m FROM profile_prices pp JOIN profiles p ON p.id = pp.profile_id
+         WHERE p.code = ? ORDER BY pp.effective_from DESC LIMIT 1`,
+        line.code,
+      );
+      const component = profile
+        ? null
+        : await one<{ cost_each: number | null }>(
+            c.env.DB,
+            `SELECT cp.cost_each FROM component_prices cp JOIN components c ON c.id = cp.component_id
+             WHERE c.code = ? ORDER BY cp.effective_from DESC LIMIT 1`,
+            line.code,
+          );
+      const amount = profile?.cost_per_m != null && line.length_mm ? (profile.cost_per_m * line.length_mm) / 1000 : component?.cost_each;
+      if (amount != null) unitCosts.set(line.code, money(amount));
+    }
+  }
   return html(
     c,
     po.number,
     `<h1>${esc(po.number)}</h1>
     <p>${esc(po.supplier_name)} · job ${esc(po.job_number ?? "")}</p>
     <p>${esc(po.notes ?? "")}</p>
-    <table><thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Unit</th><th>Length</th></tr></thead><tbody>
-    ${lines.map((line) => `<tr><td>${esc(line.code)}</td><td>${esc(line.description ?? "")}<div class="muted">${esc(line.notes ?? "")}</div></td><td>${line.qty}</td><td>${esc(line.unit)}</td><td>${line.length_mm ?? ""}</td></tr>`).join("")}
+    <table><thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Unit</th><th>Length</th>${showCosts ? "<th>Unit cost</th>" : ""}</tr></thead><tbody>
+    ${lines.map((line) => `<tr><td>${esc(line.code)}</td><td>${esc(line.description ?? "")}<div class="muted">${esc(line.notes ?? "")}</div></td><td>${line.qty}</td><td>${esc(line.unit)}</td><td>${line.length_mm ?? ""}</td>${showCosts ? `<td>${unitCosts.get(line.code) ?? ""}</td>` : ""}</tr>`).join("")}
     </tbody></table>
     <p class="muted noprint">Print this page. Nothing is emailed.</p>`,
   );
 });
 
 app.get("/app/pricebook", async (c) => {
+  const denied = deny(c, "costs");
+  if (denied) return denied;
   const q = (c.req.query("q") || "").trim();
   const like = `%${q.replaceAll("%", "")}%`;
   const profiles = q
@@ -840,6 +1009,8 @@ app.get("/app/pricebook", async (c) => {
 });
 
 app.get("/app/systems", async (c) => {
+  const denied = deny(c, "pricing_rules");
+  if (denied) return denied;
   const rows = await many<{ code: string; name: string; active: number; completeness: string; family: string }>(
     c.env.DB,
     "SELECT code, name, active, completeness, family FROM systems ORDER BY active DESC, name",
@@ -856,6 +1027,8 @@ app.get("/app/systems", async (c) => {
 });
 
 app.get("/app/systems/:code", async (c) => {
+  const denied = deny(c, "pricing_rules");
+  if (denied) return denied;
   const system = await loadSystem(c.env.DB, c.req.param("code"));
   const params = Object.entries(system.parameters)
     .map(
@@ -874,14 +1047,14 @@ app.get("/app/systems/:code", async (c) => {
     <div class="info">${esc(system.decisionNotes)}</div>
     <form method="post" action="/app/systems/${esc(system.code)}" class="card grid">
       ${params}${caps}
-      ${c.get("user").role === "admin" ? `<div><button type="submit">Save parameters</button></div>` : `<p>Changing rules needs an admin.</p>`}
+      ${can(c.get("user"), "pricing_rules") ? `<div><button type="submit">Save parameters</button></div>` : ""}
     </form>
     <p class="muted">Stair infill length stays the vertical formula. Post top cuts follow the steeper adjacent bay while stairPostTopFollowsPitch is 1. These are the assumptions pending Matt.</p>`,
   );
 });
 
 app.post("/app/systems/:code", async (c) => {
-  const denied = requireAdmin(c);
+  const denied = deny(c, "pricing_rules");
   if (denied) return denied;
   const code = c.req.param("code");
   const system = await loadSystem(c.env.DB, code);
@@ -907,24 +1080,29 @@ app.post("/app/systems/:code", async (c) => {
 });
 
 app.get("/app/settings", async (c) => {
+  const user = c.get("user");
+  if (!can(user, "settings") && !can(user, "invoicing") && !can(user, "pricing_rules")) {
+    return c.html(page("Not allowed", `<h1>Not allowed</h1><p>Your role does not include this.</p>`, user), 403);
+  }
   const settings = await loadSettings(c.env.DB);
-  const labour = await many<{ area: string; name: string; rate_per_hour: number; placeholder: number }>(
-    c.env.DB,
-    "SELECT area, name, rate_per_hour, placeholder FROM labour_rates ORDER BY area",
-  );
-  const xero = await one<{ tenant_name: string | null }>(c.env.DB, "SELECT tenant_name FROM xero_tokens WHERE id = 1");
-  return html(
-    c,
-    "Settings",
-    `<h1>Settings</h1>
-    <div class="placeholder">Labour rates are placeholders for Matt. They are not from payroll.</div>
-    <form method="post" action="/app/settings" class="card grid">
+  const seeCosts = can(user, "costs");
+  const seeRules = can(user, "pricing_rules");
+  const labour = seeRules
+    ? await many<{ area: string; name: string; rate_per_hour: number; placeholder: number }>(
+        c.env.DB,
+        "SELECT area, name, rate_per_hour, placeholder FROM labour_rates ORDER BY area",
+      )
+    : [];
+  const types = can(user, "settings") ? await jobTypes(c.env.DB) : [];
+  const xero = can(user, "invoicing") ? await one<{ tenant_name: string | null }>(c.env.DB, "SELECT tenant_name FROM xero_tokens WHERE id = 1") : null;
+  const company = can(user, "settings")
+    ? `<form method="post" action="/app/settings" class="card grid">
       <div><label>GST</label><input name="gst" value="${settings.gst}"></div>
-      <div><label>Aluminium markup</label><input name="markup_aluminium" value="${settings.markup_aluminium}"></div>
+      ${seeCosts ? `<div><label>Aluminium markup</label><input name="markup_aluminium" value="${settings.markup_aluminium}"></div>
       <div><label>Hardware markup</label><input name="markup_hardware" value="${settings.markup_hardware}"></div>
       <div><label>Glass markup</label><input name="markup_glass" value="${settings.markup_glass}"></div>
       <div><label>Labour markup</label><input name="markup_labour" value="${settings.markup_labour}"></div>
-      <div><label>Max manual discount</label><input name="max_discount" value="${settings.max_discount}"></div>
+      <div><label>Max manual discount</label><input name="max_discount" value="${settings.max_discount}"></div>` : ""}
       <div><label>Saw kerf mm</label><input name="kerf_mm" value="${settings.kerf_mm}"></div>
       <div><label>Minimum reusable offcut mm</label><input name="min_offcut_mm" value="${settings.min_offcut_mm}"></div>
       <div><label>Extrusion cost</label><select name="extrusion_cost_basis"><option ${settings.extrusion_cost_basis === "cut_length" ? "selected" : ""}>cut_length</option><option ${settings.extrusion_cost_basis === "full_bars" ? "selected" : ""}>full_bars</option></select></div>
@@ -932,96 +1110,404 @@ app.get("/app/settings", async (c) => {
       <div><label>Quote valid days</label><input name="quote_valid_days" value="${settings.quote_valid_days}"></div>
       <div><label>Xero sales account</label><input name="xero_sales_account" value="${esc(settings.xero_sales_account)}"></div>
       <div><label>Deposit fraction</label><input name="deposit_pct" value="${settings.deposit_pct}"></div>
-      ${labour.map((row) => `<div><label>${esc(row.name)} $/h${row.placeholder ? " · placeholder" : ""}</label><input name="labour_${esc(row.area)}" value="${row.rate_per_hour}"></div>`).join("")}
-      ${c.get("user").role === "admin" ? `<div><button type="submit">Save settings</button></div>` : `<p>Settings can be viewed by staff. Saving them needs an admin.</p>`}
+      <div><button type="submit">Save settings</button></div>
     </form>
-    <h2>Xero</h2>
-    <p>${xero?.tenant_name ? `Connected to ${esc(xero.tenant_name)}.` : "Not connected."} Invoices are created as drafts. Nothing is sent to a customer from here.</p>
-    ${c.get("user").role === "admin" ? `<p class="noprint"><a class="button quiet" href="/app/settings/xero/connect">Connect Xero</a></p>` : ""}
-    <p class="muted">Needs XERO_CLIENT_ID, XERO_CLIENT_SECRET and XERO_REDIRECT_URI in the worker environment. Scopes: offline_access, accounting.transactions, accounting.contacts.</p>
-    ${await staffSection(c)}`,
-  );
+    <h2>Job types</h2>
+    <form method="post" action="/app/job-types">
+      <table><thead><tr><th>Name</th><th>Compliance</th><th>In the list</th></tr></thead><tbody>
+      ${types
+        .map(
+          (row) => `<tr>
+            <td><input name="name_${esc(row.code)}" value="${esc(row.name)}"></td>
+            <td><select name="barrier_${esc(row.code)}">${barrierOptions(row.barrier)}</select></td>
+            <td><input type="checkbox" name="active_${esc(row.code)}" value="1" ${row.active ? "checked" : ""}></td>
+          </tr>`,
+        )
+        .join("")}
+      </tbody></table>
+      <div class="card grid">
+        <div><label>New job type</label><input name="new_name" placeholder="Name"></div>
+        <div><label>Compliance rule</label><select name="new_barrier">${barrierOptions("housing")}</select></div>
+        <div><button type="submit">Save job types</button></div>
+      </div>
+    </form>`
+    : "";
+  const rates = seeRules
+    ? `<h2>Labour rates</h2>
+      <div class="placeholder">Labour rates are placeholders for Matt. They are not from payroll.</div>
+      <form method="post" action="/app/settings/labour" class="card grid">
+        ${labour.map((row) => `<div><label>${esc(row.name)} $/h${row.placeholder ? " · placeholder" : ""}</label><input name="labour_${esc(row.area)}" value="${row.rate_per_hour}"></div>`).join("")}
+        <div><button type="submit">Save labour rates</button></div>
+      </form>`
+    : "";
+  const xeroBlock = can(user, "invoicing")
+    ? `<h2>Xero</h2>
+      <p>${xero?.tenant_name ? `Connected to ${esc(xero.tenant_name)}.` : "Not connected."} Invoices are created as drafts. Nothing is sent to a customer from here.</p>
+      <p class="noprint"><a class="button quiet" href="/app/settings/xero/connect">Connect Xero</a></p>
+      <p class="muted">Needs XERO_CLIENT_ID, XERO_CLIENT_SECRET and XERO_REDIRECT_URI in the worker environment. Scopes: offline_access, accounting.transactions, accounting.contacts.</p>`
+    : "";
+  return html(c, "Settings", `<h1>Settings</h1>${company}${rates}${xeroBlock}`);
 });
 
-async function staffSection(c: Context<AppVars>): Promise<string> {
-  const people = await many<{ name: string; email: string; role: string }>(
-    c.env.DB,
-    "SELECT name, email, role FROM staff_users ORDER BY name",
-  );
-  const rows = people
-    .map((person) => `<tr><td>${esc(person.name)}</td><td>${esc(person.email)}</td><td>${esc(person.role)}</td></tr>`)
+function barrierOptions(selected: string): string {
+  return [
+    ["housing", "Housing F4"],
+    ["other", "Commercial F4"],
+    ["pool", "Pool F9"],
+    ["none", "No barrier check"],
+  ]
+    .map(([value, label]) => `<option value="${value}" ${value === selected ? "selected" : ""}>${label}</option>`)
     .join("");
-  const form =
-    c.get("user").role === "admin"
-      ? `<form method="post" action="/app/staff" class="card grid">
-      <div><label>Name</label><input name="name" required></div>
-      <div><label>Email</label><input name="email" type="email" required></div>
-      <div><label>Role</label><select name="role"><option value="staff">staff</option><option value="admin">admin</option></select></div>
-      <div><label>Password</label><input name="password" type="password" autocomplete="new-password" required></div>
-      <div><button type="submit">Add staff</button></div>
-    </form>`
-      : `<p>Adding a person needs an admin.</p>`;
-  return `<h2>Staff</h2>
-    <table><tr><th>Name</th><th>Email</th><th>Role</th></tr>${rows}</table>
-    ${form}
-    <p class="muted">Passwords are stored as PBKDF2 hashes. At least 12 characters.</p>`;
 }
 
-app.post("/app/staff", async (c) => {
-  const denied = requireAdmin(c);
+app.post("/app/job-types", async (c) => {
+  const denied = deny(c, "settings");
   if (denied) return denied;
   const body = await formOf(c);
-  const problem = passwordProblem(body.password || "");
-  if (problem) return c.redirect(go("/app/settings", problem));
-  const email = (body.email || "").trim().toLowerCase();
-  const name = (body.name || "").trim();
-  if (!email.includes("@") || !name) return c.redirect(go("/app/settings", "Name and email are required."));
-  const role = body.role === "admin" ? "admin" : "staff";
-  const existing = await one<{ id: number }>(c.env.DB, "SELECT id FROM staff_users WHERE email = ?", email);
-  if (existing) return c.redirect(go("/app/settings", "That email already has an account."));
-  await run(
-    c.env.DB,
-    "INSERT INTO staff_users (email, name, role, password_hash, is_demo) VALUES (?, ?, ?, ?, 0)",
-    email,
-    name,
-    role,
-    await hashPassword(body.password || ""),
-  );
-  return c.redirect(go("/app/settings", "Staff account created."));
+  const types = await jobTypes(c.env.DB);
+  for (const row of types) {
+    const name = (body[`name_${row.code}`] || row.name).trim() || row.name;
+    const barrier = ["housing", "other", "pool", "none"].includes(body[`barrier_${row.code}`] || "") ? body[`barrier_${row.code}`] : row.barrier;
+    const active = body[`active_${row.code}`] === "1" ? 1 : 0;
+    await run(c.env.DB, "UPDATE job_types SET name = ?, barrier = ?, active = ? WHERE code = ?", name, barrier, active, row.code);
+  }
+  const fresh = (body.new_name || "").trim();
+  if (fresh) {
+    const code = fresh.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || `type_${Date.now()}`;
+    const barrier = ["housing", "other", "pool", "none"].includes(body.new_barrier || "") ? body.new_barrier : "housing";
+    const taken = await one<{ code: string }>(c.env.DB, "SELECT code FROM job_types WHERE code = ?", code);
+    if (!taken) {
+      const sort = await one<{ n: number }>(c.env.DB, "SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM job_types");
+      await run(c.env.DB, "INSERT INTO job_types (code, name, barrier, sort_order, active) VALUES (?, ?, ?, ?, 1)", code, fresh, barrier, sort?.n ?? 5);
+    }
+  }
+  return c.redirect(go("/app/settings", "Job types saved."));
 });
 
-app.post("/app/settings", async (c) => {
-  const denied = requireAdmin(c);
+app.post("/app/settings/labour", async (c) => {
+  const denied = deny(c, "pricing_rules");
   if (denied) return denied;
   const body = await formOf(c);
-  await run(
-    c.env.DB,
-    `UPDATE settings SET gst=?, markup_aluminium=?, markup_hardware=?, markup_glass=?, markup_labour=?, max_discount=?, kerf_mm=?, min_offcut_mm=?, extrusion_cost_basis=?, edge_polish_per_m=?, quote_valid_days=?, xero_sales_account=?, deposit_pct=? WHERE id = 1`,
-    num(body.gst, 0.15),
-    num(body.markup_aluminium, 2),
-    num(body.markup_hardware, 2),
-    num(body.markup_glass, 2.5),
-    num(body.markup_labour, 2),
-    num(body.max_discount, 0.35),
-    num(body.kerf_mm, 3.5),
-    num(body.min_offcut_mm, 500),
-    body.extrusion_cost_basis === "full_bars" ? "full_bars" : "cut_length",
-    num(body.edge_polish_per_m, 0),
-    num(body.quote_valid_days, 30),
-    body.xero_sales_account || "200",
-    num(body.deposit_pct, 0.5),
-  );
   const labour = await many<{ area: string }>(c.env.DB, "SELECT area FROM labour_rates");
   for (const row of labour) {
     if (body[`labour_${row.area}`] != null) {
       await run(c.env.DB, "UPDATE labour_rates SET rate_per_hour = ? WHERE area = ?", num(body[`labour_${row.area}`], 0), row.area);
     }
   }
+  return c.redirect(go("/app/settings", "Labour rates saved."));
+});
+
+app.get("/app/staff", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  return html(c, "Staff", await staffPage(c, ""));
+});
+
+app.post("/app/staff", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  const body = await formOf(c);
+  const email = (body.email || "").trim().toLowerCase();
+  const name = (body.name || "").trim();
+  if (emailProblem(email) || !email || !name) return html(c, "Staff", await staffPage(c, "Name and a proper email are required."));
+  const existing = await one<{ id: number }>(c.env.DB, "SELECT id FROM staff_users WHERE email = ?", email);
+  if (existing) return html(c, "Staff", await staffPage(c, "That email already has an account."));
+  const open = await one<{ id: number }>(
+    c.env.DB,
+    `SELECT id FROM staff_invites
+     WHERE email = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > datetime('now')`,
+    email,
+  );
+  if (open) return html(c, "Staff", await staffPage(c, "That email already has an open invite. Resend or revoke it."));
+  const role = await one<{ id: number }>(c.env.DB, "SELECT id FROM roles WHERE id = ?", Number(body.role_id));
+  if (!role) return html(c, "Staff", await staffPage(c, "Choose a role."));
+  await storeInvite(c.env.DB, { name, email, roleId: role.id, createdBy: c.get("user").id });
+  return c.redirect(go("/app/staff", "Invite created. Copy the link and send it yourself. It expires in 7 days."));
+});
+
+app.post("/app/staff/invites/:id/resend", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  const id = Number(c.req.param("id"));
+  const row = await one<{ accepted_at: string | null }>(c.env.DB, "SELECT accepted_at FROM staff_invites WHERE id = ?", id);
+  if (!row) return c.redirect(go("/app/staff", "That invite is gone."));
+  if (row.accepted_at) return c.redirect(go("/app/staff", "That invite was already used."));
+  const token = newInviteToken();
+  await run(
+    c.env.DB,
+    `UPDATE staff_invites
+     SET token = ?, token_hash = ?, expires_at = datetime('now', '+7 days'), revoked_at = NULL
+     WHERE id = ?`,
+    token,
+    await hashInviteToken(token),
+    id,
+  );
+  return c.redirect(go("/app/staff", "New link ready. The previous link no longer works."));
+});
+
+app.post("/app/staff/invites/:id/revoke", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  const id = Number(c.req.param("id"));
+  await run(
+    c.env.DB,
+    "UPDATE staff_invites SET revoked_at = datetime('now') WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL",
+    id,
+  );
+  return c.redirect(go("/app/staff", "Invite revoked."));
+});
+
+app.post("/app/staff/:id", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return c.notFound();
+  const body = await formOf(c);
+  const role = await one<{ id: number; built_in: string | null }>(c.env.DB, "SELECT id, built_in FROM roles WHERE id = ?", Number(body.role_id));
+  if (!role) return c.redirect(go("/app/staff", "Choose a role."));
+  const current = await one<{ role_id: number | null }>(c.env.DB, "SELECT role_id FROM staff_users WHERE id = ?", id);
+  if (!current) return c.notFound();
+  const currentRole = await one<{ built_in: string | null }>(c.env.DB, "SELECT built_in FROM roles WHERE id = ?", current.role_id ?? 0);
+  if (currentRole?.built_in === "admin" && role.built_in !== "admin") {
+    const admins = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM staff_users u JOIN roles r ON r.id = u.role_id WHERE r.built_in = 'admin'");
+    if ((admins?.n ?? 0) <= 1) return c.redirect(go("/app/staff", "Keep at least one admin."));
+  }
+  await run(c.env.DB, "UPDATE staff_users SET role = ?, role_id = ? WHERE id = ?", role.built_in === "admin" ? "admin" : "staff", role.id, id);
+  return c.redirect(go("/app/staff", "Staff updated."));
+});
+
+app.post("/app/roles", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  const body = await formOf(c);
+  const name = (body.name || "").trim();
+  if (!name) return c.redirect(go("/app/staff", "A role needs a name."));
+  const flags = permissionsFromForm(body);
+  await run(c.env.DB, "INSERT INTO roles (name, permissions) VALUES (?, ?)", name, permissionsJson(flags));
+  return c.redirect(go("/app/staff", "Role created."));
+});
+
+app.post("/app/roles/:id", async (c) => {
+  const denied = deny(c, "staff");
+  if (denied) return denied;
+  const id = Number(c.req.param("id"));
+  const role = await one<{ built_in: string | null }>(c.env.DB, "SELECT built_in FROM roles WHERE id = ?", id);
+  if (!role) return c.notFound();
+  if (role.built_in === "admin") return c.redirect(go("/app/staff", "The Admin role stays full access."));
+  const body = await formOf(c);
+  const name = (body.name || "").trim();
+  if (!name) return c.redirect(go("/app/staff", "A role needs a name."));
+  await run(c.env.DB, "UPDATE roles SET name = ?, permissions = ? WHERE id = ?", name, permissionsJson(permissionsFromForm(body)), id);
+  return c.redirect(go("/app/staff", "Role saved."));
+});
+
+async function staffPage(c: Context<AppVars>, notice: string): Promise<string> {
+  const people = await many<{ id: number; name: string; email: string; role_id: number | null; role_name: string }>(
+    c.env.DB,
+    `SELECT u.id, u.name, u.email, u.role_id, COALESCE(r.name, u.role) AS role_name
+     FROM staff_users u LEFT JOIN roles r ON r.id = u.role_id ORDER BY u.name`,
+  );
+  const roles = await many<{ id: number; name: string; built_in: string | null; permissions: string }>(
+    c.env.DB,
+    "SELECT id, name, built_in, permissions FROM roles ORDER BY id",
+  );
+  const roleOptions = (selected: number | null) =>
+    roles.map((role) => `<option value="${role.id}" ${role.id === selected ? "selected" : ""}>${esc(role.name)}</option>`).join("");
+  const rows = people
+    .map(
+      (person) => `<form method="post" action="/app/staff/${person.id}" class="card grid">
+        <div><label>Name</label><input value="${esc(person.name)}" disabled></div>
+        <div><label>Email</label><input value="${esc(person.email)}" disabled></div>
+        <div><label>Role</label><select name="role_id">${roleOptions(person.role_id)}</select></div>
+        <div><button type="submit">Save</button></div>
+      </form>`,
+    )
+    .join("");
+  const roleForms = roles
+    .map((role) => {
+      const flags = parsePermissions(role.permissions, role.built_in === "admin");
+      const locked = role.built_in === "admin";
+      const ticks = PERMISSIONS.map(
+        (item) =>
+          `<label class="check"><input type="checkbox" name="perm_${item.key}" value="1" ${flags[item.key] ? "checked" : ""} ${locked ? "disabled" : ""}> ${esc(item.label)}</label>`,
+      ).join("");
+      return `<form method="post" action="/app/roles/${role.id}" class="card">
+        <div class="grid">
+          <div><label>Role name</label><input name="name" value="${esc(role.name)}" ${locked ? "disabled" : ""}></div>
+        </div>
+        ${ticks}
+        ${locked ? `<p class="muted">Admin always has every permission.</p>` : `<p><button type="submit">Save role</button></p>`}
+      </form>`;
+    })
+    .join("");
+  const newTicks = PERMISSIONS.map((item) => `<label class="check"><input type="checkbox" name="perm_${item.key}" value="1"> ${esc(item.label)} <span class="muted">${esc(item.detail)}</span></label>`).join("");
+  const invites = await many<{
+    id: number;
+    name: string;
+    email: string;
+    token: string;
+    role_name: string;
+    expired: number;
+    revoked_at: string | null;
+  }>(
+    c.env.DB,
+    `SELECT i.id, i.name, i.email, i.token, r.name AS role_name,
+            CASE WHEN i.expires_at <= datetime('now') THEN 1 ELSE 0 END AS expired,
+            i.revoked_at
+     FROM staff_invites i JOIN roles r ON r.id = i.role_id
+     WHERE i.accepted_at IS NULL
+     ORDER BY i.id DESC`,
+  );
+  const origin = new URL(c.req.url).origin;
+  const pending = invites
+    .map((invite) => {
+      const link = `${origin}/invite/${invite.token}`;
+      const state = invite.revoked_at ? "Revoked" : invite.expired ? "Expired" : "Pending";
+      const copy =
+        state === "Pending"
+          ? `<div class="span-2"><label>Invite link</label><input id="invite-${invite.id}" readonly value="${esc(link)}"></div>
+             <div><button type="button" onclick="navigator.clipboard.writeText(document.getElementById('invite-${invite.id}').value)">Copy</button></div>`
+          : `<p class="muted">${state}. Resend to make a new link. The old one stays dead.</p>`;
+      return `<div class="card">
+        <p><strong>${esc(invite.name)}</strong> · ${esc(invite.email)} · ${esc(invite.role_name)} · ${state}</p>
+        ${copy}
+        <div class="row">
+          <form method="post" action="/app/staff/invites/${invite.id}/resend"><button type="submit">Resend</button></form>
+          ${state === "Pending" ? `<form method="post" action="/app/staff/invites/${invite.id}/revoke"><button class="quiet" type="submit">Revoke</button></form>` : ""}
+        </div>
+      </div>`;
+    })
+    .join("");
+  return `${notice ? `<div class="warn">${esc(notice)}</div>` : ""}
+    <h1>Staff</h1>
+    ${rows || `<p class="muted">No one has accepted an invite yet.</p>`}
+    <h2>Pending invites</h2>
+    ${pending || `<p class="muted">No invites waiting.</p>`}
+    <h2>Invite a person</h2>
+    <form method="post" action="/app/staff" class="card grid">
+      <div><label>Name</label><input name="name" required></div>
+      <div><label>Email</label><input name="email" type="email" required></div>
+      <div><label>Role</label><select name="role_id">${roleOptions(roles.find((role) => role.name === "Office")?.id ?? null)}</select></div>
+      <div><button type="submit">Create invite</button></div>
+    </form>
+    <p class="muted">They set their own password from the link. It works once and expires after 7 days. Nothing is emailed from here.</p>
+    <h2>Roles</h2>
+    ${roleForms}
+    <h2>New role</h2>
+    <form method="post" action="/app/roles" class="card">
+      <div><label>Name</label><input name="name" required></div>
+      ${newTicks}
+      <p><button type="submit">Create role</button></p>
+    </form>`;
+}
+
+type InviteState = "open" | "expired" | "revoked" | "used" | "missing";
+
+async function storeInvite(
+  db: D1Database,
+  invite: { name: string; email: string; roleId: number; createdBy: number | null },
+): Promise<void> {
+  const token = newInviteToken();
+  await run(
+    db,
+    `INSERT INTO staff_invites (name, email, role_id, token, token_hash, expires_at, created_by)
+     VALUES (?, ?, ?, ?, ?, datetime('now', '+7 days'), ?)`,
+    invite.name,
+    invite.email,
+    invite.roleId,
+    token,
+    await hashInviteToken(token),
+    invite.createdBy,
+  );
+}
+
+async function findInvite(
+  db: D1Database,
+  token: string,
+): Promise<{ id: number; name: string; email: string; role_id: number; state: InviteState } | null> {
+  const hash = await hashInviteToken(token);
+  const row = await one<{
+    id: number;
+    name: string;
+    email: string;
+    role_id: number;
+    token_hash: string;
+    expired: number;
+    revoked_at: string | null;
+    accepted_at: string | null;
+  }>(
+    db,
+    `SELECT id, name, email, role_id, token_hash,
+            CASE WHEN expires_at <= datetime('now') THEN 1 ELSE 0 END AS expired,
+            revoked_at, accepted_at
+     FROM staff_invites WHERE token_hash = ?`,
+    hash,
+  );
+  if (!row || !inviteTokensMatch(row.token_hash, hash)) return null;
+  const state: InviteState = row.accepted_at ? "used" : row.revoked_at ? "revoked" : row.expired ? "expired" : "open";
+  return { id: row.id, name: row.name, email: row.email, role_id: row.role_id, state };
+}
+
+function inviteForm(token: string, name: string, notice?: string): string {
+  return page(
+    "Set your password",
+    `<div class="login-card"><img src="/brand/logo.png" alt="Balustrading Concepts"><h1>Set your password</h1>
+    ${name ? `<p>${esc(name)}, choose a password for your staff account. This link works once.</p>` : ""}
+    <form method="post" action="/invite/${esc(token)}" class="card grid">
+      <div><label>Password</label><input name="password" type="password" autocomplete="new-password" required></div>
+      <div><label>Confirm password</label><input name="confirm" type="password" autocomplete="new-password" required></div>
+      <div><button type="submit">Save password</button></div>
+    </form>
+    <p class="muted">At least 12 characters. The password is stored as a PBKDF2 hash.</p></div>`,
+    null,
+    notice,
+  );
+}
+
+function inviteClosed(state: InviteState): string {
+  const message =
+    state === "used"
+      ? "This invite was already used. Sign in with the password you chose."
+      : state === "expired"
+        ? "This invite has expired. Ask an admin to resend it."
+        : state === "revoked"
+          ? "This invite was revoked. Ask an admin if you still need access."
+          : "This invite link is not valid.";
+  return page(
+    "Invite",
+    `<div class="login-card"><img src="/brand/logo.png" alt="Balustrading Concepts"><h1>Invite</h1><p>${message}</p><p><a href="/app/login">Staff login</a></p></div>`,
+    null,
+  );
+}
+
+app.post("/app/settings", async (c) => {
+  const denied = deny(c, "settings");
+  if (denied) return denied;
+  const body = await formOf(c);
+  const current = await loadSettings(c.env.DB);
+  const seeCosts = can(c.get("user"), "costs");
+  await run(
+    c.env.DB,
+    `UPDATE settings SET gst=?, markup_aluminium=?, markup_hardware=?, markup_glass=?, markup_labour=?, max_discount=?, kerf_mm=?, min_offcut_mm=?, extrusion_cost_basis=?, edge_polish_per_m=?, quote_valid_days=?, xero_sales_account=?, deposit_pct=? WHERE id = 1`,
+    num(body.gst, current.gst),
+    seeCosts ? num(body.markup_aluminium, current.markup_aluminium) : current.markup_aluminium,
+    seeCosts ? num(body.markup_hardware, current.markup_hardware) : current.markup_hardware,
+    seeCosts ? num(body.markup_glass, current.markup_glass) : current.markup_glass,
+    seeCosts ? num(body.markup_labour, current.markup_labour) : current.markup_labour,
+    seeCosts ? num(body.max_discount, current.max_discount) : current.max_discount,
+    num(body.kerf_mm, current.kerf_mm),
+    num(body.min_offcut_mm, current.min_offcut_mm),
+    body.extrusion_cost_basis === "full_bars" ? "full_bars" : body.extrusion_cost_basis === "cut_length" ? "cut_length" : current.extrusion_cost_basis,
+    num(body.edge_polish_per_m, current.edge_polish_per_m),
+    num(body.quote_valid_days, current.quote_valid_days),
+    body.xero_sales_account || current.xero_sales_account,
+    num(body.deposit_pct, current.deposit_pct),
+  );
   return c.redirect(go("/app/settings", "Settings saved."));
 });
 
 app.get("/app/settings/xero/connect", (c) => {
-  const denied = requireAdmin(c);
+  const denied = deny(c, "invoicing");
   if (denied) return denied;
   const clientId = c.env.XERO_CLIENT_ID?.trim();
   const redirectUri = c.env.XERO_REDIRECT_URI?.trim();
@@ -1032,7 +1518,7 @@ app.get("/app/settings/xero/connect", (c) => {
 });
 
 app.get("/app/settings/xero/callback", async (c) => {
-  const denied = requireAdmin(c);
+  const denied = deny(c, "invoicing");
   if (denied) return denied;
   const state = c.req.query("state");
   const code = c.req.query("code");
@@ -1074,6 +1560,8 @@ app.get("/app/settings/xero/callback", async (c) => {
 });
 
 app.post("/app/jobs/:jobId/quotes/:versionId/xero", async (c) => {
+  const denied = deny(c, "invoicing");
+  if (denied) return denied;
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
   const body = await formOf(c);
@@ -1148,29 +1636,12 @@ function num(value: string | undefined, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-interface JobRow {
-  id: number;
-  number: string;
-  title: string;
-  status: string;
-  occupancy: string;
-  children_present: number;
-  notes: string | null;
-  customer_id: number;
-  customer: string;
-}
-
-async function loadJob(db: D1Database, id: number): Promise<JobRow | null> {
-  return one<JobRow>(
-    db,
-    `SELECT j.id, j.number, j.title, j.status, j.occupancy, j.children_present, j.notes, j.customer_id, c.name AS customer
-     FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.id = ?`,
-    id,
-  );
+async function loadJob(db: D1Database, id: number): Promise<JobRecord | null> {
+  return loadJobRecord(db, id);
 }
 
 interface VersionCtx {
-  job: JobRow;
+  job: JobRecord;
   customer: { name: string; email: string | null; class_code: string };
   quote: { id: number; number: string };
   version: {
@@ -1229,7 +1700,13 @@ async function recalcVersion(db: D1Database, versionId: number): Promise<void> {
   );
   if (!version) return;
   const quote = await one<{ job_id: number }>(db, "SELECT job_id FROM quotes WHERE id = ?", version.quote_id);
-  const job = quote ? await one<{ customer_id: number }>(db, "SELECT customer_id FROM jobs WHERE id = ?", quote.job_id) : null;
+  const job = quote
+    ? await one<{ customer_id: number; barrier: string | null }>(
+        db,
+        `SELECT j.customer_id, t.barrier FROM jobs j LEFT JOIN job_types t ON t.code = j.job_type_code WHERE j.id = ?`,
+        quote.job_id,
+      )
+    : null;
   const customer = job ? await one<{ class_code: string }>(db, "SELECT class_code FROM customers WHERE id = ?", job.customer_id) : null;
   const classRow = await one<{ discount_pct: number }>(db, "SELECT discount_pct FROM customer_classes WHERE code = ?", customer?.class_code ?? "home_owner");
   const settings = await loadSettings(db);
@@ -1247,10 +1724,10 @@ async function recalcVersion(db: D1Database, versionId: number): Promise<void> {
   for (const item of items) {
     try {
       const system = await loadSystem(db, item.system_code);
-      const input = JSON.parse(item.input_json) as DesignInput;
+      const input = applyBarrier(JSON.parse(item.input_json) as DesignInput, barrierOfJob(job?.barrier));
       const result = designItem(system, input);
       const priced = await priceDesign(db, result, settings, input.finishGroup, resolved.pct, item.manual_sell);
-      await run(db, "UPDATE quote_items SET result_json = ?, price_json = ? WHERE id = ?", JSON.stringify(result), JSON.stringify(priced), item.id);
+      await run(db, "UPDATE quote_items SET input_json = ?, result_json = ?, price_json = ? WHERE id = ?", JSON.stringify(input), JSON.stringify(result), JSON.stringify(priced), item.id);
       cost += priced.cost;
       gross += priced.gross;
       nett += priced.nett;
@@ -1304,7 +1781,7 @@ async function renderItem(c: Context<AppVars>, saving: boolean): Promise<Respons
       systemCode = body.system || systemCode;
       description = parsed.description || description;
       manualSell = parsed.manualSell;
-      input = parsed.input;
+      input = applyBarrier(parsed.input, barrierOfJob(ctx.job.barrier));
       await run(
         c.env.DB,
         "UPDATE quote_items SET system_code = ?, description = ?, input_json = ?, manual_sell = ? WHERE id = ?",
@@ -1325,7 +1802,7 @@ async function renderItem(c: Context<AppVars>, saving: boolean): Promise<Respons
     item.id,
   );
   const system = await loadSystem(c.env.DB, fresh?.system_code ?? systemCode);
-  const shownInput = fresh ? (JSON.parse(fresh.input_json) as DesignInput) : input;
+  const shownInput = applyBarrier(fresh ? (JSON.parse(fresh.input_json) as DesignInput) : input, barrierOfJob(ctx.job.barrier));
   const systems = await many<{ code: string; name: string; active: number; completeness: string }>(
     c.env.DB,
     "SELECT code, name, active, completeness FROM systems WHERE active = 1 OR code = ? ORDER BY name",
@@ -1355,6 +1832,8 @@ async function renderItem(c: Context<AppVars>, saving: boolean): Promise<Respons
       result,
       priced,
       editable,
+      showSell: can(c.get("user"), "financials"),
+      showCost: can(c.get("user"), "costs"),
       error,
       extraLinks: quoteLinks(jobId, versionId, ctx.version.status) + `<p class="noprint"><form method="post" action="/app/jobs/${jobId}/quotes/${versionId}/po"><button type="submit">Create purchase order</button></form></p>`,
     }),

@@ -45,7 +45,13 @@ export async function loadSettings(db: D1Database): Promise<SettingsRow> {
 
 export async function loadSystem(db: D1Database, code: string): Promise<SystemDef> {
   const row = await one<SystemRow>(db, "SELECT definition_json FROM systems WHERE code = ?", code);
-  if (row?.definition_json) return JSON.parse(row.definition_json) as SystemDef;
+  if (row?.definition_json) {
+    const parsed = JSON.parse(row.definition_json) as SystemDef;
+    const known = getSystem(code);
+    // The seeded Safa-Slat row is an empty shell. Use the catalogue until someone saves real rules.
+    if (known && known.rules.length > 0 && (!parsed.rules || parsed.rules.length === 0)) return known;
+    return parsed;
+  }
   const known = getSystem(code);
   if (known) return known;
   return {
@@ -247,8 +253,10 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
     glassInterlayer: body.interlayer || "none",
     sideRail: body.side_rail === "1",
     finishGroup: body.finish || "PC1",
-    occupancy: body.occupancy === "pool" || body.occupancy === "other" ? body.occupancy : "housing",
-    childrenPresent: body.children !== "0",
+    occupancy: "housing",
+    childrenPresent: true,
+    slatCode: body.slat_code === "STH" ? "STH" : body.slat_code === "SAF" ? "SAF" : undefined,
+    slatAxis: body.slat_axis === "vertical" ? "vertical" : body.slat_axis === "horizontal" ? "horizontal" : undefined,
     colourName: body.colour || "",
     edgework: body.edgework || "flat polish",
     sections,

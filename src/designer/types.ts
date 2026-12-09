@@ -1,5 +1,7 @@
 export type Fixing = "face" | "top";
 export type Occupancy = "housing" | "other" | "pool";
+/** housing = Residential F4, other = Commercial F4, pool = F9, none = no barrier checks. */
+export type BarrierRule = "housing" | "other" | "pool" | "none";
 export type Completeness = "complete" | "partial" | "incomplete";
 export type RuleGroup = "cut" | "glass" | "hardware" | "milling" | "labour" | "edgework" | "note";
 export type LineCategory = "aluminium" | "hardware" | "glass" | "labour" | "other";
@@ -61,6 +63,8 @@ export interface DesignInput {
   sideRail?: boolean;
   finishGroup: string;
   occupancy: Occupancy;
+  /** Set from the job type. When omitted, occupancy is used. */
+  barrier?: BarrierRule;
   childrenPresent: boolean;
   /** Overrides the active bottom-rail deduction for this run. */
   bottomDeductMm?: number;
@@ -69,6 +73,9 @@ export interface DesignInput {
   basePlateOverride?: string;
   colourName?: string;
   edgework?: string;
+  /** SAF is 50 × 16. STH is the 70 × 19 Structa-Slat. */
+  slatCode?: string;
+  slatAxis?: "horizontal" | "vertical";
   edgeworkByPane?: Record<string, string>;
   holes?: HoleSpec[];
   cutouts?: CutoutSpec[];
@@ -91,7 +98,7 @@ export interface Rule {
   when?: string;
   unit: "mm" | "each" | "m" | "m2" | "min" | "pane";
   role?: string;
-  draw?: "punched" | "even" | "glass";
+  draw?: "punched" | "even" | "glass" | "slats";
   category?: LineCategory;
   notes?: string;
   /** Copies this rule's cut length into the formula context, and into sum<Name>. */
@@ -155,6 +162,9 @@ export interface BomLine {
 export interface InfillMark {
   xMm: number;
   widthMm: number;
+  /** "up" is a vertical member. "across" is a horizontal slat at yMm. */
+  axis?: "up" | "across";
+  yMm?: number;
 }
 
 export interface BayDrawing {

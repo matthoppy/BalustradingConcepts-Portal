@@ -43,7 +43,33 @@ Reusable offcuts start at 500 mm. The store is used before a new bar is opened. 
 
 ## Compliance warnings
 
-Warnings do not remove lines from the bill. Housing decks warn under 1000 mm, housing stairs under 900 mm, other buildings under 1100 mm (stairs still 900 mm), pools under 1200 mm. The 100 mm sphere, the stair 150 mm sphere, post spacing and glass thickness are warnings too.
+Warnings do not remove lines from the bill. The job type sets the check: Residential is housing F4 (1000 mm level, 900 mm on stairs, clear gaps 98 mm or less), Commercial is the other-building F4 (1100 mm level, stairs still 900 mm, 98 mm gaps), Pool fence warns under F9 (1200 mm even on stairs, a 100 mm sphere), and Heat pump cover skips the barrier checks. Full F9, including the 900 mm non-climbable zone and a self-closing gate, is not modelled. The stair 150 mm sphere, post spacing and glass thickness are warnings too.
+
+## Safa-Slat
+
+Matt confirmed BCL still sells Unex Safa-Slat. The public brochure and product notes give the slat sizes, the infill, the fixings and the limits below. They do not publish the post-centre table (that sits in the fabricators’ manual), so the span bands are a placeholder. Edit `sMaxMm` on the Safa-Slat system when the real figures are to hand. A bay over the placeholder warns, and the warning says the number is not Unex’s.
+
+| Item | Assumption |
+| --- | --- |
+| SAF | 50 × 16 mm, stock 10 m in the price book |
+| STH Structa-Slat | 70 × 19 mm, stock 6 m, longer placeholder spans |
+| Default gap | 98 mm on a barrier, equal gaps including both ends |
+| Screen | A larger gap is allowed and flagged. It is not a barrier |
+| Unex brochure | F4 slat gap 14 mm, and the AIAP infill is predrilled at 13 mm. A quote gap above 14 mm is milled and noted, not blocked |
+| Bottom clear | 80 mm under the first slat. The brochure wants this under 100 mm |
+| Top clear | 40 mm under the top rail |
+| Slat cut | Bay width minus 20 mm (horizontal). Vertical slats use height minus the two clears |
+| Posts | Worked out from the placeholder span when the post count is 0. Face-fix length is height + PLA − 25 mm |
+| Post extrusion | VPH2 until a SAFA SLAT POSTS component code is in the price book. V6 stored that family |
+| Hole pitch | 100 mm, a setting on the system. Independent of the slat gap |
+| Screws | 2 per SAF slat, 4 per STH, code SSTHG12050T17 |
+| Face fix | 4 × BCSM608165 and washers per post. Top fix uses the same rod and dome nut as Avon |
+| Height | Published statements cover up to 1200 mm. Not for occupancy C5 or F/G loads |
+| Kerf | The company 3.5 mm kerf is between pieces on the bar. It is not added to the finished length |
+
+Placeholder spans, millimetres of bay, by slat and height: SAF 1000 → 1200, 1100 → 1050, 1200 → 900. STH 1000 → 1600, 1100 → 1400, 1200 → 1200.
+
+A 1000 mm high, 2400 mm run at a 98 mm target with SAF gives two 1200 mm bays, three posts, six slats per bay and an equal gap of 82.9 mm. Each slat is cut at 1180 mm.
 
 ## Pricing
 

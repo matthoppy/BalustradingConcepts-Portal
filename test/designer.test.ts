@@ -404,3 +404,136 @@ describe("catalogue", () => {
     expect(result.panes.length).toBeGreaterThan(0);
   });
 });
+
+describe("job type barrier checks", () => {
+  const straight = {
+    ...base,
+    fixing: "face" as const,
+    substrate: "concrete",
+    posts: 2,
+    capProfile: "VRE",
+    postProfile: "VPE",
+    glassCode: "",
+    glassThicknessMm: 0,
+    sections: [{ lengthMm: 2000 }],
+  };
+
+  it("uses 1000 mm on the level for residential and 900 mm on stairs", () => {
+    const ok = design(getSystem("ascot")!, { ...straight, heightMm: 1000, barrier: "housing" });
+    expect(ok.warnings.some((warning) => warning.code === "f4-height")).toBe(false);
+    const low = design(getSystem("ascot")!, { ...straight, heightMm: 999, barrier: "housing" });
+    expect(low.warnings.some((warning) => warning.code === "f4-height" && warning.message.includes("1000"))).toBe(true);
+    const stair = design(getSystem("ascot")!, {
+      ...straight,
+      heightMm: 899,
+      barrier: "housing",
+      sections: [{ lengthMm: 0, pitchEntry: "steps", stepCount: 6, riserMm: 180, treadMm: 240, bays: 2 }],
+    });
+    expect(stair.warnings.some((warning) => warning.code === "f4-height" && warning.message.includes("900"))).toBe(true);
+  });
+
+  it("uses 1100 mm for commercial and 1200 mm for a pool fence, and skips a heat pump cover", () => {
+    const commercial = design(getSystem("ascot")!, { ...straight, heightMm: 1000, barrier: "other" });
+    expect(commercial.warnings.some((warning) => warning.code === "f4-height" && warning.message.includes("1100"))).toBe(true);
+    const pool = design(getSystem("ascot")!, { ...straight, heightMm: 1100, barrier: "pool" });
+    expect(pool.warnings.some((warning) => warning.code === "f9-height" && warning.message.includes("1200"))).toBe(true);
+    expect(pool.warnings.some((warning) => warning.code === "f9-gap")).toBe(false);
+    const wider = structuredClone(getSystem("ascot")!) as SystemDef;
+    wider.parameters.punchedPitch = 117;
+    const open = design(wider, { ...straight, heightMm: 1200, barrier: "pool" });
+    expect(open.warnings.some((warning) => warning.code === "f9-gap")).toBe(true);
+    const cover = design(getSystem("ascot")!, { ...straight, heightMm: 500, barrier: "none" });
+    expect(cover.warnings.some((warning) => warning.code === "f4-height" || warning.code === "f9-height")).toBe(false);
+  });
+});
+
+describe("Safa-Slat", () => {
+  it("is an active style with an even-gap worked example", () => {
+    const system = getSystem("safa-slat");
+    expect(system?.active).toBe(true);
+    const result = design(system!, {
+      ...base,
+      heightMm: 1000,
+      gapMm: 98,
+      fixing: "face",
+      substrate: "concrete",
+      posts: 0,
+      plaMm: 0,
+      capProfile: "PRR",
+      postProfile: "VPH2",
+      glassCode: "",
+      glassThicknessMm: 0,
+      slatCode: "SAF",
+      slatAxis: "horizontal",
+      barrier: "housing",
+      sections: [{ lengthMm: 2400 }],
+    });
+    expect(result.meta.posts).toBe(3);
+    expect(result.meta.bays).toBe(2);
+    expect(qty(result, "SAF", 1180)).toBe(12);
+    expect(qty(result, "AIAP", 960)).toBe(4);
+    expect(qty(result, "VPH2", 975)).toBe(3);
+    expect(qty(result, "PRR", 2360)).toBe(1);
+    expect(qty(result, "SSTHG12050T17")).toBe(24);
+    expect(qty(result, "BCSM608165")).toBe(12);
+    const holes = result.lines.find((item) => item.code === "MILL-SAFA-POST");
+    expect(holes?.qty).toBe(24);
+    const slat = line(result, "SAF", 1180);
+    expect(slat?.notes).toContain("3.5 mm");
+    const bay = result.drawing.sections[0]?.bays[0];
+    expect(bay?.infill).toHaveLength(6);
+    expect(bay?.infill[0]?.axis).toBe("across");
+    expect(bay?.infill[0]?.yMm).toBeGreaterThan(80);
+    expect(bay?.infill[5]?.yMm).toBeLessThan(1000);
+    expect(renderElevation(result.drawing)).toContain("infill");
+    expect(result.warnings.some((warning) => warning.code === "f4-gap")).toBe(false);
+    expect(result.warnings.some((warning) => warning.code === "safa-brochure-gap")).toBe(true);
+    expect(result.warnings.some((warning) => warning.message.includes("placeholder"))).toBe(false);
+
+    const plan = optimiseCuts({
+      stockLengthMm: 10000,
+      kerfMm: 3.5,
+      minOffcutMm: 500,
+      pieces: [{ lengthMm: 1180, qty: 12, label: "SAF" }],
+    });
+    expect(plan.unplaced).toHaveLength(0);
+    expect(plan.bars.length).toBe(2);
+    expect(plan.pieceMm).toBe(1180 * 12);
+
+    const wide = design(system!, {
+      ...base,
+      heightMm: 1000,
+      gapMm: 98,
+      fixing: "face",
+      substrate: "concrete",
+      posts: 2,
+      capProfile: "PRR",
+      postProfile: "VPH2",
+      glassCode: "",
+      glassThicknessMm: 0,
+      slatCode: "SAF",
+      slatAxis: "horizontal",
+      sections: [{ lengthMm: 3000 }],
+    });
+    expect(wide.warnings.some((warning) => warning.code === "post-spacing" && warning.message.includes("placeholder"))).toBe(true);
+
+    const screen = design(system!, {
+      ...base,
+      heightMm: 1000,
+      gapMm: 150,
+      fixing: "face",
+      substrate: "concrete",
+      posts: 3,
+      capProfile: "PRR",
+      postProfile: "VPH2",
+      glassCode: "",
+      glassThicknessMm: 0,
+      slatCode: "SAF",
+      slatAxis: "horizontal",
+      barrier: "none",
+      sections: [{ lengthMm: 2400 }],
+    });
+    expect(screen.warnings.some((warning) => warning.code === "safa-screen-gap")).toBe(true);
+    expect(screen.warnings.some((warning) => warning.code === "f4-height")).toBe(false);
+  });
+});

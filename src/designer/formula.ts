@@ -60,6 +60,31 @@ export function punchedCount(
   return n;
 }
 
+/**
+ * How many slats fit in an opening when the gaps, including both ends, are equal.
+ * n is the smallest count whose equal gap is at most the target. A target of 0
+ * still returns a count only when the slat itself fits.
+ */
+export function evenSlatCount(opening: number, slat: number, targetGap: number): number {
+  if (!(opening > slat) || !(slat > 0) || targetGap < 0) return 0;
+  const maxFit = Math.floor((opening + targetGap) / (slat + targetGap) + 1e-9);
+  let n = Math.max(1, Math.ceil((opening - targetGap) / (slat + targetGap) - 1e-9));
+  if (n > maxFit) n = maxFit;
+  while (n > 1 && n * slat >= opening - 0.05) n -= 1;
+  while (n < maxFit) {
+    const gap = (opening - n * slat) / (n + 1);
+    if (gap <= targetGap + 0.05) break;
+    n += 1;
+  }
+  if (n < 1 || n * slat >= opening) return 0;
+  return n;
+}
+
+export function evenSlatGap(opening: number, count: number, slat: number): number {
+  if (count <= 0) return opening;
+  return (opening - count * slat) / (count + 1);
+}
+
 export function punchedEndGap(
   opening: number,
   count: number,
@@ -321,6 +346,10 @@ function callFn(name: string, args: FormulaValue[], label: string): FormulaValue
     case "punchedCount": {
       const [a, b, c, d] = nums();
       return punchedCount(a!, b!, c!, d!);
+    }
+    case "evenSlatCount": {
+      const [a, b, c] = nums();
+      return evenSlatCount(a!, b!, c!);
     }
     default:
       throw new Error(`Unknown function ${name} in ${label}`);

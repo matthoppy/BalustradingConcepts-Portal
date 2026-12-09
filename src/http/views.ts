@@ -17,6 +17,8 @@ export function designerView(opts: {
   result: DesignResult | null;
   priced: PricedQuote | null;
   editable: boolean;
+  showSell: boolean;
+  showCost: boolean;
   error?: string;
   extraLinks?: string;
 }): string {
@@ -79,7 +81,7 @@ export function designerView(opts: {
 
   const bom = opts.result
     ? `<table>
-        <thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Cut mm</th><th>Ends</th><th>Sell</th></tr></thead>
+        <thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Cut mm</th><th>Ends</th>${opts.showSell ? "<th>Sell</th>" : ""}${opts.showCost ? "<th>Cost</th>" : ""}</tr></thead>
         <tbody>
           ${opts.result.lines
             .map((line) => {
@@ -95,13 +97,14 @@ export function designerView(opts: {
                 <td>${line.qty} ${esc(line.unit)}</td>
                 <td>${esc(size)}</td>
                 <td>${esc(angles)}</td>
-                <td>${priced ? money(priced.sell) : ""}${priced?.missingPrice ? ` <span class="muted">no price</span>` : ""}</td>
+                ${opts.showSell ? `<td>${priced ? money(priced.sell) : ""}${priced?.missingPrice ? ` <span class="muted">no price</span>` : ""}</td>` : ""}
+                ${opts.showCost ? `<td>${priced ? money(priced.cost) : ""}</td>` : ""}
               </tr>`;
             })
             .join("")}
           ${(opts.priced?.lines ?? [])
             .filter((row) => row.line.code === "MANUAL")
-            .map((row) => `<tr><td>MANUAL</td><td>${esc(row.line.description)}</td><td>1</td><td></td><td></td><td>${money(row.sell)}</td></tr>`)
+            .map((row) => `<tr><td>MANUAL</td><td>${esc(row.line.description)}</td><td>1</td><td></td><td></td>${opts.showSell ? `<td>${money(row.sell)}</td>` : ""}${opts.showCost ? `<td>${money(row.cost)}</td>` : ""}</tr>`)
             .join("")}
         </tbody>
       </table>`
@@ -110,21 +113,17 @@ export function designerView(opts: {
   const totals = opts.priced
     ? `<div class="card">
         <div class="row">
-          <span>Cost ${money(opts.priced.cost)}</span>
-          <span>Sell ${money(opts.priced.gross)}</span>
-          <span>Discount ${money(opts.priced.discountAmount)}</span>
-          <span>Nett ${money(opts.priced.nett)}</span>
-          <span>GST ${money(opts.priced.gst)}</span>
-          <strong>Total ${money(opts.priced.total)}</strong>
+          ${opts.showCost ? `<span>Cost ${money(opts.priced.cost)}</span>` : ""}
+          ${opts.showSell ? `<span>Sell ${money(opts.priced.gross)}</span><span>Discount ${money(opts.priced.discountAmount)}</span><span>Nett ${money(opts.priced.nett)}</span><span>GST ${money(opts.priced.gst)}</span><strong>Total ${money(opts.priced.total)}</strong>` : ""}
         </div>
-        <p class="muted">Sell is cost times the category markup, then the quote discount, then 15% GST. Missing prices count as zero and are marked on the line.</p>
+        ${opts.showCost ? `<p class="muted">Sell is cost times the category markup, then the quote discount, then GST. Missing prices count as zero and are marked on the line.</p>` : ""}
       </div>`
     : "";
 
   const drawing = opts.result ? renderElevation(opts.result.drawing) : "";
 
   return `<h1>${esc(system.name)}</h1>
-    <p class="muted">${esc(system.summary)}</p>
+    <p class="muted">${esc(system.summary)} Barrier height and gaps follow the job type.</p>
     ${system.completeness !== "complete" ? `<div class="warn">${esc(system.name)} is ${system.completeness}. Calculated lines may be missing. A manual price can be added below. ${esc(system.decisionNotes)}</div>` : ""}
     ${opts.error ? `<div class="warn">${esc(opts.error)}</div>` : ""}
     <form method="post" action="${esc(opts.action)}">
@@ -136,7 +135,9 @@ export function designerView(opts: {
         <div><label>Substrate</label><select name="substrate" ${lock}>${SUBSTRATES.map((name) => `<option ${name === input.substrate ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></div>
         <div><label>Posts</label><input name="posts" value="${input.posts}" inputmode="numeric" ${lock}></div>
         <div><label>Wall ends</label><input name="wall_ends" value="${input.wallEnds}" inputmode="numeric" ${lock}></div>
-        <div><label>Gap mm</label><input name="gap" value="${input.gapMm}" inputmode="decimal" ${lock}></div>
+        <div><label>${system.code === "safa-slat" ? "Gap between slats, mm" : "Gap mm"}</label><input name="gap" value="${input.gapMm}" inputmode="decimal" ${lock}></div>
+        ${system.code === "safa-slat" ? `<div><label>Slat size</label><select name="slat_code" ${lock}><option value="SAF" ${input.slatCode === "STH" ? "" : "selected"}>SAF 50 × 16</option><option value="STH" ${input.slatCode === "STH" ? "selected" : ""}>STH 70 × 19</option></select></div>
+        <div><label>Slat direction</label><select name="slat_axis" ${lock}><option value="horizontal" ${input.slatAxis === "vertical" ? "" : "selected"}>Horizontal</option><option value="vertical" ${input.slatAxis === "vertical" ? "selected" : ""}>Vertical</option></select></div>` : ""}
         <div><label>PLA mm</label><input name="pla" value="${input.plaMm}" inputmode="decimal" ${lock}></div>
         <div><label>Top rail</label><input name="cap" value="${esc(input.capProfile)}" ${lock}></div>
         <div><label>Post</label><input name="post" value="${esc(input.postProfile)}" ${lock}></div>
@@ -146,12 +147,6 @@ export function designerView(opts: {
         <div><label>Interlayer</label><select name="interlayer" ${lock}>${["none", "SGP", "PVB", "EVA"].map((name) => `<option ${name === (input.glassInterlayer || "none") ? "selected" : ""}>${name}</option>`).join("")}</select></div>
         <div><label>Side rail (Vetro)</label><select name="side_rail" ${lock}><option value="0" ${input.sideRail ? "" : "selected"}>No</option><option value="1" ${input.sideRail ? "selected" : ""}>Yes</option></select></div>
         <div><label>Finish</label><select name="finish" ${lock}>${FINISHES.map((name) => `<option ${name === input.finishGroup ? "selected" : ""}>${name}</option>`).join("")}</select></div>
-        <div><label>Occupancy</label><select name="occupancy" ${lock}>
-          <option value="housing" ${input.occupancy === "housing" ? "selected" : ""}>Housing</option>
-          <option value="other" ${input.occupancy === "other" ? "selected" : ""}>Other building</option>
-          <option value="pool" ${input.occupancy === "pool" ? "selected" : ""}>Pool</option>
-        </select></div>
-        <div><label>Children</label><select name="children" ${lock}><option value="1" ${input.childrenPresent ? "selected" : ""}>Yes, 100 mm sphere</option><option value="0" ${input.childrenPresent ? "" : "selected"}>No</option></select></div>
         <div><label>Colour name</label><input name="colour" value="${esc(input.colourName ?? "")}" ${lock}></div>
         <div><label>Edgework</label><input name="edgework" value="${esc(input.edgework ?? "flat polish")}" ${lock}></div>
         <div><label>Bottom deduct override mm</label><input name="bottom_deduct" value="${input.bottomDeductMm ?? ""}" ${lock}></div>

@@ -63,10 +63,21 @@ export function renderElevation(model: DrawingModel): string {
         );
       }
       for (const infill of bay.infill) {
-        const u = (along + infill.xMm) / slope;
-        const ix = x0 + (x1 - x0) * u;
-        const iy = y0 + (y1 - y0) * u;
-        parts.push(line(ix, yOf(iy, under), ix, yOf(iy, height - 8), "infill"));
+        if (infill.axis === "across") {
+          const y = infill.yMm ?? under;
+          const u0 = along / slope;
+          const u1 = (along + bay.widthMm) / slope;
+          const sx0 = x0 + (x1 - x0) * u0;
+          const sy0 = y0 + (y1 - y0) * u0;
+          const sx1 = x0 + (x1 - x0) * u1;
+          const sy1 = y0 + (y1 - y0) * u1;
+          parts.push(line(sx0, yOf(sy0, y), sx1, yOf(sy1, y), "infill"));
+        } else {
+          const u = (along + infill.xMm) / slope;
+          const ix = x0 + (x1 - x0) * u;
+          const iy = y0 + (y1 - y0) * u;
+          parts.push(line(ix, yOf(iy, under), ix, yOf(iy, height - 8), "infill"));
+        }
       }
       along += bay.widthMm;
     });

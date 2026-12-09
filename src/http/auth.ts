@@ -1,10 +1,14 @@
 const ITERATIONS = 100000;
 
+import type { PermissionMap } from "./permissions";
+
 export interface SessionUser {
   id: number;
   email: string;
   name: string;
   role: string;
+  admin: boolean;
+  permissions: PermissionMap;
 }
 
 function bytesToB64(bytes: Uint8Array): string {

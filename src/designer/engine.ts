@@ -104,7 +104,37 @@ function layout(system: SystemDef, input: DesignInput): { sections: BuiltSection
   return { sections, bays };
 }
 
+function bandLimit(table: Array<[number, number]> | undefined, height: number): number {
+  if (!table || table.length === 0) return 1200;
+  const sorted = [...table].sort((a, b) => a[0] - b[0]);
+  for (const [h, value] of sorted) if (height <= h) return value;
+  return sorted[sorted.length - 1]![1];
+}
+
+function prepareInput(system: SystemDef, input: DesignInput): DesignInput {
+  const next: DesignInput = { ...input, sections: input.sections.map((section) => ({ ...section })) };
+  if (system.sharedBlocks.includes("safa-slats")) {
+    if (!next.slatCode) next.slatCode = "SAF";
+    if (next.slatCode !== "STH") next.slatCode = "SAF";
+    if (!next.slatAxis) next.slatAxis = "horizontal";
+    if (!(next.gapMm > 0)) next.gapMm = 98;
+    if (!next.postProfile) next.postProfile = "VPH2";
+    if (!next.capProfile) next.capProfile = "PRR";
+  }
+  if (!system.sharedBlocks.includes("auto-posts") || next.posts >= 2 || next.sections.length !== 1) return next;
+  const section = next.sections[0]!;
+  if (section.bays || (section.bayWidthsMm && section.bayWidthsMm.length > 0)) return next;
+  const [resolved] = resolveSegments([section]);
+  const length = resolved?.slopeMm ?? section.lengthMm;
+  const key = next.slatCode || next.postProfile || "SAF";
+  const limit = bandLimit(system.sMaxMm?.[key] ?? system.sMaxMm?.SAF ?? system.sMaxMm?.VPH2, next.heightMm);
+  const bayCount = Math.max(1, Math.ceil(length / limit - 1e-9));
+  next.posts = bayCount + 1;
+  return next;
+}
+
 export function design(system: SystemDef, input: DesignInput): DesignResult {
+  input = prepareInput(system, input);
   const { sections, bays } = layout(system, input);
   const plates = resolvePlates(system.code, input);
   const corners = sections.filter((s) => s.cornerAfter).length;
@@ -134,6 +164,10 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     inlinePlate: plates.inline,
     cornerPlate: plates.corner,
     endCapCode: endCapFor(input.capProfile),
+    slatCode: input.slatCode || "SAF",
+    slatAxis: input.slatAxis || "horizontal",
+    slatFace: (input.slatCode === "STH" ? system.parameters.slatFaceSth : system.parameters.slatFaceSaf) ?? 50,
+    screwsPerSlat: (input.slatCode === "STH" ? system.parameters.screwsPerSlatSth : system.parameters.screwsPerSlatSaf) ?? 2,
     infillCount: 0,
     sumBottomRail: 0,
     sumTopInner: 0,
@@ -398,6 +432,21 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
       xMm: offset + endGap + width / 2 + i * pitch,
       widthMm: width,
     }));
+  }
+  if (rule.draw === "slats" && line.qty > 0) {
+    const n = Math.round(line.qty);
+    const face = Number(ctx.slatFace ?? 50);
+    const vertical = String(ctx.slatAxis || "horizontal") === "vertical";
+    const opening = vertical
+      ? bayWidth - Number(ctx.slatDeduct ?? 0)
+      : Number(ctx.H ?? 0) - Number(ctx.bottomClear ?? 0) - Number(ctx.topClear ?? 0);
+    const end = n > 0 ? (opening - n * face) / (n + 1) : 0;
+    const step = face + end;
+    bay.infill = Array.from({ length: n }, (_, i) =>
+      vertical
+        ? { xMm: end + face / 2 + i * step, widthMm: face, axis: "up" as const }
+        : { xMm: 0, yMm: Number(ctx.bottomClear ?? 0) + end + face / 2 + i * step, widthMm: face, axis: "across" as const },
+    );
   }
   if (rule.draw === "even" && line.qty > 0) {
     const n = Math.round(line.qty);

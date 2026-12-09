@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { app } from "../src/app";
 import { hashPassword, signSession } from "../src/http/auth";
@@ -10,7 +11,7 @@ const SECRET = "test-session-secret-value";
 function database() {
   const db = memoryDb();
   for (const file of ["0001_schema.sql", "0002_seed.sql", "0005_auth.sql", "0006_roles_jobs.sql"]) {
-    db.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), "utf8"));
+    db.exec(readFileSync(fileURLToPath(new URL(`../migrations/${file}`, import.meta.url).href), "utf8"));
   }
   return db;
 }

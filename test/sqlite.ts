@@ -11,13 +11,13 @@ export function asD1(db: DatabaseSync): D1Database {
       return statement(sql, next);
     },
     async first<T>() {
-      return (db.prepare(sql).get(...values) as T | undefined) ?? null;
+      return (db.prepare(sql).get(...(values as Array<string | number | null | bigint>)) as T | undefined) ?? null;
     },
     async all<T>() {
-      return { results: db.prepare(sql).all(...values) as T[] };
+      return { results: db.prepare(sql).all(...(values as Array<string | number | null | bigint>)) as T[] };
     },
     async run() {
-      const info = db.prepare(sql).run(...values);
+      const info = db.prepare(sql).run(...(values as Array<string | number | null | bigint>));
       return { success: true, meta: { last_row_id: Number(info.lastInsertRowid), changes: info.changes } };
     },
   });

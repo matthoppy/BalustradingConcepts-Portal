@@ -308,7 +308,7 @@ const panorama: SystemDef = {
   ],
 };
 
-function shell(code: string, name: string, family: string, active: boolean, summary: string): SystemDef {
+function shell(code: string, name: string, family: string, active: boolean, summary: string, notes?: string): SystemDef {
   return {
     code,
     name,
@@ -318,9 +318,9 @@ function shell(code: string, name: string, family: string, active: boolean, summ
     postless: false,
     usesGlass: false,
     summary,
-    decisionNotes: active
+    decisionNotes: notes ?? (active
       ? "BCL product. No Unex deduction set was in the V6 extract, so nothing is calculated yet."
-      : "In the supplier range. Not quoted by BCL in 2026, so it stays inactive until Matt says otherwise. Wilton is omitted entirely.",
+      : "In the supplier range. Not quoted by BCL in 2026, so it stays inactive until Matt says otherwise. Wilton is omitted entirely."),
     sharedBlocks: [],
     defaults: { heightMm: 1000, gapMm: 0, fixing: "face", posts: 2, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
     parameters: { ...POST_PARAMS },
@@ -346,7 +346,7 @@ export const SYSTEMS: SystemDef[] = [
   shell("metropolis", "Metropolis", "framed_glass", false, "Quoted in 2025 only. Inactive until Matt confirms."),
   shell("hampton", "Hampton", "other", false, "Supplier range, not quoted by BCL in 2026."),
   shell("henley", "Henley", "other", false, "Supplier range, not quoted by BCL in 2026."),
-  shell("safa-slat", "Safa-Slat", "other", false, "Supplier range, not quoted by BCL in 2026."),
+  shell("safa-slat", "Safa-Slat", "other", true, "Unex slat style. Back in the quote list (Matt, 9 Dec 2026); no rules yet, so price it as a manual line.", "Switched on by Matt on 9 Dec 2026. No Safa-Slat deduction set was in the V6 extract, so nothing is calculated yet; quotes take a manual sell price until rules are added."),
   shell("surreal", "Surreal", "other", false, "Supplier range, not quoted by BCL in 2026."),
   shell("arena-points", "Arena-Points", "other", false, "Supplier range, not quoted by BCL in 2026."),
   shell("glasstrut", "GlasStrut", "other", false, "Supplier range, not quoted by BCL in 2026."),

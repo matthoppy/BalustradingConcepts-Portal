@@ -10,7 +10,7 @@ Dates are text. The app writes `datetime('now')` (`YYYY-MM-DD HH:MM:SS`) and for
 
 A person who can log in. Passwords are chosen by that person. Do not import password hashes from V6.
 
-`id` integer primary key. `email` text unique. `name` text. `role` text, legacy label, default `staff`. `password_hash` text. `is_demo` integer default 0. `created_at` text. `role_id` integer, added later, points at `roles.id`.
+`id` integer primary key. `email` text unique. `name` text. `role` text, legacy label, default `staff`. `password_hash` text. `is_demo` integer default 0. `created_at` text. `role_id` integer, added later, points at `roles.id`. `calendar_token` text, unique when set, added by `0008_schedule.sql`. It is the secret in that person's iCal link. Leave it null on import.
 
 ## roles
 
@@ -76,7 +76,7 @@ Seeded rows: `residential` / housing, `commercial` / other, `pool` / pool, `heat
 
 One job. `number` is unique (`BC-00001`). `customer_id` is required. `occupancy` remains for the designer (`housing`, `other`, `pool`) and should match the job type. `children_present` is stored as 1. The form no longer asks it.
 
-`id` integer primary key. `number` text unique. `customer_id` integer. `site_id` integer. `title` text. `status` text default `lead`. `occupancy` text default `housing`. `children_present` integer default 1. `notes` text. `is_demo` integer default 0. `created_at` text. `updated_at` text. `job_type_code` text default `residential`. `lead_source` text. `assignee_id` integer. `priority` text default `normal` (`low`, `normal`, `high`). `tags` text. `customer_ref` text. `variation_code` text. `region` text. `comments` text. `access_notes` text. `floor_level` text. `substrate` text. `fixing` text. `consent_required` integer. `consent_number` text. `styles` text. `approx_metres` real. `glass_spec` text. `finish_colour` text. `scope` text. `enquiry_date` text. `rfq_date` text. `quote_date` text. `quote_due` text. `quote_closed` text. `measure_date` text. `install_date` text. `lead_time_days` integer. `builder_name` text. `architect_name` text. `site_contact_name` text. `site_contact_phone` text. `site_contact_email` text.
+`id` integer primary key. `number` text unique. `customer_id` integer. `site_id` integer. `title` text. `status` text default `lead`. `occupancy` text default `housing`. `children_present` integer default 1. `notes` text. `is_demo` integer default 0. `created_at` text. `updated_at` text. `job_type_code` text default `residential`. `lead_source` text. `assignee_id` integer. `priority` text default `normal` (`low`, `normal`, `high`). `tags` text. `customer_ref` text. `variation_code` text. `region` text. `comments` text. `access_notes` text. `floor_level` text. `substrate` text. `fixing` text. `consent_required` integer. `consent_number` text. `styles` text. `approx_metres` real. `glass_spec` text. `finish_colour` text. `scope` text. `enquiry_date` text. `rfq_date` text. `quote_date` text. `quote_due` text. `quote_closed` text. `measure_date` text. `install_date` text. `lead_time_days` integer. `builder_name` text. `architect_name` text. `site_contact_name` text. `site_contact_phone` text. `site_contact_email` text. `delivery_date` text. `workshop_date` text. The last two are added by `0008_schedule.sql` and stay null until someone books a delivery or a workshop.
 
 `status` values: `lead`, `measure`, `quote_sent`, `accepted`, `deposit_paid`, `in_production`, `installed`, `invoiced`, `paid`, `lost`, `cancelled`.
 
@@ -181,6 +181,16 @@ Reusable bar offcuts. `id` integer primary key. `profile_code` text. `length_mm`
 One row, `id` 1, for the Xero connection. Leave it empty until Xero is connected. Do not import tokens.
 
 `access_token` text. `refresh_token` text. `expires_at` text. `tenant_id` text. `tenant_name` text.
+
+## schedule_bookings
+
+A measure, install, delivery, or workshop booking on one job. Added by `0008_schedule.sql`. Saving a booking writes that job's matching date (`measure_date`, `install_date`, `delivery_date`, or `workshop_date`) and may move the stage forward. It does not rewrite other jobs.
+
+`id` integer primary key. `job_id` integer. `kind` text (`measure`, `install`, `delivery`, `workshop`). `title` text. `starts_at` text (`YYYY-MM-DD HH:MM`). `ends_at` text. `address` text. `notes` text. `created_by` integer. `created_at` text. `updated_at` text.
+
+## schedule_assignees
+
+Who is on a booking. One row per person. Primary key `(booking_id, staff_id)`.
 
 ## xero_links
 

@@ -2,6 +2,27 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { optimiseCuts } from "./cutting";
 import { applyBarrier } from "./designer/checks";
+import { dashboardHtml, aucklandToday } from "./http/dashboard";
+import {
+  bookingDetail,
+  bookingFormHtml,
+  bookingsBetween,
+  calendarHtml,
+  defaultAddress,
+  ensureCalendarToken,
+  feedUrl,
+  icalForToken,
+  jobChoices,
+  kindMeta,
+  moveBooking,
+  myBookings,
+  myScheduleHtml,
+  readBookingForm,
+  saveBooking,
+  shiftBooking,
+  staffChoices,
+  viewRange,
+} from "./http/schedule";
 import { hostAllowed, originAllowed, secureCookie, sessionSecret } from "./env";
 import { FAVICON_PNG, LOGO_PNG } from "./http/brand-assets";
 import { hashInviteToken, inviteTokensMatch, newInviteToken } from "./http/invites";
@@ -351,6 +372,19 @@ app.post("/setup", async (c) => {
   return c.redirect(go("/app/login", "Admin account created. Sign in with that email and password."));
 });
 
+app.get("/cal/:token", async (c) => {
+  const ip = clientIp(c);
+  if (await isLocked(c.env.DB, [`cal:${ip}`])) return c.text("Too many attempts. Wait 15 minutes and try again.", 429);
+  const raw = c.req.param("token");
+  const token = raw.endsWith(".ics") ? raw.slice(0, -4) : raw;
+  const body = await icalForToken(c.env.DB, token);
+  if (!body) {
+    await recordAttempt(c.env.DB, [`cal:${ip}`]);
+    return c.text("This calendar link is not valid.", 404);
+  }
+  return c.body(body, 200, { "content-type": "text/calendar; charset=utf-8" });
+});
+
 app.get("/invite/:token", async (c) => {
   const invite = await findInvite(c.env.DB, c.req.param("token"));
   if (!invite || invite.state !== "open") return c.html(inviteClosed(invite?.state ?? "missing"), 200);
@@ -391,6 +425,10 @@ app.post("/invite/:token", async (c) => {
 });
 
 app.get("/app", async (c) => {
+  return html(c, "Dashboard", await dashboardHtml(c.env.DB, c.get("user"), aucklandToday()));
+});
+
+app.get("/app/jobs", async (c) => {
   const jobs = await many<{ id: number; number: string; title: string; status: string; customer: string }>(
     c.env.DB,
     `SELECT j.id, j.number, j.title, j.status, c.name AS customer
@@ -404,7 +442,7 @@ app.get("/app", async (c) => {
     `<h1>Jobs</h1>
     <p class="row">${JOB_STATUSES.map((status) => {
       const n = counts.find((row) => row.status === status)?.n ?? 0;
-      return `<a class="status" href="/app?status=${status}">${esc(statusLabel(status))} ${n}</a>`;
+      return `<a class="status" href="/app/jobs?status=${status}">${esc(statusLabel(status))} ${n}</a>`;
     }).join("")}</p>
     <p class="noprint"><a class="button" href="/app/jobs/new">New job</a></p>
     <table><thead><tr><th>Job</th><th>Customer</th><th>Title</th><th>Status</th></tr></thead>
@@ -416,6 +454,87 @@ app.get("/app", async (c) => {
       )
       .join("")}</tbody></table>`,
   );
+});
+
+async function bookingBody(c: { req: { parseBody: (options?: { all?: boolean }) => Promise<Record<string, string | File | Array<string | File>>> } }): Promise<Record<string, string | string[]>> {
+  const body = await c.req.parseBody({ all: true });
+  const out: Record<string, string | string[]> = {};
+  for (const [key, value] of Object.entries(body)) {
+    const list = (Array.isArray(value) ? value : [value]).filter((item): item is string => typeof item === "string");
+    out[key] = key === "staff_id" ? list : (list[0] ?? "");
+  }
+  return out;
+}
+
+app.get("/app/schedule/mine", async (c) => {
+  const rows = await myBookings(c.env.DB, c.get("user").id, aucklandToday());
+  return html(c, "My schedule", myScheduleHtml(rows));
+});
+
+app.get("/app/schedule/new", async (c) => {
+  const date = c.req.query("date") || aucklandToday();
+  const jobId = Number(c.req.query("job") || 0);
+  const kind = c.req.query("kind") || "measure";
+  const meta = kindMeta(kind);
+  const address = jobId ? await defaultAddress(c.env.DB, jobId) : "";
+  const endHour = String(9 + Math.floor(meta.minutes / 60)).padStart(2, "0");
+  const endMin = String(meta.minutes % 60).padStart(2, "0");
+  return html(
+    c,
+    "New booking",
+    `<h1>New booking</h1>${bookingFormHtml("/app/schedule", await jobChoices(c.env.DB), await staffChoices(c.env.DB), { jobId, kind, date, start: "09:00", end: `${endHour}:${endMin}`, address, notes: "", staffIds: [c.get("user").id] }, [])}`,
+  );
+});
+
+app.post("/app/schedule", async (c) => {
+  const parsed = readBookingForm(await bookingBody(c));
+  if (!parsed.draft) {
+    return html(c, "New booking", `<h1>New booking</h1>${bookingFormHtml("/app/schedule", await jobChoices(c.env.DB), await staffChoices(c.env.DB), { jobId: 0, kind: "measure", date: aucklandToday(), start: "09:00", end: "10:00", address: "", notes: "", staffIds: [] }, parsed.errors)}`);
+  }
+  const saved = await saveBooking(c.env.DB, parsed.draft, c.get("user").name, c.get("user").id, null);
+  if ("errors" in saved) return html(c, "New booking", `<h1>New booking</h1><div class="warn">${saved.errors.map((error) => esc(error)).join("<br>")}</div>`, 200);
+  return c.redirect(`/app/schedule/${saved.id}`);
+});
+
+app.post("/app/schedule/:id/move", async (c) => {
+  const body = await formOf(c);
+  const booking = await bookingDetail(c.env.DB, Number(c.req.param("id")));
+  if (!booking) return c.text("That booking was not found.", 404);
+  const shifted = shiftBooking(body.start || booking.booking.starts_at, body.end || booking.booking.ends_at, body.date || "", body.hour || "");
+  if (!shifted) return c.text("That time is not valid.", 400);
+  const moved = await moveBooking(c.env.DB, booking.booking.id, shifted.starts_at, shifted.ends_at, c.get("user").name);
+  if ("errors" in moved) return c.text(moved.errors.join(" "), 400);
+  return c.body("ok");
+});
+
+app.get("/app/schedule/:id", async (c) => {
+  const detail = await bookingDetail(c.env.DB, Number(c.req.param("id")));
+  if (!detail) return c.notFound();
+  const { booking, staffIds } = detail;
+  return html(
+    c,
+    "Booking",
+    `<h1>${esc(kindMeta(booking.kind).label)}</h1>${bookingFormHtml(`/app/schedule/${booking.id}`, await jobChoices(c.env.DB), await staffChoices(c.env.DB), { jobId: booking.job_id, kind: booking.kind, date: booking.starts_at.slice(0, 10), start: booking.starts_at.slice(11, 16), end: booking.ends_at.slice(11, 16), address: booking.address || "", notes: booking.notes || "", staffIds }, [])}`,
+  );
+});
+
+app.post("/app/schedule/:id", async (c) => {
+  const id = Number(c.req.param("id"));
+  const parsed = readBookingForm(await bookingBody(c));
+  if (!parsed.draft) return c.redirect(go(`/app/schedule/${id}`, parsed.errors[0] || "Check the booking."));
+  const saved = await saveBooking(c.env.DB, parsed.draft, c.get("user").name, c.get("user").id, id);
+  if ("errors" in saved) return c.redirect(go(`/app/schedule/${id}`, saved.errors[0]));
+  return c.redirect("/app/schedule");
+});
+
+app.get("/app/schedule", async (c) => {
+  const requested = c.req.query("view");
+  const view = requested === "day" || requested === "month" ? requested : "week";
+  const anchor = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query("date") || "") ? c.req.query("date")! : aucklandToday();
+  const range = viewRange(view, anchor);
+  const token = await ensureCalendarToken(c.env.DB, c.get("user").id);
+  const rows = await bookingsBetween(c.env.DB, range.start, range.end);
+  return html(c, "Schedule", calendarHtml(rows, view, anchor, feedUrl(new URL(c.req.url).origin, token)));
 });
 
 app.get("/app/customers", async (c) => {
@@ -540,6 +659,11 @@ app.get("/app/jobs/:id", async (c) => {
     job.id,
   );
   const files = await many<{ id: number; filename: string }>(c.env.DB, "SELECT id, filename FROM job_files WHERE job_id = ? ORDER BY id", job.id);
+  const bookings = await many<{ id: number; kind: string; starts_at: string; address: string | null }>(
+    c.env.DB,
+    "SELECT id, kind, starts_at, address FROM schedule_bookings WHERE job_id = ? ORDER BY starts_at",
+    job.id,
+  );
   const contacts = await loadContacts(c.env.DB, job.customer_id);
   const seeMoney = can(c.get("user"), "financials");
   const form = await jobEditor(c, job, []);
@@ -548,6 +672,9 @@ app.get("/app/jobs/:id", async (c) => {
     job.number,
     `<h1>${esc(job.number)} · ${esc(job.title)}</h1>
     <p>${esc(job.customer)} · <span class="status">${esc(statusLabel(job.status))}</span> · ${esc(job.job_type_name)}</p>
+    <h2>Schedule</h2>
+    <p class="noprint"><a class="button" href="/app/schedule/new?job=${job.id}">Book this job</a></p>
+    <ul>${bookings.map((booking) => `<li><a href="/app/schedule/${booking.id}">${esc(kindMeta(booking.kind).label)}</a> ${esc(booking.starts_at)} ${esc(booking.address ?? "")}</li>`).join("") || "<li class='muted'>No bookings yet</li>"}</ul>
     ${form}
     ${contactsHtml(job.customer_id, contacts)}
     <h2>Quotes</h2>

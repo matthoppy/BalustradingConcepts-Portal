@@ -335,6 +335,12 @@ function callFn(name: string, args: FormulaValue[], label: string): FormulaValue
       return Math.floor(num(args[0] ?? NaN, label));
     case "abs":
       return Math.abs(num(args[0] ?? NaN, label));
+    case "cosd": {
+      const degrees = num(args[0] ?? NaN, label);
+      const c = Math.cos((degrees * Math.PI) / 180);
+      if (Math.abs(c) < 1e-6) throw new Error(`cosd of ${degrees} is zero in ${label}`);
+      return c;
+    }
     case "min":
       return Math.min(...nums());
     case "max":

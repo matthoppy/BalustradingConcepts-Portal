@@ -72,6 +72,7 @@ import {
   type JobTypeOption,
 } from "./http/jobs";
 import { can, parsePermissions, permissionsFromForm, permissionsJson, PERMISSIONS, type PermissionKey } from "./http/permissions";
+import { createLead, leadAuthorised, leadRateLimited, leadTooLarge, readLead } from "./http/leads";
 import { cutScheduleHtml, designerView, quoteLinks } from "./http/views";
 import type { BarrierRule, DesignInput, DesignResult } from "./designer/types";
 import type { PricedQuote } from "./pricing";
@@ -83,7 +84,8 @@ export const app = new Hono<AppVars>();
 
 app.use("*", async (c, next) => {
   if (!hostAllowed(c.req.url, c.env)) return c.text("This host is not allowed.", 421);
-  if (!originAllowed(c.req.url, c.req.header("origin"), c.env)) return c.text("This origin is not allowed.", 403);
+  // The public site posts leads from its own host. Every other route still requires a matching Origin.
+  if (c.req.path !== "/api/leads" && !originAllowed(c.req.url, c.req.header("origin"), c.env)) return c.text("This origin is not allowed.", 403);
   await next();
 });
 
@@ -109,6 +111,27 @@ function pngBytes(encoded: string): Response {
 
 app.get("/favicon.ico", () => pngBytes(FAVICON_PNG));
 app.get("/brand/logo.png", () => pngBytes(LOGO_PNG));
+
+app.post("/api/leads", async (c) => {
+  if (!c.env.LEAD_INTAKE_TOKEN?.trim()) {
+    console.error("LEAD_INTAKE_TOKEN is not set");
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  if (await leadRateLimited(c.env.DB, clientIp(c))) return c.json({ error: "Too many requests" }, 429);
+  if (!leadAuthorised(c.req.header("x-lead-token"), c.env.LEAD_INTAKE_TOKEN)) return c.json({ error: "Unauthorized" }, 401);
+  const raw = await c.req.text();
+  if (leadTooLarge(raw)) return c.json({ error: "Too large" }, 413);
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  const lead = readLead(body);
+  if (!lead) return c.json({ error: "A name and an email or phone are required." }, 400);
+  const id = await createLead(c.env.DB, lead);
+  return c.json({ id }, 201);
+});
 
 app.use("/app/*", async (c, next) => {
   if (c.req.path === "/app/login" || c.req.path === "/app/logout") return next();

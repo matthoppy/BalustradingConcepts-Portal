@@ -43,16 +43,38 @@ export async function loadSettings(db: D1Database): Promise<SettingsRow> {
   return row;
 }
 
+/**
+ * Saved rows keep parameter edits. The rules come from the catalogue, so a
+ * style saved before a formula change still calculates with the current rules.
+ */
+export function mergeStoredSystem(stored: SystemDef, known: SystemDef): SystemDef {
+  const merged: SystemDef = {
+    ...known,
+    active: stored.active,
+    completeness: stored.completeness || known.completeness,
+    parameters: { ...known.parameters },
+    glassHeightByCap: known.glassHeightByCap ? { ...known.glassHeightByCap } : undefined,
+  };
+  for (const [key, value] of Object.entries(stored.parameters ?? {})) {
+    if (key in merged.parameters && typeof value === "number" && Number.isFinite(value)) merged.parameters[key] = value;
+  }
+  if (merged.glassHeightByCap && stored.glassHeightByCap) {
+    for (const [key, value] of Object.entries(stored.glassHeightByCap)) {
+      if (key in merged.glassHeightByCap && typeof value === "number" && Number.isFinite(value)) merged.glassHeightByCap[key] = value;
+    }
+  }
+  return merged;
+}
+
 export async function loadSystem(db: D1Database, code: string): Promise<SystemDef> {
   const row = await one<SystemRow>(db, "SELECT definition_json FROM systems WHERE code = ?", code);
+  const known = getSystem(code);
   if (row?.definition_json) {
     const parsed = JSON.parse(row.definition_json) as SystemDef;
-    const known = getSystem(code);
-    // The seeded Safa-Slat row is an empty shell. Use the catalogue until someone saves real rules.
-    if (known && known.rules.length > 0 && (!parsed.rules || parsed.rules.length === 0)) return known;
+    if (known && (!parsed.rules || parsed.rules.length === 0)) return known;
+    if (known) return mergeStoredSystem(parsed, known);
     return parsed;
   }
-  const known = getSystem(code);
   if (known) return known;
   return {
     code,

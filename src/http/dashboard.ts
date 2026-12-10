@@ -122,6 +122,10 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
      FROM job_snags s JOIN jobs j ON j.id = s.job_id
      WHERE s.status = 'open' ORDER BY s.id DESC LIMIT 12`,
   );
+  const websiteLeads = await many<{ id: number; number: string; title: string; created_at: string }>(
+    db,
+    `SELECT id, number, title, created_at FROM jobs WHERE status = 'lead' AND lead_source = 'website' ORDER BY id DESC LIMIT 8`,
+  );
   const bounds = periodBounds(today);
   const pipeline = pipelineSection(jobs, seeMoney, seeCosts);
   const quotes = quotesSection(jobs, sent, today, seeMoney);
@@ -130,6 +134,7 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
   const waiting = waitingSection(glassJobs, pos);
   const overdue = overdueSection(jobs, today);
   return `<h1>Dashboard</h1>
+    ${websiteLeadSection(websiteLeads)}
     ${kpiRow(jobs, bookings, today, seeMoney)}
     ${trendChart(jobs, today)}
     ${pipeline}
@@ -226,6 +231,13 @@ function snagSection(snags: Array<{ job_id: number; number: string; category: st
   return `<section><h2>Open snags</h2><ul>${snags
     .map((snag) => `<li><a href="/app/jobs/${snag.job_id}">${esc(snag.number)}</a> ${esc(snag.category.replaceAll("_", " "))} · ${esc(snag.severity)} · ${esc(snag.description)}</li>`)
     .join("")}</ul></section>`;
+}
+
+function websiteLeadSection(leads: Array<{ id: number; number: string; title: string; created_at: string }>): string {
+  const rows = leads
+    .map((lead) => `<li><a href="/app/jobs/${lead.id}">${esc(lead.number)}</a> ${esc(lead.title)} <span class="muted">${esc(nzDate(lead.created_at))}</span></li>`)
+    .join("");
+  return `<section class="card"><h2>Website leads</h2>${rows ? `<ul>${rows}</ul>` : `<p class="muted">No website enquiries waiting.</p>`}<p><a href="/app/jobs?status=lead">All leads</a></p></section>`;
 }
 
 function pipelineSection(jobs: JobMoney[], seeMoney: boolean, seeCosts: boolean): string {

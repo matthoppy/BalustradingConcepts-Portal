@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getSystem } from "../src/designer/catalogue";
 import { design } from "../src/designer/engine";
-import { parseDesignForm } from "../src/http/calc";
+import { mergeStoredSystem, parseDesignForm } from "../src/http/calc";
 import { cutScheduleHtml, designerView, qtyText } from "../src/http/views";
 import { balusterCount, punchedCount, vbaRound } from "../src/designer/formula";
 import { renderElevation } from "../src/designer/svg";
@@ -216,7 +216,7 @@ describe("Ascot worked example, item 242926", () => {
     expect(wallBottom?.firstCutMm).toBe(wallBottom?.firstCutEndMm);
     expect(wallBottom?.firstCutMm).toBeGreaterThan(0);
     expect(qty(result, "VRL3 PU", 1050)).toBe(2);
-    expect(qty(result, "DTS3", 983)).toBe(18);
+    expect(qty(result, "DTS3", 987)).toBe(18);
     expect(qty(result, "BSMB")).toBe(3);
     expect(qty(result, "BCSM608165")).toBe(12);
     expect(qty(result, "SCREW-6G-CSK")).toBe(36);
@@ -263,6 +263,51 @@ describe("Ascot worked example, item 242926", () => {
     expect(schedule).toContain("Hole spacing");
     expect(schedule).toContain("115 / 115");
     expect(schedule).toContain(">1050<");
+  });
+
+  it("meets a mitre at the kink and keeps a saved parameter when the rules move on", () => {
+    const mitre = design(getSystem("ascot")!, {
+      ...base,
+      heightMm: 1000,
+      fixing: "top",
+      substrate: "double_joist",
+      posts: 3,
+      capProfile: "PRR",
+      postProfile: "VPH2",
+      glassCode: "",
+      glassThicknessMm: 0,
+      sections: [
+        { lengthMm: 275, bays: 1, transitionAfter: "mitre" },
+        { lengthMm: 1000, bays: 1 },
+      ],
+    });
+    const landing = mitre.lines.find((item) => item.code === "DRI2 P" && item.lengthMm === 275 + 50);
+    expect(landing?.firstCutMm).toBeGreaterThan(50);
+    const stored = structuredClone(getSystem("ascot")!) as SystemDef;
+    stored.parameters.innerDeduct = 22;
+    delete stored.parameters.railEndOverhangMm;
+    stored.rules = stored.rules.map((rule) => (rule.id === "ascot-dri2" ? { ...rule, length: "bay - innerDeduct" } : rule));
+    const merged = mergeStoredSystem(stored, getSystem("ascot")!);
+    expect(merged.parameters.innerDeduct).toBe(22);
+    expect(merged.parameters.railEndOverhangMm).toBe(25);
+    expect(merged.rules.find((rule) => rule.id === "ascot-dri2")?.length).toContain("railLength");
+
+    const clear = structuredClone(getSystem("ascot")!) as SystemDef;
+    clear.parameters.bottomRailCentres = 0;
+    const opened = design(clear, {
+      ...base,
+      heightMm: 1000,
+      fixing: "top",
+      substrate: "concrete",
+      posts: 2,
+      capProfile: "PRR",
+      postProfile: "VPH2",
+      glassCode: "",
+      glassThicknessMm: 0,
+      sections: [{ lengthMm: 1050, bays: 1 }],
+    });
+    expect(opened.lines.find((item) => item.code === "VRL3 PU")?.lengthMm).toBe(1000);
+    expect(opened.lines.find((item) => item.code === "DTS3")?.lengthMm).toBe(1000 - 117 + 4);
   });
 
   it("leaves First cut blank and warns when the system has no hole data", () => {
@@ -366,10 +411,11 @@ describe("stairs", () => {
     expect(qty(result, "VRL3 PU", 1200)).toBe(2);
     expect(qty(result, "VRL3 PU", 900)).toBe(2);
     expect(line(result, "VRL3 PU", 900)?.endAngleDeg).toBeCloseTo(36.87, 2);
-    expect(qty(result, "DTS3", 783)).toBe(34);
+    expect(qty(result, "DTS3")).toBe(34);
+    expect(qty(result, "DTS3", 787)).toBe(20);
     const rakedFins = result.lines.find((item) => item.code === "DTS3" && item.endAngleDeg && item.endAngleDeg > 1);
     expect(rakedFins?.qty).toBe(14);
-    expect(rakedFins?.lengthMm).toBe(783);
+    expect(rakedFins?.lengthMm).toBe(788);
     const squarePosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("square"));
     const rakedPosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("top cut"));
     expect(squarePosts?.qty).toBe(2);

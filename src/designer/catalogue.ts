@@ -47,7 +47,7 @@ const ascot: SystemDef = {
   postless: false,
   usesGlass: false,
   summary: "Square balusters in a punched rail between posts. 115 mm centres, pattern centred so both end gaps match.",
-  decisionNotes: "Bottom-rail deduction defaults to bay − 130 (the worked example). Fleet jobs vary from about 130 to 210. Inner rail DRI2 defaults to bay − 42; some V6 jobs are bay − 22. Both are overridable per run. Stair infill length stays the vertical deduction; ends are cut at the pitch.",
+  decisionNotes: "DRI2 is 54 mm wide, 40 mm inner, 7 mm high, with screw pipes at 24 mm centres. The baluster recess is 16 mm wide and 4 mm deep, and that 4 mm is also the distance to the screw-pipe centre. The baluster cut is the vertical length H − 117 plus that 4 mm, divided by cos of the pitch on a stair. Bottom rail length stays the centre-to-centre bay while bottomRailCentres is 1. Set it to 0 for the clear gap between the posts. That choice is waiting on Matt.",
   sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
   defaults: { heightMm: 1000, gapMm: 115, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
   parameters: {
@@ -65,14 +65,24 @@ const ascot: SystemDef = {
     railEndOverhangMm: 25,
     /** Each top rail stops this far short of a joining-post centre. Two rails leave twice this, centred on the post. */
     railJointGapMm: 3,
+    /** Unex DRI2. Overall width, inner width, screw-pipe centres, overall height. */
+    dri2WidthMm: 54,
+    dri2InnerMm: 40,
+    dri2ScrewpipeCentresMm: 24,
+    dri2HeightMm: 7,
+    /** Recess the baluster sits in. Depth is also the distance to the screw-pipe centre. */
+    dri2RecessWidthMm: 16,
+    dri2RecessDepthMm: 4,
+    /** 1 = bottom rail is the centre-to-centre bay. 0 = the clear gap between posts. Waiting on Matt; 1 is the current cut. */
+    bottomRailCentres: 1,
   },
   sMaxMm: S_MAX_ASCOT,
   rules: [
     { id: "ascot-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
     { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Inner top rail, punched 115 mm", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "Length is along the rail. An end post gets half the post plus the overhang. A joining post stops short by the joint gap. Holes line up with the bottom rail. A wall end still uses the wall-bracket deduction." },
-    { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Bottom rail, punched 115 mm", qty: "1", length: "bay", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "Cut to the measured bay and joined by spigots. No joint gap and no end overhang. The old bay − 130 figure was not stable across the fleet." },
+    { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Bottom rail, punched 115 mm", qty: "1", length: "bottomRailCentres ? bay : bay - postAlong", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "Joined by spigots. While bottomRailCentres is 1 the length is the centre-to-centre bay. Set it to 0 for the clear gap between the posts. That choice is waiting on Matt. The old bay − 130 figure was not stable across the fleet." },
     { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Bottom infill clip", qty: "1", length: "bay - bottomDeduct", unit: "mm" },
-    { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - balusterDrop", unit: "mm", role: "infill", draw: "punched" },
+    { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - balusterDrop + dri2RecessDepthMm / cosd(pitch)", unit: "mm", role: "infill", draw: "punched", notes: "Vertical length. The 4 mm DRI2 recess is included, and on a stair that 4 mm is divided by cos of the pitch." },
     { id: "ascot-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
     ...plates(),
     { id: "ascot-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", unit: "each", notes: "The top-fix worked example still carries coach screws. Confirm before switching concrete top-fix to rod." },
@@ -225,7 +235,24 @@ const windsor: SystemDef = {
   decisionNotes: "Baluster length uses the Ascot H − 117 figure and is marked partial. The three V6 Windsor checks did not match the punched-hole count (end gap 102 mm).",
   sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
   defaults: { heightMm: 1100, gapMm: 115, fixing: "top", posts: 5, wallEnds: 0, plaMm: 0, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
-  parameters: { ...POST_PARAMS, bottomDeduct: 90, innerDeduct: 42, innerEndAdd: 18, balusterDrop: 117, punchedPitch: 115, balusterWidth: 16, maxClearGap: 100 },
+  parameters: {
+    ...POST_PARAMS,
+    bottomDeduct: 90,
+    innerDeduct: 42,
+    innerEndAdd: 18,
+    balusterDrop: 117,
+    punchedPitch: 115,
+    balusterWidth: 16,
+    maxClearGap: 100,
+    /** Unex DRH, stored for reference. Not used in the Windsor length yet. */
+    drhWidthMm: 54,
+    drhInnerMm: 40,
+    drhScrewpipeCentresMm: 24,
+    drhHeightMm: 7,
+    drhRecessWidthMm: 19,
+    drhRecessDepthMm: 1,
+    drhScrewpipeFromRecessTopMm: 4,
+  },
   sMaxMm: S_MAX_WINDSOR,
   rules: [
     { id: "wind-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },

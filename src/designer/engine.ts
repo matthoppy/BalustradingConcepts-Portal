@@ -161,6 +161,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     capProfile: input.capProfile,
     glassCode: input.glassCode,
     glassHeightDrop,
+    postAlong: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
     panelCount: bays.length,
     inlinePlate: plates.inline,
     cornerPlate: plates.corner,
@@ -196,10 +197,13 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       infill: [],
     });
     const workshop = system.parameters.railEndOverhangMm != null ? 1 : 0;
+    const previous = bay.sectionIndex > 0 ? sections[bay.sectionIndex - 1] : undefined;
     const cut = workshopTopRail({
       bayMm: bay.widthMm,
       runStart: bay.isFirst,
       runFinish: bay.isLast,
+      startMitre: bay.isFirstInSection && previous?.transitionAfter === "mitre",
+      endMitre: bay.isLastInSection && sections[bay.sectionIndex]?.transitionAfter === "mitre",
       startEnd: input.startEnd,
       finishEnd: input.finishEnd,
       postAlongMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),

@@ -199,6 +199,9 @@ export function workshopTopRail(opts: {
   bayMm: number;
   runStart: boolean;
   runFinish: boolean;
+  /** A mitre meets the next rail at the kink. It is not a post, so it has no joint gap. */
+  startMitre?: boolean;
+  endMitre?: boolean;
   startEnd?: EndKind;
   finishEnd?: EndKind;
   postAlongMm: number;
@@ -206,20 +209,21 @@ export function workshopTopRail(opts: {
   jointGapMm: number;
   innerDeductMm: number;
 }): WorkshopRail {
-  const startWall = opts.runStart && opts.startEnd === "wall";
-  const finishWall = opts.runFinish && opts.finishEnd === "wall";
+  const startWall = opts.runStart && !opts.startMitre && opts.startEnd === "wall";
+  const finishWall = opts.runFinish && !opts.endMitre && opts.finishEnd === "wall";
   if (startWall || finishWall) {
     return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
   }
   const half = opts.postAlongMm / 2;
-  const extension = (atRunEnd: boolean, kind: EndKind | undefined) => {
+  const extension = (atRunEnd: boolean, mitre: boolean, kind: EndKind | undefined) => {
+    if (mitre) return 0;
     if (!atRunEnd) return -opts.jointGapMm;
     const end = kind ?? "post";
     if (end === "corner" || end === "existing") return -opts.jointGapMm;
     return half + opts.overhangMm;
   };
-  const startExtMm = extension(opts.runStart, opts.startEnd);
-  const endExtMm = extension(opts.runFinish, opts.finishEnd);
+  const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd);
+  const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd);
   return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
 }
 

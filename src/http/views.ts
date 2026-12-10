@@ -378,7 +378,6 @@ export function cutScheduleHtml(lines: BomLine[]): string {
     })
     .join("");
   return `<h2>Rail cuts</h2>
-    <p class="muted">Length, first cut and hole spacing are along the rail, so a stair uses the slope. First cut is from each end of the piece to the centre of the first baluster hole. The bottom rail is the measured bay, with equal end gaps. The top rail uses the joint gap and the end overhang, and its holes line up with the bottom rail. A wall end keeps the wall-bracket length on the top rail.</p>
     <table><thead><tr><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Baluster qty</th><th>Hole spacing</th><th>Angle</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 

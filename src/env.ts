@@ -7,6 +7,8 @@ declare global {
     XERO_CLIENT_ID?: string;
     XERO_CLIENT_SECRET?: string;
     XERO_REDIRECT_URI?: string;
+    /** Shared with the website Pages function. Never printed or logged. */
+    LEAD_INTAKE_TOKEN?: string;
   }
 }
 

@@ -265,6 +265,8 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
   }
   const input: DesignInput = {
     heightMm: num(body.height) || 1000,
+    heightDatum: body.height_to === "cap" ? "cap" : "post",
+    baseAbovePitchMm: (body.base_above ?? "").trim() ? num(body.base_above) : 0,
     fixing: body.fixing === "top" ? "top" : "face",
     substrate: body.substrate || "concrete",
     posts: Math.max(0, num(body.posts)),

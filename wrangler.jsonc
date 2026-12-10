@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "bcl-portal",
+  "account_id": "5e3acc2fe5882999a951630ffd6eb59d",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-09",
   "compatibility_flags": ["nodejs_compat"],
@@ -41,5 +42,31 @@
   // `npm run dev` overrides ENVIRONMENT to development.
   "vars": {
     "ENVIRONMENT": "production"
+  },
+  // Preview is a separate Worker. routes is empty so this env does not inherit portal.balustrading.co.nz.
+  // D1 and R2 are not inherited. The database id is filled in by the preview workflow before deploy.
+  "env": {
+    "preview": {
+      "name": "bcl-portal-preview",
+      "workers_dev": true,
+      "routes": [],
+      "vars": {
+        "ENVIRONMENT": "preview"
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "bcl-portal-preview",
+          "database_id": "00000000-0000-4000-8000-000000000001",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "FILES",
+          "bucket_name": "bcl-portal-preview-files"
+        }
+      ]
+    }
   }
 }

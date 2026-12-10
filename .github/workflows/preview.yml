@@ -1,0 +1,158 @@
+name: Preview
+
+on:
+  push:
+    branches: [cursor/crm-field-ux-b2cb]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: preview-deploy
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Read the Cloudflare account from wrangler.jsonc
+        run: |
+          set -euo pipefail
+          ACCOUNT=$(node --input-type=module -e "
+            import { readFileSync } from 'node:fs';
+            const text = readFileSync('wrangler.jsonc', 'utf8');
+            const match = text.match(/\"account_id\"\\s*:\\s*\"([^\"]+)\"/);
+            if (!match) {
+              console.error('account_id is not in wrangler.jsonc');
+              process.exit(1);
+            }
+            process.stdout.write(match[1]);
+          ")
+          echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT" >> "$GITHUB_ENV"
+      - name: Create the preview database and bucket
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "CLOUDFLARE_API_TOKEN is not set."
+            exit 1
+          fi
+          LIST=$(npx wrangler d1 list --json)
+          ID=$(node --input-type=module -e "
+            const raw = process.argv[1];
+            const start = raw.indexOf('[');
+            const end = raw.lastIndexOf(']');
+            const list = JSON.parse(start >= 0 ? raw.slice(start, end + 1) : raw);
+            const rows = Array.isArray(list) ? list : list.result ?? [];
+            const row = rows.find((item) => item.name === 'bcl-portal-preview');
+            process.stdout.write(row?.uuid || row?.database_id || '');
+          " "$LIST")
+          if [ -z "$ID" ]; then
+            CREATE=$(npx wrangler d1 create bcl-portal-preview --location oc)
+            echo "$CREATE"
+            ID=$(printf '%s' "$CREATE" | node --input-type=module -e "
+              let text = '';
+              process.stdin.on('data', (chunk) => { text += chunk; });
+              process.stdin.on('end', () => {
+                const match = text.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+                if (!match || match[0] === '73c0c423-bd2b-4a75-82dd-409b55faf28a') {
+                  console.error('Could not read the new preview database id.');
+                  process.exit(1);
+                }
+                process.stdout.write(match[0]);
+              });
+            ")
+          fi
+          if [ "$ID" = "73c0c423-bd2b-4a75-82dd-409b55faf28a" ]; then
+            echo "Refusing to use the production database."
+            exit 1
+          fi
+          node --input-type=module -e "
+            import { readFileSync, writeFileSync } from 'node:fs';
+            const id = process.argv[1];
+            const path = 'wrangler.jsonc';
+            let text = readFileSync(path, 'utf8');
+            if (!text.includes('00000000-0000-4000-8000-000000000001')) {
+              console.error('Preview database placeholder is missing.');
+              process.exit(1);
+            }
+            text = text.replaceAll('00000000-0000-4000-8000-000000000001', id);
+            const preview = text.split('\"preview\"')[1] ?? '';
+            if (preview.includes('73c0c423-bd2b-4a75-82dd-409b55faf28a') || preview.includes('portal.balustrading.co.nz') || preview.includes('\"bcl-portal\"')) {
+              console.error('Preview config still points at production.');
+              process.exit(1);
+            }
+            writeFileSync(path, text);
+          " "$ID"
+          if npx wrangler r2 bucket create bcl-portal-preview-files --location oc; then
+            echo "Created the preview file bucket."
+          else
+            echo "Preview file bucket was not created. Deploy continues if it already exists."
+          fi
+      - name: Apply preview migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          npx wrangler d1 migrations apply bcl-portal-preview --remote --env preview --force
+      - name: Seed the preview database
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PREVIEW_DEMO_PASSWORD: ${{ secrets.PREVIEW_DEMO_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$PREVIEW_DEMO_PASSWORD" ]; then
+            PREVIEW_DEMO_PASSWORD=$(openssl rand -base64 18 | tr -d '\n' | tr '/+' 'Aa')
+            export PREVIEW_DEMO_PASSWORD
+            echo "PREVIEW_DEMO_PASSWORD=$PREVIEW_DEMO_PASSWORD" >> "$GITHUB_ENV"
+            {
+              echo "### Preview login"
+              echo "Email: demo@balustrading.test"
+              echo "Password for this deploy: $PREVIEW_DEMO_PASSWORD"
+              echo "Set the PREVIEW_DEMO_PASSWORD repository secret to keep the same password on later deploys."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### Preview login"
+              echo "Email: demo@balustrading.test"
+              echo "Password: the PREVIEW_DEMO_PASSWORD repository secret."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          node scripts/seed-preview.mjs /tmp/preview-seed.sql
+          npx wrangler d1 execute bcl-portal-preview --remote --env preview --yes --file /tmp/preview-seed.sql
+          rm -f /tmp/preview-seed.sql
+      - name: Deploy the preview worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          DEPLOY=$(npx wrangler deploy --env preview)
+          echo "$DEPLOY"
+          echo "$DEPLOY" | grep -q "bcl-portal-preview" || { echo "Deploy did not name bcl-portal-preview."; exit 1; }
+          echo "$DEPLOY" | grep -q "portal.balustrading.co.nz" && { echo "Deploy mentioned the production hostname."; exit 1; }
+          URL=$(printf '%s\n' "$DEPLOY" | node --input-type=module -e "
+            let text = '';
+            process.stdin.on('data', (chunk) => { text += chunk; });
+            process.stdin.on('end', () => {
+              const match = text.match(/https:\/\/bcl-portal-preview\\.[a-z0-9-]+\\.workers\\.dev/);
+              if (!match) {
+                console.error('No preview workers.dev URL in the deploy output.');
+                process.exit(1);
+              }
+              process.stdout.write(match[0]);
+            });
+          ")
+          echo "PREVIEW_URL=$URL" >> "$GITHUB_ENV"
+          echo "Preview URL: $URL" >> "$GITHUB_STEP_SUMMARY"
+          CODE=$(curl -fsS -o /dev/null -w "%{http_code}" "$URL/app/login")
+          echo "Login page HTTP $CODE"
+          test "$CODE" = "200"

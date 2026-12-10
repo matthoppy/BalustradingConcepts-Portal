@@ -305,18 +305,57 @@ export function topPlateMm(input: DesignInput, system: SystemDef): number {
   return base;
 }
 
+export function capAllowanceMm(system: SystemDef): number {
+  return system.parameters.postCapDeductMm ?? 0;
+}
+
+/** Vertical distance from the pitch line or FFL up to the post fixing surface. */
+export function baseAbovePitchMm(input: DesignInput): number {
+  return input.baseAbovePitchMm ?? 0;
+}
+
+/** Top of the post extrusion above the pitch line. A cap datum takes the cap allowance off the typed height. */
+export function postTopAbovePitchMm(input: DesignInput, system: SystemDef): number {
+  const cap = input.heightDatum === "cap" ? capAllowanceMm(system) : 0;
+  return input.heightMm - cap;
+}
+
+/** Top of the cap above the pitch line. */
+export function capTopAbovePitchMm(input: DesignInput, system: SystemDef): number {
+  if (input.heightDatum === "cap") return input.heightMm;
+  return input.heightMm + capAllowanceMm(system);
+}
+
+/** Top of the post above the fixing surface. */
+export function postTopAboveBaseMm(input: DesignInput, system: SystemDef): number {
+  return postTopAbovePitchMm(input, system) - baseAbovePitchMm(input);
+}
+
 /**
- * Post cut. Face fix is the height, minus the cap allowance, plus the drop below FFL.
- * Top fix is the height, minus the cap allowance, minus the base plate.
+ * Height used by baluster and glass rules: top of the post, above the fixing surface.
+ * A deck measured to the top of the post keeps the typed height.
+ */
+export function ruleHeightMm(input: DesignInput, system: SystemDef): number {
+  if (input.heightDatum === "cap") return postTopAboveBaseMm(input, system);
+  return input.heightMm - baseAbovePitchMm(input);
+}
+
+/**
+ * Post cut. Face fix is the post top above the fixing surface, minus the cap allowance
+ * when the height was measured to the post, plus the drop below FFL.
+ * Top fix subtracts the base plate instead of adding that drop.
+ * A height measured to the cap has already had the cap allowance removed.
  */
 export function postCutMm(input: DesignInput, system: SystemDef): number {
-  const cap = system.parameters.postCapDeductMm ?? 0;
+  const alreadyAtPostTop = input.heightDatum === "cap";
+  const cap = alreadyAtPostTop ? 0 : capAllowanceMm(system);
+  const top = postTopAboveBaseMm(input, system);
   if (input.fixing === "face") {
     const decking = input.deckingMm ?? system.parameters.deckingMm ?? 20;
     const joist = input.joistMm ?? system.parameters.joistMm ?? 190;
-    return input.heightMm - cap + faceDropMm(decking, joist, system).down;
+    return top - cap + faceDropMm(decking, joist, system).down;
   }
-  return input.heightMm - cap - topPlateMm(input, system);
+  return top - cap - topPlateMm(input, system);
 }
 
 /** Cap stops this far off a building. The top rail is tighter by railClearanceTightMm. */

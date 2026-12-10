@@ -963,4 +963,35 @@ describe("flat landing then a raked flight", () => {
     expect(walled.drawing.startPost).toBe(false);
     expect(walled.lines.find((item) => item.description === "Top rail end cap")?.qty).toBe(1);
   });
+
+  it("puts the Suntory cap 950 mm above the pitch line and the stringer 70 mm up", () => {
+    const suntory = design(getSystem("ascot")!, {
+      ...input,
+      heightMm: 950,
+      heightDatum: "cap",
+      baseAbovePitchMm: 70,
+      fixing: "top",
+      substrate: "timber",
+      capProfile: "VRE",
+      postProfile: "VPH2",
+      startEnd: "post",
+      finishEnd: "post",
+      sections: [
+        { lengthMm: 275, lengthKind: "horizontal", pitchDeg: 0, transitionAfter: "mitre", measure: "centres" },
+        { lengthMm: 4535, lengthKind: "slope", pitchDeg: 37.5, measure: "plate_edge" },
+      ],
+    });
+    expect(suntory.drawing.capTopMm).toBe(950);
+    expect(suntory.drawing.baseAboveMm).toBe(70);
+    expect(suntory.drawing.postTopMm).toBe(924);
+    expect(qty(suntory, "VPH2", 842)).toBe(6);
+    expect(qty(suntory, "DTS3", 739)).toBe(38);
+    expect(qty(suntory, "VRE", 4528)).toBe(1);
+    expect(qty(suntory, "VRE", 325)).toBe(1);
+    expect(suntory.drawing.sections[1]?.lengthMm).toBeCloseTo(4535 - 115 / 2, 0);
+    expect(suntory.warnings.some((warning) => warning.code === "height-datum" && warning.message.includes("vertical"))).toBe(true);
+    const svg = renderElevation(suntory.drawing);
+    expect(svg).toContain("950 mm to top of cap");
+    expect(svg).toContain("70 mm stringer");
+  });
 });

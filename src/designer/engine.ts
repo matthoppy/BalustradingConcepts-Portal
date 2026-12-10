@@ -1,6 +1,6 @@
 import { complianceWarnings } from "./checks";
 import { evalBool, evalNumber, type FormulaContext } from "./formula";
-import { balusterHoles, buildingClearanceMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAlongMm, postCutMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
+import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
 import { endCapFor, resolvePlates } from "./plates";
 import { paneOutline, postTopSchedule, resolveSegments, roundAngle, type ResolvedSegment } from "./stairs";
@@ -149,7 +149,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
 
   const base: FormulaContext = {
     ...system.parameters,
-    H: input.heightMm,
+    H: ruleHeightMm(input, system),
     L: lengthMm,
     posts: input.posts,
     wallEnds: input.wallEnds || 0,
@@ -325,7 +325,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   evaluateScope(2);
 
   const lines = [...splitPostTops(mergeLines(splitCapStock(raw)), bays, system), ...endFittings(input, system)];
-  const drawing = toDrawing(input, sections, bayDraw, system.postless);
+  const drawing = toDrawing(input, sections, bayDraw, system);
   const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
   const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
   if (input.startEnd === "building" || input.finishEnd === "building") {
@@ -344,6 +344,19 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       severity: "info",
       code: "free-overhang",
       message: `A free end overhangs the post by ${system.parameters.railEndOverhangMm} mm. That is waiting on Matt.`,
+    });
+  }
+  if (input.heightDatum === "cap" || (input.baseAbovePitchMm ?? 0) > 0) {
+    const cap = system.parameters.postCapDeductMm ?? 0;
+    const base = baseAbovePitchMm(input);
+    const postTop = Math.round(postTopAboveBaseMm(input, system));
+    const measured = input.heightDatum === "cap" ? `The typed ${input.heightMm} mm is to the top of the cap` : `The typed ${input.heightMm} mm is to the top of the post`;
+    const allowance = input.heightDatum === "cap" ? ` after the ${cap} mm cap allowance` : "";
+    const plateNote = input.fixing === "top" ? " The post cut also takes off the base plate." : "";
+    warnings.push({
+      severity: "info",
+      code: "height-datum",
+      message: `Heights are vertical. ${measured}. The fixing surface is ${base} mm above the pitch line, so the post top is ${postTop} mm above that surface${allowance}. The bottom rail stays ${system.parameters.underspace ?? 68} mm above the fixing surface. That 68 mm is the deck gap, not the ${base} mm mark.${plateNote}`,
     });
   }
   if (system.parameters.balusterHeadroomMm) {
@@ -662,8 +675,9 @@ function toDrawing(
   input: DesignInput,
   sections: BuiltSection[],
   bayDraw: Map<number, BayDrawing>,
-  postless: boolean,
+  system: SystemDef,
 ): DrawingModel {
+  const postless = system.postless;
   const drawn: SectionDrawing[] = sections.map((section) => ({
     lengthMm: section.slopeMm,
     horizontalMm: section.horizontalMm,
@@ -674,6 +688,7 @@ function toDrawing(
     transitionAfter: section.transitionAfter,
     cornerAfter: section.cornerAfter,
     measureNote: measureLabel(section.source.measure),
+    underspaceMm: system.parameters.underspace ?? 68,
     bays: [...bayDraw.values()].filter((bay) => bay.sectionIndex === section.index),
   }));
   const deck = input.deckingMm ?? 20;
@@ -682,9 +697,13 @@ function toDrawing(
     heightMm: input.heightMm,
     postless,
     sections: drawn,
-    underspaceMm: 68,
+    underspaceMm: system.parameters.underspace ?? 68,
     faceDownMm: input.fixing === "face" ? deck + joistDepth : 0,
-    capAboveMm: 26,
+    capAboveMm: capAllowanceMm(system),
+    postTopMm: postTopAbovePitchMm(input, system),
+    capTopMm: capTopAbovePitchMm(input, system),
+    baseAboveMm: baseAbovePitchMm(input),
+    heightDatum: input.heightDatum ?? "post",
     startLabel: endLabel(input.startEnd),
     finishLabel: endLabel(input.finishEnd),
     startPost: !postless && keepsEndPost(input.startEnd),

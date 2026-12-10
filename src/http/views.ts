@@ -73,7 +73,9 @@ export function designerView(opts: {
       <section class="card">
         <h2>How it is built</h2>
         <div class="grid">
-          ${box("Height above FFL (mm)", `<input name="height" value="${input.heightMm}" inputmode="decimal" ${lock}>`, "To the top of the post. The post cut takes 26 mm off for the cap.")}
+          ${box("Height (mm)", `<input name="height" value="${input.heightMm}" inputmode="decimal" ${lock}>`, "Deck default: to the top of the post, above FFL. A stair can be measured to the top of the cap, above the pitch line.")}
+          ${box("Height is measured to", `<select name="height_to" ${lock}>${option("post", "Top of the post", (input.heightDatum ?? "post") === "post")}${option("cap", "Top of the cap", input.heightDatum === "cap")}</select>`, "The deck default is the top of the post. Choose the top of the cap when the height is to the top of the handrail.")}
+          ${box("Base above pitch line or FFL (mm)", `<input name="base_above" value="${input.baseAbovePitchMm ?? 0}" inputmode="decimal" ${lock}>`, "Vertical distance from the pitch line, or from FFL, up to the surface the posts fix to. A deck is 0. The Suntory stringer is 70.")}
           ${fixingField(shape, input, lock)}
           ${shape.substrates ? box("What it fixes to", `<select name="substrate" ${lock}>${choices(SUBSTRATES, input.substrate)}</select>`) : hidden("substrate", input.substrate)}
           ${shape.posts && !system.sMaxMm ? box("Posts", `<input name="posts" value="${input.posts}" inputmode="numeric" ${lock}>`, "How many posts, including the ends.") : hidden("posts", String(input.posts))}

@@ -136,7 +136,7 @@ export function complianceWarnings(
     }
   }
 
-  const underspace = system.parameters.underspace ?? 68;
+  const underspace = (system.parameters.underspace ?? 68) + (input.baseAbovePitchMm ?? 0);
   let triangleNoted = false;
   if (rule !== "none") for (const segment of segments) {
     if (Math.abs(segment.pitchDeg) <= 0.5) continue;

@@ -1,4 +1,6 @@
 export type Fixing = "face" | "top";
+/** Deck default is the top of the post. A stair can be measured to the top of the cap. */
+export type HeightDatum = "post" | "cap";
 /** Where the typed length was taken. Centres need no extra inset. */
 export type MeasureRef = "centres" | "post_face" | "plate_edge" | "wall_face" | "wall_to_wall";
 /** What the run terminates into. Default is an end post. "building" is a post set off the wall. */
@@ -53,6 +55,13 @@ export interface CutoutSpec {
 
 export interface DesignInput {
   heightMm: number;
+  /** Omitted means the top of the post, which is the deck default. */
+  heightDatum?: HeightDatum;
+  /**
+   * Vertical millimetres from the pitch line, or from FFL, up to the surface
+   * the posts fix to. Omitted means that surface is the pitch line or FFL.
+   */
+  baseAbovePitchMm?: number;
   fixing: Fixing;
   substrate: string;
   posts: number;
@@ -254,6 +263,8 @@ export interface SectionDrawing {
   bays: BayDrawing[];
   /** How the typed length was measured, for the elevation label. */
   measureNote?: string;
+  /** Bottom rail above the fixing surface, vertical millimetres. */
+  underspaceMm?: number;
 }
 
 export interface DrawingModel {
@@ -266,6 +277,14 @@ export interface DrawingModel {
   faceDownMm?: number;
   /** Cap allowance drawn above the post. This is the 26 mm cut allowance, not a measured profile. */
   capAboveMm?: number;
+  /** Top of the post above the pitch line. Omitted uses heightMm. */
+  postTopMm?: number;
+  /** Top of the cap above the pitch line. Omitted draws the cap allowance above the post. */
+  capTopMm?: number;
+  /** Fixing surface above the pitch line. Omitted means the posts start at the pitch line. */
+  baseAboveMm?: number;
+  /** What the typed height was measured to. */
+  heightDatum?: HeightDatum;
   /** Pitch line only, before a length is typed. */
   bare?: boolean;
   startLabel?: string;

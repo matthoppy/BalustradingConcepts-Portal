@@ -291,6 +291,7 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
     startEnd: endOf(body.start_end),
     finishEnd: endOf(body.finish_end),
   };
+  if ((body.wall_setoff ?? "").trim()) input.wallSetoffMm = num(body.wall_setoff);
   if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num(body.bottom_deduct);
   if ((body.inner_deduct ?? "").trim()) input.innerDeductMm = num(body.inner_deduct);
   if ((body.plate ?? "").trim()) input.basePlateOverride = body.plate.trim();
@@ -318,12 +319,12 @@ function parseCutouts(text: string): DesignInput["cutouts"] {
 }
 
 function measureOf(value: string | undefined): DesignInput["sections"][number]["measure"] {
-  if (value === "post_face" || value === "plate_edge" || value === "wall_face" || value === "centres") return value;
+  if (value === "post_face" || value === "plate_edge" || value === "wall_face" || value === "wall_to_wall" || value === "centres") return value;
   return undefined;
 }
 
 function endOf(value: string | undefined): DesignInput["startEnd"] {
-  if (value === "post" || value === "wall" || value === "corner" || value === "existing" || value === "open") return value;
+  if (value === "post" || value === "wall" || value === "building" || value === "corner" || value === "existing" || value === "open") return value;
   return undefined;
 }
 

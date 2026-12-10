@@ -16,6 +16,8 @@ const POST_PARAMS = {
   postTopDropVpe: 38,
   postFaceDeduct: 25,
   underspace: 68,
+  /** Building face to the outside face of a post set off the wall. */
+  wallSetoffMm: 55,
   /** 1 = posts on a raked segment get an angled top cut. 0 = square tops. */
   stairPostTopFollowsPitch: 1,
 };

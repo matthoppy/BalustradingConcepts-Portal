@@ -299,6 +299,21 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const lines = [...splitPostTops(mergeLines(raw), bays, system), ...endFittings(input, system)];
   const drawing = toDrawing(input, sections, bayDraw, system.postless);
   const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
+  const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+  if (input.startEnd === "building" || input.finishEnd === "building") {
+    warnings.push({
+      severity: "info",
+      code: "building-overhang",
+      message: `The post is set ${setoff} mm off the building, to the outside face. The top rail overhangs that post by ${system.parameters.railEndOverhangMm ?? 25} mm. It does not run on to the wall. That choice is waiting on Matt.`,
+    });
+  }
+  if (sections.some((section) => section.source.measure === "wall_to_wall") && input.startEnd !== "building" && input.finishEnd !== "building") {
+    warnings.push({
+      severity: "info",
+      code: "wall-to-wall",
+      message: "This length is wall to wall, but neither end is a post set off the building, so the length was left on the typed figure.",
+    });
+  }
   if (lines.some((line) => line.wallEndCut)) {
     warnings.push({
       severity: "info",

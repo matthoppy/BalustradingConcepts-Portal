@@ -1,8 +1,8 @@
 export type Fixing = "face" | "top";
 /** Where the typed length was taken. Centres need no extra inset. */
-export type MeasureRef = "centres" | "post_face" | "plate_edge" | "wall_face";
-/** What the run terminates into. Default is an end post. */
-export type EndKind = "post" | "wall" | "corner" | "existing" | "open";
+export type MeasureRef = "centres" | "post_face" | "plate_edge" | "wall_face" | "wall_to_wall";
+/** What the run terminates into. Default is an end post. "building" is a post set off the wall. */
+export type EndKind = "post" | "wall" | "corner" | "existing" | "open" | "building";
 export type Occupancy = "housing" | "other" | "pool";
 /** housing = Residential F4, other = Commercial F4, pool = F9, none = no barrier checks. */
 export type BarrierRule = "housing" | "other" | "pool" | "none";
@@ -90,6 +90,11 @@ export interface DesignInput {
   startEnd?: EndKind;
   /** What the finish of the run terminates into. Omitted means an end post. */
   finishEnd?: EndKind;
+  /**
+   * Building face to the outside face of a post that is set off the wall.
+   * Omitted uses the style default, 55 mm.
+   */
+  wallSetoffMm?: number;
 }
 
 export interface Rule {

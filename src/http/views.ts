@@ -94,6 +94,7 @@ export function designerView(opts: {
         ${sections.map((section, index) => sectionCard(section, index, sections.length, lock)).join("")}
         ${opts.editable ? `<p class="row noprint"><button type="button" id="add-flat">Add flat section</button><button type="button" class="ghost" id="add-stair">Add stair section</button></p>` : ""}
         ${shape.posts ? endSelect("finish_end", "End of the run", input.finishEnd, lock) : ""}
+        ${shape.posts ? box("Building to outside of post (mm)", `<input name="wall_setoff" value="${input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55}" inputmode="decimal" ${lock}>`, "Used when an end is a building with the post set off. Measured to the outside face of the post.") : ""}
       </section>
       <details class="card">
         <summary>Advanced</summary>
@@ -133,7 +134,8 @@ function liveDrawing(system: SystemDef, input: DesignInput, result: DesignResult
 
 const ENDS: Array<[string, string]> = [
   ["post", "End post"],
-  ["wall", "Wall"],
+  ["building", "Building, post set off"],
+  ["wall", "Wall bracket"],
   ["corner", "Corner, shared with another run"],
   ["existing", "Existing balustrade"],
   ["open", "Open end"],
@@ -145,6 +147,7 @@ function measureSelect(index: number | string, current: string | undefined, lock
     ["post_face", "Outside of the post"],
     ["plate_edge", "Edge of the base plate"],
     ["wall_face", "Wall face"],
+    ["wall_to_wall", "Wall to wall"],
   ];
   const value = current || "centres";
   return box("Length is measured to", `<select name="s${index}_measure" ${lock}>${pairs.map(([code, label]) => option(code, label, code === value)).join("")}</select>`);
@@ -362,8 +365,8 @@ const BUILDER_SCRIPT = `<script>
     const stair = kind === "stair";
     article.innerHTML = '<div class="row"><h2></h2><button type="button" class="ghost remove-section">Remove</button></div>'
       + (stair
-        ? '<input type="hidden" name="sINDEX_kind" value="stair"><div><label>Length is measured to</label><select name="sINDEX_measure"><option value="centres">Post centres</option><option value="post_face">Outside of the post</option><option value="plate_edge">Edge of the base plate</option><option value="wall_face">Wall face</option></select></div><div><label>How did you measure the length?</label><select name="sINDEX_length_kind"><option value="slope">Along the rail</option><option value="horizontal">Horizontal going</option></select></div><div><label>Pitch from</label><select name="sINDEX_pitch_entry" class="pitch-entry"><option value="angle">An angle</option><option value="steps">The steps</option></select></div><div class="when-angle pitch-angle"><div><label>Length (mm)</label><input name="sINDEX_length" inputmode="decimal"></div></div><div class="pitch-angle"><div><label>Angle (degrees)</label><input name="sINDEX_pitch" inputmode="decimal"></div></div><div class="pitch-steps grid"><div><label>Number of steps</label><input name="sINDEX_steps" inputmode="numeric"></div><div><label>Riser (mm)</label><input name="sINDEX_riser" inputmode="decimal"></div><div><label>Going (mm)</label><input name="sINDEX_tread" inputmode="decimal"></div></div>'
-        : '<input type="hidden" name="sINDEX_kind" value="flat"><input type="hidden" name="sINDEX_length_kind" value="horizontal"><input type="hidden" name="sINDEX_pitch_entry" value="angle"><input type="hidden" name="sINDEX_pitch" value="0"><div><label>Length is measured to</label><select name="sINDEX_measure"><option value="centres">Post centres</option><option value="post_face">Outside of the post</option><option value="plate_edge">Edge of the base plate</option><option value="wall_face">Wall face</option></select></div><div><label>Length (mm)</label><input name="sINDEX_length" inputmode="decimal"></div>')
+        ? '<input type="hidden" name="sINDEX_kind" value="stair"><div><label>Length is measured to</label><select name="sINDEX_measure"><option value="centres">Post centres</option><option value="post_face">Outside of the post</option><option value="plate_edge">Edge of the base plate</option><option value="wall_face">Wall face</option><option value="wall_to_wall">Wall to wall</option></select></div><div><label>How did you measure the length?</label><select name="sINDEX_length_kind"><option value="slope">Along the rail</option><option value="horizontal">Horizontal going</option></select></div><div><label>Pitch from</label><select name="sINDEX_pitch_entry" class="pitch-entry"><option value="angle">An angle</option><option value="steps">The steps</option></select></div><div class="when-angle pitch-angle"><div><label>Length (mm)</label><input name="sINDEX_length" inputmode="decimal"></div></div><div class="pitch-angle"><div><label>Angle (degrees)</label><input name="sINDEX_pitch" inputmode="decimal"></div></div><div class="pitch-steps grid"><div><label>Number of steps</label><input name="sINDEX_steps" inputmode="numeric"></div><div><label>Riser (mm)</label><input name="sINDEX_riser" inputmode="decimal"></div><div><label>Going (mm)</label><input name="sINDEX_tread" inputmode="decimal"></div></div>'
+        : '<input type="hidden" name="sINDEX_kind" value="flat"><input type="hidden" name="sINDEX_length_kind" value="horizontal"><input type="hidden" name="sINDEX_pitch_entry" value="angle"><input type="hidden" name="sINDEX_pitch" value="0"><div><label>Length is measured to</label><select name="sINDEX_measure"><option value="centres">Post centres</option><option value="post_face">Outside of the post</option><option value="plate_edge">Edge of the base plate</option><option value="wall_face">Wall face</option><option value="wall_to_wall">Wall to wall</option></select></div><div><label>Length (mm)</label><input name="sINDEX_length" inputmode="decimal"></div>')
       + '<div class="join" data-join><details><summary>More options</summary><div><label>Join to the next section</label><select name="sINDEX_transition"><option value="post">Plumb post</option><option value="mitre">Mitre the rails</option></select></div><div><label>Corner in plan</label><select name="sINDEX_corner"><option value="0">No</option><option value="1">Yes, a 90° turn</option></select></div><div><label>Panel count</label><input name="sINDEX_bays" inputmode="numeric" placeholder="Automatic"></div></details></div>';
     return article;
   }

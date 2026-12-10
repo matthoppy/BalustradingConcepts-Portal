@@ -173,20 +173,24 @@ describe("Ascot worked example, item 242926", () => {
     postProfile: "VPE",
     glassCode: "",
     glassThicknessMm: 0,
-    sections: [{ lengthMm: 2100 }],
+    startEnd: "building",
+    finishEnd: "building",
+    sections: [{ lengthMm: 2100, measure: "wall_to_wall" }],
   });
 
   it("matches the fleet rules, including the DRI2 deduction V6 did not use on this job", () => {
+    expect(result.drawing.sections[0]?.lengthMm).toBe(1940);
+    expect(result.warnings.some((warning) => warning.code === "building-overhang")).toBe(true);
     expect(qty(result, "VPE", 1062)).toBe(3);
-    expect(qty(result, "VRE", 1097)).toBe(2);
-    expect(qty(result, "DRI2 P", 1097)).toBe(2);
-    const dri = result.lines.filter((item) => item.code === "DRI2 P" && item.lengthMm === 1097);
+    expect(qty(result, "VRE", 1017)).toBe(2);
+    expect(qty(result, "DRI2 P", 1017)).toBe(2);
+    const dri = result.lines.filter((item) => item.code === "DRI2 P" && item.lengthMm === 1017);
     expect(dri).toHaveLength(2);
-    expect(dri.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 9)).toBe(true);
-    expect(dri.map((item) => [item.firstCutMm, item.firstCutEndMm].sort((a, b) => (a ?? 0) - (b ?? 0))).every((pair) => pair[0] === 62 && pair[1] === 115)).toBe(true);
+    expect(dri.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 8)).toBe(true);
+    expect(dri.map((item) => [item.firstCutMm, item.firstCutEndMm].sort((a, b) => (a ?? 0) - (b ?? 0))).every((pair) => pair[0] === 80 && pair[1] === 133)).toBe(true);
     const bottom = result.lines.filter((item) => item.code === "VRL3 PU");
     expect(bottom).toHaveLength(1);
-    expect(bottom[0]).toMatchObject({ lengthMm: 1050, qty: 2, firstCutMm: 65, firstCutEndMm: 65, holeSpacingMm: 115, balusterQty: 9 });
+    expect(bottom[0]).toMatchObject({ lengthMm: 970, qty: 2, firstCutMm: 83, firstCutEndMm: 83, holeSpacingMm: 115, balusterQty: 8 });
 
     const raked = design(getSystem("ascot")!, {
       ...base,
@@ -231,15 +235,35 @@ describe("Ascot worked example, item 242926", () => {
     expect(wallBottom?.lengthMm).toBe(2000);
     expect(wallBottom?.firstCutMm).toBe(wallBottom?.firstCutEndMm);
     expect(wallBottom?.firstCutMm).toBeGreaterThan(0);
-    expect(qty(result, "VRL3 PU", 1050)).toBe(2);
-    expect(qty(result, "DTS3", 987)).toBe(18);
+    expect(qty(result, "VRL3 PU", 970)).toBe(2);
+    expect(qty(result, "DTS3", 987)).toBe(16);
     expect(qty(result, "BSMB")).toBe(3);
     expect(qty(result, "BCSM608165")).toBe(12);
-    expect(qty(result, "SCREW-6G-CSK")).toBe(36);
+    expect(qty(result, "SCREW-6G-CSK")).toBe(32);
     expect(qty(result, "VECT")).toBe(2);
     expect(qty(result, "ANGG")).toBe(4);
-    expect(line(result, "FAB")?.qty).toBe(123);
-    expect(line(result, "INSTALL")?.qty).toBe(138);
+    expect(line(result, "FAB")?.qty).toBe(107);
+    expect(line(result, "INSTALL")?.qty).toBe(118);
+  });
+
+  it("moves a wall-to-wall length in by the set-off plus half the post at each building", () => {
+    const closer = design(getSystem("ascot")!, {
+      ...base,
+      heightMm: 1100,
+      fixing: "top",
+      substrate: "double_joist",
+      posts: 3,
+      capProfile: "VRE",
+      postProfile: "VPE",
+      glassCode: "",
+      glassThicknessMm: 0,
+      startEnd: "building",
+      finishEnd: "building",
+      wallSetoffMm: 40,
+      sections: [{ lengthMm: 2100, measure: "wall_to_wall", bays: 2 }],
+    });
+    expect(closer.drawing.sections[0]?.lengthMm).toBe(2100 - 2 * (40 + 25));
+    expect(closer.lines.find((item) => item.code === "VRL3 PU")?.lengthMm).toBe((2100 - 2 * (40 + 25)) / 2);
   });
 
   it("cuts a middle bay short at both posts and overhangs a bay with two free ends", () => {

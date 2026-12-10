@@ -30,9 +30,13 @@ export function wallPlateMm(system: SystemDef): number {
   return value > 0 ? value : WALL_PLATE_MM;
 }
 
-/** Millimetres to subtract from a measured length to reach the post centre. */
-export function centreInset(kind: EndKind, measure: MeasureRef, postAlong: number, plateAlong: number, wallPlate: number): number {
+/**
+ * Millimetres to subtract from a measured length to reach the post centre.
+ * Wall to wall with a post set off the building loses the set-off plus half the post.
+ */
+export function centreInset(kind: EndKind, measure: MeasureRef, postAlong: number, plateAlong: number, wallPlate: number, wallSetoff = 55): number {
   if (measure === "centres") return 0;
+  if (measure === "wall_to_wall") return kind === "building" ? wallSetoff + postAlong / 2 : 0;
   if (measure === "wall_face" || kind === "wall") return 0;
   if (kind === "open" || kind === "existing") return 0;
   if (measure === "post_face") return postAlong / 2;
@@ -48,7 +52,8 @@ export function railEndDeduct(kind: EndKind | undefined, capDeduct: number, wall
 }
 
 export function keepsEndPost(kind: EndKind | undefined): boolean {
-  return (kind ?? "post") === "post";
+  const end = kind ?? "post";
+  return end === "post" || end === "building";
 }
 
 export function endCapCount(input: DesignInput): number {
@@ -63,6 +68,8 @@ export function endLabel(kind: EndKind | undefined): string {
   switch (kind ?? "post") {
     case "wall":
       return "Wall";
+    case "building":
+      return "Building, post set off";
     case "corner":
       return "Corner, shared post";
     case "existing":
@@ -82,6 +89,8 @@ export function measureLabel(measure: MeasureRef | undefined): string {
       return "to plate edge";
     case "wall_face":
       return "to wall face";
+    case "wall_to_wall":
+      return "wall to wall";
     default:
       return "to post centres";
   }
@@ -117,10 +126,11 @@ export function prepareMeasuredInput(system: SystemDef, input: DesignInput): Des
   const postAlong = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
   const plate = plateAlongMm(system);
   const wall = wallPlateMm(system);
+  const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
   const start = input.startEnd ?? "post";
   const finish = input.finishEnd ?? "post";
   const last = input.sections.length - 1;
-  const sections = input.sections.map((section, index) => adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall));
+  const sections = input.sections.map((section, index) => adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff));
   const next: DesignInput = { ...input, sections };
   const limit = spanLimitMm(system, input);
   if (system.postless || limit == null) return next;
@@ -152,12 +162,13 @@ function adjustSection(
   postAlong: number,
   plate: number,
   wall: number,
+  wallSetoff: number,
 ): SectionInput {
   const measure = section.measure ?? "centres";
   if (measure === "centres") return section;
   let loss = 0;
-  if (isFirst) loss += centreInset(start, measure, postAlong, plate, wall);
-  if (isLast) loss += centreInset(finish, measure, postAlong, plate, wall);
+  if (isFirst) loss += centreInset(start, measure, postAlong, plate, wall, wallSetoff);
+  if (isLast) loss += centreInset(finish, measure, postAlong, plate, wall, wallSetoff);
   if (loss <= 0) return section;
   if (section.pitchEntry === "steps") {
     const steps = section.stepCount ?? 0;
@@ -193,7 +204,8 @@ export interface WorkshopRail {
  * A free end passes the post centre by half the post plus the overhang
  * (the overhang past the outer face). A joint stops short of the centre
  * by the joint gap, so two rails leave twice that gap, centred on the post.
- * The bottom rail does not use this. A wall end keeps the wall-bracket deduction.
+ * The bottom rail does not use this. A wall bracket keeps the wall deduction.
+ * A post set off a building is an end post: the rail overhangs it and does not run to the wall.
  */
 export function workshopTopRail(opts: {
   bayMm: number;

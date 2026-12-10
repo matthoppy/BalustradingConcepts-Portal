@@ -242,6 +242,8 @@
     postTopDropVpe: 38,
     postFaceDeduct: 25,
     underspace: 68,
+    /** Building face to the outside face of a post set off the wall. */
+    wallSetoffMm: 55,
     /** 1 = posts on a raked segment get an angled top cut. 0 = square tops. */
     stairPostTopFollowsPitch: 1
   };
@@ -1431,8 +1433,9 @@
     const value = system.parameters.wallPlateMm;
     return value > 0 ? value : WALL_PLATE_MM;
   }
-  function centreInset(kind, measure, postAlong, plateAlong, wallPlate) {
+  function centreInset(kind, measure, postAlong, plateAlong, wallPlate, wallSetoff = 55) {
     if (measure === "centres") return 0;
+    if (measure === "wall_to_wall") return kind === "building" ? wallSetoff + postAlong / 2 : 0;
     if (measure === "wall_face" || kind === "wall") return 0;
     if (kind === "open" || kind === "existing") return 0;
     if (measure === "post_face") return postAlong / 2;
@@ -1445,7 +1448,8 @@
     return capDeduct / 2;
   }
   function keepsEndPost(kind) {
-    return (kind ?? "post") === "post";
+    const end = kind ?? "post";
+    return end === "post" || end === "building";
   }
   function endCapCount(input) {
     const want = (kind) => {
@@ -1458,6 +1462,8 @@
     switch (kind ?? "post") {
       case "wall":
         return "Wall";
+      case "building":
+        return "Building, post set off";
       case "corner":
         return "Corner, shared post";
       case "existing":
@@ -1476,6 +1482,8 @@
         return "to plate edge";
       case "wall_face":
         return "to wall face";
+      case "wall_to_wall":
+        return "wall to wall";
       default:
         return "to post centres";
     }
@@ -1501,10 +1509,11 @@
     const postAlong = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
     const plate = plateAlongMm(system);
     const wall = wallPlateMm(system);
+    const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
     const start = input.startEnd ?? "post";
     const finish = input.finishEnd ?? "post";
     const last = input.sections.length - 1;
-    const sections = input.sections.map((section, index) => adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall));
+    const sections = input.sections.map((section, index) => adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff));
     const next = { ...input, sections };
     const limit = spanLimitMm(system, input);
     if (system.postless || limit == null) return next;
@@ -1526,12 +1535,12 @@
     next.posts = Math.max(0, posts);
     return next;
   }
-  function adjustSection(section, isFirst, isLast, start, finish, postAlong, plate, wall) {
+  function adjustSection(section, isFirst, isLast, start, finish, postAlong, plate, wall, wallSetoff) {
     const measure = section.measure ?? "centres";
     if (measure === "centres") return section;
     let loss = 0;
-    if (isFirst) loss += centreInset(start, measure, postAlong, plate, wall);
-    if (isLast) loss += centreInset(finish, measure, postAlong, plate, wall);
+    if (isFirst) loss += centreInset(start, measure, postAlong, plate, wall, wallSetoff);
+    if (isLast) loss += centreInset(finish, measure, postAlong, plate, wall, wallSetoff);
     if (loss <= 0) return section;
     if (section.pitchEntry === "steps") {
       const steps = section.stepCount ?? 0;
@@ -1877,6 +1886,21 @@
     const lines = [...splitPostTops(mergeLines(raw), bays, system), ...endFittings(input, system)];
     const drawing = toDrawing(input, sections, bayDraw, system.postless);
     const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
+    const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+    if (input.startEnd === "building" || input.finishEnd === "building") {
+      warnings.push({
+        severity: "info",
+        code: "building-overhang",
+        message: `The post is set ${setoff} mm off the building, to the outside face. The top rail overhangs that post by ${system.parameters.railEndOverhangMm ?? 25} mm. It does not run on to the wall. That choice is waiting on Matt.`
+      });
+    }
+    if (sections.some((section) => section.source.measure === "wall_to_wall") && input.startEnd !== "building" && input.finishEnd !== "building") {
+      warnings.push({
+        severity: "info",
+        code: "wall-to-wall",
+        message: "This length is wall to wall, but neither end is a post set off the building, so the length was left on the typed figure."
+      });
+    }
     if (lines.some((line2) => line2.wallEndCut)) {
       warnings.push({
         severity: "info",
@@ -2262,6 +2286,7 @@
       startEnd: endOf(body.start_end),
       finishEnd: endOf(body.finish_end)
     };
+    if ((body.wall_setoff ?? "").trim()) input.wallSetoffMm = num2(body.wall_setoff);
     if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num2(body.bottom_deduct);
     if ((body.inner_deduct ?? "").trim()) input.innerDeductMm = num2(body.inner_deduct);
     if ((body.plate ?? "").trim()) input.basePlateOverride = body.plate.trim();
@@ -2286,11 +2311,11 @@
     return cutouts;
   }
   function measureOf(value) {
-    if (value === "post_face" || value === "plate_edge" || value === "wall_face" || value === "centres") return value;
+    if (value === "post_face" || value === "plate_edge" || value === "wall_face" || value === "wall_to_wall" || value === "centres") return value;
     return void 0;
   }
   function endOf(value) {
-    if (value === "post" || value === "wall" || value === "corner" || value === "existing" || value === "open") return value;
+    if (value === "post" || value === "wall" || value === "building" || value === "corner" || value === "existing" || value === "open") return value;
     return void 0;
   }
   function num2(value) {

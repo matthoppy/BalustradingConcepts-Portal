@@ -1,4 +1,5 @@
 import type { Rule, SystemDef } from "./types";
+import { UNEX_BUILD } from "./unex";
 
 const POST_LEN =
   '(postProfile == "APS" || postProfile == "APE" || postProfile == "APQ2") ? H + pla : (fixing == "top" ? (postProfile == "VPE" ? H - postTopDropVpe : H - postTopDropVph) : H + pla - postFaceDeduct)';
@@ -26,6 +27,7 @@ const S_MAX_ASCOT: SystemDef["sMaxMm"] = {
 };
 
 const S_MAX_WINDSOR: SystemDef["sMaxMm"] = {
+  VPM2: [[1000, 990], [1100, 900], [1200, 740]],
   VPH2: [[1000, 1250], [1100, 1130], [1200, 930]],
   VPE: [[1000, 1410], [1100, 1360], [1200, 1110]],
 };
@@ -78,7 +80,7 @@ const ascot: SystemDef = {
   },
   sMaxMm: S_MAX_ASCOT,
   rules: [
-    { id: "ascot-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+    { id: "ascot-cap", scope: "bay", group: "cut", productFrom: "capProfile", description: "Top cap, clips onto the inner rail", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "cap", notes: "Same length and mitre as the DRI2 piece." },
     { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Inner top rail, punched 115 mm", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "Length is along the rail. An end post gets half the post plus the overhang. A joining post stops short by the joint gap. Holes line up with the bottom rail. A wall end still uses the wall-bracket deduction." },
     { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Bottom rail, punched 115 mm", qty: "1", length: "bottomRailCentres ? bay : bay - postAlong", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "Joined by spigots. While bottomRailCentres is 1 the length is the centre-to-centre bay. Set it to 0 for the clear gap between the posts. That choice is waiting on Matt. The old bay − 130 figure was not stable across the fleet." },
     { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Bottom infill clip", qty: "1", length: "bay - bottomDeduct", unit: "mm" },
@@ -351,9 +353,9 @@ const panorama: SystemDef = {
 };
 
 const SAFA_SPAN_SAF: Array<[number, number]> = [
-  [1000, 1200],
-  [1100, 1050],
-  [1200, 900],
+  [1000, 1280],
+  [1100, 1150],
+  [1200, 1040],
 ];
 const SAFA_SPAN_STH: Array<[number, number]> = [
   [1000, 1600],
@@ -371,7 +373,7 @@ const safa: SystemDef = {
   usesGlass: false,
   summary: "Horizontal or vertical aluminium slats. SAF is 50 × 16 mm. Structa-Slat (STH) is 70 × 19 mm for longer bays.",
   decisionNotes:
-    "Slats fix to an infill that slides into the post. AIAP is the predrilled infill for a 13 mm gap; any other gap is milled. Unex publishes slat sizes, a 14 mm F4 brochure limit, a first-slat gap under 100 mm, top or face fixing, and producer statements up to 1200 mm. The post-centre table is not in the public documents, so the span bands below are a placeholder to edit under Systems. V6 kept Safa posts in the component family SAFA SLAT POSTS and punched them on a hole pitch; this quote uses the VPH2 post plus a milling line until that component code is in the price book. Saw kerf is the company 3.5 mm setting, applied between pieces on the bar.",
+    "Slats sit on an AIA insert. The sheet allows up to 15 mm between slats. Low-wind residential centres are 1280, 1150 and 1040 mm at 1000, 1100 and 1200 mm on APS2. A higher wind speed shortens that, and the designer does not ask for wind speed yet. The quote still offers VPH2. Saw kerf is the company 3.5 mm setting, applied between pieces on the bar.",
   sharedBlocks: ["posted-cap-40", "post-family", "safa-slats", "auto-posts", "base-plate-matrix"],
   defaults: {
     heightMm: 1000,
@@ -503,7 +505,10 @@ export const SYSTEMS: SystemDef[] = [
   shell("surreal", "Surreal", "other", false, "Supplier range, not quoted by BCL in 2026."),
   shell("arena-points", "Arena-Points", "other", false, "Supplier range, not quoted by BCL in 2026."),
   shell("glasstrut", "GlasStrut", "other", false, "Supplier range, not quoted by BCL in 2026."),
-];
+].map((system) => {
+  const build = UNEX_BUILD[system.code];
+  return build ? { ...system, build } : system;
+});
 
 export function getSystem(code: string): SystemDef | undefined {
   return SYSTEMS.find((system) => system.code === code);

@@ -1,7 +1,8 @@
 import type { BomLine, DesignInput, DesignResult, SectionInput, SystemDef } from "../designer/types";
 import { design } from "../designer/engine";
 import { spanLimitMm } from "../designer/ends";
-import { CAPS, FINISHES, POSTS, SUBSTRATES, styleShape, type StyleShape } from "../designer/form";
+import { FINISHES, POSTS, SUBSTRATES, styleShape, type StyleShape } from "../designer/form";
+import { capsForSystem } from "../designer/unex";
 import { renderElevation } from "../designer/svg";
 import liveJs from "./live-draw.txt";
 import type { PricedLine, PricedQuote } from "../pricing";
@@ -79,7 +80,7 @@ export function designerView(opts: {
           ${shape.wallEnds ? box("Ends on a wall", `<input name="wall_ends" value="${input.wallEnds}" inputmode="numeric" ${lock}>`, "Those ends do not get an extrusion post.") : hidden("wall_ends", String(input.wallEnds))}
           ${gapField(shape, input, lock)}
           ${shape.slats ? slatFields(input, lock) : hidden("slat_code", input.slatCode ?? "") + hidden("slat_axis", input.slatAxis ?? "")}
-          ${shape.cap ? box("Top rail", `<select name="cap" ${lock}>${codeChoices(CAPS, input.capProfile)}</select>`, "The usual Ascot rails are PRR and VRE.") : hidden("cap", input.capProfile)}
+          ${shape.cap ? box("Top cap", `<select name="cap" ${lock}>${codeChoices(capsForSystem(system).map((cap) => cap.code), input.capProfile)}</select>`, capHelp(system)) : hidden("cap", input.capProfile)}
           ${shape.post ? box("Post", `<select name="post" ${lock}>${codeChoices(POSTS, input.postProfile)}</select>`) : hidden("post", input.postProfile)}
           ${shape.glass ? glassFields(opts.fills, input, shape, lock) : hiddenGlass(input)}
           ${box("Finish", `<select name="finish" ${lock}>${choices(FINISHES, input.finishGroup)}</select>`)}
@@ -285,6 +286,13 @@ function sectionCard(section: SectionInput, index: number | string, total: numbe
 
 function isStair(section: SectionInput): boolean {
   return section.pitchEntry === "steps" || Math.abs(section.pitchDeg ?? 0) > 0.05;
+}
+
+function capHelp(system: SystemDef): string {
+  const build = system.build;
+  if (!build) return "Clips onto the inner rail.";
+  const cut = build.capCut === "insert" ? "Each piece is cut to the same length as the inner rail, including the mitre." : "One length for the section.";
+  return `Clips onto ${build.insert}. ${cut}`;
 }
 
 function box(label: string, control: string, help?: string): string {

@@ -1,4 +1,5 @@
 import type { DesignInput, Fixing, SystemDef } from "./types";
+import { capsForSystem } from "./unex";
 
 export const SUBSTRATES: Array<[string, string]> = [
   ["concrete", "Concrete"],
@@ -52,7 +53,7 @@ export function styleShape(system: SystemDef): StyleShape {
   const slats = code === "safa-slat";
   const posted = !channel && !topOnly && (!system.postless || finline);
   const rules = system.rules ?? [];
-  const usesCap = rules.some((rule) => rule.productFrom === "capProfile" || rule.role === "cap") || !!system.defaults.capProfile;
+  const usesCap = capsForSystem(system).length > 0;
   const usesPost = rules.some((rule) => rule.productFrom === "postProfile" || rule.role === "post") || !!system.defaults.postProfile;
   let gap: StyleShape["gap"] = null;
   if (slats) gap = "slats";

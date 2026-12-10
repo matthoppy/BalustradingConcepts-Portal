@@ -3,6 +3,7 @@ import { getSystem } from "../src/designer/catalogue";
 import { design } from "../src/designer/engine";
 import { mergeStoredSystem, parseDesignForm } from "../src/http/calc";
 import { cutScheduleHtml, designerView, qtyText } from "../src/http/views";
+import { styleShape } from "../src/designer/form";
 import { balusterCount, punchedCount, vbaRound } from "../src/designer/formula";
 import { renderElevation } from "../src/designer/svg";
 import { pitchFromRiseGoing, resolveSegments, stairOpening } from "../src/designer/stairs";
@@ -46,6 +47,21 @@ describe("formula helpers", () => {
 
   it("centres Ascot balusters on a 920 mm opening", () => {
     expect(punchedCount(920, 115, 16, 100)).toBe(8);
+  });
+});
+
+describe("top caps", () => {
+  it("offers only the caps that clip onto that style's insert, and hides a railless style", () => {
+    const ascot = getSystem("ascot")!;
+    expect(styleShape(ascot).cap).toBe(true);
+    expect(ascot.build?.caps.map((cap) => cap.code)).toEqual(["ART", "PRR", "VRE", "VRR", "VRT"]);
+    expect(ascot.build?.capCut).toBe("insert");
+    expect(getSystem("keston")?.build?.caps.map((cap) => cap.code)).toEqual(["VRR"]);
+    expect(getSystem("finline")?.build?.caps.map((cap) => cap.code)).toEqual(["CRT"]);
+    expect(styleShape(getSystem("vetro")!).cap).toBe(false);
+    expect(styleShape(getSystem("panorama")!).cap).toBe(false);
+    expect(getSystem("windsor")?.build?.insert).toBe("DRH");
+    expect(getSystem("avon")?.build?.insertByCap?.VRT).toBe("DZT3");
   });
 });
 
@@ -162,7 +178,7 @@ describe("Ascot worked example, item 242926", () => {
 
   it("matches the fleet rules, including the DRI2 deduction V6 did not use on this job", () => {
     expect(qty(result, "VPE", 1062)).toBe(3);
-    expect(qty(result, "VRE", 2060)).toBe(1);
+    expect(qty(result, "VRE", 1097)).toBe(2);
     expect(qty(result, "DRI2 P", 1097)).toBe(2);
     const dri = result.lines.filter((item) => item.code === "DRI2 P" && item.lengthMm === 1097);
     expect(dri).toHaveLength(2);
@@ -403,9 +419,9 @@ describe("stairs", () => {
     const result = design(getSystem("ascot")!, stair);
     expect(result.drawing.sections.map((section) => Math.round(section.lengthMm))).toEqual([1200, 1800, 1200]);
     expect(result.drawing.sections[1]?.pitchDeg).toBeCloseTo(36.87, 1);
-    expect(qty(result, "VRE", 1180)).toBe(2);
-    expect(qty(result, "VRE", 1800)).toBe(1);
-    const flightRail = line(result, "VRE", 1800);
+    expect(qty(result, "VRE", 1247)).toBe(2);
+    expect(qty(result, "VRE", 894)).toBe(2);
+    const flightRail = line(result, "VRE", 894);
     expect(flightRail?.endAngleDeg).toBeCloseTo(36.87, 2);
     expect(flightRail?.endAngle2Deg).toBeCloseTo(36.87, 2);
     expect(qty(result, "VRL3 PU", 1200)).toBe(2);
@@ -695,7 +711,7 @@ describe("Safa-Slat", () => {
       slatAxis: "horizontal",
       sections: [{ lengthMm: 3000, bays: 1 }],
     });
-    expect(wide.warnings.some((warning) => warning.code === "post-spacing" && warning.message.includes("placeholder"))).toBe(true);
+    expect(wide.warnings.some((warning) => warning.code === "post-spacing" && warning.message.includes("low-wind"))).toBe(true);
 
     const screen = design(system!, {
       ...base,
@@ -828,6 +844,10 @@ describe("flat landing then a raked flight", () => {
     expect(html).toContain("Along the rail");
     expect(html).toContain("37.5");
     expect(html).toContain("Double joist");
+    expect(html).toContain("Top cap");
+    expect(html).toContain(">PRR<");
+    expect(html).toContain(">VRE<");
+    expect(html).not.toContain(">CRT<");
     expect(html).toContain("Top fix");
     expect(html).toContain("Advanced");
     expect(html).toContain("More options");
@@ -885,8 +905,12 @@ describe("flat landing then a raked flight", () => {
     expect(measured.drawing.sections[0]?.lengthMm).toBeCloseTo(275, 0);
     expect(measured.drawing.startLabel).toBe("End post");
     expect(measured.drawing.finishLabel).toBe("End post");
-    const cap = measured.lines.find((item) => item.role === "cap" && Math.abs((item.lengthMm ?? 0) - (centre - 20)) < 1);
-    expect(cap?.lengthMm).toBe(Math.round(centre - 20));
+    const caps = measured.lines.filter((item) => item.role === "cap");
+    const rails = measured.lines.filter((item) => item.code === "DRI2 P");
+    expect(caps.length).toBe(rails.length);
+    for (const cap of caps) {
+      expect(rails.some((rail) => rail.lengthMm === cap.lengthMm && rail.endAngleDeg === cap.endAngleDeg && rail.endAngle2Deg === cap.endAngle2Deg)).toBe(true);
+    }
     expect(measured.drawing.sections[1]?.bays.length).toBe(Math.ceil(centre / 1250 - 1e-9));
     const svg = renderElevation(measured.drawing);
     expect(svg).toContain("to plate edge");

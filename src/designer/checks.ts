@@ -59,6 +59,14 @@ export function complianceWarnings(
     }
   }
 
+  if (system.code === "ascot" && H >= 1200 && rule !== "none") {
+    warnings.push({
+      severity: "info",
+      code: "heavy-baluster",
+      message: "At 1200 mm the framed baluster sheet uses the heavy DTH baluster, with two screws at each end, when the barrier stops a fall. This quote still cuts DTS3 until that switch is confirmed.",
+    });
+  }
+
   if (system.sMaxMm) {
     const spanKey = system.sharedBlocks.includes("safa-slats") ? input.slatCode || "SAF" : input.postProfile;
     const table = system.sMaxMm[spanKey] ?? system.sMaxMm.VPH2;
@@ -70,8 +78,8 @@ export function complianceWarnings(
             severity: "warning",
             code: "post-spacing",
             message: system.sharedBlocks.includes("safa-slats")
-              ? `Bay ${Math.round(bay.widthMm)} mm is wider than the placeholder ${limit} mm span for ${spanKey} at this height. Unex does not publish the post-centre table; replace it under Systems when the fabricators manual figures are to hand.`
-              : `Bay ${Math.round(bay.widthMm)} mm is wider than the ${input.postProfile} style spacing of ${limit} mm at this height. Fixing-spec S max is not in the seed, so this is the style table only.`,
+              ? `Bay ${Math.round(bay.widthMm)} mm is wider than the ${limit} mm low-wind residential span for ${spanKey} at this height. A higher design wind speed can require a shorter bay.`
+              : `Bay ${Math.round(bay.widthMm)} mm is wider than the ${limit} mm residential span for ${input.postProfile} at this height. The fixing specification can require a shorter bay.`,
           });
         }
       }

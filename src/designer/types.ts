@@ -115,6 +115,36 @@ export interface Rule {
   exportAs?: string;
 }
 
+export interface CapProfile {
+  code: string;
+  label: string;
+  /** Bar length in the price book, millimetres. */
+  stockMm: number;
+  /** Inner rails this cap clips onto. */
+  inserts: string[];
+}
+
+export interface SystemBuild {
+  /** Manual the figures were read from. Wilton is not included. */
+  manual: string;
+  /** Inner rail the cap clips onto. Empty when the style has no top rail. */
+  insert: string;
+  /** Other insert used with a particular cap, such as VRT on DZT3. */
+  insertByCap?: Record<string, string>;
+  caps: CapProfile[];
+  /** insert = each cap piece matches the insert cut. section = one cap per section. none = no top rail. */
+  capCut: "insert" | "section" | "none";
+  bottom?: string;
+  mid?: string;
+  posts: string[];
+  infill: string;
+  /** Residential barrier post centres, mm, at 1000 / 1100 / 1200 for the usual post. */
+  residentialSpanMm?: Record<string, [number, number, number]>;
+  fixings: string[];
+  /** What the public sheets do not settle. */
+  unknown: string[];
+}
+
 export interface SystemDef {
   code: string;
   name: string;
@@ -143,6 +173,11 @@ export interface SystemDef {
   };
   parameters: Record<string, number>;
   glassHeightByCap?: Record<string, number>;
+  /**
+   * How the public Unex sheets build this style. Numbers are the residential
+   * barrier spans. Wind, fixing details, and crowd loadings can be tighter.
+   */
+  build?: SystemBuild;
   /** Post profile → [barrier height mm, max bay mm] bands. */
   sMaxMm?: Record<string, Array<[number, number]>>;
   /** [barrier height mm, max fin centres mm]. */

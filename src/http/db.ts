@@ -8,6 +8,17 @@ export async function many<T>(db: D1Database, sql: string, ...binds: Array<strin
   return result.results ?? [];
 }
 
+/** Reads that depend on a migration which may not be applied yet. A missing table is an empty list. */
+export async function manyOrEmpty<T>(db: D1Database, sql: string, ...binds: Array<string | number | null>): Promise<T[]> {
+  try {
+    return await many<T>(db, sql, ...binds);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes("no such table")) return [];
+    throw error;
+  }
+}
+
 export async function run(db: D1Database, sql: string, ...binds: Array<string | number | null>): Promise<number> {
   const result = await db.prepare(sql).bind(...binds).run();
   return Number(result.meta.last_row_id ?? 0);

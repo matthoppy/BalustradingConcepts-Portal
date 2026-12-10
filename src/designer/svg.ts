@@ -14,9 +14,11 @@ export function renderElevation(model: DrawingModel): string {
     rise += section.riseMm;
   }
   if (horizontal <= 0) horizontal = 1;
-  const margin = 70;
+  const margin = Math.max(70, horizontal * 0.04);
   const width = horizontal + margin * 2;
-  const top = rise + height + margin * 2;
+  const drawnHeight = model.bare ? 0 : height;
+  const top = rise + drawnHeight + margin * 2;
+  const font = Math.max(16, Math.round(horizontal / 28));
   const parts: string[] = [];
   const yOf = (riseAt: number, up: number) => top - margin - (riseAt + up);
 
@@ -28,13 +30,19 @@ export function renderElevation(model: DrawingModel): string {
     const y0 = yRise;
     const x1 = x + section.horizontalMm;
     const y1 = yRise + section.riseMm;
-    // Pitch line
+    // Pitch line, the fixing / stringer line.
     parts.push(line(x0, yOf(y0, 0), x1, yOf(y1, 0), "pitch"));
-    // Top rail, vertical offset H
-    parts.push(line(x0, yOf(y0, height), x1, yOf(y1, height), "rail"));
+    if (model.bare) {
+      x = x1;
+      yRise = y1;
+      return;
+    }
+    const raked = Math.abs(section.pitchDeg) > 0.5 ? " raked" : "";
+    // Top rail, vertical offset H. A raked flight changes Y; a landing does not.
+    parts.push(line(x0, yOf(y0, height), x1, yOf(y1, height), `rail${raked}`));
     // Bottom rail at the system's nominal underspace, drawn at 70 mm if we only know H
     const under = Math.min(90, height * 0.08);
-    parts.push(line(x0, yOf(y0, under), x1, yOf(y1, under), "rail-bottom"));
+    parts.push(line(x0, yOf(y0, under), x1, yOf(y1, under), `rail-bottom${raked}`));
 
     let along = 0;
     const slope = section.lengthMm || 1;
@@ -43,11 +51,17 @@ export function renderElevation(model: DrawingModel): string {
       const t1 = (along + bay.widthMm) / slope;
       const bx0 = x0 + (x1 - x0) * t0;
       const by0 = y0 + (y1 - y0) * t0;
-      const drawPost = bayIndex === 0 || !model.postless;
-      if (drawPost && !model.postless) {
+      const atRunStart = sectionIndex === 0 && bayIndex === 0;
+      const drawPost = !model.postless && (!atRunStart || model.startPost !== false);
+      if (drawPost) {
         parts.push(line(bx0, yOf(by0, 0), bx0, yOf(by0, height), "post"));
-        parts.push(`<text class="dim" x="${bx0 + 4}" y="${yOf(by0, height) - 6}">P${++postIndex}</text>`);
+        postIndex += 1;
+        parts.push(`<text class="dim" x="${bx0 + 4}" y="${yOf(by0, height) - font}">P${postIndex} ${Math.round(bx0 - margin)}</text>`);
       }
+      const mid = (t0 + t1) / 2;
+      const mx = x0 + (x1 - x0) * mid;
+      const my = y0 + (y1 - y0) * mid;
+      parts.push(`<text class="dim" x="${n(mx)}" y="${n(yOf(my, 0) + font)}" text-anchor="middle">${Math.round(bay.widthMm)}</text>`);
       if (bay.glass) {
         const g0 = along + bay.glass.xMm;
         const g1 = g0 + bay.glass.widthMm;
@@ -81,16 +95,24 @@ export function renderElevation(model: DrawingModel): string {
       }
       along += bay.widthMm;
     });
-    if (!model.postless && sectionIndex === model.sections.length - 1) {
+    if (!model.postless && model.finishPost !== false && sectionIndex === model.sections.length - 1) {
       parts.push(line(x1, yOf(y1, 0), x1, yOf(y1, height), "post"));
-      parts.push(`<text class="dim" x="${x1 + 4}" y="${yOf(y1, height) - 6}">P${++postIndex}</text>`);
+      postIndex += 1;
+      parts.push(`<text class="dim" x="${x1 + 4}" y="${yOf(y1, height) - font}">P${postIndex} ${Math.round(x1 - margin)}</text>`);
     }
     const labelX = (x0 + x1) / 2;
-    const labelY = yOf((y0 + y1) / 2, height) - 16;
+    const labelY = yOf((y0 + y1) / 2, height) - font;
     const pitchLabel = Math.abs(section.pitchDeg) < 0.05 ? "level" : `${section.pitchDeg.toFixed(2)}°`;
+    const measured = section.measureNote ? ` · ${section.measureNote}` : "";
     parts.push(
-      `<text class="dim" x="${labelX}" y="${labelY}" text-anchor="middle">slope ${Math.round(section.lengthMm)} mm · ${pitchLabel}</text>`,
+      `<text class="dim" x="${labelX}" y="${labelY}" text-anchor="middle">slope ${Math.round(section.lengthMm)} mm · ${pitchLabel}${measured}</text>`,
     );
+    if (sectionIndex === 0 && model.startLabel) {
+      parts.push(`<text class="dim" x="${x0}" y="${yOf(y0, 0) + font * 2}">${model.startLabel}</text>`);
+    }
+    if (sectionIndex === model.sections.length - 1 && model.finishLabel) {
+      parts.push(`<text class="dim" x="${x1}" y="${yOf(y1, 0) + font * 2}" text-anchor="end">${model.finishLabel}</text>`);
+    }
     if (section.transitionAfter === "mitre") {
       parts.push(`<text class="dim" x="${x1 + 6}" y="${yOf(y1, height / 2)}">mitre ${section.cutEndDeg.toFixed(1)}°</text>`);
     }
@@ -98,14 +120,17 @@ export function renderElevation(model: DrawingModel): string {
     yRise = y1;
   });
 
-  // Barrier height dimension at the start
-  parts.push(line(margin - 28, yOf(0, 0), margin - 28, yOf(0, height), "dimline"));
-  parts.push(
-    `<text class="dim" x="${margin - 32}" y="${yOf(0, height / 2)}" text-anchor="end" transform="rotate(-90 ${margin - 32} ${yOf(0, height / 2)})">H ${Math.round(height)} mm from pitch line</text>`,
-  );
+  if (!model.bare) {
+    parts.push(line(margin - 28, yOf(0, 0), margin - 28, yOf(0, height), "dimline"));
+    parts.push(
+      `<text class="dim" x="${margin - 32}" y="${yOf(0, height / 2)}" text-anchor="end" transform="rotate(-90 ${margin - 32} ${yOf(0, height / 2)})">H ${Math.round(height)} mm from pitch line</text>`,
+    );
+  }
 
+  const boxW = Math.ceil(width);
+  const boxH = Math.ceil(top);
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.ceil(width)} ${Math.ceil(top)}" role="img" aria-label="Balustrade elevation">
+<svg xmlns="http://www.w3.org/2000/svg" class="elevation" viewBox="0 0 ${boxW} ${boxH}" width="${boxW}" height="${boxH}" preserveAspectRatio="xMinYMin meet" style="aspect-ratio:${boxW} / ${boxH}" role="img" aria-label="Balustrade elevation">
   <style>
     .pitch { stroke: #8a8175; stroke-width: 1; stroke-dasharray: 6 4; fill: none; }
     .rail { stroke: #1e3a4c; stroke-width: 3; fill: none; }
@@ -113,7 +138,7 @@ export function renderElevation(model: DrawingModel): string {
     .post { stroke: #1e3a4c; stroke-width: 4; }
     .infill { stroke: #a24b2a; stroke-width: 2; }
     .glass { fill: #d5e4ea; stroke: #3d6d82; stroke-width: 1; opacity: 0.85; }
-    .dim, .dimline { stroke: #8a8175; fill: #3f3a34; font: 12px sans-serif; }
+    .dim, .dimline { stroke: #8a8175; fill: #3f3a34; font: ${font}px sans-serif; }
     .dimline { fill: none; }
   </style>
   <rect width="100%" height="100%" fill="#f7f4ee" />

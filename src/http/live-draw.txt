@@ -1,0 +1,2246 @@
+"use strict";
+(() => {
+  // src/designer/catalogue.ts
+  var POST_LEN = '(postProfile == "APS" || postProfile == "APE" || postProfile == "APQ2") ? H + pla : (fixing == "top" ? (postProfile == "VPE" ? H - postTopDropVpe : H - postTopDropVph) : H + pla - postFaceDeduct)';
+  var CAP_LEN = "sectionLength - (isFirstSection ? capEndStart : 0) - (isLastSection ? capEndFinish : 0)";
+  function ends(param) {
+    return `sectionLength - (isFirstSection ? ${param} / 2 : 0) - (isLastSection ? ${param} / 2 : 0)`;
+  }
+  var POST_PARAMS = {
+    capDeduct: 40,
+    postTopDropVph: 37,
+    postTopDropVpe: 38,
+    postFaceDeduct: 25,
+    underspace: 68,
+    /** 1 = posts on a raked segment get an angled top cut. 0 = square tops. */
+    stairPostTopFollowsPitch: 1
+  };
+  var S_MAX_ASCOT = {
+    VPH2: [[1e3, 1250], [1100, 1130], [1200, 930]],
+    VPE: [[1e3, 1500], [1100, 1360], [1200, 1110]],
+    VPM2: [[1e3, 990], [1100, 900], [1200, 740]]
+  };
+  var S_MAX_WINDSOR = {
+    VPH2: [[1e3, 1250], [1100, 1130], [1200, 930]],
+    VPE: [[1e3, 1410], [1100, 1360], [1200, 1110]]
+  };
+  function plates() {
+    return [
+      { id: "plate-same", scope: "run", group: "hardware", productFrom: "inlinePlate", description: "Base plate", qty: "posts", when: 'inlinePlate != "NONE" && inlinePlate == cornerPlate', unit: "each" },
+      { id: "plate-inline", scope: "run", group: "hardware", productFrom: "inlinePlate", description: "Base plate", qty: "posts - corners", when: 'inlinePlate != "NONE" && inlinePlate != cornerPlate && (posts - corners) > 0', unit: "each" },
+      { id: "plate-corner", scope: "run", group: "hardware", productFrom: "cornerPlate", description: "Corner base plate", qty: "corners", when: 'cornerPlate != "NONE" && cornerPlate != inlinePlate && corners > 0', unit: "each" }
+    ];
+  }
+  var ascot = {
+    code: "ascot",
+    name: "Ascot",
+    family: "framed_baluster",
+    active: true,
+    completeness: "complete",
+    postless: false,
+    usesGlass: false,
+    summary: "Square balusters in a punched rail between posts. 115 mm centres, pattern centred so both end gaps match.",
+    decisionNotes: "Bottom-rail deduction defaults to bay \u2212 130 (the worked example). Fleet jobs vary from about 130 to 210. Inner rail DRI2 defaults to bay \u2212 42; some V6 jobs are bay \u2212 22. Both are overridable per run. Stair infill length stays the vertical deduction; ends are cut at the pitch.",
+    sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
+    defaults: { heightMm: 1e3, gapMm: 115, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+    parameters: {
+      ...POST_PARAMS,
+      bottomDeduct: 130,
+      innerDeduct: 42,
+      balusterDrop: 117,
+      punchedPitch: 115,
+      balusterWidth: 16,
+      maxClearGap: 100,
+      endGapMin: 55,
+      endGapMax: 100,
+      postWidthForCount: 50,
+      /** Past the outside face of an end post. The top rail passes the post centre by half the post plus this. */
+      railEndOverhangMm: 25,
+      /** Each top rail stops this far short of a joining-post centre. Two rails leave twice this, centred on the post. */
+      railJointGapMm: 3
+    },
+    sMaxMm: S_MAX_ASCOT,
+    rules: [
+      { id: "ascot-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+      { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Inner top rail, punched 115 mm", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "Length is along the rail. An end post gets half the post plus the overhang. A joining post stops short by the joint gap. Holes line up with the bottom rail. A wall end still uses the wall-bracket deduction." },
+      { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Bottom rail, punched 115 mm", qty: "1", length: "bay", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "Cut to the measured bay and joined by spigots. No joint gap and no end overhang. The old bay \u2212 130 figure was not stable across the fleet." },
+      { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Bottom infill clip", qty: "1", length: "bay - bottomDeduct", unit: "mm" },
+      { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - balusterDrop", unit: "mm", role: "infill", draw: "punched" },
+      { id: "ascot-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+      ...plates(),
+      { id: "ascot-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", unit: "each", notes: "The top-fix worked example still carries coach screws. Confirm before switching concrete top-fix to rod." },
+      { id: "ascot-washer", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", unit: "each" },
+      { id: "ascot-cap-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
+      { id: "ascot-grub", scope: "run", group: "hardware", code: "ANGG", description: "Grub screw", qty: "2 * panelCount", unit: "each" },
+      { id: "ascot-screw", scope: "run", pass: 2, group: "hardware", code: "SCREW-6G-CSK", description: "Baluster screw", qty: "2 * infillCount", unit: "each" },
+      { id: "ascot-drill", scope: "run", pass: 2, group: "milling", code: "DRILL-HOLE-BAL", description: "Drill baluster hole", qty: "2 * infillCount", unit: "each" },
+      { id: "ascot-fab", scope: "run", pass: 2, group: "labour", code: "FAB", description: "Fabrication", qty: "8 * infillCount - 7 * posts", unit: "min", notes: "Approximate. Placeholder rate." },
+      { id: "ascot-install", scope: "run", pass: 2, group: "labour", code: "INSTALL", description: "Installation", qty: "10 * infillCount - 14 * posts", unit: "min", notes: "Approximate. Placeholder rate." }
+    ]
+  };
+  var avon = {
+    code: "avon",
+    name: "Avon",
+    family: "framed_glass",
+    active: true,
+    completeness: "complete",
+    postless: false,
+    usesGlass: true,
+    summary: "Framed glass. Bottom rail and glazing bead between posts. Glass height depends on the top rail.",
+    decisionNotes: "Glass height follows V6, not the supplier sheet: PRR is H \u2212 86, VRE H \u2212 105, VRR H \u2212 119. Bottom rail is bay \u2212 61 face fix and bay \u2212 90 top fix. PZT is bay \u2212 42 internal and bay + 18 at the run ends. On stairs the glass is a parallelogram: width along the slope, height vertical.",
+    sharedBlocks: ["posted-cap-40", "post-family", "glazing-inner-end", "base-plate-matrix"],
+    defaults: { heightMm: 1e3, gapMm: 0, fixing: "face", posts: 5, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "06CLTGH", glassThicknessMm: 6, substrate: "concrete", finishGroup: "PC1" },
+    parameters: { ...POST_PARAMS, bottomDeductFace: 61, bottomDeductTop: 90, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 60, glassHeightDrop: 86 },
+    glassHeightByCap: { PRR: 86, VRE: 105, VRR: 119 },
+    rules: [
+      { id: "avon-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+      { id: "avon-bottom", scope: "bay", group: "cut", code: "VRL3", description: "Bottom rail", qty: "1", length: 'bay - (fixing == "face" ? bottomDeductFace : bottomDeductTop)', unit: "mm", role: "bottomRail", exportAs: "bottomRail" },
+      { id: "avon-pzt", scope: "bay", group: "cut", code: "PZT", description: "Glazing inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", exportAs: "topInner" },
+      { id: "avon-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane", qty: "1", width: "bottomRail - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
+      { id: "avon-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+      { id: "avon-air", scope: "bay", group: "hardware", code: "AIR", description: "Infill clip", qty: "2", unit: "each" },
+      ...plates(),
+      { id: "avon-rod", scope: "run", group: "hardware", code: "SDSM610150", description: "M10 threaded rod", qty: "2 * posts", when: 'fixing == "top"', unit: "each" },
+      { id: "avon-dome", scope: "run", group: "hardware", code: "NTDM610", description: "M10 dome nut", qty: "2 * posts", when: 'fixing == "top"', unit: "each" },
+      { id: "avon-washer10", scope: "run", group: "hardware", code: "WASHER-M10", description: "M10 washer", qty: "2 * posts", when: 'fixing == "top"', unit: "each" },
+      { id: "avon-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
+      { id: "avon-washer8", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
+      { id: "avon-grub", scope: "run", group: "hardware", code: "ANGG", description: "Grub screw", qty: "2 * panelCount", unit: "each" },
+      { id: "avon-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
+      { id: "avon-wedge", scope: "run", group: "hardware", code: "SWL6", description: "Wedge, 6 mm glass", qty: "sumBottomRail / 1000", unit: "m" },
+      { id: "avon-seal", scope: "run", group: "hardware", code: "SRG40", description: "Retained back seal", qty: "sumBottomRail / 1000", unit: "m" },
+      { id: "avon-srd", scope: "run", group: "hardware", code: "SRD", description: "Retained double seal", qty: "2 * sumTopInner / 1000", unit: "m", notes: "V6 was about 4% under 2 \xD7 the PZT length on the worked example." },
+      { id: "avon-edge", scope: "run", group: "edgework", code: "EWORK-FP", description: "Flat polish, two vertical edges", qty: "2 * (H - glassHeightDrop) * panelCount / 1000", unit: "m" },
+      { id: "avon-8g", scope: "run", group: "hardware", code: "SCREW-8G-PAN", description: "8G pan screw", qty: "4 * panelCount", unit: "each" },
+      { id: "avon-10g", scope: "run", group: "hardware", code: "SCREW-10G-PAN", description: "10G pan screw", qty: "4 * panelCount", unit: "each" },
+      { id: "avon-polish-l", scope: "run", group: "milling", code: "POLISH-L", description: "Polish left edge", qty: "panelCount", unit: "each" },
+      { id: "avon-polish-r", scope: "run", group: "milling", code: "POLISH-R", description: "Polish right edge", qty: "panelCount", unit: "each" },
+      { id: "avon-drill-bot", scope: "run", group: "milling", code: "DRILL-HOLE-BOT", description: "Drill bottom rail", qty: "4 * panelCount", unit: "each" },
+      { id: "avon-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "10 * panelCount", unit: "min" },
+      { id: "avon-fab", scope: "run", group: "labour", code: "FAB", description: "Fabrication", qty: "45 * panelCount - 5 * posts", unit: "min", notes: "Approximate." },
+      { id: "avon-install", scope: "run", group: "labour", code: "INSTALL", description: "Installation", qty: "71 * panelCount - 15.5 * posts", unit: "min", notes: "Approximate." }
+    ]
+  };
+  var finline = {
+    code: "finline",
+    name: "Finline",
+    family: "postless_fin",
+    active: true,
+    completeness: "complete",
+    postless: true,
+    usesGlass: false,
+    summary: "Side-fixed channel and a row of fins. The old V6 name was Postless. Not the same system as Topline.",
+    decisionNotes: "Fin length defaults to the V6 figure: H + 173 side fix, H \u2212 8 top fix. The supplier sheet is H + 164. finAddFace and finAddTop are settings. One end is often a wall, so extrusion posts are posts minus wall ends.",
+    sharedBlocks: ["equal-gap-count", "fin-centres"],
+    defaults: { heightMm: 1100, gapMm: 100, fixing: "face", posts: 2, wallEnds: 1, plaMm: 0, capProfile: "CRT", postProfile: "APQ2", glassCode: "", glassThicknessMm: 0, substrate: "double_joist", finishGroup: "PC1" },
+    parameters: { ...POST_PARAMS, capDeduct: 0, finAddFace: 173, finAddTop: -8, channelDeduct: 50, endGapMin: 55, endGapMax: 100, postWidthForCount: 50, finWidth: 12 },
+    finCentresMax: [[1e3, 110], [1100, 100], [1200, 75]],
+    rules: [
+      { id: "fin-crt", scope: "section", group: "cut", code: "CRT", description: "Top rail, outer", qty: "1", length: "sectionLength", unit: "mm", role: "cap" },
+      { id: "fin-crh", scope: "section", group: "cut", code: "CRH", description: "Top rail, inner", qty: "1", length: "sectionLength", unit: "mm" },
+      { id: "fin-cbc", scope: "section", group: "cut", code: "CBC", description: "Backing channel", qty: "1", length: ends("channelDeduct"), unit: "mm" },
+      { id: "fin-cfc", scope: "section", group: "cut", code: "CFC", description: "Front cover channel", qty: "1", length: ends("channelDeduct"), unit: "mm" },
+      { id: "fin-ctl", scope: "bay", group: "cut", code: "CTL", description: "Fin", qty: "balusterCount(bay, postWidthForCount, gap, endGapMin, endGapMax)", length: 'H + (fixing == "face" ? finAddFace : finAddTop)', unit: "mm", role: "infill", draw: "even" },
+      { id: "fin-post", scope: "run", group: "cut", code: "APQ2", description: "End post", qty: "extrusionPosts", length: "H + pla", unit: "mm", role: "post" },
+      { id: "fin-air", scope: "run", group: "cut", code: "AIR", description: "Post insert", qty: "extrusionPosts", length: "H", unit: "mm" },
+      { id: "fin-zpr", scope: "run", pass: 2, group: "hardware", code: "ZPR", description: "Punch rail", qty: "2 * infillCount", unit: "each" },
+      { id: "fin-10g", scope: "run", pass: 2, group: "hardware", code: "SCREW-10G", description: "10G screw", qty: "2 * infillCount", unit: "each" },
+      { id: "fin-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * extrusionPosts", unit: "each" },
+      { id: "fin-washer", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * extrusionPosts", unit: "each" },
+      { id: "fin-fab", scope: "run", pass: 2, group: "labour", code: "FAB", description: "Fabrication", qty: "19.6 * posts + 4.8 * infillCount", unit: "min", notes: "Approximate. Uses the stated post count, including a wall end." },
+      { id: "fin-install", scope: "run", pass: 2, group: "labour", code: "INSTALL", description: "Installation", qty: "36.5 * posts + 5 * infillCount", unit: "min", notes: "Approximate." }
+    ]
+  };
+  var siena = {
+    code: "siena",
+    name: "Siena",
+    family: "framed_glass",
+    active: true,
+    completeness: "complete",
+    postless: false,
+    usesGlass: true,
+    summary: "Glass runs up into the top rail and is held by bubble rubber. Unex spelling is Siena; V6 said Sienna.",
+    decisionNotes: "Glass height defaults to the V6 figure H \u2212 86, which includes the bite into the top rail. Width is bay \u2212 56. Bubble rubber (SRD) is 2 \xD7 the inner top rail. Post length for the recess posts is H + the post-length adjustment \u2014 confirm.",
+    sharedBlocks: ["posted-cap-40", "glazing-inner-end", "base-plate-matrix"],
+    defaults: { heightMm: 1e3, gapMm: 0, fixing: "face", posts: 4, wallEnds: 0, plaMm: 0, capProfile: "PRR", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
+    parameters: { ...POST_PARAMS, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 56, glassHeightDrop: 86 },
+    rules: [
+      { id: "siena-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+      { id: "siena-pzt", scope: "bay", group: "cut", code: "PZT", description: "Glazing inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", exportAs: "topInner" },
+      { id: "siena-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, into the top rail", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
+      { id: "siena-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+      { id: "siena-srd", scope: "run", group: "hardware", code: "SRD", description: "Bubble rubber, both sides of the glass", qty: "2 * sumTopInner / 1000", unit: "m" },
+      { id: "siena-srg", scope: "run", group: "hardware", code: "SRG40", description: "Back seal at the posts", qty: "posts * H / 1000", unit: "m", notes: "Per metre of post recess. Confirm the both-sides count." },
+      { id: "siena-wedge", scope: "run", group: "hardware", code: "SWL8", description: "Wedge, 8 mm glass", qty: "posts * H / 1000", unit: "m" },
+      ...plates(),
+      { id: "siena-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
+      { id: "siena-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "10 * panelCount", unit: "min", notes: "Placeholder, same minutes as Avon. Not a V6 fit for Siena." }
+    ]
+  };
+  var spectra = {
+    code: "spectra",
+    name: "Spectra",
+    family: "framed_glass",
+    active: true,
+    completeness: "partial",
+    postless: false,
+    usesGlass: true,
+    summary: "Glass with a gap under the top rail. The top rail has an infill; the glass does not run up into it.",
+    decisionNotes: "Glass height defaults to V6 H \u2212 196. An AIR infill is generated for the top rail because that is the Spectra detail; V6 did not count a horizontal AIR piece. DRH length reuses the glazing-rail end formula \u2014 confirm for Spectra.",
+    sharedBlocks: ["posted-cap-40", "base-plate-matrix"],
+    defaults: { heightMm: 1030, gapMm: 0, fixing: "top", posts: 3, wallEnds: 0, plaMm: 0, capProfile: "VRE", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
+    parameters: { ...POST_PARAMS, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 56, glassHeightDrop: 196 },
+    rules: [
+      { id: "spectra-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+      { id: "spectra-drh", scope: "bay", group: "cut", code: "DRH", description: "Inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", notes: "Length formula copied from the Avon/Siena glazing rail. Confirm." },
+      { id: "spectra-air", scope: "section", group: "cut", code: "AIR", description: "Top-rail infill", qty: "1", length: CAP_LEN, unit: "mm", notes: "Added because Spectra has an infill and a gap. V6 did not list this piece." },
+      { id: "spectra-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, gap under the top rail", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
+      { id: "spectra-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+      ...plates(),
+      { id: "spectra-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
+      { id: "spectra-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "20 * panelCount", unit: "min" }
+    ]
+  };
+  var windsor = {
+    code: "windsor",
+    name: "Windsor",
+    family: "framed_baluster",
+    active: true,
+    completeness: "partial",
+    postless: false,
+    usesGlass: false,
+    summary: "Balusters with a mid-rail adaptor. Punched at 115 mm like Ascot. Bottom rail defaults to bay \u2212 90.",
+    decisionNotes: "Baluster length uses the Ascot H \u2212 117 figure and is marked partial. The three V6 Windsor checks did not match the punched-hole count (end gap 102 mm).",
+    sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
+    defaults: { heightMm: 1100, gapMm: 115, fixing: "top", posts: 5, wallEnds: 0, plaMm: 0, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+    parameters: { ...POST_PARAMS, bottomDeduct: 90, innerDeduct: 42, innerEndAdd: 18, balusterDrop: 117, punchedPitch: 115, balusterWidth: 16, maxClearGap: 100 },
+    sMaxMm: S_MAX_WINDSOR,
+    rules: [
+      { id: "wind-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+      { id: "wind-drh", scope: "bay", group: "cut", code: "DRH", description: "Inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm" },
+      { id: "wind-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Bottom rail, punched", qty: "1", length: "bay - bottomDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail" },
+      { id: "wind-diap", scope: "bay", group: "cut", code: "DIAP", description: "Infill adaptor, punched", qty: "1", length: "bay - bottomDeduct", unit: "mm" },
+      { id: "wind-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - balusterDrop", unit: "mm", role: "infill", draw: "punched", notes: "Length not confirmed for Windsor." },
+      { id: "wind-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+      ...plates()
+    ]
+  };
+  var topline = {
+    code: "topline",
+    name: "Topline",
+    family: "postless_fin",
+    active: true,
+    completeness: "partial",
+    postless: true,
+    usesGlass: false,
+    summary: "Top-fixed fin system on a mounting rail. Fins stop at the rail. Different from Finline, which is side-fixed.",
+    decisionNotes: "Fin length defaults to the V6 figure H \u2212 8. The supplier sheet is H \u2212 38, and some V6 jobs already match the supplier. finDrop is the setting.",
+    sharedBlocks: ["equal-gap-count", "fin-centres"],
+    defaults: { heightMm: 1e3, gapMm: 100, fixing: "top", posts: 0, wallEnds: 0, plaMm: 0, capProfile: "CRT", postProfile: "", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+    parameters: { ...POST_PARAMS, finDrop: 8, angleDeduct: 25, endGapMin: 55, endGapMax: 100, postWidthForCount: 50, finWidth: 12 },
+    finCentresMax: [[1e3, 110], [1100, 100], [1200, 75]],
+    rules: [
+      { id: "top-crt", scope: "section", group: "cut", code: "CRT", description: "Top rail, outer", qty: "1", length: "sectionLength", unit: "mm" },
+      { id: "top-crh", scope: "section", group: "cut", code: "CRH", description: "Top rail, inner", qty: "1", length: "sectionLength", unit: "mm" },
+      { id: "top-angle", scope: "section", group: "cut", code: "E927", description: "Mounting angle", qty: "1", length: ends("angleDeduct"), unit: "mm" },
+      { id: "top-fin", scope: "bay", group: "cut", code: "CTL", description: "Fin", qty: "balusterCount(bay, postWidthForCount, gap, endGapMin, endGapMax)", length: "H - finDrop", unit: "mm", role: "infill", draw: "even" }
+    ]
+  };
+  var keston = {
+    code: "keston",
+    name: "Keston",
+    family: "fin_style",
+    active: true,
+    completeness: "partial",
+    postless: false,
+    usesGlass: false,
+    summary: "40 \xD7 16 mm fins between posts, with a smaller gap under the bottom rail.",
+    decisionNotes: "Fin count uses the equal-gap rule. Fin cut length is not confirmed, so no fin bars are generated \u2014 only the count, as a note.",
+    sharedBlocks: ["posted-cap-40", "post-family", "equal-gap-count", "base-plate-matrix"],
+    defaults: { heightMm: 1030, gapMm: 100, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+    parameters: { ...POST_PARAMS, endGapMin: 55, endGapMax: 100, postWidthForCount: 50 },
+    rules: [
+      { id: "kes-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+      { id: "kes-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+      { id: "kes-fins", scope: "bay", group: "note", code: "DTF", description: "Fins \u2014 length not confirmed", qty: "balusterCount(bay, postWidthForCount, gap, endGapMin, endGapMax)", unit: "each" },
+      ...plates()
+    ]
+  };
+  var vetro = {
+    code: "vetro",
+    name: "Vetro",
+    family: "semi_frameless",
+    active: true,
+    completeness: "partial",
+    postless: false,
+    usesGlass: true,
+    summary: "Semi-frameless. Rail-free Vetro wants SentryGlas laminated glass, 11.2 or 13.2 mm.",
+    decisionNotes: "Glass is bay \u2212 44 by H \u2212 68. Rail-free laminated rule is decision D2 and warns rather than blocks. Face fix on a double joist uses base plate BEMF; other face fix has no plate.",
+    sharedBlocks: ["base-plate-matrix"],
+    defaults: { heightMm: 1030, gapMm: 0, fixing: "face", posts: 4, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "APS", glassCode: "13.2SGP", glassThicknessMm: 13.2, substrate: "concrete", finishGroup: "PC1" },
+    parameters: { ...POST_PARAMS, glassWidthDeduct: 44, glassHeightDrop: 68 },
+    rules: [
+      { id: "vetro-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
+      { id: "vetro-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: "H + pla", unit: "mm", role: "post" },
+      { id: "vetro-aia", scope: "bay", group: "cut", code: "AIA", description: "Underspace insert", qty: "1", length: "bay", unit: "mm", notes: "Length not confirmed; using the bay width." },
+      ...plates(),
+      { id: "vetro-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "20 * panelCount", unit: "min" }
+    ]
+  };
+  var panorama = {
+    code: "panorama",
+    name: "Panorama",
+    family: "postless_glass",
+    active: true,
+    completeness: "partial",
+    postless: true,
+    usesGlass: true,
+    summary: "Postless channel. Glass drops into the side-fixed channel.",
+    decisionNotes: "Glass height defaults to the V6 figure H + 93. The supplier sheet is H + 98. Channel AZS and cover are the full segment length. Glass width is the segment length \u2212 10.",
+    sharedBlocks: [],
+    defaults: { heightMm: 1e3, gapMm: 0, fixing: "face", posts: 0, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "", glassCode: "12CLTGH", glassThicknessMm: 12, substrate: "concrete", finishGroup: "PC1" },
+    parameters: { ...POST_PARAMS, glassWidthDeduct: 10, glassHeightDrop: -93 },
+    rules: [
+      { id: "pan-azs", scope: "section", group: "cut", code: "AZS", description: "Face-fix channel", qty: "1", length: "sectionLength", unit: "mm" },
+      { id: "pan-cover", scope: "section", group: "cut", code: "AVS150-13", description: "Front cover", qty: "1", length: "sectionLength", unit: "mm" },
+      { id: "pan-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, into the channel", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" }
+    ]
+  };
+  var SAFA_SPAN_SAF = [
+    [1e3, 1200],
+    [1100, 1050],
+    [1200, 900]
+  ];
+  var SAFA_SPAN_STH = [
+    [1e3, 1600],
+    [1100, 1400],
+    [1200, 1200]
+  ];
+  var safa = {
+    code: "safa-slat",
+    name: "Safa-Slat",
+    family: "framed_baluster",
+    active: true,
+    completeness: "complete",
+    postless: false,
+    usesGlass: false,
+    summary: "Horizontal or vertical aluminium slats. SAF is 50 \xD7 16 mm. Structa-Slat (STH) is 70 \xD7 19 mm for longer bays.",
+    decisionNotes: "Slats fix to an infill that slides into the post. AIAP is the predrilled infill for a 13 mm gap; any other gap is milled. Unex publishes slat sizes, a 14 mm F4 brochure limit, a first-slat gap under 100 mm, top or face fixing, and producer statements up to 1200 mm. The post-centre table is not in the public documents, so the span bands below are a placeholder to edit under Systems. V6 kept Safa posts in the component family SAFA SLAT POSTS and punched them on a hole pitch; this quote uses the VPH2 post plus a milling line until that component code is in the price book. Saw kerf is the company 3.5 mm setting, applied between pieces on the bar.",
+    sharedBlocks: ["posted-cap-40", "post-family", "safa-slats", "auto-posts", "base-plate-matrix"],
+    defaults: {
+      heightMm: 1e3,
+      gapMm: 98,
+      fixing: "face",
+      posts: 0,
+      wallEnds: 0,
+      plaMm: 0,
+      capProfile: "PRR",
+      postProfile: "VPH2",
+      glassCode: "",
+      glassThicknessMm: 0,
+      substrate: "concrete",
+      finishGroup: "PC1"
+    },
+    parameters: {
+      ...POST_PARAMS,
+      bottomClear: 80,
+      topClear: 40,
+      slatDeduct: 20,
+      infillDrop: 40,
+      holePitch: 100,
+      slatFaceSaf: 50,
+      slatFaceSth: 70,
+      screwsPerSlatSaf: 2,
+      screwsPerSlatSth: 4
+    },
+    sMaxMm: { SAF: SAFA_SPAN_SAF, STH: SAFA_SPAN_STH, VPH2: SAFA_SPAN_SAF },
+    rules: [
+      { id: "safa-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
+      {
+        id: "safa-infill-drilled",
+        scope: "bay",
+        group: "cut",
+        code: "AIAP",
+        description: "Infill, predrilled for 13 mm gaps",
+        qty: "2",
+        length: 'slatAxis == "vertical" ? bay - slatDeduct : H - infillDrop',
+        unit: "mm",
+        when: "gap >= 12 && gap <= 14"
+      },
+      {
+        id: "safa-infill",
+        scope: "bay",
+        group: "cut",
+        code: "AIAP",
+        description: "Infill, mill to the slat positions",
+        qty: "2",
+        length: 'slatAxis == "vertical" ? bay - slatDeduct : H - infillDrop',
+        unit: "mm",
+        when: "gap < 12 || gap > 14",
+        notes: "The stock AIAP drill pitch is 13 mm. This gap does not match it."
+      },
+      {
+        id: "safa-slat",
+        scope: "bay",
+        group: "cut",
+        productFrom: "slatCode",
+        description: "Slat",
+        qty: 'slatAxis == "vertical" ? evenSlatCount(bay - slatDeduct, slatFace, gap) : evenSlatCount(H - bottomClear - topClear, slatFace, gap)',
+        length: 'slatAxis == "vertical" ? H - bottomClear - topClear : bay - slatDeduct',
+        unit: "mm",
+        role: "infill",
+        draw: "slats",
+        notes: "Finished length. The 3.5 mm saw kerf is taken between pieces when the bar is nested."
+      },
+      { id: "safa-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post", notes: "V6 component family SAFA SLAT POSTS. Priced here as the selected post extrusion." },
+      ...plates(),
+      { id: "safa-rod", scope: "run", group: "hardware", code: "SDSM610150", description: "M10 threaded rod", qty: "2 * posts", when: 'fixing == "top"', unit: "each" },
+      { id: "safa-dome", scope: "run", group: "hardware", code: "NTDM610", description: "M10 dome nut", qty: "2 * posts", when: 'fixing == "top"', unit: "each" },
+      { id: "safa-washer10", scope: "run", group: "hardware", code: "WASHER-M10", description: "M10 washer", qty: "2 * posts", when: 'fixing == "top"', unit: "each" },
+      { id: "safa-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 coach screw", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
+      { id: "safa-washer8", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
+      { id: "safa-cap-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
+      { id: "safa-screw", scope: "run", pass: 2, group: "hardware", code: "SSTHG12050T17", description: "Slat screw, 12G x 50", qty: "screwsPerSlat * infillCount", unit: "each" },
+      {
+        id: "safa-holes",
+        scope: "run",
+        pass: 2,
+        group: "milling",
+        code: "MILL-SAFA-POST",
+        description: "Punch or mill post holes",
+        qty: "floor((H - bottomClear - topClear) / holePitch) * posts",
+        unit: "each",
+        notes: "Hole pitch is the holePitch setting, in millimetres."
+      }
+    ]
+  };
+  function shell(code, name, family, active, summary) {
+    return {
+      code,
+      name,
+      family,
+      active,
+      completeness: "incomplete",
+      postless: false,
+      usesGlass: false,
+      summary,
+      decisionNotes: active ? "BCL product. No Unex deduction set was in the V6 extract, so nothing is calculated yet." : "In the supplier range. Not quoted by BCL in 2026, so it stays inactive until Matt says otherwise. Wilton is omitted entirely.",
+      sharedBlocks: [],
+      defaults: { heightMm: 1e3, gapMm: 0, fixing: "face", posts: 2, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+      parameters: { ...POST_PARAMS },
+      rules: []
+    };
+  }
+  var SYSTEMS = [
+    ascot,
+    avon,
+    finline,
+    siena,
+    spectra,
+    windsor,
+    topline,
+    keston,
+    vetro,
+    panorama,
+    shell("boundaryline", "Boundaryline", "bcl", true, "BCL's own boundary fence. Rules not in the Unex extract."),
+    shell("extreme", "Extreme", "bcl", true, "BCL heavy-duty barrier. Rules not in the Unex extract."),
+    shell("handrail", "Handrail", "bcl", true, "Handrail only. Price it as a manual line until rules are added."),
+    shell("camden", "Camden", "framed_glass", false, "Supplier style. One V6 entry; not current at BCL."),
+    shell("metropolis", "Metropolis", "framed_glass", false, "Quoted in 2025 only. Inactive until Matt confirms."),
+    shell("hampton", "Hampton", "other", false, "Supplier range, not quoted by BCL in 2026."),
+    shell("henley", "Henley", "other", false, "Supplier range, not quoted by BCL in 2026."),
+    safa,
+    shell("surreal", "Surreal", "other", false, "Supplier range, not quoted by BCL in 2026."),
+    shell("arena-points", "Arena-Points", "other", false, "Supplier range, not quoted by BCL in 2026."),
+    shell("glasstrut", "GlasStrut", "other", false, "Supplier range, not quoted by BCL in 2026.")
+  ];
+
+  // src/designer/formula.ts
+  function vbaRound(n2) {
+    if (!Number.isFinite(n2)) return n2;
+    const sign = n2 < 0 ? -1 : 1;
+    const x = Math.abs(n2);
+    const base = Math.floor(x + 1e-10);
+    const frac = x - base;
+    if (Math.abs(frac - 0.5) < 1e-8) {
+      return sign * (base % 2 === 0 ? base : base + 1);
+    }
+    return sign * Math.round(x);
+  }
+  function balusterCount(lightWidth, postWidth, gap, minGap, maxGap) {
+    if (!(gap > 0) || !(lightWidth > postWidth)) return 0;
+    let lights = vbaRound((lightWidth - postWidth) / gap);
+    if (lights < 2) return 0;
+    const spare = (lightWidth - (lights - 2) * gap - postWidth) / 2;
+    if (spare > maxGap) lights += 1;
+    else if (spare < minGap) lights -= 1;
+    if (lights < 2) return 0;
+    return lights - 1;
+  }
+  function punchedCount(opening, pitch, balusterWidth, maxClear) {
+    if (!(pitch > 0) || !(opening > balusterWidth)) return 0;
+    const maxFit = 1 + Math.floor((opening - balusterWidth) / pitch + 1e-9);
+    let n2 = 1 + Math.ceil((opening - balusterWidth - 2 * maxClear) / pitch - 1e-9);
+    if (!Number.isFinite(n2)) return 0;
+    if (n2 < 0) n2 = 0;
+    if (n2 > maxFit) n2 = maxFit;
+    return n2;
+  }
+  function evenSlatCount(opening, slat, targetGap) {
+    if (!(opening > slat) || !(slat > 0) || targetGap < 0) return 0;
+    const maxFit = Math.floor((opening + targetGap) / (slat + targetGap) + 1e-9);
+    let n2 = Math.max(1, Math.ceil((opening - targetGap) / (slat + targetGap) - 1e-9));
+    if (n2 > maxFit) n2 = maxFit;
+    while (n2 > 1 && n2 * slat >= opening - 0.05) n2 -= 1;
+    while (n2 < maxFit) {
+      const gap = (opening - n2 * slat) / (n2 + 1);
+      if (gap <= targetGap + 0.05) break;
+      n2 += 1;
+    }
+    if (n2 < 1 || n2 * slat >= opening) return 0;
+    return n2;
+  }
+  function evenSlatGap(opening, count, slat) {
+    if (count <= 0) return opening;
+    return (opening - count * slat) / (count + 1);
+  }
+  function punchedEndGap(opening, count, pitch, balusterWidth) {
+    if (count <= 0) return opening;
+    return (opening - (count - 1) * pitch - balusterWidth) / 2;
+  }
+  function tokenize(source) {
+    const out = [];
+    let i = 0;
+    while (i < source.length) {
+      const c = source[i];
+      if (c === " " || c === "	" || c === "\n") {
+        i += 1;
+        continue;
+      }
+      if (c === "'" || c === '"') {
+        const quote = c;
+        let j = i + 1;
+        let v = "";
+        while (j < source.length && source[j] !== quote) {
+          v += source[j];
+          j += 1;
+        }
+        if (source[j] !== quote) throw new Error("Unterminated string in formula");
+        out.push({ t: "str", v });
+        i = j + 1;
+        continue;
+      }
+      if (/[0-9.]/.test(c)) {
+        let j = i + 1;
+        while (j < source.length && /[0-9.]/.test(source[j])) j += 1;
+        const n2 = Number(source.slice(i, j));
+        if (!Number.isFinite(n2)) throw new Error(`Bad number in formula: ${source.slice(i, j)}`);
+        out.push({ t: "num", v: n2 });
+        i = j;
+        continue;
+      }
+      if (/[A-Za-z_]/.test(c)) {
+        let j = i + 1;
+        while (j < source.length && /[A-Za-z0-9_]/.test(source[j])) j += 1;
+        out.push({ t: "id", v: source.slice(i, j) });
+        i = j;
+        continue;
+      }
+      const two = source.slice(i, i + 2);
+      if (["==", "!=", "<=", ">=", "&&", "||"].includes(two)) {
+        out.push({ t: "op", v: two });
+        i += 2;
+        continue;
+      }
+      if ("+-*/()?:<>,".includes(c)) {
+        out.push({ t: "op", v: c });
+        i += 1;
+        continue;
+      }
+      throw new Error(`Unexpected '${c}' in formula`);
+    }
+    out.push({ t: "eof" });
+    return out;
+  }
+  var Parser = class _Parser {
+    constructor(tokens, ctx, label) {
+      this.tokens = tokens;
+      this.ctx = ctx;
+      this.label = label;
+    }
+    tokens;
+    ctx;
+    label;
+    i = 0;
+    peek() {
+      return this.tokens[this.i] ?? { t: "eof" };
+    }
+    eatOp(op) {
+      const tok = this.peek();
+      if (tok.t === "op" && tok.v === op) {
+        this.i += 1;
+        return true;
+      }
+      return false;
+    }
+    parse() {
+      const v = this.ternary();
+      if (this.peek().t !== "eof") {
+        throw new Error(`Trailing input in formula ${this.label}`);
+      }
+      return v;
+    }
+    ternary() {
+      const cond = this.or();
+      if (this.eatOp("?")) {
+        const yes = this.ternary();
+        if (!this.eatOp(":")) throw new Error(`Expected ':' in ${this.label}`);
+        const no = this.ternary();
+        return truthy(cond) ? yes : no;
+      }
+      return cond;
+    }
+    or() {
+      let left = this.and();
+      while (this.eatOp("||")) {
+        const right = this.and();
+        left = truthy(left) || truthy(right);
+      }
+      return left;
+    }
+    and() {
+      let left = this.cmp();
+      while (this.eatOp("&&")) {
+        const right = this.cmp();
+        left = truthy(left) && truthy(right);
+      }
+      return left;
+    }
+    cmp() {
+      let left = this.add();
+      const tok = this.peek();
+      if (tok.t === "op" && ["==", "!=", "<", ">", "<=", ">="].includes(tok.v)) {
+        this.i += 1;
+        const right = this.add();
+        switch (tok.v) {
+          case "==":
+            return left === right;
+          case "!=":
+            return left !== right;
+          case "<":
+            return Number(left) < Number(right);
+          case ">":
+            return Number(left) > Number(right);
+          case "<=":
+            return Number(left) <= Number(right);
+          case ">=":
+            return Number(left) >= Number(right);
+          default:
+            return false;
+        }
+      }
+      return left;
+    }
+    add() {
+      let left = this.mul();
+      for (; ; ) {
+        if (this.eatOp("+")) left = num(left, this.label) + num(this.mul(), this.label);
+        else if (this.eatOp("-")) left = num(left, this.label) - num(this.mul(), this.label);
+        else break;
+      }
+      return left;
+    }
+    mul() {
+      let left = this.unary();
+      for (; ; ) {
+        if (this.eatOp("*")) left = num(left, this.label) * num(this.unary(), this.label);
+        else if (this.eatOp("/")) {
+          const d = num(this.unary(), this.label);
+          if (d === 0) throw new Error(`Division by zero in ${this.label}`);
+          left = num(left, this.label) / d;
+        } else break;
+      }
+      return left;
+    }
+    unary() {
+      if (this.eatOp("-")) return -num(this.unary(), this.label);
+      return this.primary();
+    }
+    primary() {
+      const tok = this.peek();
+      if (tok.t === "num") {
+        this.i += 1;
+        return tok.v;
+      }
+      if (tok.t === "str") {
+        this.i += 1;
+        return tok.v;
+      }
+      if (tok.t === "op" && tok.v === "(") {
+        this.i += 1;
+        const v = this.ternary();
+        if (!this.eatOp(")")) throw new Error(`Expected ')' in ${this.label}`);
+        return v;
+      }
+      if (tok.t === "id") {
+        this.i += 1;
+        if (this.eatOp("(")) {
+          const args = [];
+          if (!this.eatOp(")")) {
+            args.push(this.ternary());
+            while (this.eatOp(",")) args.push(this.ternary());
+            if (!this.eatOp(")")) throw new Error(`Expected ')' after ${tok.v}()`);
+          }
+          return callFn(tok.v, args, this.label);
+        }
+        if (!(tok.v in this.ctx)) {
+          throw new Error(`Unknown name '${tok.v}' in ${this.label}`);
+        }
+        return this.ctx[tok.v];
+      }
+      throw new Error(`Unexpected token in ${this.label}`);
+    }
+    static eval(source, ctx, label) {
+      const parser = new _Parser(tokenize(source), ctx, label);
+      return parser.parse();
+    }
+  };
+  function truthy(v) {
+    if (typeof v === "boolean") return v;
+    if (typeof v === "number") return v !== 0 && !Number.isNaN(v);
+    return v !== "";
+  }
+  function num(v, label) {
+    if (typeof v === "number") return v;
+    if (typeof v === "boolean") return v ? 1 : 0;
+    const n2 = Number(v);
+    if (!Number.isFinite(n2)) throw new Error(`Expected a number in ${label}, got '${v}'`);
+    return n2;
+  }
+  function callFn(name, args, label) {
+    const nums = () => args.map((a) => num(a, label));
+    switch (name) {
+      case "round":
+        return vbaRound(num(args[0] ?? NaN, label));
+      case "ceil":
+        return Math.ceil(num(args[0] ?? NaN, label));
+      case "floor":
+        return Math.floor(num(args[0] ?? NaN, label));
+      case "abs":
+        return Math.abs(num(args[0] ?? NaN, label));
+      case "min":
+        return Math.min(...nums());
+      case "max":
+        return Math.max(...nums());
+      case "balusterCount": {
+        const [a, b, c, d, e] = nums();
+        return balusterCount(a, b, c, d, e);
+      }
+      case "punchedCount": {
+        const [a, b, c, d] = nums();
+        return punchedCount(a, b, c, d);
+      }
+      case "evenSlatCount": {
+        const [a, b, c] = nums();
+        return evenSlatCount(a, b, c);
+      }
+      default:
+        throw new Error(`Unknown function ${name} in ${label}`);
+    }
+  }
+  function evalFormula(source, ctx, label = source) {
+    return Parser.eval(source, ctx, label);
+  }
+  function evalNumber(source, ctx, label = source) {
+    return num(evalFormula(source, ctx, label), label);
+  }
+  function evalBool(source, ctx, label = source) {
+    return truthy(evalFormula(source, ctx, label));
+  }
+
+  // src/designer/stairs.ts
+  var DEG = Math.PI / 180;
+  function roundAngle(deg) {
+    return Math.round((deg + Number.EPSILON) * 100) / 100;
+  }
+  function sectionIsActive(section) {
+    if (section.pitchEntry === "steps") {
+      return (section.stepCount ?? 0) > 0 && (section.riserMm ?? 0) > 0 && (section.treadMm ?? 0) > 0;
+    }
+    return section.lengthMm > 0;
+  }
+  function pitchFromRiseGoing(riserMm, treadMm) {
+    if (!(treadMm > 0)) return 0;
+    return Math.atan2(riserMm, treadMm) * 180 / Math.PI;
+  }
+  function resolveSegments(sections) {
+    const active = sections.filter(sectionIsActive);
+    const draft = active.map((source, index) => {
+      const geometry = segmentGeometry(source);
+      return {
+        index,
+        ...geometry,
+        stepCount: source.pitchEntry === "steps" ? source.stepCount : void 0,
+        riserMm: source.riserMm,
+        treadMm: source.treadMm,
+        cutStartDeg: 0,
+        cutEndDeg: 0,
+        transitionAfter: index < active.length - 1 ? source.transitionAfter ?? "post" : "none",
+        isFirst: index === 0,
+        isLast: index === active.length - 1,
+        cornerAfter: index < active.length - 1 && !!source.cornerAfter,
+        source
+      };
+    });
+    for (const segment of draft) {
+      const cuts = cutsForSegment(segment, draft[segment.index - 1], draft[segment.index + 1]);
+      segment.cutStartDeg = cuts.cutStartDeg;
+      segment.cutEndDeg = cuts.cutEndDeg;
+    }
+    return draft;
+  }
+  function segmentGeometry(source) {
+    if (source.pitchEntry === "steps") {
+      const steps = source.stepCount ?? 0;
+      const riser = source.riserMm ?? 0;
+      const tread = source.treadMm ?? 0;
+      const pitchDeg2 = pitchFromRiseGoing(riser, tread);
+      const slopeStep = Math.hypot(riser, tread);
+      return {
+        pitchDeg: pitchDeg2,
+        slopeMm: steps * slopeStep,
+        horizontalMm: steps * tread,
+        riseMm: steps * riser
+      };
+    }
+    const pitchDeg = source.pitchDeg ?? 0;
+    const rad = pitchDeg * DEG;
+    if (Math.abs(pitchDeg) < 0.05) {
+      return { pitchDeg: 0, slopeMm: source.lengthMm, horizontalMm: source.lengthMm, riseMm: 0 };
+    }
+    if (source.lengthKind === "horizontal") {
+      const horizontalMm = source.lengthMm;
+      return {
+        pitchDeg,
+        horizontalMm,
+        slopeMm: horizontalMm / Math.cos(rad),
+        riseMm: horizontalMm * Math.tan(rad)
+      };
+    }
+    const slopeMm = source.lengthMm;
+    return {
+      pitchDeg,
+      slopeMm,
+      horizontalMm: slopeMm * Math.cos(rad),
+      riseMm: slopeMm * Math.sin(rad)
+    };
+  }
+  function cutsForSegment(segment, previous, next) {
+    return {
+      cutStartDeg: endCut(segment, previous, previous?.transitionAfter ?? "post", "start"),
+      cutEndDeg: endCut(segment, next, segment.transitionAfter, "end")
+    };
+  }
+  function endCut(segment, neighbour, transition, _which) {
+    if (!neighbour || transition === "none" || transition === "post") return roundAngle(segment.pitchDeg);
+    return roundAngle(Math.abs(segment.pitchDeg - neighbour.pitchDeg) / 2);
+  }
+  function paneOutline(slopeWidthMm, verticalHeightMm, pitchDeg) {
+    const rad = pitchDeg * DEG;
+    const run = slopeWidthMm * Math.cos(rad);
+    const rise = slopeWidthMm * Math.sin(rad);
+    return [
+      { x: 0, y: 0 },
+      { x: roundMm(run), y: roundMm(rise) },
+      { x: roundMm(run), y: roundMm(rise + verticalHeightMm) },
+      { x: 0, y: roundMm(verticalHeightMm) }
+    ];
+  }
+  function roundMm(n2) {
+    return Math.round(n2 * 100) / 100;
+  }
+  function postTopSchedule(bayPitches, followPitch) {
+    if (bayPitches.length === 0) return [];
+    const angles = [];
+    for (let i = 0; i <= bayPitches.length; i += 1) {
+      const left = i === 0 ? 0 : bayPitches[i - 1];
+      const right = i === bayPitches.length ? 0 : bayPitches[i];
+      const top = followPitch ? Math.max(Math.abs(left), Math.abs(right)) : 0;
+      angles.push(roundAngle(top));
+    }
+    const groups = [];
+    for (const angle of angles) {
+      const found = groups.find((group) => Math.abs(group.topCutDeg - angle) < 0.05);
+      if (found) found.count += 1;
+      else groups.push({ topCutDeg: angle, count: 1 });
+    }
+    return groups;
+  }
+  function stairOpening(riserMm, treadMm, underspaceVerticalMm) {
+    const pitchDeg = pitchFromRiseGoing(riserMm, treadMm);
+    const rad = pitchDeg * DEG;
+    const slope = Math.hypot(riserMm, treadMm);
+    const perpGapMm = underspaceVerticalMm * Math.cos(rad);
+    const inradius = slope > 0 ? (riserMm + treadMm - slope) / 2 : 0;
+    return {
+      pitchDeg,
+      perpGapMm,
+      openTriangleDiameterMm: inradius * 2,
+      sphereFitsRailGap: perpGapMm > 150 + 0.05
+    };
+  }
+
+  // src/designer/checks.ts
+  function barrierOf(input) {
+    if (input.barrier) return input.barrier;
+    if (input.occupancy === "pool") return "pool";
+    if (input.occupancy === "other") return "other";
+    return "housing";
+  }
+  function barrierLabel(rule) {
+    if (rule === "pool") return "Pool fence (F9)";
+    if (rule === "other") return "Commercial (F4)";
+    if (rule === "housing") return "Residential (F4)";
+    return "No barrier check";
+  }
+  function band(table, height) {
+    if (!table || table.length === 0) return null;
+    const sorted = [...table].sort((a, b) => a[0] - b[0]);
+    for (const [h, value] of sorted) {
+      if (height <= h) return value;
+    }
+    return sorted[sorted.length - 1][1];
+  }
+  function complianceWarnings(system, input, bays, segments = []) {
+    const warnings = [];
+    const H = input.heightMm;
+    const pitched = segments.some((s) => Math.abs(s.pitchDeg) > 0.5);
+    const rule = barrierOf(input);
+    if (rule !== "none") {
+      let minH = 1e3;
+      if (rule === "pool") minH = 1200;
+      else if (pitched) minH = 900;
+      else if (rule === "other") minH = 1100;
+      if (H + 0.1 < minH) {
+        warnings.push({
+          severity: "warning",
+          code: rule === "pool" ? "f9-height" : "f4-height",
+          message: `Barrier height ${H} mm is under the ${minH} mm minimum for ${barrierLabel(rule)}${pitched ? " (stairs, measured from the pitch line)" : ""}. Warning only \u2014 the run is still saved.`
+        });
+      }
+    }
+    if (system.sMaxMm) {
+      const spanKey = system.sharedBlocks.includes("safa-slats") ? input.slatCode || "SAF" : input.postProfile;
+      const table = system.sMaxMm[spanKey] ?? system.sMaxMm.VPH2;
+      const limit = band(table, H);
+      if (limit != null) {
+        for (const bay of bays) {
+          if (bay.widthMm > limit + 0.5) {
+            warnings.push({
+              severity: "warning",
+              code: "post-spacing",
+              message: system.sharedBlocks.includes("safa-slats") ? `Bay ${Math.round(bay.widthMm)} mm is wider than the placeholder ${limit} mm span for ${spanKey} at this height. Unex does not publish the post-centre table; replace it under Systems when the fabricators manual figures are to hand.` : `Bay ${Math.round(bay.widthMm)} mm is wider than the ${input.postProfile} style spacing of ${limit} mm at this height. Fixing-spec S max is not in the seed, so this is the style table only.`
+            });
+          }
+        }
+      }
+      const lastBand = (system.sMaxMm[spanKey] ?? system.sMaxMm[input.postProfile])?.at(-1)?.[0];
+      if (lastBand != null && H > lastBand) {
+        warnings.push({
+          severity: "info",
+          code: "post-spacing-height",
+          message: `Height ${H} mm is above the ${lastBand} mm row in the spacing table. The last row was used.`
+        });
+      }
+    }
+    if (system.finCentresMax && input.gapMm > 0) {
+      const limit = band(system.finCentresMax, H);
+      if (limit != null && input.gapMm > limit) {
+        warnings.push({
+          severity: "warning",
+          code: "fin-centres",
+          message: `Fin centres ${input.gapMm} mm exceed ${limit} mm for height ${H} mm.`
+        });
+      }
+    }
+    const pitch = system.parameters.punchedPitch;
+    const balW = system.parameters.balusterWidth;
+    const maxClear = system.parameters.maxClearGap ?? 100;
+    const gapLimit = rule === "none" ? null : rule === "pool" ? 100 : 98;
+    if (gapLimit != null && pitch && balW && system.sharedBlocks.includes("punched-115")) {
+      const clear = pitch - balW;
+      const code = rule === "pool" ? "f9-gap" : "f4-gap";
+      if (clear > gapLimit) {
+        warnings.push({
+          severity: "warning",
+          code,
+          message: rule === "pool" ? `Clear gap between balusters is ${clear} mm. F9 pool openings should not pass a 100 mm sphere.` : `Clear gap between balusters is ${clear} mm. ${barrierLabel(rule)} wants 98 mm or less so a 100 mm sphere cannot pass.`
+        });
+      }
+      for (const bay of bays) {
+        const opening = bay.bottomRailMm ?? bay.widthMm;
+        const n2 = punchedCount(opening, pitch, balW, maxClear);
+        const endGap = punchedEndGap(opening, n2, pitch, balW);
+        if (n2 > 0 && endGap > gapLimit + 0.05) {
+          warnings.push({
+            severity: "warning",
+            code: rule === "pool" ? "f9-end-gap" : "f4-end-gap",
+            message: `End gap about ${endGap.toFixed(0)} mm on a ${Math.round(opening)} mm opening is over ${gapLimit} mm.`
+          });
+        }
+      }
+    }
+    const underspace = system.parameters.underspace ?? 68;
+    let triangleNoted = false;
+    if (rule !== "none") for (const segment of segments) {
+      if (Math.abs(segment.pitchDeg) <= 0.5) continue;
+      if (segment.riserMm && segment.treadMm && segment.riserMm > 0 && segment.treadMm > 0) {
+        const opening = stairOpening(segment.riserMm, segment.treadMm, underspace);
+        if (opening.sphereFitsRailGap) {
+          warnings.push({
+            severity: "warning",
+            code: "f4-stair-triangle",
+            message: `Stair triangle: the rail is about ${opening.perpGapMm.toFixed(0)} mm perpendicular to the ${opening.pitchDeg.toFixed(1)}\xB0 pitch line (underspace ${underspace} mm vertical), so a 150 mm sphere can pass. This does not block the quote.`
+          });
+        } else if (!triangleNoted) {
+          triangleNoted = true;
+          warnings.push({
+            severity: "info",
+            code: "f4-stair-triangle",
+            message: `Stair triangle: perpendicular gap about ${opening.perpGapMm.toFixed(0)} mm, under 150 mm, at underspace ${underspace} mm. The open riser/tread triangle without a rail would take a ${opening.openTriangleDiameterMm.toFixed(0)} mm sphere. Underspace is a setting.`
+          });
+        }
+      } else if (!triangleNoted) {
+        triangleNoted = true;
+        const perp = underspace * Math.cos(segment.pitchDeg * Math.PI / 180);
+        if (perp > 150) {
+          warnings.push({
+            severity: "warning",
+            code: "f4-stair-triangle",
+            message: `Stair underspace is about ${perp.toFixed(0)} mm perpendicular to the pitch, so a 150 mm sphere may pass. Enter riser and tread to check the triangle directly.`
+          });
+        } else {
+          warnings.push({
+            severity: "info",
+            code: "f4-stair-triangle",
+            message: `Stair height is taken vertically from the pitch line. Triangle check uses underspace ${underspace} mm (about ${perp.toFixed(0)} mm perpendicular). Enter riser and tread for the rise/going triangle.`
+          });
+        }
+      }
+    }
+    if (system.sharedBlocks.includes("safa-slats")) {
+      const face = input.slatCode === "STH" ? system.parameters.slatFaceSth ?? 70 : system.parameters.slatFaceSaf ?? 50;
+      const opening = H - (system.parameters.bottomClear ?? 0) - (system.parameters.topClear ?? 0);
+      if (rule !== "none" && input.slatAxis !== "vertical") {
+        const limit = rule === "pool" ? 100 : 98;
+        const n2 = evenSlatCount(opening, face, Math.min(input.gapMm, limit));
+        const gap = evenSlatGap(opening, n2, face);
+        if (n2 > 0 && gap > limit + 0.05) {
+          warnings.push({
+            severity: "warning",
+            code: rule === "pool" ? "f9-gap" : "f4-gap",
+            message: `Equal slat gap is ${gap.toFixed(0)} mm. ${barrierLabel(rule)} wants ${limit} mm or less.`
+          });
+        }
+        if (input.gapMm > limit + 0.05) {
+          warnings.push({
+            severity: "warning",
+            code: rule === "pool" ? "f9-gap" : "f4-gap",
+            message: `Requested slat gap ${input.gapMm} mm is over ${limit} mm for ${barrierLabel(rule)}. A larger gap is for a screen, not a barrier.`
+          });
+        } else if (input.gapMm > 14) {
+          warnings.push({
+            severity: "info",
+            code: "safa-brochure-gap",
+            message: "Unex's brochure keeps an F4 slat gap at 14 mm, and the predrilled infill is 13 mm. This quote uses the larger gap you entered."
+          });
+        }
+      }
+      if (rule === "none" && input.gapMm > 98) {
+        warnings.push({
+          severity: "info",
+          code: "safa-screen-gap",
+          message: `Slat gap ${input.gapMm} mm is over 98 mm. Fine for a screen. Do not use it as a barrier.`
+        });
+      }
+      if ((system.parameters.bottomClear ?? 0) >= 100) {
+        warnings.push({
+          severity: "warning",
+          code: "safa-bottom",
+          message: "The gap under the first slat should stay under 100 mm."
+        });
+      }
+      if (H > 1200) {
+        warnings.push({
+          severity: "warning",
+          code: "safa-height",
+          message: "Published Safa-Slat statements cover standard heights up to 1200 mm."
+        });
+      }
+    }
+    if (system.code === "avon" && input.glassThicknessMm > 0) {
+      const openings = bays.map((b) => b.glass?.widthMm ?? b.widthMm);
+      for (const opening of openings) {
+        if (H >= 1100 && input.glassThicknessMm + 0.01 < 8) {
+          warnings.push({
+            severity: "warning",
+            code: "glass-thickness",
+            message: `Avon at ${H} mm wants 8 mm glass. This run is ${input.glassThicknessMm} mm.`
+          });
+          break;
+        }
+        if (H <= 1e3 && opening < 800 && opening >= 500 && input.glassThicknessMm + 0.01 < 8) {
+          warnings.push({
+            severity: "warning",
+            code: "glass-thickness",
+            message: `Avon daylight ${Math.round(opening)} mm at ${H} mm high wants 8 mm glass (6 mm is for openings 800 mm and over).`
+          });
+          break;
+        }
+      }
+    }
+    if ((system.code === "spectra" || system.code === "siena") && input.glassThicknessMm > 0) {
+      const span = input.glassThicknessMm >= 12 ? 1930 : input.glassThicknessMm >= 10 ? 1650 : input.glassThicknessMm >= 8 ? 1100 : 0;
+      for (const bay of bays) {
+        const width = bay.glass?.widthMm ?? bay.widthMm;
+        if (span === 0 || width > span) {
+          warnings.push({
+            severity: "warning",
+            code: "glass-span",
+            message: `${system.name} glass ${input.glassThicknessMm} mm is over the supplier span for a ${Math.round(width)} mm pane (8 mm to 1.10 m, 10 mm to 1.65 m, 12 mm to 1.93 m).`
+          });
+          break;
+        }
+      }
+    }
+    if (system.code === "vetro" && !input.sideRail) {
+      const interlayer = (input.glassInterlayer ?? "none").toUpperCase();
+      const thick = input.glassThicknessMm;
+      const ok = !!input.glassLaminated && interlayer === "SGP" && (Math.abs(thick - 11.2) < 0.05 || Math.abs(thick - 13.2) < 0.05);
+      if (!ok) {
+        warnings.push({
+          severity: "warning",
+          code: "vetro-laminate",
+          message: "Rail-free Vetro should be toughened laminated glass with a 1.2 mm SentryGlas interlayer, 11.2 or 13.2 mm overall. Grade A toughened is for Vetro with a side rail. This is a proposed rule (decision D2) and does not block the quote."
+        });
+      }
+    }
+    if (system.completeness !== "complete") {
+      warnings.push({
+        severity: "info",
+        code: "completeness",
+        message: system.completeness === "incomplete" ? `${system.name} has no design rules yet. Nothing was calculated.` : `${system.name} rules are partial. Check the notes before ordering.`
+      });
+    }
+    if (!system.active) {
+      warnings.push({
+        severity: "warning",
+        code: "inactive-style",
+        message: `${system.name} is inactive in the catalogue (not quoted by BCL in 2026, pending Matt). It can still be calculated.`
+      });
+    }
+    return warnings;
+  }
+
+  // src/designer/ends.ts
+  var PLATE_ALONG_MM = 115;
+  var WALL_PLATE_MM = 6;
+  function postAlongMm(profile, posted) {
+    if (profile === "VPM2") return 40;
+    return posted > 0 ? posted : 50;
+  }
+  function plateAlongMm(system) {
+    const value = system.parameters.plateAlongMm;
+    return value > 0 ? value : PLATE_ALONG_MM;
+  }
+  function wallPlateMm(system) {
+    const value = system.parameters.wallPlateMm;
+    return value > 0 ? value : WALL_PLATE_MM;
+  }
+  function centreInset(kind, measure, postAlong, plateAlong, wallPlate) {
+    if (measure === "centres") return 0;
+    if (measure === "wall_face" || kind === "wall") return 0;
+    if (kind === "open" || kind === "existing") return 0;
+    if (measure === "post_face") return postAlong / 2;
+    return plateAlong / 2;
+  }
+  function railEndDeduct(kind, capDeduct, wallPlate) {
+    const end = kind ?? "post";
+    if (end === "wall") return wallPlate;
+    if (end === "open" || end === "existing") return 0;
+    return capDeduct / 2;
+  }
+  function keepsEndPost(kind) {
+    return (kind ?? "post") === "post";
+  }
+  function endCapCount(input) {
+    const want = (kind) => {
+      const end = kind ?? "post";
+      return end === "wall" || end === "existing" ? 0 : 1;
+    };
+    return want(input.startEnd) + want(input.finishEnd);
+  }
+  function endLabel(kind) {
+    switch (kind ?? "post") {
+      case "wall":
+        return "Wall";
+      case "corner":
+        return "Corner, shared post";
+      case "existing":
+        return "Existing balustrade";
+      case "open":
+        return "Open end";
+      default:
+        return "End post";
+    }
+  }
+  function measureLabel(measure) {
+    switch (measure ?? "centres") {
+      case "post_face":
+        return "to outside of post";
+      case "plate_edge":
+        return "to plate edge";
+      case "wall_face":
+        return "to wall face";
+      default:
+        return "to post centres";
+    }
+  }
+  function spanLimitMm(system, input) {
+    if (!system.sMaxMm) return null;
+    const key = system.sharedBlocks.includes("safa-slats") ? input.slatCode || "SAF" : input.postProfile || "VPH2";
+    const table = system.sMaxMm[key] ?? system.sMaxMm.VPH2 ?? system.sMaxMm.SAF;
+    if (!table || table.length === 0) return null;
+    const sorted = [...table].sort((a, b) => a[0] - b[0]);
+    for (const [height, limit] of sorted) if (input.heightMm <= height) return limit;
+    return sorted[sorted.length - 1][1];
+  }
+  function equalPanelCount(lengthMm, limitMm) {
+    if (!(lengthMm > 0) || !(limitMm > 0)) return 1;
+    return Math.max(1, Math.ceil(lengthMm / limitMm - 1e-9));
+  }
+  function dropsPost(kind) {
+    const end = kind ?? "post";
+    return end === "wall" || end === "existing" || end === "open" || end === "corner";
+  }
+  function prepareMeasuredInput(system, input) {
+    const postAlong = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
+    const plate = plateAlongMm(system);
+    const wall = wallPlateMm(system);
+    const start = input.startEnd ?? "post";
+    const finish = input.finishEnd ?? "post";
+    const last = input.sections.length - 1;
+    const sections = input.sections.map((section, index) => adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall));
+    const next = { ...input, sections };
+    const limit = spanLimitMm(system, input);
+    if (system.postless || limit == null) return next;
+    const resolved = resolveSegments(sections);
+    let panels = 0;
+    next.sections = sections.map((section, index) => {
+      const slope = resolved[index]?.slopeMm ?? section.lengthMm;
+      if (section.bays && section.bays > 0 || section.bayWidthsMm && section.bayWidthsMm.length > 0) {
+        panels += section.bays && section.bays > 0 ? section.bays : section.bayWidthsMm.length;
+        return section;
+      }
+      const count = equalPanelCount(slope, limit);
+      panels += count;
+      return { ...section, bays: count };
+    });
+    let posts = panels + 1;
+    if (dropsPost(start)) posts -= 1;
+    if (dropsPost(finish)) posts -= 1;
+    next.posts = Math.max(0, posts);
+    return next;
+  }
+  function adjustSection(section, isFirst, isLast, start, finish, postAlong, plate, wall) {
+    const measure = section.measure ?? "centres";
+    if (measure === "centres") return section;
+    let loss = 0;
+    if (isFirst) loss += centreInset(start, measure, postAlong, plate, wall);
+    if (isLast) loss += centreInset(finish, measure, postAlong, plate, wall);
+    if (loss <= 0) return section;
+    if (section.pitchEntry === "steps") {
+      const steps = section.stepCount ?? 0;
+      const riser = section.riserMm ?? 0;
+      const tread = section.treadMm ?? 0;
+      const slope = steps * Math.hypot(riser, tread);
+      return {
+        ...section,
+        pitchEntry: "angle",
+        pitchDeg: pitchFromRiseGoing(riser, tread),
+        lengthKind: "slope",
+        lengthMm: Math.max(1, slope - loss)
+      };
+    }
+    if (!(section.lengthMm > 0)) return section;
+    return { ...section, lengthMm: Math.max(1, section.lengthMm - loss) };
+  }
+  function workshopTopRail(opts) {
+    const startWall = opts.runStart && opts.startEnd === "wall";
+    const finishWall = opts.runFinish && opts.finishEnd === "wall";
+    if (startWall || finishWall) {
+      return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
+    }
+    const half = opts.postAlongMm / 2;
+    const extension = (atRunEnd, kind) => {
+      if (!atRunEnd) return -opts.jointGapMm;
+      const end = kind ?? "post";
+      if (end === "corner" || end === "existing") return -opts.jointGapMm;
+      return half + opts.overhangMm;
+    };
+    const startExtMm = extension(opts.runStart, opts.startEnd);
+    const endExtMm = extension(opts.runFinish, opts.finishEnd);
+    return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
+  }
+  function balusterHoles(openingMm, pitchMm, widthMm, maxClearMm) {
+    const blank = { count: 0, spacingMm: 0, firstCutMm: 0, derivedPitch: false, missing: true };
+    if (!(openingMm > 0) || !(widthMm != null && widthMm > 0)) return blank;
+    const maxClear = maxClearMm != null && maxClearMm >= 0 ? maxClearMm : pitchMm != null && pitchMm > 0 ? Math.max(0, pitchMm - widthMm) : -1;
+    if (maxClear < 0) return blank;
+    if (pitchMm != null && pitchMm > 0) {
+      const count2 = punchedCount(openingMm, pitchMm, widthMm, maxClear);
+      if (count2 < 1) return blank;
+      const endGap = punchedEndGap(openingMm, count2, pitchMm, widthMm);
+      return { count: count2, spacingMm: pitchMm, firstCutMm: endGap + widthMm / 2, derivedPitch: false, missing: false };
+    }
+    const count = evenSlatCount(openingMm, widthMm, maxClear);
+    if (count < 1) return blank;
+    const gap = evenSlatGap(openingMm, count, widthMm);
+    return { count, spacingMm: widthMm + gap, firstCutMm: gap + widthMm / 2, derivedPitch: true, missing: false };
+  }
+  function wallPlateCode(capProfile) {
+    if (capProfile === "VRR" || capProfile === "VRT") return "VRWT";
+    if (capProfile === "CRT" || capProfile === "CRR") return "CCL";
+    return "PRWT";
+  }
+
+  // src/designer/plates.ts
+  function resolvePlates(systemCode, input) {
+    if (input.basePlateOverride && input.basePlateOverride !== "NONE") {
+      return { inline: input.basePlateOverride, corner: input.basePlateOverride };
+    }
+    const pitched = input.sections.some(
+      (s) => s.pitchEntry === "steps" || Math.abs(s.pitchDeg ?? 0) > 0.5
+    );
+    const sub = input.substrate;
+    if (systemCode === "vetro" && input.fixing === "face" && sub === "double_joist") {
+      return { inline: "BEMF", corner: "BEMF" };
+    }
+    if (input.fixing === "face") return { inline: "NONE", corner: "NONE" };
+    if (pitched && (sub === "concrete" || sub === "masonry")) {
+      return { inline: "BSORG", corner: "BEORG" };
+    }
+    if (sub === "concrete" || sub === "steel" || sub === "masonry") {
+      return { inline: "BSLR", corner: "BSLR" };
+    }
+    if (sub === "double_joist") return { inline: "BSMB", corner: "BSQB" };
+    if (sub === "timber" || sub === "single_joist") return { inline: "BSQB", corner: "BSQB" };
+    if (sub === "triple_joist") return { inline: "BSRB", corner: "BSRB" };
+    return { inline: "BSLR", corner: "BSLR" };
+  }
+  var END_CAPS = {
+    PRR: "PRCT",
+    VRE: "VECT",
+    VRR: "VRCT",
+    VRT: "VRCT",
+    CRR: "PRCT",
+    CRT: "CCL"
+  };
+  function endCapFor(capProfile) {
+    return END_CAPS[capProfile] ?? "PRCT";
+  }
+
+  // src/designer/engine.ts
+  function roundDp(n2, dp) {
+    const f = 10 ** dp;
+    return Math.round((n2 + Number.EPSILON) * f) / f;
+  }
+  function roundQty(unit, n2) {
+    if (unit === "m" || unit === "m2") return roundDp(n2, 2);
+    if (unit === "min") return roundDp(n2, 1);
+    const r = roundDp(n2, 3);
+    if (Math.abs(r - Math.round(r)) < 1e-6) return Math.round(r);
+    return r;
+  }
+  function categoryOf(rule) {
+    if (rule.category) return rule.category;
+    switch (rule.group) {
+      case "cut":
+        return "aluminium";
+      case "glass":
+        return "glass";
+      case "hardware":
+        return "hardware";
+      case "labour":
+        return "labour";
+      default:
+        return "other";
+    }
+  }
+  function layout(system, input) {
+    const sections = resolveSegments(input.sections);
+    const planned = [];
+    for (const section of sections) {
+      if (section.source.bayWidthsMm && section.source.bayWidthsMm.length > 0) {
+        planned.push({ section, widths: section.source.bayWidthsMm });
+      } else if (section.source.bays && section.source.bays > 0) {
+        const w = section.slopeMm / section.source.bays;
+        planned.push({ section, widths: Array.from({ length: section.source.bays }, () => w) });
+      } else if (sections.length === 1 && !system.postless) {
+        const n2 = Math.max(1, input.posts - 1);
+        const w = section.slopeMm / n2;
+        planned.push({ section, widths: Array.from({ length: n2 }, () => w) });
+      } else {
+        planned.push({ section, widths: [section.slopeMm] });
+      }
+    }
+    const total = planned.reduce((s, p) => s + p.widths.length, 0);
+    const bays = [];
+    let index = 0;
+    for (const plan of planned) {
+      plan.widths.forEach((width, bayInSection) => {
+        const firstInSection = bayInSection === 0;
+        const lastInSection = bayInSection === plan.widths.length - 1;
+        bays.push({
+          widthMm: width,
+          pitchDeg: plan.section.pitchDeg,
+          index,
+          isFirst: index === 0,
+          isLast: index === total - 1,
+          isFirstInSection: firstInSection,
+          isLastInSection: lastInSection,
+          sectionIndex: plan.section.index,
+          cutStartDeg: firstInSection ? plan.section.cutStartDeg : roundAngle(plan.section.pitchDeg),
+          cutEndDeg: lastInSection ? plan.section.cutEndDeg : roundAngle(plan.section.pitchDeg)
+        });
+        index += 1;
+      });
+    }
+    return { sections, bays };
+  }
+  function bandLimit(table, height) {
+    if (!table || table.length === 0) return 1200;
+    const sorted = [...table].sort((a, b) => a[0] - b[0]);
+    for (const [h, value] of sorted) if (height <= h) return value;
+    return sorted[sorted.length - 1][1];
+  }
+  function prepareInput(system, input) {
+    const next = { ...input, sections: input.sections.map((section2) => ({ ...section2 })) };
+    if (system.sharedBlocks.includes("safa-slats")) {
+      if (!next.slatCode) next.slatCode = "SAF";
+      if (next.slatCode !== "STH") next.slatCode = "SAF";
+      if (!next.slatAxis) next.slatAxis = "horizontal";
+      if (!(next.gapMm > 0)) next.gapMm = 98;
+      if (!next.postProfile) next.postProfile = "VPH2";
+      if (!next.capProfile) next.capProfile = "PRR";
+    }
+    if (!system.sharedBlocks.includes("auto-posts") || next.posts >= 2 || next.sections.length !== 1) return next;
+    const section = next.sections[0];
+    if (section.bays || section.bayWidthsMm && section.bayWidthsMm.length > 0) return next;
+    const [resolved] = resolveSegments([section]);
+    const length = resolved?.slopeMm ?? section.lengthMm;
+    const key = next.slatCode || next.postProfile || "SAF";
+    const limit = bandLimit(system.sMaxMm?.[key] ?? system.sMaxMm?.SAF ?? system.sMaxMm?.VPH2, next.heightMm);
+    const bayCount = Math.max(1, Math.ceil(length / limit - 1e-9));
+    next.posts = bayCount + 1;
+    return next;
+  }
+  function design(system, input) {
+    input = prepareMeasuredInput(system, prepareInput(system, input));
+    const { sections, bays } = layout(system, input);
+    const plates2 = resolvePlates(system.code, input);
+    const corners = sections.filter((s) => s.cornerAfter).length;
+    const extrusionPosts = system.postless ? Math.max(0, input.posts - (input.wallEnds || 0)) : input.posts;
+    const lengthMm = sections.reduce((s, section) => s + section.slopeMm, 0);
+    let glassHeightDrop = system.parameters.glassHeightDrop ?? 0;
+    const byCap = system.glassHeightByCap?.[input.capProfile];
+    if (byCap != null) glassHeightDrop = byCap;
+    const base = {
+      ...system.parameters,
+      H: input.heightMm,
+      L: lengthMm,
+      posts: input.posts,
+      wallEnds: input.wallEnds || 0,
+      extrusionPosts,
+      corners,
+      gap: input.gapMm,
+      pla: input.plaMm || 0,
+      fixing: input.fixing,
+      postProfile: input.postProfile,
+      capProfile: input.capProfile,
+      glassCode: input.glassCode,
+      glassHeightDrop,
+      panelCount: bays.length,
+      inlinePlate: plates2.inline,
+      cornerPlate: plates2.corner,
+      endCapCode: endCapFor(input.capProfile),
+      endCaps: endCapCount(input),
+      capEndStart: railEndDeduct(input.startEnd, system.parameters.capDeduct ?? 0, wallPlateMm(system)),
+      capEndFinish: railEndDeduct(input.finishEnd, system.parameters.capDeduct ?? 0, wallPlateMm(system)),
+      slatCode: input.slatCode || "SAF",
+      slatAxis: input.slatAxis || "horizontal",
+      slatFace: (input.slatCode === "STH" ? system.parameters.slatFaceSth : system.parameters.slatFaceSaf) ?? 50,
+      screwsPerSlat: (input.slatCode === "STH" ? system.parameters.screwsPerSlatSth : system.parameters.screwsPerSlatSaf) ?? 2,
+      infillCount: 0,
+      sumBottomRail: 0,
+      sumTopInner: 0
+    };
+    if (input.bottomDeductMm != null) {
+      base.bottomDeduct = input.bottomDeductMm;
+      if (input.fixing === "face") base.bottomDeductFace = input.bottomDeductMm;
+      else base.bottomDeductTop = input.bottomDeductMm;
+    }
+    if (input.innerDeductMm != null) base.innerDeduct = input.innerDeductMm;
+    const sums = {};
+    let infillCount = 0;
+    const raw = [];
+    const bayDraw = /* @__PURE__ */ new Map();
+    const bayContexts = bays.map((bay) => {
+      bayDraw.set(bay.index, {
+        sectionIndex: bay.sectionIndex,
+        widthMm: bay.widthMm,
+        pitchDeg: bay.pitchDeg,
+        infill: []
+      });
+      const workshop = system.parameters.railEndOverhangMm != null ? 1 : 0;
+      const cut = workshopTopRail({
+        bayMm: bay.widthMm,
+        runStart: bay.isFirst,
+        runFinish: bay.isLast,
+        startEnd: input.startEnd,
+        finishEnd: input.finishEnd,
+        postAlongMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
+        overhangMm: system.parameters.railEndOverhangMm ?? 25,
+        jointGapMm: system.parameters.railJointGapMm ?? 3,
+        innerDeductMm: Number(base.innerDeduct ?? 0)
+      });
+      const holes = balusterHoles(bay.widthMm, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
+      return {
+        ...base,
+        bay: bay.widthMm,
+        bayIndex: bay.index,
+        isFirst: bay.isFirst,
+        isLast: bay.isLast,
+        isEnd: bay.isFirst || bay.isLast,
+        pitch: bay.pitchDeg,
+        sectionLength: sections[bay.sectionIndex]?.slopeMm ?? bay.widthMm,
+        isFirstSection: bay.sectionIndex === 0,
+        isLastSection: bay.sectionIndex === sections.length - 1,
+        railWorkshop: workshop,
+        railLength: cut.lengthMm,
+        railStartExt: cut.startExtMm,
+        railEndExt: cut.endExtMm,
+        railWall: cut.wall ? 1 : 0,
+        holeCount: holes.count,
+        holeSpacing: holes.spacingMm,
+        holeFirst: holes.firstCutMm,
+        holeMissing: holes.missing ? 1 : 0,
+        holeDerived: holes.derivedPitch ? 1 : 0
+      };
+    });
+    const sectionContexts = sections.map((section) => ({
+      ...base,
+      sectionLength: section.slopeMm,
+      pitch: section.pitchDeg,
+      isFirstSection: section.isFirst,
+      isLastSection: section.isLast,
+      isFirst: section.isFirst,
+      isLast: section.isLast,
+      isEnd: section.isFirst || section.isLast
+    }));
+    const syncAggregates = () => {
+      base.infillCount = infillCount;
+      base.sumBottomRail = sums.bottomRail ?? 0;
+      base.sumTopInner = sums.topInner ?? 0;
+      for (const ctx of [...bayContexts, ...sectionContexts]) {
+        ctx.infillCount = infillCount;
+        ctx.sumBottomRail = sums.bottomRail ?? 0;
+        ctx.sumTopInner = sums.topInner ?? 0;
+      }
+    };
+    const evaluateScope = (pass) => {
+      const rules = system.rules.filter((rule) => (rule.pass ?? 1) === pass);
+      for (const scope of ["bay", "section", "run"]) {
+        for (const rule of rules.filter((r) => r.scope === scope)) {
+          if (scope === "bay") {
+            bays.forEach((bay, i) => {
+              const ctx = bayContexts[i];
+              emit(rule, ctx, bay.cutStartDeg, bay.cutEndDeg, (line2, ctxAfter) => {
+                raw.push(line2);
+                if (rule.role === "infill") infillCount += line2.qty;
+                if (rule.exportAs) addExport(sums, rule.exportAs, line2);
+                drawBay(bayDraw.get(bay.index), rule, line2, ctxAfter, bay.widthMm);
+              });
+            });
+          } else if (scope === "section") {
+            sections.forEach((section, i) => {
+              const ctx = sectionContexts[i];
+              emit(rule, ctx, section.cutStartDeg, section.cutEndDeg, (line2) => {
+                raw.push(line2);
+                if (rule.exportAs) addExport(sums, rule.exportAs, line2);
+              });
+            });
+          } else {
+            syncAggregates();
+            const ctx = {
+              ...base,
+              pitch: sections.length === 1 ? sections[0].pitchDeg : 0
+            };
+            const runPitch = sections.length === 1 ? sections[0].pitchDeg : 0;
+            emit(rule, ctx, runPitch, runPitch, (line2) => raw.push(line2));
+          }
+        }
+      }
+    };
+    evaluateScope(1);
+    syncAggregates();
+    evaluateScope(2);
+    const lines = [...splitPostTops(mergeLines(raw), bays, system), ...endFittings(input, system)];
+    const drawing = toDrawing(input, sections, bayDraw, system.postless);
+    const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
+    if (lines.some((line2) => line2.wallEndCut)) {
+      warnings.push({
+        severity: "info",
+        code: "wall-rail",
+        message: `A wall end keeps the wall-bracket deduction on that top rail. The ${system.parameters.railEndOverhangMm ?? 25} mm end overhang and the ${system.parameters.railJointGapMm ?? 3} mm joint gap are not applied there, and First cut is omitted on that piece.`
+      });
+    }
+    if (system.parameters.railEndOverhangMm != null) {
+      const width = system.parameters.balusterWidth;
+      const pitch = system.parameters.punchedPitch;
+      const maxClear = system.parameters.maxClearGap;
+      if (!(width > 0) || !(pitch > 0) && !(maxClear >= 0)) {
+        warnings.push({
+          severity: "warning",
+          code: "rail-holes",
+          message: "First cut is blank. This system has no baluster width and no hole pitch or maximum gap to place the holes from."
+        });
+      } else if (!(pitch > 0)) {
+        warnings.push({
+          severity: "info",
+          code: "rail-holes",
+          message: "Hole spacing is derived from the maximum clear gap because this system has no punch pitch. First cut is to the centre of the first baluster hole."
+        });
+      }
+    }
+    for (let i = 0; i < sections.length - 1; i += 1) {
+      const left = sections[i];
+      const right = sections[i + 1];
+      if (Math.abs(left.pitchDeg - right.pitchDeg) < 0.05) continue;
+      warnings.push({
+        severity: "info",
+        code: "pitch-change",
+        message: left.transitionAfter === "mitre" ? `Pitch changes from ${left.pitchDeg.toFixed(2)}\xB0 to ${right.pitchDeg.toFixed(2)}\xB0. Rails are mitred at ${left.cutEndDeg.toFixed(2)}\xB0 each side.` : `Pitch changes from ${left.pitchDeg.toFixed(2)}\xB0 to ${right.pitchDeg.toFixed(2)}\xB0. A plumb post is assumed: the landing rail is cut square and the stair rail at its own pitch. Include that post in the post count.`
+      });
+    }
+    if (sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
+      warnings.push({
+        severity: "info",
+        code: "section-bays",
+        message: "A section without a bay count was treated as one bay. Set bays per section when the posts are not evenly the whole run."
+      });
+    }
+    if (corners > 0) {
+      warnings.push({
+        severity: "info",
+        code: "corner-posts",
+        message: "Corner: V6 splits the shared post into two posts 90 mm apart. Include both posts in the post count."
+      });
+    }
+    const panes = buildPanes(lines, input);
+    return {
+      lines,
+      warnings,
+      drawing,
+      panes,
+      meta: {
+        lengthMm,
+        bays: bays.length,
+        posts: input.posts,
+        corners,
+        extrusionPosts,
+        inlinePlate: plates2.inline,
+        cornerPlate: plates2.corner,
+        panelCount: bays.length,
+        infillCount
+      }
+    };
+  }
+  function splitPostTops(lines, bays, system) {
+    const follow = (system.parameters.stairPostTopFollowsPitch ?? 1) !== 0;
+    const schedule = postTopSchedule(
+      bays.map((bay) => bay.pitchDeg),
+      follow
+    );
+    const geometric = schedule.reduce((sum, group) => sum + group.count, 0);
+    const out = [];
+    for (const line2 of lines) {
+      if (line2.role !== "post") {
+        out.push(line2);
+        continue;
+      }
+      if (schedule.length <= 1) {
+        const top = schedule[0]?.topCutDeg ?? 0;
+        out.push({
+          ...line2,
+          endAngleDeg: 0,
+          endAngle2Deg: top,
+          description: top > 0.05 ? `${line2.description} (top cut ${top}\xB0)` : line2.description
+        });
+        continue;
+      }
+      if (Math.round(line2.qty) !== geometric) {
+        out.push({
+          ...line2,
+          endAngleDeg: 0,
+          endAngle2Deg: 0,
+          notes: [line2.notes, `Post count ${line2.qty} does not match ${geometric} bay-boundary posts, so angled tops were not split.`].filter(Boolean).join(" ")
+        });
+        continue;
+      }
+      for (const group of schedule) {
+        out.push({
+          ...line2,
+          qty: group.count,
+          endAngleDeg: 0,
+          endAngle2Deg: group.topCutDeg,
+          description: group.topCutDeg > 0.05 ? `${line2.description} (top cut ${group.topCutDeg}\xB0)` : `${line2.description} (square top)`
+        });
+      }
+    }
+    return out;
+  }
+  function addExport(sums, name, line2) {
+    const length = line2.lengthMm ?? 0;
+    sums[name] = (sums[name] ?? 0) + length * line2.qty;
+  }
+  function emit(rule, ctx, cutStart, cutEnd, push) {
+    const label = rule.id;
+    if (rule.when && !evalBool(rule.when, ctx, label)) return;
+    const code = rule.code ?? String(ctx[rule.productFrom ?? ""] ?? "");
+    if (!code || code === "NONE" || code === "undefined") return;
+    const qty = roundQty(rule.unit, evalNumber(rule.qty, ctx, label));
+    if (!(qty > 0)) return;
+    const line2 = {
+      group: rule.group,
+      code,
+      description: rule.description,
+      qty,
+      unit: rule.unit,
+      category: categoryOf(rule),
+      role: rule.role,
+      notes: rule.notes,
+      ruleId: rule.id
+    };
+    if (rule.length) {
+      line2.lengthMm = Math.round(evalNumber(rule.length, ctx, label));
+      ctx[rule.exportAs ?? "length"] = line2.lengthMm;
+    }
+    if (rule.width) line2.widthMm = Math.round(evalNumber(rule.width, ctx, label));
+    if (rule.height) line2.heightMm = Math.round(evalNumber(rule.height, ctx, label));
+    if (Number(ctx.railWorkshop) === 1 && (rule.role === "topInner" || rule.role === "bottomRail")) {
+      const wallTop = rule.role === "topInner" && Number(ctx.railWall) === 1;
+      if (wallTop) {
+        line2.wallEndCut = true;
+        line2.notes = [line2.notes, "Wall end: this top-rail length still uses the wall-bracket deduction. The overhang and joint gap are not applied, and First cut is omitted."].filter(Boolean).join(" ");
+      } else if (Number(ctx.holeMissing) === 1) {
+        line2.notes = [line2.notes, "First cut omitted: this system has no baluster width and hole pitch."].filter(Boolean).join(" ");
+      } else {
+        const bottomFirst = Number(ctx.holeFirst);
+        const start = rule.role === "topInner" ? bottomFirst + Number(ctx.railStartExt) : bottomFirst;
+        const end = rule.role === "topInner" ? bottomFirst + Number(ctx.railEndExt) : bottomFirst;
+        line2.firstCutMm = Math.round(start);
+        line2.firstCutEndMm = Math.round(end);
+        line2.holeSpacingMm = Math.round(Number(ctx.holeSpacing));
+        line2.balusterQty = Math.round(Number(ctx.holeCount));
+      }
+    }
+    if (rule.group === "cut" || rule.group === "glass") {
+      const pitch = rule.group === "glass" ? Number(ctx.pitch ?? 0) : cutStart;
+      const pitchEnd = rule.group === "glass" ? Number(ctx.pitch ?? 0) : cutEnd;
+      line2.endAngleDeg = roundAngle(pitch);
+      line2.endAngle2Deg = roundAngle(pitchEnd);
+      if (rule.group === "cut" && (!line2.lengthMm || line2.lengthMm <= 0)) return;
+    }
+    if (rule.exportAs && rule.length) ctx[rule.exportAs] = line2.lengthMm ?? 0;
+    push(line2, ctx);
+  }
+  function drawBay(bay, rule, line2, ctx, bayWidth) {
+    if (rule.role === "bottomRail" && line2.lengthMm) bay.bottomRailMm = line2.lengthMm;
+    if (rule.draw === "glass" && line2.widthMm && line2.heightMm) {
+      bay.glass = {
+        xMm: (bayWidth - line2.widthMm) / 2,
+        widthMm: line2.widthMm,
+        heightMm: line2.heightMm
+      };
+    }
+    if (rule.draw === "punched" && line2.qty > 0) {
+      const opening = Number(ctx.bottomRail ?? bay.bottomRailMm ?? bayWidth);
+      const pitch = Number(ctx.punchedPitch ?? 115);
+      const width = Number(ctx.balusterWidth ?? 16);
+      const n2 = Math.round(line2.qty);
+      const pattern = (n2 - 1) * pitch + width;
+      const endGap = (opening - pattern) / 2;
+      const offset = (bayWidth - opening) / 2;
+      bay.infill = Array.from({ length: n2 }, (_, i) => ({
+        xMm: offset + endGap + width / 2 + i * pitch,
+        widthMm: width
+      }));
+    }
+    if (rule.draw === "slats" && line2.qty > 0) {
+      const n2 = Math.round(line2.qty);
+      const face = Number(ctx.slatFace ?? 50);
+      const vertical = String(ctx.slatAxis || "horizontal") === "vertical";
+      const opening = vertical ? bayWidth - Number(ctx.slatDeduct ?? 0) : Number(ctx.H ?? 0) - Number(ctx.bottomClear ?? 0) - Number(ctx.topClear ?? 0);
+      const end = n2 > 0 ? (opening - n2 * face) / (n2 + 1) : 0;
+      const step = face + end;
+      bay.infill = Array.from(
+        { length: n2 },
+        (_, i) => vertical ? { xMm: end + face / 2 + i * step, widthMm: face, axis: "up" } : { xMm: 0, yMm: Number(ctx.bottomClear ?? 0) + end + face / 2 + i * step, widthMm: face, axis: "across" }
+      );
+    }
+    if (rule.draw === "even" && line2.qty > 0) {
+      const n2 = Math.round(line2.qty);
+      const width = Number(ctx.finWidth ?? 12);
+      const lights = n2 + 1;
+      bay.infill = Array.from({ length: n2 }, (_, i) => ({
+        xMm: (i + 1) * bayWidth / lights,
+        widthMm: width
+      }));
+    }
+  }
+  function mergeLines(lines) {
+    const map = /* @__PURE__ */ new Map();
+    for (const line2 of lines) {
+      const key = [
+        line2.group,
+        line2.code,
+        line2.lengthMm ?? "",
+        line2.widthMm ?? "",
+        line2.heightMm ?? "",
+        line2.endAngleDeg ?? "",
+        line2.endAngle2Deg ?? "",
+        line2.firstCutMm ?? "",
+        line2.firstCutEndMm ?? "",
+        line2.holeSpacingMm ?? "",
+        line2.balusterQty ?? "",
+        line2.wallEndCut ? "wall" : "",
+        line2.unit,
+        line2.description
+      ].join("|");
+      const prev = map.get(key);
+      if (!prev) map.set(key, { ...line2 });
+      else prev.qty = roundQty(line2.unit, prev.qty + line2.qty);
+    }
+    return [...map.values()];
+  }
+  function toDrawing(input, sections, bayDraw, postless) {
+    const drawn = sections.map((section) => ({
+      lengthMm: section.slopeMm,
+      horizontalMm: section.horizontalMm,
+      riseMm: section.riseMm,
+      pitchDeg: section.pitchDeg,
+      cutStartDeg: section.cutStartDeg,
+      cutEndDeg: section.cutEndDeg,
+      transitionAfter: section.transitionAfter,
+      cornerAfter: section.cornerAfter,
+      measureNote: measureLabel(section.source.measure),
+      bays: [...bayDraw.values()].filter((bay) => bay.sectionIndex === section.index)
+    }));
+    return {
+      heightMm: input.heightMm,
+      postless,
+      sections: drawn,
+      startLabel: endLabel(input.startEnd),
+      finishLabel: endLabel(input.finishEnd),
+      startPost: !postless && keepsEndPost(input.startEnd),
+      finishPost: !postless && keepsEndPost(input.finishEnd)
+    };
+  }
+  function endFittings(input, system) {
+    const lines = [];
+    const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
+    const addWall = (where) => {
+      lines.push({
+        group: "hardware",
+        code: wallPlateCode(input.capProfile),
+        description: `Wall plate, ${where}`,
+        qty: 1,
+        unit: "each",
+        category: "hardware"
+      });
+      if (bottom) {
+        lines.push({
+          group: "hardware",
+          code: "AWL",
+          description: `Bottom rail wall plate, ${where}`,
+          qty: 1,
+          unit: "each",
+          category: "hardware"
+        });
+      }
+    };
+    if (input.startEnd === "wall") addWall("start");
+    if (input.finishEnd === "wall") addWall("finish");
+    if (input.startEnd === "existing" || input.finishEnd === "existing") {
+      lines.push({
+        group: "note",
+        code: "NOTE",
+        description: "Joins an existing balustrade. This run does not add a post at that end.",
+        qty: 1,
+        unit: "each",
+        category: "other"
+      });
+    }
+    return lines;
+  }
+  function buildPanes(lines, input) {
+    const panes = [];
+    let n2 = 1;
+    for (const line2 of lines) {
+      if (line2.group !== "glass" || !line2.widthMm || !line2.heightMm) continue;
+      const count = Math.max(1, Math.round(line2.qty));
+      for (let i = 0; i < count; i += 1) {
+        const id = `P${n2}`;
+        n2 += 1;
+        const pitchDeg = line2.endAngleDeg ?? 0;
+        const outline = paneOutline(line2.widthMm, line2.heightMm, pitchDeg);
+        panes.push({
+          id,
+          widthMm: line2.widthMm,
+          heightMm: line2.heightMm,
+          qty: 1,
+          glassCode: line2.code,
+          thicknessMm: input.glassThicknessMm,
+          laminated: !!input.glassLaminated,
+          interlayer: (input.glassInterlayer ?? "none").toUpperCase(),
+          edgework: input.edgeworkByPane?.[id] ?? input.edgework ?? "flat polish",
+          standard: input.glassLaminated ? "AS/NZS 2208 Grade A laminated" : "AS/NZS 2208 toughened safety glass",
+          holes: input.holes ?? [],
+          cutouts: input.cutouts ?? [],
+          shape: Math.abs(pitchDeg) > 0.05 ? "parallelogram" : "rectangle",
+          pitchDeg,
+          outline
+        });
+      }
+    }
+    return panes;
+  }
+
+  // src/http/calc.ts
+  function parseDesignForm(body) {
+    const sections = [];
+    for (let i = 0; i < 16; i += 1) {
+      const prefix = `s${i}_`;
+      const kind = body[prefix + "kind"];
+      const present = kind != null || body[prefix + "length"] != null || body[prefix + "steps"] != null || body[prefix + "pitch_entry"] != null;
+      if (!present) continue;
+      const entry = kind === "flat" ? "angle" : body[prefix + "pitch_entry"] === "steps" ? "steps" : "angle";
+      const section = {
+        lengthMm: num2(body[prefix + "length"]),
+        lengthKind: kind === "flat" ? "horizontal" : body[prefix + "length_kind"] === "horizontal" ? "horizontal" : "slope",
+        pitchEntry: entry,
+        pitchDeg: kind === "flat" ? 0 : num2(body[prefix + "pitch"]),
+        stepCount: kind === "flat" ? 0 : num2(body[prefix + "steps"]),
+        riserMm: kind === "flat" ? 0 : num2(body[prefix + "riser"]),
+        treadMm: kind === "flat" ? 0 : num2(body[prefix + "tread"]),
+        transitionAfter: body[prefix + "transition"] === "mitre" ? "mitre" : "post",
+        cornerAfter: body[prefix + "corner"] === "1",
+        measure: measureOf(body[prefix + "measure"])
+      };
+      const bays = body[prefix + "bays"]?.trim();
+      if (bays) section.bays = num2(bays);
+      if (entry === "steps" ? (section.stepCount ?? 0) > 0 : section.lengthMm > 0) sections.push(section);
+    }
+    if (sections.length === 0) {
+      return { input: blankInput(), description: "", manualSell: null, error: "Add a length, or the number of steps with a riser and tread." };
+    }
+    const input = {
+      heightMm: num2(body.height) || 1e3,
+      fixing: body.fixing === "top" ? "top" : "face",
+      substrate: body.substrate || "concrete",
+      posts: Math.max(0, num2(body.posts)),
+      wallEnds: Math.max(0, num2(body.wall_ends)),
+      gapMm: num2(body.gap),
+      plaMm: num2(body.pla),
+      capProfile: (body.cap || "").trim(),
+      postProfile: (body.post || "").trim(),
+      glassCode: (body.glass || "").trim(),
+      glassThicknessMm: num2(body.thickness),
+      glassLaminated: body.laminated === "1",
+      glassInterlayer: body.interlayer || "none",
+      sideRail: body.side_rail === "1",
+      finishGroup: body.finish || "PC1",
+      occupancy: "housing",
+      childrenPresent: true,
+      slatCode: body.slat_code === "STH" ? "STH" : body.slat_code === "SAF" ? "SAF" : void 0,
+      slatAxis: body.slat_axis === "vertical" ? "vertical" : body.slat_axis === "horizontal" ? "horizontal" : void 0,
+      colourName: body.colour || "",
+      edgework: body.edgework || "flat polish",
+      sections,
+      holes: parseHoles(body.holes || ""),
+      cutouts: parseCutouts(body.cutouts || ""),
+      startEnd: endOf(body.start_end),
+      finishEnd: endOf(body.finish_end)
+    };
+    if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num2(body.bottom_deduct);
+    if ((body.inner_deduct ?? "").trim()) input.innerDeductMm = num2(body.inner_deduct);
+    if ((body.plate ?? "").trim()) input.basePlateOverride = body.plate.trim();
+    const manualRaw = body.manual_sell?.trim();
+    const manualSell = manualRaw ? num2(manualRaw) : null;
+    return { input, description: (body.description || "").trim(), manualSell };
+  }
+  function parseHoles(text) {
+    const holes = [];
+    for (const line2 of text.split("\n")) {
+      const [x, y, d] = line2.split(",").map((part) => Number(part.trim()));
+      if (x && y && d) holes.push({ xMm: x, yMm: y, diameterMm: d });
+    }
+    return holes;
+  }
+  function parseCutouts(text) {
+    const cutouts = [];
+    for (const line2 of text.split("\n")) {
+      const [x, y, w, h] = line2.split(",").map((part) => Number(part.trim()));
+      if ([x, y, w, h].every((n2) => Number.isFinite(n2) && n2 !== 0)) cutouts.push({ xMm: x, yMm: y, widthMm: w, heightMm: h });
+    }
+    return cutouts;
+  }
+  function measureOf(value) {
+    if (value === "post_face" || value === "plate_edge" || value === "wall_face" || value === "centres") return value;
+    return void 0;
+  }
+  function endOf(value) {
+    if (value === "post" || value === "wall" || value === "corner" || value === "existing" || value === "open") return value;
+    return void 0;
+  }
+  function num2(value) {
+    const n2 = Number(value);
+    return Number.isFinite(n2) ? n2 : 0;
+  }
+  function blankInput() {
+    return {
+      heightMm: 1e3,
+      fixing: "top",
+      substrate: "concrete",
+      posts: 2,
+      wallEnds: 0,
+      gapMm: 115,
+      plaMm: 0,
+      capProfile: "",
+      postProfile: "",
+      glassCode: "",
+      glassThicknessMm: 0,
+      glassLaminated: false,
+      glassInterlayer: "none",
+      finishGroup: "PC1",
+      occupancy: "housing",
+      childrenPresent: true,
+      edgework: "flat polish",
+      sections: [{ lengthMm: 0 }]
+    };
+  }
+
+  // src/designer/svg.ts
+  function renderElevation(model) {
+    const height = model.heightMm;
+    let horizontal = 0;
+    let rise = 0;
+    for (const section of model.sections) {
+      horizontal += section.horizontalMm;
+      rise += section.riseMm;
+    }
+    if (horizontal <= 0) horizontal = 1;
+    const margin = Math.max(70, horizontal * 0.04);
+    const width = horizontal + margin * 2;
+    const drawnHeight = model.bare ? 0 : height;
+    const top = rise + drawnHeight + margin * 2;
+    const font = Math.max(16, Math.round(horizontal / 28));
+    const parts = [];
+    const yOf = (riseAt, up) => top - margin - (riseAt + up);
+    let x = margin;
+    let yRise = 0;
+    let postIndex = 0;
+    model.sections.forEach((section, sectionIndex) => {
+      const x0 = x;
+      const y0 = yRise;
+      const x1 = x + section.horizontalMm;
+      const y1 = yRise + section.riseMm;
+      parts.push(line(x0, yOf(y0, 0), x1, yOf(y1, 0), "pitch"));
+      if (model.bare) {
+        x = x1;
+        yRise = y1;
+        return;
+      }
+      const raked = Math.abs(section.pitchDeg) > 0.5 ? " raked" : "";
+      parts.push(line(x0, yOf(y0, height), x1, yOf(y1, height), `rail${raked}`));
+      const under = Math.min(90, height * 0.08);
+      parts.push(line(x0, yOf(y0, under), x1, yOf(y1, under), `rail-bottom${raked}`));
+      let along = 0;
+      const slope = section.lengthMm || 1;
+      section.bays.forEach((bay, bayIndex) => {
+        const t0 = along / slope;
+        const t1 = (along + bay.widthMm) / slope;
+        const bx0 = x0 + (x1 - x0) * t0;
+        const by0 = y0 + (y1 - y0) * t0;
+        const atRunStart = sectionIndex === 0 && bayIndex === 0;
+        const drawPost = !model.postless && (!atRunStart || model.startPost !== false);
+        if (drawPost) {
+          parts.push(line(bx0, yOf(by0, 0), bx0, yOf(by0, height), "post"));
+          postIndex += 1;
+          parts.push(`<text class="dim" x="${bx0 + 4}" y="${yOf(by0, height) - font}">P${postIndex} ${Math.round(bx0 - margin)}</text>`);
+        }
+        const mid = (t0 + t1) / 2;
+        const mx = x0 + (x1 - x0) * mid;
+        const my = y0 + (y1 - y0) * mid;
+        parts.push(`<text class="dim" x="${n(mx)}" y="${n(yOf(my, 0) + font)}" text-anchor="middle">${Math.round(bay.widthMm)}</text>`);
+        if (bay.glass) {
+          const g0 = along + bay.glass.xMm;
+          const g1 = g0 + bay.glass.widthMm;
+          const u0 = g0 / slope;
+          const u1 = g1 / slope;
+          const gx0 = x0 + (x1 - x0) * u0;
+          const gy0 = y0 + (y1 - y0) * u0;
+          const gx1 = x0 + (x1 - x0) * u1;
+          const gy1 = y0 + (y1 - y0) * u1;
+          const gh = bay.glass.heightMm;
+          parts.push(
+            `<polygon class="glass" points="${gx0},${yOf(gy0, under)} ${gx1},${yOf(gy1, under)} ${gx1},${yOf(gy1, under + gh)} ${gx0},${yOf(gy0, under + gh)}" />`
+          );
+        }
+        for (const infill of bay.infill) {
+          if (infill.axis === "across") {
+            const y = infill.yMm ?? under;
+            const u0 = along / slope;
+            const u1 = (along + bay.widthMm) / slope;
+            const sx0 = x0 + (x1 - x0) * u0;
+            const sy0 = y0 + (y1 - y0) * u0;
+            const sx1 = x0 + (x1 - x0) * u1;
+            const sy1 = y0 + (y1 - y0) * u1;
+            parts.push(line(sx0, yOf(sy0, y), sx1, yOf(sy1, y), "infill"));
+          } else {
+            const u = (along + infill.xMm) / slope;
+            const ix = x0 + (x1 - x0) * u;
+            const iy = y0 + (y1 - y0) * u;
+            parts.push(line(ix, yOf(iy, under), ix, yOf(iy, height - 8), "infill"));
+          }
+        }
+        along += bay.widthMm;
+      });
+      if (!model.postless && model.finishPost !== false && sectionIndex === model.sections.length - 1) {
+        parts.push(line(x1, yOf(y1, 0), x1, yOf(y1, height), "post"));
+        postIndex += 1;
+        parts.push(`<text class="dim" x="${x1 + 4}" y="${yOf(y1, height) - font}">P${postIndex} ${Math.round(x1 - margin)}</text>`);
+      }
+      const labelX = (x0 + x1) / 2;
+      const labelY = yOf((y0 + y1) / 2, height) - font;
+      const pitchLabel = Math.abs(section.pitchDeg) < 0.05 ? "level" : `${section.pitchDeg.toFixed(2)}\xB0`;
+      const measured = section.measureNote ? ` \xB7 ${section.measureNote}` : "";
+      parts.push(
+        `<text class="dim" x="${labelX}" y="${labelY}" text-anchor="middle">slope ${Math.round(section.lengthMm)} mm \xB7 ${pitchLabel}${measured}</text>`
+      );
+      if (sectionIndex === 0 && model.startLabel) {
+        parts.push(`<text class="dim" x="${x0}" y="${yOf(y0, 0) + font * 2}">${model.startLabel}</text>`);
+      }
+      if (sectionIndex === model.sections.length - 1 && model.finishLabel) {
+        parts.push(`<text class="dim" x="${x1}" y="${yOf(y1, 0) + font * 2}" text-anchor="end">${model.finishLabel}</text>`);
+      }
+      if (section.transitionAfter === "mitre") {
+        parts.push(`<text class="dim" x="${x1 + 6}" y="${yOf(y1, height / 2)}">mitre ${section.cutEndDeg.toFixed(1)}\xB0</text>`);
+      }
+      x = x1;
+      yRise = y1;
+    });
+    if (!model.bare) {
+      parts.push(line(margin - 28, yOf(0, 0), margin - 28, yOf(0, height), "dimline"));
+      parts.push(
+        `<text class="dim" x="${margin - 32}" y="${yOf(0, height / 2)}" text-anchor="end" transform="rotate(-90 ${margin - 32} ${yOf(0, height / 2)})">H ${Math.round(height)} mm from pitch line</text>`
+      );
+    }
+    const boxW = Math.ceil(width);
+    const boxH = Math.ceil(top);
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" class="elevation" viewBox="0 0 ${boxW} ${boxH}" width="${boxW}" height="${boxH}" preserveAspectRatio="xMinYMin meet" style="aspect-ratio:${boxW} / ${boxH}" role="img" aria-label="Balustrade elevation">
+  <style>
+    .pitch { stroke: #8a8175; stroke-width: 1; stroke-dasharray: 6 4; fill: none; }
+    .rail { stroke: #1e3a4c; stroke-width: 3; fill: none; }
+    .rail-bottom { stroke: #1e3a4c; stroke-width: 2; fill: none; }
+    .post { stroke: #1e3a4c; stroke-width: 4; }
+    .infill { stroke: #a24b2a; stroke-width: 2; }
+    .glass { fill: #d5e4ea; stroke: #3d6d82; stroke-width: 1; opacity: 0.85; }
+    .dim, .dimline { stroke: #8a8175; fill: #3f3a34; font: ${font}px sans-serif; }
+    .dimline { fill: none; }
+  </style>
+  <rect width="100%" height="100%" fill="#f7f4ee" />
+  ${parts.join("\n  ")}
+</svg>`;
+  }
+  function line(x1, y1, x2, y2, cls) {
+    return `<line class="${cls}" x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" />`;
+  }
+  function n(value) {
+    return (Math.round(value * 10) / 10).toString();
+  }
+
+  // client/live.ts
+  function fields(form2) {
+    const body = {};
+    form2.querySelectorAll("input[name], select[name], textarea[name]").forEach((field) => {
+      if (field.disabled) return;
+      body[field.name] = field.value;
+    });
+    return body;
+  }
+  function bare(height) {
+    return renderElevation({
+      heightMm: height || 1e3,
+      postless: true,
+      bare: true,
+      sections: [
+        {
+          lengthMm: 1e3,
+          horizontalMm: 1e3,
+          riseMm: 0,
+          pitchDeg: 0,
+          cutStartDeg: 0,
+          cutEndDeg: 0,
+          transitionAfter: "none",
+          cornerAfter: false,
+          bays: []
+        }
+      ]
+    });
+  }
+  function draw() {
+    const form2 = document.querySelector("form.design-form");
+    const host = document.getElementById("live-svg");
+    const raw = document.getElementById("system-json")?.textContent;
+    if (!(form2 instanceof HTMLFormElement) || !host || !raw) return;
+    let system;
+    try {
+      system = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const parsed = parseDesignForm(fields(form2));
+    if (parsed.error) {
+      const height = Number(form2.querySelector('[name="height"]')?.value);
+      host.innerHTML = bare(height);
+      return;
+    }
+    try {
+      host.innerHTML = renderElevation(design(system, parsed.input).drawing);
+    } catch {
+      host.innerHTML = bare(parsed.input.heightMm);
+    }
+  }
+  document.addEventListener("bcl-redraw", draw);
+  var form = document.querySelector("form.design-form");
+  form?.addEventListener("input", draw);
+  form?.addEventListener("change", (event) => {
+    const target = event.target;
+    if (target instanceof Element && target.getAttribute("name") === "system") return;
+    draw();
+  });
+  draw();
+})();

@@ -216,26 +216,30 @@ async function barCostByCode(
 
 export function parseDesignForm(body: Record<string, string>): { input: DesignInput; description: string; manualSell: number | null; error?: string } {
   const sections: SectionInput[] = [];
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 16; i += 1) {
     const prefix = `s${i}_`;
-    const entry = body[prefix + "pitch_entry"] === "steps" ? "steps" : "angle";
+    const kind = body[prefix + "kind"];
+    const present = kind != null || body[prefix + "length"] != null || body[prefix + "steps"] != null || body[prefix + "pitch_entry"] != null;
+    if (!present) continue;
+    const entry = kind === "flat" ? "angle" : body[prefix + "pitch_entry"] === "steps" ? "steps" : "angle";
     const section: SectionInput = {
       lengthMm: num(body[prefix + "length"]),
-      lengthKind: body[prefix + "length_kind"] === "horizontal" ? "horizontal" : "slope",
+      lengthKind: kind === "flat" ? "horizontal" : body[prefix + "length_kind"] === "horizontal" ? "horizontal" : "slope",
       pitchEntry: entry,
-      pitchDeg: num(body[prefix + "pitch"]),
-      stepCount: num(body[prefix + "steps"]),
-      riserMm: num(body[prefix + "riser"]),
-      treadMm: num(body[prefix + "tread"]),
+      pitchDeg: kind === "flat" ? 0 : num(body[prefix + "pitch"]),
+      stepCount: kind === "flat" ? 0 : num(body[prefix + "steps"]),
+      riserMm: kind === "flat" ? 0 : num(body[prefix + "riser"]),
+      treadMm: kind === "flat" ? 0 : num(body[prefix + "tread"]),
       transitionAfter: body[prefix + "transition"] === "mitre" ? "mitre" : "post",
       cornerAfter: body[prefix + "corner"] === "1",
+      measure: measureOf(body[prefix + "measure"]),
     };
     const bays = body[prefix + "bays"]?.trim();
     if (bays) section.bays = num(bays);
     if (entry === "steps" ? (section.stepCount ?? 0) > 0 : section.lengthMm > 0) sections.push(section);
   }
   if (sections.length === 0) {
-    return { input: blankInput(), description: "", manualSell: null, error: "Enter at least one segment length, or a step count with riser and tread." };
+    return { input: blankInput(), description: "", manualSell: null, error: "Add a length, or the number of steps with a riser and tread." };
   }
   const input: DesignInput = {
     heightMm: num(body.height) || 1000,
@@ -262,6 +266,8 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
     sections,
     holes: parseHoles(body.holes || ""),
     cutouts: parseCutouts(body.cutouts || ""),
+    startEnd: endOf(body.start_end),
+    finishEnd: endOf(body.finish_end),
   };
   if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num(body.bottom_deduct);
   if ((body.inner_deduct ?? "").trim()) input.innerDeductMm = num(body.inner_deduct);
@@ -287,6 +293,16 @@ function parseCutouts(text: string): DesignInput["cutouts"] {
     if ([x, y, w, h].every((n) => Number.isFinite(n) && n !== 0)) cutouts.push({ xMm: x!, yMm: y!, widthMm: w!, heightMm: h! });
   }
   return cutouts;
+}
+
+function measureOf(value: string | undefined): DesignInput["sections"][number]["measure"] {
+  if (value === "post_face" || value === "plate_edge" || value === "wall_face" || value === "centres") return value;
+  return undefined;
+}
+
+function endOf(value: string | undefined): DesignInput["startEnd"] {
+  if (value === "post" || value === "wall" || value === "corner" || value === "existing" || value === "open") return value;
+  return undefined;
 }
 
 function num(value: string | undefined): number {

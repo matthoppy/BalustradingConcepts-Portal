@@ -1,5 +1,5 @@
 import type { SessionUser } from "./auth";
-import { many } from "./db";
+import { many, manyOrEmpty } from "./db";
 import { esc, money, nzDate, statusLabel } from "./html";
 import { can } from "./permissions";
 import { addDays, startOfWeek } from "./schedule";
@@ -116,7 +116,7 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
      ORDER BY po.id DESC LIMIT 30`,
   );
 
-  const snags = await many<{ id: number; number: string; job_id: number; category: string; severity: string; description: string }>(
+  const snags = await manyOrEmpty<{ id: number; number: string; job_id: number; category: string; severity: string; description: string }>(
     db,
     `SELECT s.id, j.number, j.id AS job_id, s.category, s.severity, s.description
      FROM job_snags s JOIN jobs j ON j.id = s.job_id
@@ -154,7 +154,7 @@ async function installerHome(db: D1Database, user: SessionUser, today: string): 
     today,
     addDays(today, 7),
   );
-  const snags = await many<{ number: string; description: string; job_id: number }>(
+  const snags = await manyOrEmpty<{ number: string; description: string; job_id: number }>(
     db,
     `SELECT j.number, s.description, j.id AS job_id
      FROM job_snags s JOIN jobs j ON j.id = s.job_id

@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { optimiseCuts } from "./cutting";
 import { applyBarrier } from "./designer/checks";
+import { applyStyleDefaults } from "./designer/form";
 import { dashboardHtml, aucklandToday } from "./http/dashboard";
 import { assignedToJob, createSnag, finishVisit, resolveSnag, saveFieldFile, scheduleReturn, snagList, todayHtml, SNAG_CATEGORIES } from "./http/field";
 import { jobsPage, moveJobStage } from "./http/pipeline";
@@ -51,7 +52,7 @@ import {
   resolveDiscount,
   type SettingsRow,
 } from "./http/calc";
-import { many, nextNumber, one, run } from "./http/db";
+import { many, manyOrEmpty, nextNumber, one, run } from "./http/db";
 import { esc, JOB_STATUSES, money, nzWhen, page, statusLabel, statusPill } from "./http/html";
 import {
   contactsHtml,
@@ -71,7 +72,7 @@ import {
   type JobTypeOption,
 } from "./http/jobs";
 import { can, parsePermissions, permissionsFromForm, permissionsJson, PERMISSIONS, type PermissionKey } from "./http/permissions";
-import { designerView, quoteLinks } from "./http/views";
+import { cutScheduleHtml, designerView, quoteLinks } from "./http/views";
 import type { BarrierRule, DesignInput, DesignResult } from "./designer/types";
 import type { PricedQuote } from "./pricing";
 import { buildXeroInvoice, depositLines, quoteLines, xeroAuthorizeUrl } from "./xero";
@@ -854,7 +855,7 @@ app.get("/app/jobs/:id", async (c) => {
      WHERE q.job_id = ? ORDER BY v.id DESC, i.sort_order, i.id LIMIT 40`,
     job.id,
   );
-  const snags = await many<{ id: number; job_id: number; number: string; category: string; severity: string; description: string; created_at: string; reported_name: string | null; status: string; resolution_note: string | null }>(
+  const snags = await manyOrEmpty<{ id: number; job_id: number; number: string; category: string; severity: string; description: string; created_at: string; reported_name: string | null; status: string; resolution_note: string | null }>(
     c.env.DB,
     `SELECT s.id, s.job_id, j.number, s.category, s.severity, s.description, s.created_at, s.reported_name, s.status, s.resolution_note
      FROM job_snags s JOIN jobs j ON j.id = s.job_id WHERE s.job_id = ? ORDER BY s.id DESC`,
@@ -1127,6 +1128,12 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
   const settings = await loadSettings(c.env.DB);
   const plans = await cutPlans(c.env.DB, ctx.version.id, settings);
+  const scheduled = await many<{ result_json: string }>(
+    c.env.DB,
+    "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL",
+    ctx.version.id,
+  );
+  const schedule = scheduled.map((item) => cutScheduleHtml((JSON.parse(item.result_json) as DesignResult).lines)).join("");
   const blocks = plans
     .map((plan) => {
       const rows = plan.plan.bars
@@ -1146,6 +1153,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
     "Cutting list",
     `<h1>Cutting list ${esc(ctx.job.number)}</h1>
     <p class="muted">Offcuts of at least ${settings.min_offcut_mm} mm are offered back to the store and are used before a new bar. This page does not include a customer name so it can be printed for the workshop.</p>
+    ${schedule}
     ${blocks || "<p>No extrusion cuts on this quote.</p>"}
     <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/offcuts" class="noprint"><button type="submit">Save reusable offcuts and mark used ones</button></form>
     ${quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status)}`,
@@ -2122,7 +2130,10 @@ async function renderItem(c: Context<AppVars>, saving: boolean): Promise<Respons
       systemCode = body.system || systemCode;
       description = parsed.description || description;
       manualSell = parsed.manualSell;
-      input = applyBarrier(parsed.input, barrierOfJob(ctx.job.barrier));
+      const previous = systemCode === item.system_code ? null : await loadSystem(c.env.DB, item.system_code);
+      const chosen = systemCode === item.system_code ? null : await loadSystem(c.env.DB, systemCode);
+      const styled = chosen ? applyStyleDefaults(parsed.input, chosen, previous) : parsed.input;
+      input = applyBarrier(styled, barrierOfJob(ctx.job.barrier));
       await run(
         c.env.DB,
         "UPDATE quote_items SET system_code = ?, description = ?, input_json = ?, manual_sell = ? WHERE id = ?",

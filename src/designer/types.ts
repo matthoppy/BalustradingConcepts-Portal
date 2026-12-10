@@ -1,4 +1,8 @@
 export type Fixing = "face" | "top";
+/** Where the typed length was taken. Centres need no extra inset. */
+export type MeasureRef = "centres" | "post_face" | "plate_edge" | "wall_face";
+/** What the run terminates into. Default is an end post. */
+export type EndKind = "post" | "wall" | "corner" | "existing" | "open";
 export type Occupancy = "housing" | "other" | "pool";
 /** housing = Residential F4, other = Commercial F4, pool = F9, none = no barrier checks. */
 export type BarrierRule = "housing" | "other" | "pool" | "none";
@@ -30,6 +34,8 @@ export interface SectionInput {
    * "mitre" cuts each rail at half the pitch change and does not rely on a post.
    */
   transitionAfter?: "post" | "mitre";
+  /** How this section's length was measured. Omitted means post centres. */
+  measure?: MeasureRef;
 }
 
 export interface HoleSpec {
@@ -80,6 +86,10 @@ export interface DesignInput {
   holes?: HoleSpec[];
   cutouts?: CutoutSpec[];
   sections: SectionInput[];
+  /** What the start of the run terminates into. Omitted means an end post. */
+  startEnd?: EndKind;
+  /** What the finish of the run terminates into. Omitted means an end post. */
+  finishEnd?: EndKind;
 }
 
 export interface Rule {
@@ -153,6 +163,16 @@ export interface BomLine {
   endAngleDeg?: number;
   /** Saw angle from square at the other end, when it differs. */
   endAngle2Deg?: number;
+  /** Along the rail, from the start of the piece to the centre of the first baluster hole. */
+  firstCutMm?: number;
+  /** From the other end of the piece to the centre of its first baluster hole. */
+  firstCutEndMm?: number;
+  /** Centre to centre of the baluster holes, along the rail. */
+  holeSpacingMm?: number;
+  /** Balusters in this bay. The same holes are used on the top and bottom rails. */
+  balusterQty?: number;
+  /** Top-rail length still uses the wall-bracket deduction. */
+  wallEndCut?: boolean;
   category: LineCategory;
   role?: string;
   notes?: string;
@@ -186,12 +206,21 @@ export interface SectionDrawing {
   transitionAfter: "post" | "mitre" | "none";
   cornerAfter: boolean;
   bays: BayDrawing[];
+  /** How the typed length was measured, for the elevation label. */
+  measureNote?: string;
 }
 
 export interface DrawingModel {
   heightMm: number;
   postless: boolean;
   sections: SectionDrawing[];
+  /** Pitch line only, before a length is typed. */
+  bare?: boolean;
+  startLabel?: string;
+  finishLabel?: string;
+  /** False omits the post at that end (wall, open, shared or existing). */
+  startPost?: boolean;
+  finishPost?: boolean;
 }
 
 export interface GlassPane {

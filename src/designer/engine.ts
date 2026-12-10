@@ -1,5 +1,6 @@
 import { complianceWarnings } from "./checks";
 import { evalBool, evalNumber, type FormulaContext } from "./formula";
+import { balusterHoles, endCapCount, endLabel, keepsEndPost, measureLabel, postAlongMm, prepareMeasuredInput, railEndDeduct, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { endCapFor, resolvePlates } from "./plates";
 import { paneOutline, postTopSchedule, resolveSegments, roundAngle, type ResolvedSegment } from "./stairs";
 import type {
@@ -134,7 +135,7 @@ function prepareInput(system: SystemDef, input: DesignInput): DesignInput {
 }
 
 export function design(system: SystemDef, input: DesignInput): DesignResult {
-  input = prepareInput(system, input);
+  input = prepareMeasuredInput(system, prepareInput(system, input));
   const { sections, bays } = layout(system, input);
   const plates = resolvePlates(system.code, input);
   const corners = sections.filter((s) => s.cornerAfter).length;
@@ -164,6 +165,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     inlinePlate: plates.inline,
     cornerPlate: plates.corner,
     endCapCode: endCapFor(input.capProfile),
+    endCaps: endCapCount(input),
+    capEndStart: railEndDeduct(input.startEnd, system.parameters.capDeduct ?? 0, wallPlateMm(system)),
+    capEndFinish: railEndDeduct(input.finishEnd, system.parameters.capDeduct ?? 0, wallPlateMm(system)),
     slatCode: input.slatCode || "SAF",
     slatAxis: input.slatAxis || "horizontal",
     slatFace: (input.slatCode === "STH" ? system.parameters.slatFaceSth : system.parameters.slatFaceSaf) ?? 50,
@@ -191,6 +195,19 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       pitchDeg: bay.pitchDeg,
       infill: [],
     });
+    const workshop = system.parameters.railEndOverhangMm != null ? 1 : 0;
+    const cut = workshopTopRail({
+      bayMm: bay.widthMm,
+      runStart: bay.isFirst,
+      runFinish: bay.isLast,
+      startEnd: input.startEnd,
+      finishEnd: input.finishEnd,
+      postAlongMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
+      overhangMm: system.parameters.railEndOverhangMm ?? 25,
+      jointGapMm: system.parameters.railJointGapMm ?? 3,
+      innerDeductMm: Number(base.innerDeduct ?? 0),
+    });
+    const holes = balusterHoles(bay.widthMm, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
     return {
       ...base,
       bay: bay.widthMm,
@@ -202,6 +219,16 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       sectionLength: sections[bay.sectionIndex]?.slopeMm ?? bay.widthMm,
       isFirstSection: bay.sectionIndex === 0,
       isLastSection: bay.sectionIndex === sections.length - 1,
+      railWorkshop: workshop,
+      railLength: cut.lengthMm,
+      railStartExt: cut.startExtMm,
+      railEndExt: cut.endExtMm,
+      railWall: cut.wall ? 1 : 0,
+      holeCount: holes.count,
+      holeSpacing: holes.spacingMm,
+      holeFirst: holes.firstCutMm,
+      holeMissing: holes.missing ? 1 : 0,
+      holeDerived: holes.derivedPitch ? 1 : 0,
     };
   });
   const sectionContexts: FormulaContext[] = sections.map((section) => ({
@@ -265,9 +292,34 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   syncAggregates();
   evaluateScope(2);
 
-  const lines = splitPostTops(mergeLines(raw), bays, system);
+  const lines = [...splitPostTops(mergeLines(raw), bays, system), ...endFittings(input, system)];
   const drawing = toDrawing(input, sections, bayDraw, system.postless);
   const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
+  if (lines.some((line) => line.wallEndCut)) {
+    warnings.push({
+      severity: "info",
+      code: "wall-rail",
+      message: `A wall end keeps the wall-bracket deduction on that top rail. The ${system.parameters.railEndOverhangMm ?? 25} mm end overhang and the ${system.parameters.railJointGapMm ?? 3} mm joint gap are not applied there, and First cut is omitted on that piece.`,
+    });
+  }
+  if (system.parameters.railEndOverhangMm != null) {
+    const width = system.parameters.balusterWidth;
+    const pitch = system.parameters.punchedPitch;
+    const maxClear = system.parameters.maxClearGap;
+    if (!(width > 0) || (!(pitch > 0) && !(maxClear >= 0))) {
+      warnings.push({
+        severity: "warning",
+        code: "rail-holes",
+        message: "First cut is blank. This system has no baluster width and no hole pitch or maximum gap to place the holes from.",
+      });
+    } else if (!(pitch > 0)) {
+      warnings.push({
+        severity: "info",
+        code: "rail-holes",
+        message: "Hole spacing is derived from the maximum clear gap because this system has no punch pitch. First cut is to the centre of the first baluster hole.",
+      });
+    }
+  }
   for (let i = 0; i < sections.length - 1; i += 1) {
     const left = sections[i]!;
     const right = sections[i + 1]!;
@@ -281,7 +333,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
           : `Pitch changes from ${left.pitchDeg.toFixed(2)}° to ${right.pitchDeg.toFixed(2)}°. A plumb post is assumed: the landing rail is cut square and the stair rail at its own pitch. Include that post in the post count.`,
     });
   }
-  if (sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm)) {
+  if (sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
     warnings.push({
       severity: "info",
       code: "section-bays",
@@ -400,6 +452,23 @@ function emit(
   }
   if (rule.width) line.widthMm = Math.round(evalNumber(rule.width, ctx, label));
   if (rule.height) line.heightMm = Math.round(evalNumber(rule.height, ctx, label));
+  if (Number(ctx.railWorkshop) === 1 && (rule.role === "topInner" || rule.role === "bottomRail")) {
+    const wallTop = rule.role === "topInner" && Number(ctx.railWall) === 1;
+    if (wallTop) {
+      line.wallEndCut = true;
+      line.notes = [line.notes, "Wall end: this top-rail length still uses the wall-bracket deduction. The overhang and joint gap are not applied, and First cut is omitted."].filter(Boolean).join(" ");
+    } else if (Number(ctx.holeMissing) === 1) {
+      line.notes = [line.notes, "First cut omitted: this system has no baluster width and hole pitch."].filter(Boolean).join(" ");
+    } else {
+      const bottomFirst = Number(ctx.holeFirst);
+      const start = rule.role === "topInner" ? bottomFirst + Number(ctx.railStartExt) : bottomFirst;
+      const end = rule.role === "topInner" ? bottomFirst + Number(ctx.railEndExt) : bottomFirst;
+      line.firstCutMm = Math.round(start);
+      line.firstCutEndMm = Math.round(end);
+      line.holeSpacingMm = Math.round(Number(ctx.holeSpacing));
+      line.balusterQty = Math.round(Number(ctx.holeCount));
+    }
+  }
   if (rule.group === "cut" || rule.group === "glass") {
     const pitch = rule.group === "glass" ? Number(ctx.pitch ?? 0) : cutStart;
     const pitchEnd = rule.group === "glass" ? Number(ctx.pitch ?? 0) : cutEnd;
@@ -470,6 +539,11 @@ function mergeLines(lines: BomLine[]): BomLine[] {
       line.heightMm ?? "",
       line.endAngleDeg ?? "",
       line.endAngle2Deg ?? "",
+      line.firstCutMm ?? "",
+      line.firstCutEndMm ?? "",
+      line.holeSpacingMm ?? "",
+      line.balusterQty ?? "",
+      line.wallEndCut ? "wall" : "",
       line.unit,
       line.description,
     ].join("|");
@@ -495,9 +569,56 @@ function toDrawing(
     cutEndDeg: section.cutEndDeg,
     transitionAfter: section.transitionAfter,
     cornerAfter: section.cornerAfter,
+    measureNote: measureLabel(section.source.measure),
     bays: [...bayDraw.values()].filter((bay) => bay.sectionIndex === section.index),
   }));
-  return { heightMm: input.heightMm, postless, sections: drawn };
+  return {
+    heightMm: input.heightMm,
+    postless,
+    sections: drawn,
+    startLabel: endLabel(input.startEnd),
+    finishLabel: endLabel(input.finishEnd),
+    startPost: !postless && keepsEndPost(input.startEnd),
+    finishPost: !postless && keepsEndPost(input.finishEnd),
+  };
+}
+
+function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
+  const lines: BomLine[] = [];
+  const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
+  const addWall = (where: string) => {
+    lines.push({
+      group: "hardware",
+      code: wallPlateCode(input.capProfile),
+      description: `Wall plate, ${where}`,
+      qty: 1,
+      unit: "each",
+      category: "hardware",
+    });
+    if (bottom) {
+      lines.push({
+        group: "hardware",
+        code: "AWL",
+        description: `Bottom rail wall plate, ${where}`,
+        qty: 1,
+        unit: "each",
+        category: "hardware",
+      });
+    }
+  };
+  if (input.startEnd === "wall") addWall("start");
+  if (input.finishEnd === "wall") addWall("finish");
+  if (input.startEnd === "existing" || input.finishEnd === "existing") {
+    lines.push({
+      group: "note",
+      code: "NOTE",
+      description: "Joins an existing balustrade. This run does not add a post at that end.",
+      qty: 1,
+      unit: "each",
+      category: "other",
+    });
+  }
+  return lines;
 }
 
 function buildPanes(lines: BomLine[], input: DesignInput): GlassPane[] {

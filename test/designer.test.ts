@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { getSystem } from "../src/designer/catalogue";
 import { design } from "../src/designer/engine";
+import { parseDesignForm } from "../src/http/calc";
+import { cutScheduleHtml, designerView, qtyText } from "../src/http/views";
 import { balusterCount, punchedCount, vbaRound } from "../src/designer/formula";
 import { renderElevation } from "../src/designer/svg";
 import { pitchFromRiseGoing, resolveSegments, stairOpening } from "../src/designer/stairs";
@@ -161,16 +163,148 @@ describe("Ascot worked example, item 242926", () => {
   it("matches the fleet rules, including the DRI2 deduction V6 did not use on this job", () => {
     expect(qty(result, "VPE", 1062)).toBe(3);
     expect(qty(result, "VRE", 2060)).toBe(1);
-    expect(qty(result, "DRI2 P", 1008)).toBe(2);
-    expect(qty(result, "VRL3 PU", 920)).toBe(2);
-    expect(qty(result, "DTS3", 983)).toBe(16);
+    expect(qty(result, "DRI2 P", 1097)).toBe(2);
+    const dri = result.lines.filter((item) => item.code === "DRI2 P" && item.lengthMm === 1097);
+    expect(dri).toHaveLength(2);
+    expect(dri.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 9)).toBe(true);
+    expect(dri.map((item) => [item.firstCutMm, item.firstCutEndMm].sort((a, b) => (a ?? 0) - (b ?? 0))).every((pair) => pair[0] === 62 && pair[1] === 115)).toBe(true);
+    const bottom = result.lines.filter((item) => item.code === "VRL3 PU");
+    expect(bottom).toHaveLength(1);
+    expect(bottom[0]).toMatchObject({ lengthMm: 1050, qty: 2, firstCutMm: 65, firstCutEndMm: 65, holeSpacingMm: 115, balusterQty: 9 });
+
+    const raked = design(getSystem("ascot")!, {
+      ...base,
+      heightMm: 1000,
+      fixing: "top",
+      substrate: "concrete",
+      posts: 2,
+      capProfile: "VRE",
+      postProfile: "VPH2",
+      glassCode: "",
+      glassThicknessMm: 0,
+      sections: [{ lengthMm: 2000, pitchDeg: 37.5, lengthKind: "slope", bays: 2 }],
+    });
+    const along = raked.lines.filter((item) => item.code === "DRI2 P");
+    expect(along).toHaveLength(2);
+    expect(along.every((item) => item.lengthMm === 1000 + 25 + 25 - 3)).toBe(true);
+    expect(along.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 8)).toBe(true);
+    expect(along.every((item) => Math.min(item.firstCutMm ?? 0, item.firstCutEndMm ?? 0) === 95 && Math.max(item.firstCutMm ?? 0, item.firstCutEndMm ?? 0) === 148)).toBe(true);
+    expect(along.some((item) => (item.endAngleDeg ?? 0) > 30)).toBe(true);
+    const rakedBottom = raked.lines.find((item) => item.code === "VRL3 PU");
+    expect(rakedBottom).toMatchObject({ lengthMm: 1000, firstCutMm: 98, firstCutEndMm: 98 });
+
+    const walled = design(getSystem("ascot")!, {
+      ...base,
+      heightMm: 1000,
+      fixing: "top",
+      substrate: "concrete",
+      posts: 2,
+      capProfile: "PRR",
+      postProfile: "VPH2",
+      glassCode: "",
+      glassThicknessMm: 0,
+      startEnd: "wall",
+      sections: [{ lengthMm: 2000, bays: 1 }],
+    });
+    const wallRail = walled.lines.find((item) => item.code === "DRI2 P");
+    expect(wallRail?.wallEndCut).toBe(true);
+    expect(wallRail?.lengthMm).toBe(2000 - 42);
+    expect(wallRail?.firstCutMm).toBeUndefined();
+    expect(walled.warnings.some((warning) => warning.code === "wall-rail")).toBe(true);
+    const wallBottom = walled.lines.find((item) => item.code === "VRL3 PU");
+    expect(wallBottom?.lengthMm).toBe(2000);
+    expect(wallBottom?.firstCutMm).toBe(wallBottom?.firstCutEndMm);
+    expect(wallBottom?.firstCutMm).toBeGreaterThan(0);
+    expect(qty(result, "VRL3 PU", 1050)).toBe(2);
+    expect(qty(result, "DTS3", 983)).toBe(18);
     expect(qty(result, "BSMB")).toBe(3);
     expect(qty(result, "BCSM608165")).toBe(12);
-    expect(qty(result, "SCREW-6G-CSK")).toBe(32);
+    expect(qty(result, "SCREW-6G-CSK")).toBe(36);
     expect(qty(result, "VECT")).toBe(2);
     expect(qty(result, "ANGG")).toBe(4);
-    expect(line(result, "FAB")?.qty).toBe(107);
-    expect(line(result, "INSTALL")?.qty).toBe(118);
+    expect(line(result, "FAB")?.qty).toBe(123);
+    expect(line(result, "INSTALL")?.qty).toBe(138);
+  });
+
+  it("cuts a middle bay short at both posts and overhangs a bay with two free ends", () => {
+    const three = design(getSystem("ascot")!, {
+      ...base,
+      heightMm: 1100,
+      fixing: "top",
+      substrate: "double_joist",
+      posts: 4,
+      capProfile: "VRE",
+      postProfile: "VPE",
+      glassCode: "",
+      glassThicknessMm: 0,
+      sections: [{ lengthMm: 3150, bays: 3 }],
+    });
+    const middle = three.lines.find((item) => item.code === "DRI2 P" && item.lengthMm === 1050 - 6);
+    expect(middle).toMatchObject({ firstCutMm: 62, firstCutEndMm: 62, balusterQty: 9, holeSpacingMm: 115 });
+    const open = design(getSystem("ascot")!, {
+      ...base,
+      heightMm: 1100,
+      fixing: "top",
+      substrate: "concrete",
+      posts: 2,
+      capProfile: "VRE",
+      postProfile: "VPE",
+      glassCode: "",
+      glassThicknessMm: 0,
+      startEnd: "open",
+      finishEnd: "open",
+      sections: [{ lengthMm: 1050, bays: 1 }],
+    });
+    const both = open.lines.find((item) => item.code === "DRI2 P");
+    expect(both).toMatchObject({ lengthMm: 1050 + 50 + 50, firstCutMm: 115, firstCutEndMm: 115 });
+    const schedule = cutScheduleHtml(open.lines);
+    expect(schedule).toContain("First cut");
+    expect(schedule).toContain("Baluster qty");
+    expect(schedule).toContain("Hole spacing");
+    expect(schedule).toContain("115 / 115");
+    expect(schedule).toContain(">1050<");
+  });
+
+  it("leaves First cut blank and warns when the system has no hole data", () => {
+    const bare = structuredClone(getSystem("ascot")!) as SystemDef;
+    bare.parameters.punchedPitch = 0;
+    bare.parameters.balusterWidth = 0;
+    const result = design(bare, {
+      ...base,
+      heightMm: 1000,
+      fixing: "top",
+      substrate: "concrete",
+      posts: 2,
+      capProfile: "PRR",
+      postProfile: "VPH2",
+      glassCode: "",
+      glassThicknessMm: 0,
+      sections: [{ lengthMm: 1050, bays: 1 }],
+    });
+    expect(result.warnings.some((warning) => warning.code === "rail-holes")).toBe(true);
+    expect(result.lines.find((item) => item.code === "DRI2 P")?.firstCutMm).toBeUndefined();
+    expect(result.lines.find((item) => item.code === "VRL3 PU")?.firstCutMm).toBeUndefined();
+    expect(result.lines.find((item) => item.code === "VRL3 PU")?.lengthMm).toBe(1050);
+
+    const derived = structuredClone(getSystem("ascot")!) as SystemDef;
+    derived.parameters.punchedPitch = 0;
+    const spaced = design(derived, {
+      ...base,
+      heightMm: 1000,
+      fixing: "top",
+      substrate: "concrete",
+      posts: 2,
+      capProfile: "PRR",
+      postProfile: "VPH2",
+      glassCode: "",
+      glassThicknessMm: 0,
+      sections: [{ lengthMm: 1050, bays: 1 }],
+    });
+    expect(spaced.warnings.some((warning) => warning.code === "rail-holes" && warning.message.includes("maximum clear gap"))).toBe(true);
+    const rail = spaced.lines.find((item) => item.code === "VRL3 PU");
+    expect(rail?.firstCutMm).toBe(rail?.firstCutEndMm);
+    expect(rail?.holeSpacingMm).toBeLessThanOrEqual(16 + 100);
+    expect(rail?.balusterQty).toBeGreaterThan(0);
   });
 });
 
@@ -229,12 +363,12 @@ describe("stairs", () => {
     const flightRail = line(result, "VRE", 1800);
     expect(flightRail?.endAngleDeg).toBeCloseTo(36.87, 2);
     expect(flightRail?.endAngle2Deg).toBeCloseTo(36.87, 2);
-    expect(qty(result, "VRL3 PU", 1070)).toBe(2);
-    expect(qty(result, "VRL3 PU", 770)).toBe(2);
-    expect(line(result, "VRL3 PU", 770)?.endAngleDeg).toBeCloseTo(36.87, 2);
-    expect(qty(result, "DTS3", 783)).toBe(30);
+    expect(qty(result, "VRL3 PU", 1200)).toBe(2);
+    expect(qty(result, "VRL3 PU", 900)).toBe(2);
+    expect(line(result, "VRL3 PU", 900)?.endAngleDeg).toBeCloseTo(36.87, 2);
+    expect(qty(result, "DTS3", 783)).toBe(34);
     const rakedFins = result.lines.find((item) => item.code === "DTS3" && item.endAngleDeg && item.endAngleDeg > 1);
-    expect(rakedFins?.qty).toBe(12);
+    expect(rakedFins?.qty).toBe(14);
     expect(rakedFins?.lengthMm).toBe(783);
     const squarePosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("square"));
     const rakedPosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("top cut"));
@@ -513,7 +647,7 @@ describe("Safa-Slat", () => {
       glassThicknessMm: 0,
       slatCode: "SAF",
       slatAxis: "horizontal",
-      sections: [{ lengthMm: 3000 }],
+      sections: [{ lengthMm: 3000, bays: 1 }],
     });
     expect(wide.warnings.some((warning) => warning.code === "post-spacing" && warning.message.includes("placeholder"))).toBe(true);
 
@@ -535,5 +669,186 @@ describe("Safa-Slat", () => {
     });
     expect(screen.warnings.some((warning) => warning.code === "safa-screen-gap")).toBe(true);
     expect(screen.warnings.some((warning) => warning.code === "f4-height")).toBe(false);
+  });
+});
+
+describe("flat landing then a raked flight", () => {
+  const input: DesignInput = {
+    ...base,
+    heightMm: 1000,
+    fixing: "top",
+    substrate: "double_joist",
+    posts: 3,
+    plaMm: 200,
+    capProfile: "PRR",
+    postProfile: "VPH2",
+    glassCode: "",
+    glassThicknessMm: 0,
+    sections: [
+      { lengthMm: 275, lengthKind: "horizontal", pitchDeg: 0, transitionAfter: "mitre" },
+      { lengthMm: 4535, lengthKind: "slope", pitchDeg: 37.5 },
+    ],
+  };
+  const result = design(getSystem("ascot")!, input);
+  const rise = 4535 * Math.sin((37.5 * Math.PI) / 180);
+
+  it("keeps the landing level and draws the flight at 37.5 degrees", () => {
+    const [landing, flight] = result.drawing.sections;
+    expect(result.drawing.sections).toHaveLength(2);
+    expect(landing?.pitchDeg).toBeCloseTo(0, 2);
+    expect(landing?.lengthMm).toBeCloseTo(275, 0);
+    expect(landing?.riseMm).toBe(0);
+    expect(landing?.transitionAfter).toBe("mitre");
+    expect(landing?.cutEndDeg).toBeCloseTo(18.75, 1);
+    expect(flight?.pitchDeg).toBeCloseTo(37.5, 2);
+    expect(flight?.lengthMm).toBeCloseTo(4535, 0);
+    expect(flight?.riseMm).toBeCloseTo(rise, 0);
+    expect(flight?.transitionAfter).toBe("none");
+    expect(flight?.cutStartDeg).toBeCloseTo(18.75, 1);
+    expect(flight?.cutEndDeg).toBeCloseTo(37.5, 1);
+    expect(result.lines.some((item) => item.code === "BSMB")).toBe(true);
+    expect(result.lines.some((item) => item.role === "cap" && (item.lengthMm ?? 0) > 0)).toBe(true);
+    expect(result.lines.some((item) => item.code === "VRL3 PU" && (item.lengthMm ?? 0) > 0)).toBe(true);
+
+    const svg = renderElevation(result.drawing);
+    expect(svg).toContain("aspect-ratio:");
+    expect(svg).toContain('class="rail raked"');
+    const rails = [...svg.matchAll(/<line class="rail( raked)?" x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)"/g)];
+    expect(rails).toHaveLength(2);
+    const flatY1 = Number(rails[0]?.[3]);
+    const flatY2 = Number(rails[0]?.[5]);
+    const rakeY1 = Number(rails[1]?.[3]);
+    const rakeY2 = Number(rails[1]?.[5]);
+    expect(flatY1).toBeCloseTo(flatY2, 0);
+    expect(rakeY1 - rakeY2).toBeCloseTo(rise, 0);
+    expect(rakeY2).toBeLessThan(rakeY1);
+  });
+
+  it("reads the same run from the short form, and an older form without a kind", () => {
+    const parsed = parseDesignForm({
+      description: "Flat then stair",
+      height: "1000",
+      fixing: "top",
+      substrate: "double_joist",
+      posts: "3",
+      gap: "115",
+      pla: "200",
+      cap: "PRR",
+      post: "VPH2",
+      finish: "PC1",
+      s0_kind: "flat",
+      s0_length: "275",
+      s0_transition: "mitre",
+      s1_kind: "stair",
+      s1_length: "4535",
+      s1_length_kind: "slope",
+      s1_pitch_entry: "angle",
+      s1_pitch: "37.5",
+    });
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.input.sections[0]).toMatchObject({ lengthMm: 275, pitchDeg: 0, lengthKind: "horizontal", transitionAfter: "mitre" });
+    expect(parsed.input.sections[1]).toMatchObject({ lengthMm: 4535, pitchDeg: 37.5, lengthKind: "slope", pitchEntry: "angle" });
+
+    const legacy = parseDesignForm({ height: "1000", s0_length: "3000", s0_length_kind: "slope", s0_pitch: "0" });
+    expect(legacy.input.sections).toHaveLength(1);
+    expect(legacy.input.sections[0]?.lengthMm).toBe(3000);
+  });
+
+  it("shows only the Ascot questions and counts pieces, not millimetres", () => {
+    const system = getSystem("ascot")!;
+    const priced = priceBom(
+      result.lines,
+      { extrusionPerM: () => null, componentEach: () => null, glassPerM2: () => null, labourPerHour: () => 80 },
+      { aluminium: 2, hardware: 2, glass: 2, labour: 2, gst: 0.15, maxDiscount: 0.2, edgePolishPerM: 0 },
+      0,
+      "PC1",
+    );
+    const html = designerView({
+      action: "/app/jobs/1/quotes/1/items/1",
+      systems: [{ code: "ascot", name: "Ascot", active: 1, completeness: "complete" }],
+      fills: [],
+      system,
+      input,
+      description: "Flat then stair",
+      manualSell: null,
+      result,
+      priced,
+      editable: true,
+      showSell: true,
+      showCost: false,
+    });
+    expect(html).toContain("Add flat section");
+    expect(html).toContain("Add stair section");
+    expect(html).toContain("Along the rail");
+    expect(html).toContain("37.5");
+    expect(html).toContain("Double joist");
+    expect(html).toContain("Top fix");
+    expect(html).toContain("Advanced");
+    expect(html).toContain("More options");
+    expect(html).not.toContain("s2_length");
+    expect(html).not.toContain(">Glass<");
+    const bom = html.slice(html.lastIndexOf("<h2>Bill of materials</h2>"));
+    expect(bom).not.toContain("across the fleet");
+    expect(bom).not.toContain("Confirm before switching");
+    expect(html).toContain("Price missing");
+    expect(html).not.toContain("no price");
+    expect(html).toContain(">2 pcs<");
+    expect(html).toContain(" each<");
+    expect(html).not.toContain("<th>Cost</th>");
+    expect(html).toContain('class="rail raked"');
+
+    const withCosts = designerView({
+      action: "/app/jobs/1/quotes/1/items/1",
+      systems: [{ code: "ascot", name: "Ascot", active: 1, completeness: "complete" }],
+      fills: [],
+      system,
+      input,
+      description: "Flat then stair",
+      manualSell: null,
+      result,
+      priced,
+      editable: true,
+      showSell: true,
+      showCost: true,
+    });
+    const costBom = withCosts.slice(withCosts.lastIndexOf("<h2>Bill of materials</h2>"));
+    expect(costBom).toContain("Pricing note");
+    expect(costBom).toContain("across the fleet");
+    expect(withCosts).toContain("<th>Cost</th>");
+    expect(qtyText(2, "mm")).toBe("2 pcs");
+    expect(qtyText(12, "each")).toBe("12 each");
+    expect(qtyText(1, "mm")).toBe("1 pc");
+  });
+
+  it("pulls a plate-edge measurement back to the post centre before the rail tuck", () => {
+    const measured = design(getSystem("ascot")!, {
+      ...input,
+      startEnd: "post",
+      finishEnd: "post",
+      sections: [
+        { lengthMm: 275, lengthKind: "horizontal", pitchDeg: 0, transitionAfter: "mitre", measure: "centres" },
+        { lengthMm: 4535, lengthKind: "slope", pitchDeg: 37.5, measure: "plate_edge" },
+      ],
+    });
+    const plateInset = 115 / 2;
+    const centre = 4535 - plateInset;
+    const flight = measured.drawing.sections[1];
+    expect(flight?.lengthMm).toBeCloseTo(centre, 0);
+    expect(flight?.riseMm).toBeCloseTo(centre * Math.sin((37.5 * Math.PI) / 180), 0);
+    expect(flight?.pitchDeg).toBeCloseTo(37.5, 2);
+    expect(measured.drawing.sections[0]?.lengthMm).toBeCloseTo(275, 0);
+    expect(measured.drawing.startLabel).toBe("End post");
+    expect(measured.drawing.finishLabel).toBe("End post");
+    const cap = measured.lines.find((item) => item.role === "cap" && Math.abs((item.lengthMm ?? 0) - (centre - 20)) < 1);
+    expect(cap?.lengthMm).toBe(Math.round(centre - 20));
+    expect(measured.drawing.sections[1]?.bays.length).toBe(Math.ceil(centre / 1250 - 1e-9));
+    const svg = renderElevation(measured.drawing);
+    expect(svg).toContain("to plate edge");
+    expect(svg).toContain("End post");
+    expect(svg).toContain('class="rail raked"');
+    const walled = design(getSystem("ascot")!, { ...input, startEnd: "wall", finishEnd: "post" });
+    expect(walled.lines.some((item) => item.code === "PRWT")).toBe(true);
+    expect(walled.drawing.startPost).toBe(false);
+    expect(walled.lines.find((item) => item.description === "Top rail end cap")?.qty).toBe(1);
   });
 });

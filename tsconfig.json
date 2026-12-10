@@ -16,5 +16,5 @@
       "node:sqlite": ["./test/sqlite.d.ts"]
     }
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "test/**/*.d.ts", "worker-configuration.d.ts"]
+  "include": ["src/**/*.ts", "src/**/*.d.ts", "test/**/*.ts", "test/**/*.d.ts", "worker-configuration.d.ts"]
 }

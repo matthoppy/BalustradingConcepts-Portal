@@ -1,0 +1,266 @@
+import type { DesignInput, EndKind, MeasureRef, SectionInput, SystemDef } from "./types";
+import { evenSlatCount, evenSlatGap, punchedCount, punchedEndGap } from "./formula";
+import { pitchFromRiseGoing, resolveSegments } from "./stairs";
+
+/**
+ * Ascot / Unex framed baluster, from the public framed-baluster sheet:
+ * VPH2 and VPE are 50 mm square. VPM2's 50 mm face is across the rail, so the
+ * along-rail size is 40 mm. The narrow BSM plate (this CRM's BSMB on a double
+ * joist) is drawn 115 mm by 90 mm; the post is centred, and 115 mm is taken
+ * as the along-rail size, so the plate edge is 57.5 mm from the post centre.
+ * A flat wall plate (PRWT) is 6 mm thick.
+ * The existing top-rail tuck (capDeduct 40 mm, 20 mm at each outer end) is
+ * unchanged when the length is to post centres.
+ */
+export const PLATE_ALONG_MM = 115;
+export const WALL_PLATE_MM = 6;
+
+export function postAlongMm(profile: string, posted: number): number {
+  if (profile === "VPM2") return 40;
+  return posted > 0 ? posted : 50;
+}
+
+export function plateAlongMm(system: SystemDef): number {
+  const value = system.parameters.plateAlongMm;
+  return value > 0 ? value : PLATE_ALONG_MM;
+}
+
+export function wallPlateMm(system: SystemDef): number {
+  const value = system.parameters.wallPlateMm;
+  return value > 0 ? value : WALL_PLATE_MM;
+}
+
+/** Millimetres to subtract from a measured length to reach the post centre. */
+export function centreInset(kind: EndKind, measure: MeasureRef, postAlong: number, plateAlong: number, wallPlate: number): number {
+  if (measure === "centres") return 0;
+  if (measure === "wall_face" || kind === "wall") return 0;
+  if (kind === "open" || kind === "existing") return 0;
+  if (measure === "post_face") return postAlong / 2;
+  return plateAlong / 2;
+}
+
+/** What the top rail loses at one outer end, after the length is on post centres. */
+export function railEndDeduct(kind: EndKind | undefined, capDeduct: number, wallPlate: number): number {
+  const end = kind ?? "post";
+  if (end === "wall") return wallPlate;
+  if (end === "open" || end === "existing") return 0;
+  return capDeduct / 2;
+}
+
+export function keepsEndPost(kind: EndKind | undefined): boolean {
+  return (kind ?? "post") === "post";
+}
+
+export function endCapCount(input: DesignInput): number {
+  const want = (kind: EndKind | undefined) => {
+    const end = kind ?? "post";
+    return end === "wall" || end === "existing" ? 0 : 1;
+  };
+  return want(input.startEnd) + want(input.finishEnd);
+}
+
+export function endLabel(kind: EndKind | undefined): string {
+  switch (kind ?? "post") {
+    case "wall":
+      return "Wall";
+    case "corner":
+      return "Corner, shared post";
+    case "existing":
+      return "Existing balustrade";
+    case "open":
+      return "Open end";
+    default:
+      return "End post";
+  }
+}
+
+export function measureLabel(measure: MeasureRef | undefined): string {
+  switch (measure ?? "centres") {
+    case "post_face":
+      return "to outside of post";
+    case "plate_edge":
+      return "to plate edge";
+    case "wall_face":
+      return "to wall face";
+    default:
+      return "to post centres";
+  }
+}
+
+export function spanLimitMm(system: SystemDef, input: DesignInput): number | null {
+  if (!system.sMaxMm) return null;
+  const key = system.sharedBlocks.includes("safa-slats") ? input.slatCode || "SAF" : input.postProfile || "VPH2";
+  const table = system.sMaxMm[key] ?? system.sMaxMm.VPH2 ?? system.sMaxMm.SAF;
+  if (!table || table.length === 0) return null;
+  const sorted = [...table].sort((a, b) => a[0] - b[0]);
+  for (const [height, limit] of sorted) if (input.heightMm <= height) return limit;
+  return sorted[sorted.length - 1]![1];
+}
+
+export function equalPanelCount(lengthMm: number, limitMm: number): number {
+  if (!(lengthMm > 0) || !(limitMm > 0)) return 1;
+  return Math.max(1, Math.ceil(lengthMm / limitMm - 1e-9));
+}
+
+function dropsPost(kind: EndKind | undefined): boolean {
+  const end = kind ?? "post";
+  return end === "wall" || end === "existing" || end === "open" || end === "corner";
+}
+
+/**
+ * Copy used only for calculation. Typed lengths stay on the saved input.
+ * A face or plate measurement is moved back to post centres, then the usual
+ * rail tuck is applied. Sections without a panel override are split into
+ * equal bays that stay inside the style's maximum span.
+ */
+export function prepareMeasuredInput(system: SystemDef, input: DesignInput): DesignInput {
+  const postAlong = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
+  const plate = plateAlongMm(system);
+  const wall = wallPlateMm(system);
+  const start = input.startEnd ?? "post";
+  const finish = input.finishEnd ?? "post";
+  const last = input.sections.length - 1;
+  const sections = input.sections.map((section, index) => adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall));
+  const next: DesignInput = { ...input, sections };
+  const limit = spanLimitMm(system, input);
+  if (system.postless || limit == null) return next;
+  const resolved = resolveSegments(sections);
+  let panels = 0;
+  next.sections = sections.map((section, index) => {
+    const slope = resolved[index]?.slopeMm ?? section.lengthMm;
+    if ((section.bays && section.bays > 0) || (section.bayWidthsMm && section.bayWidthsMm.length > 0)) {
+      panels += section.bays && section.bays > 0 ? section.bays : section.bayWidthsMm!.length;
+      return section;
+    }
+    const count = equalPanelCount(slope, limit);
+    panels += count;
+    return { ...section, bays: count };
+  });
+  let posts = panels + 1;
+  if (dropsPost(start)) posts -= 1;
+  if (dropsPost(finish)) posts -= 1;
+  next.posts = Math.max(0, posts);
+  return next;
+}
+
+function adjustSection(
+  section: SectionInput,
+  isFirst: boolean,
+  isLast: boolean,
+  start: EndKind,
+  finish: EndKind,
+  postAlong: number,
+  plate: number,
+  wall: number,
+): SectionInput {
+  const measure = section.measure ?? "centres";
+  if (measure === "centres") return section;
+  let loss = 0;
+  if (isFirst) loss += centreInset(start, measure, postAlong, plate, wall);
+  if (isLast) loss += centreInset(finish, measure, postAlong, plate, wall);
+  if (loss <= 0) return section;
+  if (section.pitchEntry === "steps") {
+    const steps = section.stepCount ?? 0;
+    const riser = section.riserMm ?? 0;
+    const tread = section.treadMm ?? 0;
+    const slope = steps * Math.hypot(riser, tread);
+    return {
+      ...section,
+      pitchEntry: "angle",
+      pitchDeg: pitchFromRiseGoing(riser, tread),
+      lengthKind: "slope",
+      lengthMm: Math.max(1, slope - loss),
+    };
+  }
+  if (!(section.lengthMm > 0)) return section;
+  return { ...section, lengthMm: Math.max(1, section.lengthMm - loss) };
+}
+
+export interface WorkshopRail {
+  /** Cut length along the rail. */
+  lengthMm: number;
+  /**
+   * How far this end of the top rail passes the post centre.
+   * Positive overhangs the post. Negative stops short of the centre.
+   */
+  startExtMm: number;
+  endExtMm: number;
+  wall: boolean;
+}
+
+/**
+ * DRI2 top rail only. Bay width is centre to centre, along the rail.
+ * A free end passes the post centre by half the post plus the overhang
+ * (the overhang past the outer face). A joint stops short of the centre
+ * by the joint gap, so two rails leave twice that gap, centred on the post.
+ * The bottom rail does not use this. A wall end keeps the wall-bracket deduction.
+ */
+export function workshopTopRail(opts: {
+  bayMm: number;
+  runStart: boolean;
+  runFinish: boolean;
+  startEnd?: EndKind;
+  finishEnd?: EndKind;
+  postAlongMm: number;
+  overhangMm: number;
+  jointGapMm: number;
+  innerDeductMm: number;
+}): WorkshopRail {
+  const startWall = opts.runStart && opts.startEnd === "wall";
+  const finishWall = opts.runFinish && opts.finishEnd === "wall";
+  if (startWall || finishWall) {
+    return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
+  }
+  const half = opts.postAlongMm / 2;
+  const extension = (atRunEnd: boolean, kind: EndKind | undefined) => {
+    if (!atRunEnd) return -opts.jointGapMm;
+    const end = kind ?? "post";
+    if (end === "corner" || end === "existing") return -opts.jointGapMm;
+    return half + opts.overhangMm;
+  };
+  const startExtMm = extension(opts.runStart, opts.startEnd);
+  const endExtMm = extension(opts.runFinish, opts.finishEnd);
+  return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
+}
+
+export interface BalusterHoles {
+  count: number;
+  /** Centre to centre, along the rail. */
+  spacingMm: number;
+  /** Bottom-rail end to the centre of the nearest baluster hole. The same at both ends. */
+  firstCutMm: number;
+  /** Punch pitch was not in the system data, so the spacing comes from the max clear gap. */
+  derivedPitch: boolean;
+  /** Width or a gap limit is missing, so a first cut would be a guess. */
+  missing: boolean;
+}
+
+/**
+ * Balusters on the bottom rail, which is cut to the bay measurement.
+ * A stored punch pitch is centred so the two end gaps match, and the count
+ * is the one whose end gap stays within the max clear gap. With no pitch,
+ * the gaps including both ends are equal and no wider than that maximum.
+ * The clear opening is pitch minus the baluster width, which is the sphere check.
+ */
+export function balusterHoles(openingMm: number, pitchMm: number | undefined, widthMm: number | undefined, maxClearMm: number | undefined): BalusterHoles {
+  const blank: BalusterHoles = { count: 0, spacingMm: 0, firstCutMm: 0, derivedPitch: false, missing: true };
+  if (!(openingMm > 0) || !(widthMm != null && widthMm > 0)) return blank;
+  const maxClear = maxClearMm != null && maxClearMm >= 0 ? maxClearMm : pitchMm != null && pitchMm > 0 ? Math.max(0, pitchMm - widthMm) : -1;
+  if (maxClear < 0) return blank;
+  if (pitchMm != null && pitchMm > 0) {
+    const count = punchedCount(openingMm, pitchMm, widthMm, maxClear);
+    if (count < 1) return blank;
+    const endGap = punchedEndGap(openingMm, count, pitchMm, widthMm);
+    return { count, spacingMm: pitchMm, firstCutMm: endGap + widthMm / 2, derivedPitch: false, missing: false };
+  }
+  const count = evenSlatCount(openingMm, widthMm, maxClear);
+  if (count < 1) return blank;
+  const gap = evenSlatGap(openingMm, count, widthMm);
+  return { count, spacingMm: widthMm + gap, firstCutMm: gap + widthMm / 2, derivedPitch: true, missing: false };
+}
+
+export function wallPlateCode(capProfile: string): string {
+  if (capProfile === "VRR" || capProfile === "VRT") return "VRWT";
+  if (capProfile === "CRT" || capProfile === "CRR") return "CCL";
+  return "PRWT";
+}

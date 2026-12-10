@@ -298,7 +298,7 @@ tr:last-child td { border-bottom:0; }
 .split { display:grid; grid-template-columns:1.2fr .8fr; gap:.8rem; }
 svg.elevation, .sketch svg { width:100%; height:auto; background:#fff; border:1px solid var(--line); border-radius:10px; }
 .live-dock { position:sticky; top:var(--top); z-index:15; background:rgba(255,255,255,.96); backdrop-filter:blur(8px); padding:.35rem 0 .55rem; margin:0 0 .8rem; border-bottom:1px solid var(--line); }
-.live-dock svg.elevation { width:auto; max-width:100%; height:auto; max-height:34vh; display:block; margin:0 auto; }
+.live-dock svg.elevation { width:100%; max-width:100%; height:auto; max-height:none; display:block; }
 .design-form input[type="hidden"] { display:none; }
 .design-form input, .design-form select, .design-form textarea { min-height:48px; font-size:1.05rem; }
 .design-form textarea { min-height:7rem; }

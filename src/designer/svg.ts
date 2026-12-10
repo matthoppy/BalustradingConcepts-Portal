@@ -20,11 +20,12 @@ export function renderElevation(model: DrawingModel): string {
     rise += section.riseMm;
   }
   if (horizontal <= 0) horizontal = 1;
-  const margin = Math.max(70, horizontal * 0.04);
+  const font = Math.max(14, Math.round(horizontal / 70));
+  const heightLabel = model.heightDatum === "cap" ? `${Math.round(model.heightMm)} mm to top of cap` : `${Math.round(model.heightMm)} mm to top of post`;
+  const margin = Math.max(70, Math.ceil(font * 2.2), horizontal * 0.04);
   const width = horizontal + margin * 2;
   const drawnHeight = model.bare ? 0 : Math.max(capTop, postTop);
   const top = rise + drawnHeight + faceDown + margin * 2;
-  const font = Math.max(16, Math.round(horizontal / 28));
   const parts: string[] = [];
   const yOf = (riseAt: number, up: number) => top - margin - faceDown - (riseAt + up);
 
@@ -127,10 +128,11 @@ export function renderElevation(model: DrawingModel): string {
 
   if (!model.bare) {
     const dimTop = model.heightDatum === "cap" ? capTop : postTop;
-    const dimLabel = model.heightDatum === "cap" ? `${Math.round(model.heightMm)} mm to top of cap` : `${Math.round(model.heightMm)} mm to top of post`;
-    parts.push(line(margin - 28, yOf(0, 0), margin - 28, yOf(0, dimTop), "dimline"));
+    const dimX = font + 8;
+    const dimY = yOf(0, dimTop / 2);
+    parts.push(line(dimX + font, yOf(0, 0), dimX + font, yOf(0, dimTop), "dimline"));
     parts.push(
-      `<text class="dim" x="${margin - 32}" y="${yOf(0, dimTop / 2)}" text-anchor="end" transform="rotate(-90 ${margin - 32} ${yOf(0, dimTop / 2)})">${dimLabel}</text>`,
+      `<text class="dim" x="${dimX}" y="${dimY}" text-anchor="middle" transform="rotate(-90 ${dimX} ${dimY})">${heightLabel}</text>`,
     );
     parts.push(`<text class="dim" x="${margin}" y="${yOf(0, 0) + font}">${base > 0 ? "Pitch line" : "FFL"}</text>`);
     if (base > 0) parts.push(`<text class="dim" x="${margin + 8}" y="${yOf(0, base) + font}">${Math.round(base)} mm stringer</text>`);
@@ -143,7 +145,7 @@ export function renderElevation(model: DrawingModel): string {
   const boxW = Math.ceil(width);
   const boxH = Math.ceil(top);
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" class="elevation" viewBox="0 0 ${boxW} ${boxH}" width="${boxW}" height="${boxH}" preserveAspectRatio="xMinYMin meet" style="aspect-ratio:${boxW} / ${boxH}" role="img" aria-label="Balustrade elevation">
+<svg xmlns="http://www.w3.org/2000/svg" class="elevation" viewBox="0 0 ${boxW} ${boxH}" width="100%" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:${boxW} / ${boxH}" role="img" aria-label="Balustrade elevation">
   <style>
     .pitch { stroke: #8a8175; stroke-width: 1; stroke-dasharray: 6 4; fill: none; }
     .rail, .cap, .stringer { stroke: #1e3a4c; stroke-width: 3; fill: none; }

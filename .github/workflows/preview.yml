@@ -113,7 +113,6 @@ jobs:
           if [ -z "$PREVIEW_DEMO_PASSWORD" ]; then
             PREVIEW_DEMO_PASSWORD=$(openssl rand -base64 18 | tr -d '\n' | tr '/+' 'Aa')
             export PREVIEW_DEMO_PASSWORD
-            echo "PREVIEW_DEMO_PASSWORD=$PREVIEW_DEMO_PASSWORD" >> "$GITHUB_ENV"
             {
               echo "### Preview login"
               echo "Email: demo@balustrading.test"
@@ -153,6 +152,13 @@ jobs:
           ")
           echo "PREVIEW_URL=$URL" >> "$GITHUB_ENV"
           echo "Preview URL: $URL" >> "$GITHUB_STEP_SUMMARY"
-          CODE=$(curl -fsS -o /dev/null -w "%{http_code}" "$URL/app/login")
-          echo "Login page HTTP $CODE"
+          CODE=000
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            CODE=$(curl -sS -o /dev/null -w "%{http_code}" "$URL/app/login" || true)
+            echo "Login page HTTP $CODE (try $i)"
+            if [ "$CODE" = "200" ]; then
+              break
+            fi
+            sleep 3
+          done
           test "$CODE" = "200"

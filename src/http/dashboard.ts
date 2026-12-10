@@ -1,6 +1,6 @@
 import type { SessionUser } from "./auth";
 import { many } from "./db";
-import { esc, money, statusLabel } from "./html";
+import { esc, money, nzDate, statusLabel } from "./html";
 import { can } from "./permissions";
 import { addDays, startOfWeek } from "./schedule";
 
@@ -65,6 +65,7 @@ function daysBetween(from: string, today: string): number {
 }
 
 export async function dashboardHtml(db: D1Database, user: SessionUser, today: string): Promise<string> {
+  if (user.installer) return installerHome(db, user, today);
   const seeMoney = can(user, "financials");
   const seeCosts = can(user, "costs");
   const jobs = await many<JobMoney>(
@@ -115,6 +116,12 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
      ORDER BY po.id DESC LIMIT 30`,
   );
 
+  const snags = await many<{ id: number; number: string; job_id: number; category: string; severity: string; description: string }>(
+    db,
+    `SELECT s.id, j.number, j.id AS job_id, s.category, s.severity, s.description
+     FROM job_snags s JOIN jobs j ON j.id = s.job_id
+     WHERE s.status = 'open' ORDER BY s.id DESC LIMIT 12`,
+  );
   const bounds = periodBounds(today);
   const pipeline = pipelineSection(jobs, seeMoney, seeCosts);
   const quotes = quotesSection(jobs, sent, today, seeMoney);
@@ -123,12 +130,102 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
   const waiting = waitingSection(glassJobs, pos);
   const overdue = overdueSection(jobs, today);
   return `<h1>Dashboard</h1>
+    ${kpiRow(jobs, bookings, today, seeMoney)}
+    ${trendChart(jobs, today)}
     ${pipeline}
-    ${quotes}
+    <div class="split">${quotes}${week}</div>
     ${wins}
-    ${week}
-    ${waiting}
+    <div class="split">${snagSection(snags)}${waiting}</div>
     ${overdue}`;
+}
+
+async function installerHome(db: D1Database, user: SessionUser, today: string): Promise<string> {
+  const start = startOfWeek(today);
+  const end = addDays(start, 7);
+  const visits = await many<{ number: string; kind: string; starts_at: string; address: string | null; job_id: number }>(
+    db,
+    `SELECT j.number, b.kind, b.starts_at, b.address, j.id AS job_id
+     FROM schedule_bookings b
+     JOIN jobs j ON j.id = b.job_id
+     JOIN schedule_assignees a ON a.booking_id = b.id AND a.staff_id = ?
+     WHERE substr(b.starts_at, 1, 10) >= ? AND substr(b.starts_at, 1, 10) < ?
+     ORDER BY b.starts_at`,
+    user.id,
+    today,
+    addDays(today, 7),
+  );
+  const snags = await many<{ number: string; description: string; job_id: number }>(
+    db,
+    `SELECT j.number, s.description, j.id AS job_id
+     FROM job_snags s JOIN jobs j ON j.id = s.job_id
+     WHERE s.status = 'open' AND EXISTS (
+       SELECT 1 FROM schedule_bookings b JOIN schedule_assignees a ON a.booking_id = b.id
+       WHERE b.job_id = j.id AND a.staff_id = ?
+     ) ORDER BY s.id DESC LIMIT 12`,
+    user.id,
+  );
+  const weekCount = visits.filter((row) => row.starts_at.slice(0, 10) >= start && row.starts_at.slice(0, 10) < end).length;
+  return `<h1>Dashboard</h1>
+    <div class="kpis">
+      <article class="kpi"><span>Visits this week</span><strong>${weekCount}</strong></article>
+      <article class="kpi"><span>Coming up</span><strong>${visits.length}</strong></article>
+      <article class="kpi"><span>Open snags</span><strong>${snags.length}</strong></article>
+    </div>
+    <h2>Your visits</h2>
+    ${visits.length ? `<ul>${visits.map((row) => `<li><a href="/app/jobs/${row.job_id}">${esc(row.number)}</a> ${esc(row.kind)} ${esc(nzDate(row.starts_at))} ${esc(row.address ?? "")}</li>`).join("")}</ul>` : `<p class="muted">Nothing assigned in the next week.</p>`}
+    <p><a class="button" href="/app/schedule/mine">Open today</a></p>
+    <h2>Open snags</h2>
+    ${snags.length ? `<ul>${snags.map((row) => `<li><a href="/app/jobs/${row.job_id}">${esc(row.number)}</a> ${esc(row.description)}</li>`).join("")}</ul>` : `<p class="muted">No open snags.</p>`}`;
+}
+
+function kpiRow(jobs: JobMoney[], bookings: Array<{ starts_at: string }>, today: string, seeMoney: boolean): string {
+  const open = jobs.filter((job) => job.status === "quote_sent");
+  const openValue = open.reduce((sum, job) => sum + (job.sell_total ?? 0), 0);
+  const bounds = periodBounds(today);
+  const won = jobs.filter((job) => WON.includes(job.status) && inRange(job.updated_at, bounds.month[0], bounds.month[1]));
+  const lost = jobs.filter((job) => job.status === "lost" && inRange(job.updated_at, bounds.month[0], bounds.month[1]));
+  const decided = won.length + lost.length;
+  const rate = decided === 0 ? "—" : `${Math.round((won.length / decided) * 100)}%`;
+  const wonValue = won.reduce((sum, job) => sum + (job.sell_total ?? 0), 0);
+  const start = startOfWeek(today);
+  const end = addDays(start, 7);
+  const scheduled = bookings.filter((row) => inRange(row.starts_at, start, end)).length;
+  const overdue = jobs.filter((job) => job.status === "quote_sent" && job.quote_due && job.quote_due.slice(0, 10) < today).length;
+  return `<div class="kpis">
+    <article class="kpi"><span>Open quotes</span><strong>${seeMoney ? money(openValue) : open.length}</strong></article>
+    <article class="kpi"><span>Won this month</span><strong>${seeMoney ? money(wonValue) : won.length}</strong></article>
+    <article class="kpi"><span>Conversion</span><strong>${rate}</strong></article>
+    <article class="kpi"><span>Scheduled this week</span><strong>${scheduled}</strong></article>
+    <article class="kpi"><span>Overdue follow-ups</span><strong>${overdue}</strong></article>
+  </div>`;
+}
+
+function trendChart(jobs: JobMoney[], today: string): string {
+  const [year, month] = today.split("-").map(Number);
+  const months = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(Date.UTC(year, month - 1 - (5 - index), 1));
+    return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+  });
+  const points = months.map((key) => {
+    const quoted = jobs.filter((job) => job.quote_created?.slice(0, 7) === key).length;
+    const won = jobs.filter((job) => WON.includes(job.status) && job.updated_at.slice(0, 7) === key).length;
+    return { key, quoted, won };
+  });
+  const max = Math.max(1, ...points.flatMap((point) => [point.quoted, point.won]));
+  const bars = points
+    .map((point) => {
+      const label = new Date(Date.UTC(Number(point.key.slice(0, 4)), Number(point.key.slice(5, 7)) - 1, 1)).toLocaleString("en-NZ", { month: "short", timeZone: "UTC" });
+      return `<div class="bar-col"><div class="bar quote" style="height:${Math.round((point.quoted / max) * 100)}%"></div><div class="bar won" style="height:${Math.round((point.won / max) * 100)}%"></div><span>${label}</span></div>`;
+    })
+    .join("");
+  return `<section class="card"><h2>Quotes and won work</h2><div class="bars">${bars}</div><p class="muted">Each pair is quotes written, then jobs won, by month. Counts only.</p></section>`;
+}
+
+function snagSection(snags: Array<{ job_id: number; number: string; category: string; severity: string; description: string }>): string {
+  if (!snags.length) return `<section><h2>Open snags</h2><p class="muted">No open snags.</p></section>`;
+  return `<section><h2>Open snags</h2><ul>${snags
+    .map((snag) => `<li><a href="/app/jobs/${snag.job_id}">${esc(snag.number)}</a> ${esc(snag.category.replaceAll("_", " "))} · ${esc(snag.severity)} · ${esc(snag.description)}</li>`)
+    .join("")}</ul></section>`;
 }
 
 function pipelineSection(jobs: JobMoney[], seeMoney: boolean, seeCosts: boolean): string {
@@ -155,7 +252,8 @@ function quotesSection(
   seeMoney: boolean,
 ): string {
   const open = jobs.filter((job) => job.status === "quote_sent");
-  const lines = open.map((job) => {
+  const shown = open.slice(0, 12);
+  const lines = shown.map((job) => {
     const version = sent.filter((row) => row.job_id === job.id).sort((a, b) => a.created_at.localeCompare(b.created_at))[0];
     const from = version?.created_at || job.quote_date || job.updated_at;
     const age = daysBetween(from, today);
@@ -165,7 +263,7 @@ function quotesSection(
     }</tr>`;
   });
   return `<h2>Quotes out</h2>
-    ${lines.length ? `<table><thead><tr><th>Job</th><th>Title</th><th>Age</th><th>Follow-up</th>${seeMoney ? "<th>Sell incl GST</th>" : ""}</tr></thead><tbody>${lines.join("")}</tbody></table>` : `<p class="muted">No quotes are out.</p>`}`;
+    ${lines.length ? `<table><thead><tr><th>Job</th><th>Title</th><th>Age</th><th>Follow-up</th>${seeMoney ? "<th>Sell incl GST</th>" : ""}</tr></thead><tbody>${lines.join("")}</tbody></table>${open.length > shown.length ? `<p class="muted">Showing ${shown.length} of ${open.length}. <a href="/app/jobs?status=quote_sent">All open quotes</a></p>` : ""}` : `<p class="muted">No quotes are out.</p>`}`;
 }
 
 function winSection(

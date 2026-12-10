@@ -1,4 +1,4 @@
-import { esc } from "./html";
+import { esc, nzDate } from "./html";
 import { many, one, run } from "./db";
 import { mapsUrl } from "./region";
 import type { SessionUser } from "./auth";
@@ -8,6 +8,7 @@ export const BOOKING_KINDS = [
   { code: "install", label: "Install", color: "#0b3f86", minutes: 240, dateColumn: "install_date", stage: "in_production" },
   { code: "delivery", label: "Delivery", color: "#1f7a4d", minutes: 60, dateColumn: "delivery_date", stage: "in_production" },
   { code: "workshop", label: "Workshop", color: "#8a5a00", minutes: 480, dateColumn: "workshop_date", stage: "in_production" },
+  { code: "followup", label: "Follow-up", color: "#7c3aed", minutes: 30, dateColumn: null, stage: null },
 ] as const;
 
 export type BookingKind = (typeof BOOKING_KINDS)[number]["code"];
@@ -157,7 +158,8 @@ async function jobExists(db: D1Database, jobId: number): Promise<boolean> {
 
 /** Write the booking's date onto that one job, and move the stage forward. Other jobs are left alone. */
 export async function applyBookingToJob(db: D1Database, jobId: number, kind: string, startsAt: string, actor: string): Promise<void> {
-  const meta = kindMeta(kind);
+  const meta = BOOKING_KINDS.find((item) => item.code === kind);
+  if (!meta?.dateColumn || !meta.stage) return;
   const date = startsAt.slice(0, 10);
   const job = await one<{ status: string }>(db, "SELECT status FROM jobs WHERE id = ?", jobId);
   if (!job) return;
@@ -263,7 +265,7 @@ export async function defaultAddress(db: D1Database, jobId: number): Promise<str
   return row?.address ?? "";
 }
 
-export async function bookingsBetween(db: D1Database, startDate: string, endDate: string): Promise<BookingRow[]> {
+export async function bookingsBetween(db: D1Database, startDate: string, endDate: string, staffId = 0): Promise<BookingRow[]> {
   return many<BookingRow>(
     db,
     `SELECT b.id, b.job_id, b.kind, b.title, b.starts_at, b.ends_at, b.address, b.notes, j.number, j.title AS job_title,
@@ -271,9 +273,12 @@ export async function bookingsBetween(db: D1Database, startDate: string, endDate
      FROM schedule_bookings b
      JOIN jobs j ON j.id = b.job_id
      WHERE substr(b.starts_at, 1, 10) >= ? AND substr(b.starts_at, 1, 10) < ?
+       AND (? = 0 OR EXISTS (SELECT 1 FROM schedule_assignees a WHERE a.booking_id = b.id AND a.staff_id = ?))
      ORDER BY b.starts_at, b.id`,
     startDate,
     endDate,
+    staffId,
+    staffId,
   );
 }
 
@@ -312,25 +317,40 @@ document.querySelectorAll("[data-drop]").forEach((el) => {
 });
 </script>`;
 
-export function calendarHtml(rows: BookingRow[], view: "day" | "week" | "month", anchor: string, feedUrl: string): string {
+export function calendarHtml(
+  rows: BookingRow[],
+  view: "day" | "week" | "month",
+  anchor: string,
+  feedUrl: string,
+  people: Array<{ id: number; name: string }> = [],
+  staffId = 0,
+): string {
   const byDay = new Map<string, BookingRow[]>();
   for (const row of rows) {
     const day = row.starts_at.slice(0, 10);
     byDay.set(day, [...(byDay.get(day) ?? []), row]);
   }
-  const legend = BOOKING_KINDS.map((item) => `<span class="cal-key" style="border-left:4px solid ${item.color}">${item.label}</span>`).join("");
+  const legend = BOOKING_KINDS.map((item) => `<span class="cal-key" style="border-left:4px solid ${item.color}"><i style="background:${item.color}"></i>${item.label}</span>`).join("");
+  const staffQuery = staffId ? `&staff=${staffId}` : "";
+  const step = view === "month" ? 28 : view === "week" ? 7 : 1;
+  const peopleFilter = people.length
+    ? `<form method="get" class="row"><input type="hidden" name="view" value="${view}"><input type="hidden" name="date" value="${esc(anchor)}"><label>Installer</label><select name="staff" onchange="this.form.submit()"><option value="">Everyone</option>${people
+        .map((person) => `<option value="${person.id}" ${person.id === staffId ? "selected" : ""}>${esc(person.name)}</option>`)
+        .join("")}</select></form>`
+    : "";
   const nav = `<p class="row noprint">
-    <a class="button ghost" href="/app/schedule?view=${view}&date=${addDays(anchor, view === "month" ? -28 : view === "week" ? -7 : -1)}">Previous</a>
-    <a class="button ghost" href="/app/schedule?view=${view}&date=${addDays(anchor, view === "month" ? 28 : view === "week" ? 7 : 1)}">Next</a>
-    <a class="button ${view === "day" ? "" : "ghost"}" href="/app/schedule?view=day&date=${anchor}">Day</a>
-    <a class="button ${view === "week" ? "" : "ghost"}" href="/app/schedule?view=week&date=${anchor}">Week</a>
-    <a class="button ${view === "month" ? "" : "ghost"}" href="/app/schedule?view=month&date=${anchor}">Month</a>
+    <a class="button ghost" href="/app/schedule?view=${view}&date=${addDays(anchor, -step)}${staffQuery}">Previous</a>
+    <a class="button ghost" href="/app/schedule?view=${view}&date=${addDays(anchor, step)}${staffQuery}">Next</a>
+    <a class="button ${view === "day" ? "" : "ghost"}" href="/app/schedule?view=day&date=${anchor}${staffQuery}">Day</a>
+    <a class="button ${view === "week" ? "" : "ghost"}" href="/app/schedule?view=week&date=${anchor}${staffQuery}">Week</a>
+    <a class="button ${view === "month" ? "" : "ghost"}" href="/app/schedule?view=month&date=${anchor}${staffQuery}">Month</a>
     <a class="button" href="/app/schedule/new?date=${anchor}">New booking</a>
-    <a class="button ghost" href="/app/schedule/mine">My schedule</a>
+    <a class="button ghost" href="/app/schedule/mine">Today</a>
   </p>
+  ${peopleFilter}
   <p class="cal-legend">${legend}</p>
   <p class="muted">Drag a booking to another day, or to an hour on the day view. The job date moves with it.</p>
-  <p class="noprint"><label>Calendar feed for this login</label><input readonly value="${esc(feedUrl)}"> <span class="muted">This link is a secret. Anyone with it can see your bookings.</span></p>`;
+  <details class="noprint"><summary>Calendar feed for this login</summary><p><input readonly value="${esc(feedUrl)}"></p><p class="muted">This link is a secret. Anyone with it can see your bookings.</p></details>`;
 
   if (view === "day") {
     const hours = Array.from({ length: 12 }, (_, index) => index + 7);
@@ -341,7 +361,7 @@ export function calendarHtml(rows: BookingRow[], view: "day" | "week" | "month",
         return `<div class="cal-hour" data-drop data-date="${anchor}" data-hour="${hour}"><span>${label}</span><div>${events.map(eventCard).join("")}</div></div>`;
       })
       .join("");
-    return `${nav}<h1>${esc(anchor)}</h1><div class="cal-day">${body}</div>${DRAG_SCRIPT}`;
+    return `${nav}<h1>${esc(nzDate(anchor))}</h1><div class="cal-day">${body}</div>${DRAG_SCRIPT}`;
   }
 
   if (view === "week") {
@@ -350,7 +370,7 @@ export function calendarHtml(rows: BookingRow[], view: "day" | "week" | "month",
     const body = days
       .map((day) => `<div class="cal-col" data-drop data-date="${day}"><strong>${esc(day.slice(8))} ${esc(weekday(day))}</strong>${(byDay.get(day) ?? []).map(eventCard).join("")}</div>`)
       .join("");
-    return `${nav}<h1>Week of ${esc(start)}</h1><div class="cal-week">${body}</div>${DRAG_SCRIPT}`;
+    return `${nav}<h1>Week of ${esc(nzDate(start))}</h1><div class="cal-week">${body}</div>${DRAG_SCRIPT}`;
   }
 
   const start = monthGridStart(anchor);
@@ -361,7 +381,9 @@ export function calendarHtml(rows: BookingRow[], view: "day" | "week" | "month",
       return `<div class="cal-cell${outside}" data-drop data-date="${day}"><a href="/app/schedule?view=day&date=${day}">${Number(day.slice(8))}</a>${(byDay.get(day) ?? []).map(eventCard).join("")}</div>`;
     })
     .join("");
-  return `${nav}<h1>${esc(anchor.slice(0, 7))}</h1><div class="cal-month">${body}</div>${DRAG_SCRIPT}`;
+  const [year, month] = anchor.split("-").map(Number);
+  const monthName = new Date(Date.UTC(year, month - 1, 1)).toLocaleString("en-NZ", { month: "long", year: "numeric", timeZone: "UTC" });
+  return `${nav}<h1>${esc(monthName)}</h1><div class="cal-month">${body}</div>${DRAG_SCRIPT}`;
 }
 
 function weekday(date: string): string {

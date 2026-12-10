@@ -3,6 +3,8 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { optimiseCuts } from "./cutting";
 import { applyBarrier } from "./designer/checks";
 import { dashboardHtml, aucklandToday } from "./http/dashboard";
+import { assignedToJob, createSnag, finishVisit, resolveSnag, saveFieldFile, scheduleReturn, snagList, todayHtml, SNAG_CATEGORIES } from "./http/field";
+import { jobsPage, moveJobStage } from "./http/pipeline";
 import {
   bookingDetail,
   bookingFormHtml,
@@ -15,8 +17,6 @@ import {
   jobChoices,
   kindMeta,
   moveBooking,
-  myBookings,
-  myScheduleHtml,
   resolveJobNumber,
   readBookingForm,
   saveBooking,
@@ -52,7 +52,7 @@ import {
   type SettingsRow,
 } from "./http/calc";
 import { many, nextNumber, one, run } from "./http/db";
-import { esc, JOB_STATUSES, money, page, statusLabel } from "./http/html";
+import { esc, JOB_STATUSES, money, nzWhen, page, statusLabel, statusPill } from "./http/html";
 import {
   contactsHtml,
   customerFieldsFromBody,
@@ -123,7 +123,25 @@ app.use("/app/*", async (c, next) => {
   );
   if (!row) return c.redirect("/app/login");
   const admin = row.built_in === "admin";
-  c.set("user", { id: row.id, email: row.email, name: row.name, role: row.role_name, admin, permissions: parsePermissions(row.permissions, admin) });
+  c.set("user", {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role_name,
+    admin,
+    installer: row.built_in === "installer",
+    permissions: parsePermissions(row.permissions, admin),
+  });
+  await next();
+});
+
+app.use("/app/*", async (c, next) => {
+  if (c.req.path === "/app/login" || c.req.path === "/app/logout") return next();
+  const user = c.get("user");
+  if (!user?.installer) return next();
+  const path = c.req.path;
+  if (/^\/app\/(customers|pricebook|systems|settings|staff|reports|orders|designer)/.test(path)) return c.text("Not allowed", 403);
+  if (path === "/app/jobs/new" || path.includes("/quotes")) return c.text("Not allowed", 403);
   await next();
 });
 
@@ -208,7 +226,21 @@ async function storeUploads(env: Env, jobId: number, files: File[]): Promise<str
   return null;
 }
 
+async function storeFieldPhotos(env: Env, jobId: number, files: File[], kind: string, snagId: number | null, bookingId: number | null): Promise<string | null> {
+  const accepted = files.filter((file) => file.size > 0 && file.size <= MAX_UPLOAD_BYTES && file.type.startsWith("image/")).slice(0, MAX_UPLOADS);
+  if (!accepted.length) return null;
+  if (!env.FILES) return "The note was saved. File storage is not connected, so the photos were not kept.";
+  for (const file of accepted) {
+    const safe = file.name.replace(/[^\w.\-]+/g, "_").slice(0, 80) || "photo";
+    const key = `jobs/${jobId}/${crypto.randomUUID()}-${safe}`;
+    await env.FILES.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
+    await saveFieldFile(env.DB, { jobId, key, name: file.name, type: file.type, size: file.size, kind, snagId, bookingId });
+  }
+  return null;
+}
+
 async function saveJobRequest(c: Context<AppVars>, jobId: number | null): Promise<Response> {
+  if (c.get("user").installer) return c.text("Not allowed", 403);
   const { fields, files } = await formParts(c);
   const types = await jobTypes(c.env.DB);
   const parsed = parseJobForm(fields, types);
@@ -429,32 +461,99 @@ app.get("/app", async (c) => {
   return html(c, "Dashboard", await dashboardHtml(c.env.DB, c.get("user"), aucklandToday()));
 });
 
-app.get("/app/jobs", async (c) => {
-  const jobs = await many<{ id: number; number: string; title: string; status: string; customer: string }>(
+app.get("/app/reports", async (c) => {
+  return html(c, "Reports", await dashboardHtml(c.env.DB, c.get("user"), aucklandToday()));
+});
+
+app.get("/app/designer", async (c) => {
+  const rows = await many<{ id: number; number: string; title: string; version_id: number | null }>(
     c.env.DB,
-    `SELECT j.id, j.number, j.title, j.status, c.name AS customer
-     FROM jobs j JOIN customers c ON c.id = j.customer_id
-     ORDER BY j.updated_at DESC LIMIT 40`,
+    `SELECT j.id, j.number, j.title,
+            (SELECT v.id FROM quotes q JOIN quote_versions v ON v.quote_id = q.id WHERE q.job_id = j.id ORDER BY v.id DESC LIMIT 1) AS version_id
+     FROM jobs j ORDER BY j.updated_at DESC LIMIT 12`,
   );
-  const counts = await many<{ status: string; n: number }>(c.env.DB, "SELECT status, COUNT(*) AS n FROM jobs GROUP BY status");
+  const systems = can(c.get("user"), "pricing_rules") ? `<p><a class="button ghost" href="/app/systems">System rules</a></p>` : "";
   return html(
     c,
-    "Jobs",
-    `<h1>Jobs</h1>
-    <p class="row">${JOB_STATUSES.map((status) => {
-      const n = counts.find((row) => row.status === status)?.n ?? 0;
-      return `<a class="status" href="/app/jobs?status=${status}">${esc(statusLabel(status))} ${n}</a>`;
-    }).join("")}</p>
-    <p class="noprint"><a class="button" href="/app/jobs/new">New job</a></p>
-    <table><thead><tr><th>Job</th><th>Customer</th><th>Title</th><th>Status</th></tr></thead>
-    <tbody>${jobs
-      .filter((job) => !c.req.query("status") || job.status === c.req.query("status"))
-      .map(
-        (job) =>
-          `<tr><td><a href="/app/jobs/${job.id}">${esc(job.number)}</a></td><td>${esc(job.customer)}</td><td>${esc(job.title)}</td><td>${esc(statusLabel(job.status))}</td></tr>`,
-      )
-      .join("")}</tbody></table>`,
+    "Designer",
+    `<h1>Designer</h1>
+    <p class="muted">Open a job to draw a run. Prices stay on the quote, and costs stay with the costs permission.</p>
+    ${systems}
+    <ul>${rows.map((row) => `<li><a href="${row.version_id ? `/app/jobs/${row.id}/quotes/${row.version_id}` : `/app/jobs/${row.id}`}">${esc(row.number)}</a> ${esc(row.title)}</li>`).join("") || "<li class='muted'>No jobs yet.</li>"}</ul>`,
   );
+});
+
+app.get("/app/orders", async (c) => {
+  const pos = await many<{ id: number; number: string; title: string; po_number: string }>(
+    c.env.DB,
+    `SELECT j.id, j.number, j.title, po.number AS po_number FROM purchase_orders po JOIN jobs j ON j.id = po.job_id WHERE po.status = 'draft' ORDER BY po.id DESC LIMIT 40`,
+  );
+  const glass = await many<{ id: number; number: string; title: string }>(
+    c.env.DB,
+    `SELECT DISTINCT j.id, j.number, j.title FROM jobs j
+     WHERE j.status IN ('accepted', 'deposit_paid', 'in_production')
+       AND ((j.glass_spec IS NOT NULL AND trim(j.glass_spec) != '')
+         OR EXISTS (SELECT 1 FROM quotes q JOIN quote_versions v ON v.quote_id = q.id JOIN quote_items i ON i.version_id = v.id JOIN systems s ON s.code = i.system_code AND s.uses_glass = 1 WHERE q.job_id = j.id))
+     ORDER BY j.number LIMIT 40`,
+  );
+  return html(
+    c,
+    "Orders",
+    `<h1>Orders</h1>
+    <h2>Draft purchase orders</h2>
+    ${pos.length ? `<ul>${pos.map((row) => `<li><a href="/app/jobs/${row.id}">${esc(row.number)}</a> ${esc(row.po_number)} ${esc(row.title)}</li>`).join("")}</ul>` : `<div class="empty"><strong>No draft orders</strong><p>Purchase orders appear here while they are still drafts.</p></div>`}
+    <h2>Waiting on glass</h2>
+    ${glass.length ? `<ul>${glass.map((row) => `<li><a href="/app/jobs/${row.id}">${esc(row.number)}</a> ${esc(row.title)}</li>`).join("")}</ul>` : `<p class="muted">Nothing is waiting on glass.</p>`}`,
+  );
+});
+
+app.get("/app/search", async (c) => {
+  const q = (c.req.query("q") || "").trim();
+  const user = c.get("user");
+  if (q.length < 2) return html(c, "Search", `<h1>Search</h1><p class="muted">Type at least two characters.</p>`);
+  const like = `%${q.replaceAll("%", "")}%`;
+  const assigned = user.installer
+    ? `AND EXISTS (SELECT 1 FROM schedule_bookings b JOIN schedule_assignees a ON a.booking_id = b.id WHERE b.job_id = j.id AND a.staff_id = ?)`
+    : "";
+  const jobBinds = user.installer ? [like, like, like, user.id] : [like, like, like];
+  const jobs = await many<{ id: number; number: string; title: string }>(
+    c.env.DB,
+    `SELECT j.id, j.number, j.title FROM jobs j
+     WHERE (j.number LIKE ? OR j.title LIKE ? OR EXISTS (SELECT 1 FROM job_parties p WHERE p.job_id = j.id AND p.address LIKE ?))
+     ${assigned} ORDER BY j.updated_at DESC LIMIT 20`,
+    ...jobBinds,
+  );
+  const customers = user.installer
+    ? []
+    : await many<{ id: number; name: string; address: string | null }>(
+        c.env.DB,
+        "SELECT id, name, address FROM customers WHERE name LIKE ? OR code LIKE ? OR address LIKE ? OR email LIKE ? ORDER BY name LIMIT 20",
+        like,
+        like,
+        like,
+        like,
+      );
+  return html(
+    c,
+    "Search",
+    `<h1>Search</h1>
+    <h2>Jobs</h2>
+    ${jobs.length ? `<ul>${jobs.map((job) => `<li><a href="/app/jobs/${job.id}">${esc(job.number)}</a> ${esc(job.title)}</li>`).join("")}</ul>` : `<p class="muted">No jobs.</p>`}
+    ${user.installer ? "" : `<h2>Customers</h2>${customers.length ? `<ul>${customers.map((row) => `<li><a href="/app/customers/${row.id}">${esc(row.name)}</a> ${esc(row.address ?? "")}</li>`).join("")}</ul>` : `<p class="muted">No customers.</p>`}`}`,
+  );
+});
+
+app.get("/app/jobs", async (c) => {
+  return html(c, "Jobs", await jobsPage(c.env.DB, c.get("user"), new URL(c.req.url).searchParams));
+});
+
+app.post("/app/jobs/:id/stage", async (c) => {
+  const user = c.get("user");
+  if (user.installer) return c.text("Not allowed", 403);
+  const body = await formOf(c);
+  const problem = await moveJobStage(c.env.DB, Number(c.req.param("id")), body.status || "", user.name);
+  if (problem) return c.text(problem, 400);
+  return c.body("ok");
 });
 
 async function bookingBody(c: { req: { parseBody: (options?: { all?: boolean }) => Promise<Record<string, string | File | Array<string | File>>> } }): Promise<Record<string, string | string[]>> {
@@ -468,8 +567,16 @@ async function bookingBody(c: { req: { parseBody: (options?: { all?: boolean }) 
 }
 
 app.get("/app/schedule/mine", async (c) => {
-  const rows = await myBookings(c.env.DB, c.get("user").id, aucklandToday());
-  return html(c, "My schedule", myScheduleHtml(rows));
+  return html(c, "Today", await todayHtml(c.env.DB, c.get("user"), aucklandToday()));
+});
+
+app.post("/app/schedule/:id/complete", async (c) => {
+  const user = c.get("user");
+  const { fields, files } = await formParts(c);
+  const result = await finishVisit(c.env.DB, Number(c.req.param("id")), user.id, user.name, fields.note || "", files.length, Boolean(user.installer));
+  if ("error" in result) return c.redirect(go("/app/schedule/mine", result.error));
+  const photoNote = await storeFieldPhotos(c.env, result.jobId, files, "completion", null, Number(c.req.param("id")));
+  return c.redirect(go(`/app/jobs/${result.jobId}`, photoNote || "Visit marked complete."));
 });
 
 app.get("/app/schedule/new", async (c) => {
@@ -536,13 +643,16 @@ app.post("/app/schedule/:id", async (c) => {
 });
 
 app.get("/app/schedule", async (c) => {
+  const user = c.get("user");
   const requested = c.req.query("view");
   const view = requested === "day" || requested === "month" ? requested : "week";
   const anchor = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query("date") || "") ? c.req.query("date")! : aucklandToday();
   const range = viewRange(view, anchor);
-  const token = await ensureCalendarToken(c.env.DB, c.get("user").id);
-  const rows = await bookingsBetween(c.env.DB, range.start, range.end);
-  return html(c, "Schedule", calendarHtml(rows, view, anchor, feedUrl(new URL(c.req.url).origin, token)));
+  const people = user.installer ? [] : await staffChoices(c.env.DB);
+  const staffId = user.installer ? user.id : Number(c.req.query("staff") || 0) || 0;
+  const token = await ensureCalendarToken(c.env.DB, user.id);
+  const rows = await bookingsBetween(c.env.DB, range.start, range.end, staffId);
+  return html(c, "Schedule", calendarHtml(rows, view, anchor, feedUrl(new URL(c.req.url).origin, token), people, staffId));
 });
 
 app.get("/app/customers", async (c) => {
@@ -584,7 +694,26 @@ app.get("/app/customers/:id", async (c) => {
   if (!customer) return c.notFound();
   const contacts = await loadContacts(c.env.DB, customer.id);
   const staff = await staffOptions(c.env.DB);
-  return html(c, customer.name, `<h1>${esc(customer.name)}</h1>${customerFormHtml(`/app/customers/${customer.id}`, customer, staff)}${contactsHtml(customer.id, contacts)}`);
+  const history = await many<{ id: number; number: string; title: string; status: string }>(
+    c.env.DB,
+    "SELECT id, number, title, status FROM jobs WHERE customer_id = ? ORDER BY updated_at DESC LIMIT 20",
+    customer.id,
+  );
+  const timeline = await many<{ created_at: string; note: string | null; actor_name: string | null; number: string }>(
+    c.env.DB,
+    `SELECT e.created_at, e.note, e.actor_name, j.number FROM job_events e JOIN jobs j ON j.id = e.job_id
+     WHERE j.customer_id = ? ORDER BY e.id DESC LIMIT 20`,
+    customer.id,
+  );
+  return html(
+    c,
+    customer.name,
+    `<h1>${esc(customer.name)}</h1>
+    <nav class="tabs"><a href="#details">Details</a><a href="#jobs">Jobs</a><a href="#notes">Notes</a></nav>
+    <section id="details">${customerFormHtml(`/app/customers/${customer.id}`, customer, staff)}${contactsHtml(customer.id, contacts)}</section>
+    <section id="jobs"><h2>Jobs</h2>${history.length ? `<ul>${history.map((job) => `<li><a href="/app/jobs/${job.id}">${esc(job.number)}</a> ${esc(job.title)} ${statusPill(job.status)}</li>`).join("")}</ul>` : `<div class="empty"><strong>No jobs yet</strong><p>Jobs for this customer will be listed here.</p></div>`}</section>
+    <section id="notes"><h2>Notes</h2>${customer.notes ? `<p>${esc(customer.notes)}</p>` : ""}${timeline.length ? `<ul>${timeline.map((event) => `<li>${esc(nzWhen(event.created_at))} · ${esc(event.number)} · ${esc(event.actor_name ?? "")} ${esc(event.note ?? "")}</li>`).join("")}</ul>` : `<p class="muted">No notes yet.</p>`}</section>`,
+  );
 });
 
 app.post("/app/customers/:id", async (c) => {
@@ -651,9 +780,52 @@ app.get("/app/jobs/new", async (c) => renderJobForm(c, null, []));
 
 app.post("/app/jobs", async (c) => saveJobRequest(c, null));
 
+app.post("/app/jobs/:id/snags", async (c) => {
+  const user = c.get("user");
+  const jobId = Number(c.req.param("id"));
+  if (user.installer && !(await assignedToJob(c.env.DB, user.id, jobId))) return c.notFound();
+  const { fields, files } = await formParts(c);
+  const created = await createSnag(c.env.DB, {
+    jobId,
+    bookingId: Number(fields.booking_id) || null,
+    category: fields.category || "other",
+    severity: fields.severity || "normal",
+    description: fields.description || "",
+    staffId: user.id,
+    actor: user.name,
+  });
+  if ("error" in created) return c.redirect(go(`/app/jobs/${jobId}`, created.error));
+  const photoNote = await storeFieldPhotos(c.env, jobId, files, "snag", created.id, Number(fields.booking_id) || null);
+  return c.redirect(go(`/app/jobs/${jobId}`, photoNote || "Snag logged."));
+});
+
+app.post("/app/jobs/:id/snags/:snagId/resolve", async (c) => {
+  const user = c.get("user");
+  if (user.installer) return c.text("Not allowed", 403);
+  const jobId = Number(c.req.param("id"));
+  const body = await formOf(c);
+  const problem = await resolveSnag(c.env.DB, Number(c.req.param("snagId")), jobId, user.name, user.id, body.resolution || "");
+  return c.redirect(go(`/app/jobs/${jobId}`, problem || "Snag resolved."));
+});
+
+app.post("/app/jobs/:id/snags/:snagId/return", async (c) => {
+  const user = c.get("user");
+  const jobId = Number(c.req.param("id"));
+  if (user.installer && !(await assignedToJob(c.env.DB, user.id, jobId))) return c.notFound();
+  const body = await formOf(c);
+  const problem = await scheduleReturn(c.env.DB, Number(c.req.param("snagId")), jobId, user.name, user.id, {
+    date: body.date || "",
+    start: body.start || "",
+    end: body.end || "",
+    assignee: user.installer ? user.id : Number(body.assignee) || user.id,
+  });
+  return c.redirect(go(`/app/jobs/${jobId}`, problem || "Return visit booked."));
+});
+
 app.get("/app/jobs/:id", async (c) => {
   const job = await loadJob(c.env.DB, Number(c.req.param("id")));
   if (!job) return c.notFound();
+  if (c.get("user").installer && !(await assignedToJob(c.env.DB, c.get("user").id, job.id))) return c.notFound();
   const quotes = await many<{ id: number; number: string; version_id: number; version_no: number; status: string; sell_total: number | null }>(
     c.env.DB,
     `SELECT q.id, q.number, v.id AS version_id, v.version_no, v.status, v.sell_total
@@ -673,33 +845,63 @@ app.get("/app/jobs/:id", async (c) => {
     job.id,
   );
   const contacts = await loadContacts(c.env.DB, job.customer_id);
-  const seeMoney = can(c.get("user"), "financials");
+  const user = c.get("user");
+  const seeMoney = can(user, "financials") && !user.installer;
+  const items = await many<{ description: string | null; system_code: string | null }>(
+    c.env.DB,
+    `SELECT i.description, i.system_code FROM quote_items i
+     JOIN quote_versions v ON v.id = i.version_id JOIN quotes q ON q.id = v.quote_id
+     WHERE q.job_id = ? ORDER BY v.id DESC, i.sort_order, i.id LIMIT 40`,
+    job.id,
+  );
+  const snags = await many<{ id: number; job_id: number; number: string; category: string; severity: string; description: string; created_at: string; reported_name: string | null; status: string; resolution_note: string | null }>(
+    c.env.DB,
+    `SELECT s.id, s.job_id, j.number, s.category, s.severity, s.description, s.created_at, s.reported_name, s.status, s.resolution_note
+     FROM job_snags s JOIN jobs j ON j.id = s.job_id WHERE s.job_id = ? ORDER BY s.id DESC`,
+    job.id,
+  );
+  const orders = await many<{ id: number; number: string; status: string }>(c.env.DB, "SELECT id, number, status FROM purchase_orders WHERE job_id = ? ORDER BY id DESC", job.id);
+  const latest = quotes[quotes.length - 1];
+  const value = seeMoney && latest ? money(latest.sell_total) : "";
+  const header = `<header class="card"><p class="muted">${esc(job.number)}</p><h1>${esc(job.title)}</h1>
+    <p>${user.installer ? esc(job.customer) : `<a href="/app/customers/${job.customer_id}">${esc(job.customer)}</a>`} · ${statusPill(job.status)} · ${esc(job.job_type_name)}${value ? ` · ${value} incl GST` : ""}</p>
+    <p class="row noprint">${user.installer ? "" : `<a class="button" href="/app/schedule/new?job=${job.id}">Book</a>`}${latest && !user.installer ? `<a class="button ghost" href="/app/jobs/${job.id}/quotes/${latest.version_id}">Open design</a>` : ""}</p></header>`;
+  const schedule = `<h2>Schedule</h2><ul>${bookings.map((booking) => `<li><a href="/app/schedule/${booking.id}">${esc(kindMeta(booking.kind).label)}</a> ${esc(nzWhen(booking.starts_at))} ${esc(booking.address ?? "")}</li>`).join("") || "<li class='muted'>No bookings yet</li>"}</ul>`;
+  const design = `<h2>Design</h2>${items.length ? `<ul>${items.map((item) => `<li>${esc(item.system_code ?? "")} ${esc(item.description ?? "")}</li>`).join("")}</ul>` : `<div class="empty"><strong>No design yet</strong><p>Lines appear here after a quote is drawn.</p></div>`}`;
+  const pricing = user.installer
+    ? ""
+    : `<h2>Pricing</h2><p class="noprint"><form method="post" action="/app/jobs/${job.id}/quotes"><button type="submit">New quote</button></form></p>
+    <table><thead><tr><th>Quote</th><th>Version</th><th>Status</th>${seeMoney ? "<th>Total incl GST</th>" : ""}</tr></thead><tbody>
+    ${quotes.map((row) => `<tr><td><a href="/app/jobs/${job.id}/quotes/${row.version_id}">${esc(row.number)}</a></td><td>${row.version_no}</td><td>${statusPill(row.status)}</td>${seeMoney ? `<td>${money(row.sell_total)}</td>` : ""}</tr>`).join("")}
+    </tbody></table>`;
+  const fileList = `<h2>Files and photos</h2><ul>${files.map((file) => `<li><a href="/app/jobs/${job.id}/files/${file.id}">${esc(file.filename)}</a></li>`).join("") || "<li class='muted'>None yet</li>"}</ul>`;
+  const activity = `<h2>Activity</h2><ul>${events.map((event) => `<li>${esc(nzWhen(event.created_at))} · ${esc(event.actor_name ?? "")} · ${esc(statusLabel(event.status))} ${esc(event.note ?? "")}</li>`).join("") || "<li class='muted'>No activity yet</li>"}</ul>
+    <form method="post" action="/app/jobs/${job.id}/notes" class="card noprint"><label>Add a note</label><textarea name="note"></textarea><p><button type="submit">Add note</button></p></form>`;
+  const orderList = `<h2>Orders</h2>${orders.length ? `<ul>${orders.map((order) => `<li><a href="/app/purchase-orders/${order.id}">${esc(order.number)}</a> ${esc(order.status)}</li>`).join("")}</ul>` : `<p class="muted">No purchase orders yet. Glass files stay on the quote.</p>`}`;
+  const snagHtml = snagList(snags, !user.installer);
+  const categories = SNAG_CATEGORIES.map(([code, label]) => `<option value="${code}">${label}</option>`).join("");
+  const snagForm = `<form class="field-form card noprint" method="post" action="/app/jobs/${job.id}/snags" enctype="multipart/form-data">
+    <h2>Report a snag</h2><label>Category</label><select name="category">${categories}</select>
+    <label>Severity</label><select name="severity"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option></select>
+    <label>What is wrong</label><textarea name="description" required></textarea>
+    <label>Photos</label><input type="file" name="photos" accept="image/*" multiple>
+    <p><button class="danger" type="submit">Log snag</button></p><p class="save-state muted"></p></form>`;
+  if (user.installer) {
+    return html(c, job.number, `${header}<nav class="tabs"><a href="#overview">Overview</a><a href="#design">Design</a><a href="#files">Photos</a><a href="#activity">Activity</a></nav>
+      <section id="overview">${schedule}${snagHtml}${snagForm}</section><section id="design">${design}</section><section id="files">${fileList}</section><section id="activity">${activity}</section>`);
+  }
   const form = await jobEditor(c, job, []);
   return html(
     c,
     job.number,
-    `<h1>${esc(job.number)} · ${esc(job.title)}</h1>
-    <p>${esc(job.customer)} · <span class="status">${esc(statusLabel(job.status))}</span> · ${esc(job.job_type_name)}</p>
-    <h2>Schedule</h2>
-    <p class="noprint"><a class="button" href="/app/schedule/new?job=${job.id}">Book this job</a></p>
-    <ul>${bookings.map((booking) => `<li><a href="/app/schedule/${booking.id}">${esc(kindMeta(booking.kind).label)}</a> ${esc(booking.starts_at)} ${esc(booking.address ?? "")}</li>`).join("") || "<li class='muted'>No bookings yet</li>"}</ul>
-    ${form}
-    ${contactsHtml(job.customer_id, contacts)}
-    <h2>Quotes</h2>
-    <p class="noprint"><form method="post" action="/app/jobs/${job.id}/quotes"><button type="submit">New quote</button></form></p>
-    <table><thead><tr><th>Quote</th><th>Version</th><th>Status</th>${seeMoney ? "<th>Total incl GST</th>" : ""}</tr></thead><tbody>
-    ${quotes
-      .map(
-        (row) =>
-          `<tr><td><a href="/app/jobs/${job.id}/quotes/${row.version_id}">${esc(row.number)}</a></td><td>${row.version_no}</td><td>${esc(statusLabel(row.status))}</td>${seeMoney ? `<td>${money(row.sell_total)}</td>` : ""}</tr>`,
-      )
-      .join("")}
-    </tbody></table>
-    <h2>Files</h2>
-    <ul>${files.map((file) => `<li><a href="/app/jobs/${job.id}/files/${file.id}">${esc(file.filename)}</a></li>`).join("") || "<li class='muted'>None yet</li>"}</ul>
-    <h2>Activity</h2>
-    <ul>${events.map((event) => `<li>${esc(event.created_at)} · ${esc(event.actor_name ?? "")} · ${esc(statusLabel(event.status))} ${esc(event.note ?? "")}</li>`).join("")}</ul>
-    <form method="post" action="/app/jobs/${job.id}/notes" class="card noprint"><label>Add a note</label><textarea name="note"></textarea><p><button type="submit">Add note</button></p></form>`,
+    `${header}
+    <nav class="tabs"><a href="#overview">Overview</a><a href="#design">Design</a><a href="#pricing">Pricing</a><a href="#files">Files</a><a href="#activity">Activity</a><a href="#orders">Orders</a></nav>
+    <section id="overview">${schedule}${form}${contactsHtml(job.customer_id, contacts)}</section>
+    <section id="design">${design}</section>
+    <section id="pricing">${pricing}</section>
+    <section id="files">${fileList}</section>
+    <section id="activity">${activity}${snagHtml}</section>
+    <section id="orders">${orderList}</section>`,
   );
 });
 
@@ -707,6 +909,7 @@ app.post("/app/jobs/:id", async (c) => saveJobRequest(c, Number(c.req.param("id"
 
 app.post("/app/jobs/:id/notes", async (c) => {
   const id = Number(c.req.param("id"));
+  if (c.get("user").installer && !(await assignedToJob(c.env.DB, c.get("user").id, id))) return c.notFound();
   const job = await loadJob(c.env.DB, id);
   if (!job) return c.notFound();
   const body = await formOf(c);
@@ -716,6 +919,7 @@ app.post("/app/jobs/:id/notes", async (c) => {
 });
 
 app.get("/app/jobs/:id/files/:fileId", async (c) => {
+  if (c.get("user").installer && !(await assignedToJob(c.env.DB, c.get("user").id, Number(c.req.param("id"))))) return c.notFound();
   const file = await one<{ r2_key: string; filename: string; content_type: string | null }>(
     c.env.DB,
     "SELECT r2_key, filename, content_type FROM job_files WHERE id = ? AND job_id = ?",

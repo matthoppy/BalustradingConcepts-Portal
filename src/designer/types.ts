@@ -95,6 +95,12 @@ export interface DesignInput {
    * Omitted uses the style default, 55 mm.
    */
   wallSetoffMm?: number;
+  /** Cap clearance off a building. Omitted uses the style default, 20 mm. */
+  buildingEndClearanceMm?: number;
+  /** Face-fix decking thickness. Omitted uses 20 mm. */
+  deckingMm?: number;
+  /** Face-fix joist depth. Omitted uses 190 mm. */
+  joistMm?: number;
 }
 
 export interface Rule {
@@ -137,8 +143,8 @@ export interface SystemBuild {
   /** Other insert used with a particular cap, such as VRT on DZT3. */
   insertByCap?: Record<string, string>;
   caps: CapProfile[];
-  /** insert = each cap piece matches the insert cut. section = one cap per section. none = no top rail. */
-  capCut: "insert" | "section" | "none";
+  /** insert = each cap piece matches the insert cut. run = one cap over a straight section, split on the bar length. section = one cap per section. none = no top rail. */
+  capCut: "insert" | "run" | "section" | "none";
   bottom?: string;
   mid?: string;
   posts: string[];
@@ -254,6 +260,12 @@ export interface DrawingModel {
   heightMm: number;
   postless: boolean;
   sections: SectionDrawing[];
+  /** Bottom rail above FFL, vertical. */
+  underspaceMm?: number;
+  /** Post continuing below FFL on a face fix. */
+  faceDownMm?: number;
+  /** Cap allowance drawn above the post. This is the 26 mm cut allowance, not a measured profile. */
+  capAboveMm?: number;
   /** Pitch line only, before a length is typed. */
   bare?: boolean;
   startLabel?: string;

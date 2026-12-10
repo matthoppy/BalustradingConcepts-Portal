@@ -7,6 +7,9 @@ import type { DrawingModel } from "./types";
  */
 export function renderElevation(model: DrawingModel): string {
   const height = model.heightMm;
+  const under = model.bare ? 0 : (model.underspaceMm ?? 68);
+  const faceDown = model.bare ? 0 : (model.faceDownMm ?? 0);
+  const capAbove = model.bare ? 0 : (model.capAboveMm ?? 0);
   let horizontal = 0;
   let rise = 0;
   for (const section of model.sections) {
@@ -16,11 +19,11 @@ export function renderElevation(model: DrawingModel): string {
   if (horizontal <= 0) horizontal = 1;
   const margin = Math.max(70, horizontal * 0.04);
   const width = horizontal + margin * 2;
-  const drawnHeight = model.bare ? 0 : height;
-  const top = rise + drawnHeight + margin * 2;
+  const drawnHeight = model.bare ? 0 : height + capAbove;
+  const top = rise + drawnHeight + faceDown + margin * 2;
   const font = Math.max(16, Math.round(horizontal / 28));
   const parts: string[] = [];
-  const yOf = (riseAt: number, up: number) => top - margin - (riseAt + up);
+  const yOf = (riseAt: number, up: number) => top - margin - faceDown - (riseAt + up);
 
   let x = margin;
   let yRise = 0;
@@ -30,7 +33,6 @@ export function renderElevation(model: DrawingModel): string {
     const y0 = yRise;
     const x1 = x + section.horizontalMm;
     const y1 = yRise + section.riseMm;
-    // Pitch line, the fixing / stringer line.
     parts.push(line(x0, yOf(y0, 0), x1, yOf(y1, 0), "pitch"));
     if (model.bare) {
       x = x1;
@@ -38,10 +40,8 @@ export function renderElevation(model: DrawingModel): string {
       return;
     }
     const raked = Math.abs(section.pitchDeg) > 0.5 ? " raked" : "";
-    // Top rail, vertical offset H. A raked flight changes Y; a landing does not.
     parts.push(line(x0, yOf(y0, height), x1, yOf(y1, height), `rail${raked}`));
-    // Bottom rail at the system's nominal underspace, drawn at 70 mm if we only know H
-    const under = Math.min(90, height * 0.08);
+    if (capAbove > 0) parts.push(line(x0, yOf(y0, height + capAbove), x1, yOf(y1, height + capAbove), `cap${raked}`));
     parts.push(line(x0, yOf(y0, under), x1, yOf(y1, under), `rail-bottom${raked}`));
 
     let along = 0;
@@ -54,7 +54,7 @@ export function renderElevation(model: DrawingModel): string {
       const atRunStart = sectionIndex === 0 && bayIndex === 0;
       const drawPost = !model.postless && (!atRunStart || model.startPost !== false);
       if (drawPost) {
-        parts.push(line(bx0, yOf(by0, 0), bx0, yOf(by0, height), "post"));
+        parts.push(line(bx0, yOf(by0, -faceDown), bx0, yOf(by0, height), "post"));
         postIndex += 1;
         parts.push(`<text class="dim" x="${bx0 + 4}" y="${yOf(by0, height) - font}">P${postIndex} ${Math.round(bx0 - margin)}</text>`);
       }
@@ -96,7 +96,7 @@ export function renderElevation(model: DrawingModel): string {
       along += bay.widthMm;
     });
     if (!model.postless && model.finishPost !== false && sectionIndex === model.sections.length - 1) {
-      parts.push(line(x1, yOf(y1, 0), x1, yOf(y1, height), "post"));
+      parts.push(line(x1, yOf(y1, -faceDown), x1, yOf(y1, height), "post"));
       postIndex += 1;
       parts.push(`<text class="dim" x="${x1 + 4}" y="${yOf(y1, height) - font}">P${postIndex} ${Math.round(x1 - margin)}</text>`);
     }
@@ -123,8 +123,13 @@ export function renderElevation(model: DrawingModel): string {
   if (!model.bare) {
     parts.push(line(margin - 28, yOf(0, 0), margin - 28, yOf(0, height), "dimline"));
     parts.push(
-      `<text class="dim" x="${margin - 32}" y="${yOf(0, height / 2)}" text-anchor="end" transform="rotate(-90 ${margin - 32} ${yOf(0, height / 2)})">H ${Math.round(height)} mm from pitch line</text>`,
+      `<text class="dim" x="${margin - 32}" y="${yOf(0, height / 2)}" text-anchor="end" transform="rotate(-90 ${margin - 32} ${yOf(0, height / 2)})">${Math.round(height)} mm to top of post</text>`,
     );
+    parts.push(`<text class="dim" x="${margin}" y="${yOf(0, 0) + font}">FFL</text>`);
+    parts.push(`<text class="dim" x="${margin + 8}" y="${yOf(0, under) - 4}">${Math.round(under)} mm to bottom rail</text>`);
+    if (faceDown > 0) {
+      parts.push(`<text class="dim" x="${margin + 8}" y="${yOf(0, -faceDown / 2)}">${Math.round(faceDown)} mm below FFL</text>`);
+    }
   }
 
   const boxW = Math.ceil(width);
@@ -133,7 +138,8 @@ export function renderElevation(model: DrawingModel): string {
 <svg xmlns="http://www.w3.org/2000/svg" class="elevation" viewBox="0 0 ${boxW} ${boxH}" width="${boxW}" height="${boxH}" preserveAspectRatio="xMinYMin meet" style="aspect-ratio:${boxW} / ${boxH}" role="img" aria-label="Balustrade elevation">
   <style>
     .pitch { stroke: #8a8175; stroke-width: 1; stroke-dasharray: 6 4; fill: none; }
-    .rail { stroke: #1e3a4c; stroke-width: 3; fill: none; }
+    .rail, .cap { stroke: #1e3a4c; stroke-width: 3; fill: none; }
+    .cap { stroke-width: 5; }
     .rail-bottom { stroke: #1e3a4c; stroke-width: 2; fill: none; }
     .post { stroke: #1e3a4c; stroke-width: 4; }
     .infill { stroke: #a24b2a; stroke-width: 2; }

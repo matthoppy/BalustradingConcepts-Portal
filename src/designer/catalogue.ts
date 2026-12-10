@@ -1,8 +1,7 @@
 import type { Rule, SystemDef } from "./types";
 import { UNEX_BUILD } from "./unex";
 
-const POST_LEN =
-  '(postProfile == "APS" || postProfile == "APE" || postProfile == "APQ2") ? H + pla : (fixing == "top" ? (postProfile == "VPE" ? H - postTopDropVpe : H - postTopDropVph) : H + pla - postFaceDeduct)';
+const POST_LEN = "postLength";
 
 const CAP_LEN = "sectionLength - (isFirstSection ? capEndStart : 0) - (isLastSection ? capEndFinish : 0)";
 
@@ -18,6 +17,21 @@ const POST_PARAMS = {
   underspace: 68,
   /** Building face to the outside face of a post set off the wall. */
   wallSetoffMm: 55,
+  /** Taken off the post so the cap can sit on it. Quote 13158 uses 26 mm. */
+  postCapDeductMm: 26,
+  /** Top-fix base plate. Concrete or masonry stairs use the stair plate. */
+  basePlateMm: 12,
+  stairPlateMm: 16,
+  /** Face fix, measured down from FFL. 20 mm decking plus a 190 mm joist. */
+  deckingMm: 20,
+  joistMm: 190,
+  /** Cap stops this far short of a building. */
+  buildingEndClearanceMm: 20,
+  /** Top rail stops this much closer to the wall than the cap. Quote 13158 is 1 mm. */
+  railClearanceTightMm: 1,
+  faceScrewTopMm: 30,
+  faceScrewPitchMm: 40,
+  faceScrewPastMm: 40,
   /** 1 = posts on a raked segment get an angled top cut. 0 = square tops. */
   stairPostTopFollowsPitch: 1,
 };
@@ -51,7 +65,7 @@ const ascot: SystemDef = {
   postless: false,
   usesGlass: false,
   summary: "Square balusters in a punched rail between posts. 115 mm centres, pattern centred so both end gaps match.",
-  decisionNotes: "DRI2 is 54 mm wide, 40 mm inner, 7 mm high, with screw pipes at 24 mm centres. The baluster recess is 16 mm wide and 4 mm deep, and that 4 mm is also the distance to the screw-pipe centre. The baluster cut is the vertical length H − 117 plus that 4 mm, divided by cos of the pitch on a stair. Bottom rail length stays the centre-to-centre bay while bottomRailCentres is 1. Set it to 0 for the clear gap between the posts. That choice is waiting on Matt.",
+  decisionNotes: "Quote 13158 v2 is the workshop check. Bottom rail and the AIR clip are the clear gap between posts. The cap is one length, 20 mm off each building. The top rail is 19 mm off each building. The post is the FFL height, minus 26 mm for the cap, plus 210 mm below FFL on a face fix. Baluster length is height minus 68 mm, minus 24 mm, minus 23 mm. The 23 mm is the remainder on that sheet, not a labeled profile size.",
   sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
   defaults: { heightMm: 1000, gapMm: 115, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
   parameters: {
@@ -77,17 +91,21 @@ const ascot: SystemDef = {
     /** Recess the baluster sits in. Depth is also the distance to the screw-pipe centre. */
     dri2RecessWidthMm: 16,
     dri2RecessDepthMm: 4,
-    /** 1 = bottom rail is the centre-to-centre bay. 0 = the clear gap between posts. Waiting on Matt; 1 is the current cut. */
-    bottomRailCentres: 1,
+    /** 1 = bottom rail is the centre-to-centre bay. 0 = the clear gap between the posts. Quote 13158 is the clear gap. */
+    bottomRailCentres: 0,
+    /** Matt's 24 mm on the 885 mm baluster. A figure on the VRL3 sketch, not a confirmed overall height. */
+    vrl3AboveGapMm: 24,
+    /** Remainder of 1000 − 68 − 24 − 885. Not a labeled extrusion dimension. */
+    balusterHeadroomMm: 23,
   },
   sMaxMm: S_MAX_ASCOT,
   rules: [
-    { id: "ascot-cap", scope: "bay", group: "cut", productFrom: "capProfile", description: "Top cap, clips onto the inner rail", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "cap", notes: "Same length and mitre as the DRI2 piece." },
-    { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Inner top rail, punched 115 mm", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "Length is along the rail. An end post gets half the post plus the overhang. A joining post stops short by the joint gap. Holes line up with the bottom rail. A wall end still uses the wall-bracket deduction." },
-    { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Bottom rail, punched 115 mm", qty: "1", length: "bottomRailCentres ? bay : bay - postAlong", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "Joined by spigots. While bottomRailCentres is 1 the length is the centre-to-centre bay. Set it to 0 for the clear gap between the posts. That choice is waiting on Matt. The old bay − 130 figure was not stable across the fleet." },
-    { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Bottom infill clip", qty: "1", length: "bay - bottomDeduct", unit: "mm" },
-    { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - balusterDrop + dri2RecessDepthMm / cosd(pitch)", unit: "mm", role: "infill", draw: "punched", notes: "Vertical length. The 4 mm DRI2 recess is included, and on a stair that 4 mm is divided by cos of the pitch." },
-    { id: "ascot-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+    { id: "ascot-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Rail Elliptical Top Outer", qty: "1", length: "capLength", unit: "mm", role: "cap", notes: "One length over a straight section. Split only when it is longer than the bar. A building end stops 20 mm off the wall." },
+    { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Rail Inner Top Punched 115mm Centres", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "A building end stops 19 mm off the wall. A free end still overhangs the post by 25 mm, and that is waiting on Matt. A joining post stops short by the joint gap." },
+    { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Rail Lower Punched 115mm Centres", qty: "1", length: "bottomRailCentres ? bay : bay - postAlong", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "The clear gap between the posts. Joined by spigots. Set bottomRailCentres to 1 for a centre-to-centre bay. The old bay minus 130 figure was not stable across the fleet." },
+    { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Infill Clip Concealed", qty: "1", length: "bottomRail", unit: "mm" },
+    { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster Standard", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - underspace - vrl3AboveGapMm - balusterHeadroomMm", unit: "mm", role: "infill", draw: "punched", notes: "885 mm on quote 13158 is 1000 minus 68 minus 24 minus 23. The 23 mm is not a labeled profile size." },
+    { id: "ascot-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post", notes: "Face fix is the FFL height, minus 26 mm for the cap, plus decking and joist. Top fix subtracts the base plate instead of adding the drop." },
     ...plates(),
     { id: "ascot-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", unit: "each", notes: "The top-fix worked example still carries coach screws. Confirm before switching concrete top-fix to rod." },
     { id: "ascot-washer", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", unit: "each" },

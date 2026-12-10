@@ -13,6 +13,9 @@
   function capsForInsert(inserts) {
     return CAPS.filter((cap) => cap.inserts.some((insert) => inserts.includes(insert)));
   }
+  function capStockMm(code) {
+    return CAPS.find((cap) => cap.code === code)?.stockMm ?? 6e3;
+  }
   var SQUARE = ["VPM2", "VPH2", "VPE"];
   var GLASS_SQUARE = ["VPC", "VPE2", "VPH2", "VPM2"];
   var RECESS = ["APS2", "APE2", "APQ2"];
@@ -30,15 +33,16 @@
       insert: "DRI2",
       insertByCap: { ART: "DRI2 or DRH", PRR: "DRI2 or DRH", VRE: "DRI2 or DRH", VRR: "DRI2 or DRH", VRT: "DRI2 or DRH" },
       caps: capsForInsert(["DRI2", "DRH"]),
-      capCut: "insert",
+      capCut: "run",
       bottom: "VRL3",
       posts: SQUARE,
       infill: "DTS3 up to 1100 mm. DTH at 1200 mm when the barrier stops a fall.",
       residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1500, 1360, 1110] },
       fixings: FIX_FRAMED,
       unknown: [
-        "Bottom rail is still the measured bay. The sheet does not say whether that is post centres or the clear gap.",
-        "Cut deductions for the cap are Matt's workshop rules, not a figure printed as a cutting formula.",
+        "Baluster headroom of 23 mm is the remainder on quote 13158 (1000 \u2212 68 \u2212 24 \u2212 885). It is not a labeled profile size.",
+        "TR 1009, 1049, 39, 79 and POST 1004 are on the V6 sheet and are not reproduced as drill marks.",
+        "A free end still overhangs the post by 25 mm. That is waiting on Matt.",
         "Crowd classes C1/C2, C5 and D are outside this sheet. Those jobs are Extreme."
       ]
     }),
@@ -231,7 +235,7 @@
   };
 
   // src/designer/catalogue.ts
-  var POST_LEN = '(postProfile == "APS" || postProfile == "APE" || postProfile == "APQ2") ? H + pla : (fixing == "top" ? (postProfile == "VPE" ? H - postTopDropVpe : H - postTopDropVph) : H + pla - postFaceDeduct)';
+  var POST_LEN = "postLength";
   var CAP_LEN = "sectionLength - (isFirstSection ? capEndStart : 0) - (isLastSection ? capEndFinish : 0)";
   function ends(param) {
     return `sectionLength - (isFirstSection ? ${param} / 2 : 0) - (isLastSection ? ${param} / 2 : 0)`;
@@ -244,6 +248,21 @@
     underspace: 68,
     /** Building face to the outside face of a post set off the wall. */
     wallSetoffMm: 55,
+    /** Taken off the post so the cap can sit on it. Quote 13158 uses 26 mm. */
+    postCapDeductMm: 26,
+    /** Top-fix base plate. Concrete or masonry stairs use the stair plate. */
+    basePlateMm: 12,
+    stairPlateMm: 16,
+    /** Face fix, measured down from FFL. 20 mm decking plus a 190 mm joist. */
+    deckingMm: 20,
+    joistMm: 190,
+    /** Cap stops this far short of a building. */
+    buildingEndClearanceMm: 20,
+    /** Top rail stops this much closer to the wall than the cap. Quote 13158 is 1 mm. */
+    railClearanceTightMm: 1,
+    faceScrewTopMm: 30,
+    faceScrewPitchMm: 40,
+    faceScrewPastMm: 40,
     /** 1 = posts on a raked segment get an angled top cut. 0 = square tops. */
     stairPostTopFollowsPitch: 1
   };
@@ -273,7 +292,7 @@
     postless: false,
     usesGlass: false,
     summary: "Square balusters in a punched rail between posts. 115 mm centres, pattern centred so both end gaps match.",
-    decisionNotes: "DRI2 is 54 mm wide, 40 mm inner, 7 mm high, with screw pipes at 24 mm centres. The baluster recess is 16 mm wide and 4 mm deep, and that 4 mm is also the distance to the screw-pipe centre. The baluster cut is the vertical length H \u2212 117 plus that 4 mm, divided by cos of the pitch on a stair. Bottom rail length stays the centre-to-centre bay while bottomRailCentres is 1. Set it to 0 for the clear gap between the posts. That choice is waiting on Matt.",
+    decisionNotes: "Quote 13158 v2 is the workshop check. Bottom rail and the AIR clip are the clear gap between posts. The cap is one length, 20 mm off each building. The top rail is 19 mm off each building. The post is the FFL height, minus 26 mm for the cap, plus 210 mm below FFL on a face fix. Baluster length is height minus 68 mm, minus 24 mm, minus 23 mm. The 23 mm is the remainder on that sheet, not a labeled profile size.",
     sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
     defaults: { heightMm: 1e3, gapMm: 115, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
     parameters: {
@@ -299,17 +318,21 @@
       /** Recess the baluster sits in. Depth is also the distance to the screw-pipe centre. */
       dri2RecessWidthMm: 16,
       dri2RecessDepthMm: 4,
-      /** 1 = bottom rail is the centre-to-centre bay. 0 = the clear gap between posts. Waiting on Matt; 1 is the current cut. */
-      bottomRailCentres: 1
+      /** 1 = bottom rail is the centre-to-centre bay. 0 = the clear gap between the posts. Quote 13158 is the clear gap. */
+      bottomRailCentres: 0,
+      /** Matt's 24 mm on the 885 mm baluster. A figure on the VRL3 sketch, not a confirmed overall height. */
+      vrl3AboveGapMm: 24,
+      /** Remainder of 1000 − 68 − 24 − 885. Not a labeled extrusion dimension. */
+      balusterHeadroomMm: 23
     },
     sMaxMm: S_MAX_ASCOT,
     rules: [
-      { id: "ascot-cap", scope: "bay", group: "cut", productFrom: "capProfile", description: "Top cap, clips onto the inner rail", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "cap", notes: "Same length and mitre as the DRI2 piece." },
-      { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Inner top rail, punched 115 mm", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "Length is along the rail. An end post gets half the post plus the overhang. A joining post stops short by the joint gap. Holes line up with the bottom rail. A wall end still uses the wall-bracket deduction." },
-      { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Bottom rail, punched 115 mm", qty: "1", length: "bottomRailCentres ? bay : bay - postAlong", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "Joined by spigots. While bottomRailCentres is 1 the length is the centre-to-centre bay. Set it to 0 for the clear gap between the posts. That choice is waiting on Matt. The old bay \u2212 130 figure was not stable across the fleet." },
-      { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Bottom infill clip", qty: "1", length: "bay - bottomDeduct", unit: "mm" },
-      { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - balusterDrop + dri2RecessDepthMm / cosd(pitch)", unit: "mm", role: "infill", draw: "punched", notes: "Vertical length. The 4 mm DRI2 recess is included, and on a stair that 4 mm is divided by cos of the pitch." },
-      { id: "ascot-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+      { id: "ascot-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Rail Elliptical Top Outer", qty: "1", length: "capLength", unit: "mm", role: "cap", notes: "One length over a straight section. Split only when it is longer than the bar. A building end stops 20 mm off the wall." },
+      { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Rail Inner Top Punched 115mm Centres", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "A building end stops 19 mm off the wall. A free end still overhangs the post by 25 mm, and that is waiting on Matt. A joining post stops short by the joint gap." },
+      { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Rail Lower Punched 115mm Centres", qty: "1", length: "bottomRailCentres ? bay : bay - postAlong", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "The clear gap between the posts. Joined by spigots. Set bottomRailCentres to 1 for a centre-to-centre bay. The old bay minus 130 figure was not stable across the fleet." },
+      { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Infill Clip Concealed", qty: "1", length: "bottomRail", unit: "mm" },
+      { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster Standard", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - underspace - vrl3AboveGapMm - balusterHeadroomMm", unit: "mm", role: "infill", draw: "punched", notes: "885 mm on quote 13158 is 1000 minus 68 minus 24 minus 23. The 23 mm is not a labeled profile size." },
+      { id: "ascot-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post", notes: "Face fix is the FFL height, minus 26 mm for the cap, plus decking and joist. Top fix subtracts the base plate instead of adding the drop." },
       ...plates(),
       { id: "ascot-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", unit: "each", notes: "The top-fix worked example still carries coach screws. Confirm before switching concrete top-fix to rod." },
       { id: "ascot-washer", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", unit: "each" },
@@ -1570,6 +1593,7 @@
       if (!atRunEnd) return -opts.jointGapMm;
       const end = kind ?? "post";
       if (end === "corner" || end === "existing") return -opts.jointGapMm;
+      if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
       return half + opts.overhangMm;
     };
     const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd);
@@ -1577,20 +1601,53 @@
     return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
   }
   function balusterHoles(openingMm, pitchMm, widthMm, maxClearMm) {
-    const blank = { count: 0, spacingMm: 0, firstCutMm: 0, derivedPitch: false, missing: true };
+    const blank = { count: 0, spacingMm: 0, firstCutMm: 0, firstCutEndMm: 0, derivedPitch: false, missing: true };
     if (!(openingMm > 0) || !(widthMm != null && widthMm > 0)) return blank;
     const maxClear = maxClearMm != null && maxClearMm >= 0 ? maxClearMm : pitchMm != null && pitchMm > 0 ? Math.max(0, pitchMm - widthMm) : -1;
     if (maxClear < 0) return blank;
     if (pitchMm != null && pitchMm > 0) {
       const count2 = punchedCount(openingMm, pitchMm, widthMm, maxClear);
       if (count2 < 1) return blank;
-      const endGap = punchedEndGap(openingMm, count2, pitchMm, widthMm);
-      return { count: count2, spacingMm: pitchMm, firstCutMm: endGap + widthMm / 2, derivedPitch: false, missing: false };
+      const leftover = openingMm - (count2 - 1) * pitchMm;
+      const firstCutMm = Math.floor(leftover / 2);
+      return { count: count2, spacingMm: pitchMm, firstCutMm, firstCutEndMm: leftover - firstCutMm, derivedPitch: false, missing: false };
     }
     const count = evenSlatCount(openingMm, widthMm, maxClear);
     if (count < 1) return blank;
     const gap = evenSlatGap(openingMm, count, widthMm);
-    return { count, spacingMm: widthMm + gap, firstCutMm: gap + widthMm / 2, derivedPitch: true, missing: false };
+    return { count, spacingMm: widthMm + gap, firstCutMm: gap + widthMm / 2, firstCutEndMm: gap + widthMm / 2, derivedPitch: true, missing: false };
+  }
+  function faceDropMm(deckingMm, joistMm, system) {
+    const screwTop = system.parameters.faceScrewTopMm ?? 30;
+    const screwPitch = system.parameters.faceScrewPitchMm ?? 40;
+    const screwPast = system.parameters.faceScrewPastMm ?? 40;
+    const screws = joistMm >= 190 ? 4 : 3;
+    const cover = screwTop + (screws - 1) * screwPitch + screwPast;
+    const measured = deckingMm + joistMm;
+    const needed = deckingMm + cover;
+    return { down: Math.max(measured, needed), extended: needed > measured + 0.5 };
+  }
+  function topPlateMm(input, system) {
+    const base = system.parameters.basePlateMm ?? 12;
+    const stair = system.parameters.stairPlateMm ?? base;
+    const pitched = input.sections.some((section) => section.pitchEntry === "steps" || Math.abs(section.pitchDeg ?? 0) > 0.5);
+    if (pitched && (input.substrate === "concrete" || input.substrate === "masonry")) return stair;
+    return base;
+  }
+  function postCutMm(input, system) {
+    const cap = system.parameters.postCapDeductMm ?? 0;
+    if (input.fixing === "face") {
+      const decking = input.deckingMm ?? system.parameters.deckingMm ?? 20;
+      const joist = input.joistMm ?? system.parameters.joistMm ?? 190;
+      return input.heightMm - cap + faceDropMm(decking, joist, system).down;
+    }
+    return input.heightMm - cap - topPlateMm(input, system);
+  }
+  function buildingClearanceMm(input, system) {
+    return input.buildingEndClearanceMm ?? system.parameters.buildingEndClearanceMm ?? 20;
+  }
+  function railBuildingClearanceMm(input, system) {
+    return buildingClearanceMm(input, system) - (system.parameters.railClearanceTightMm ?? 0);
   }
   function wallPlateCode(capProfile) {
     if (capProfile === "VRR" || capProfile === "VRT") return "VRWT";
@@ -1749,6 +1806,7 @@
       corners,
       gap: input.gapMm,
       pla: input.plaMm || 0,
+      postLength: postCutMm(input, system),
       fixing: input.fixing,
       postProfile: input.postProfile,
       capProfile: input.capProfile,
@@ -1800,9 +1858,12 @@
         postAlongMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
         overhangMm: system.parameters.railEndOverhangMm ?? 25,
         jointGapMm: system.parameters.railJointGapMm ?? 3,
-        innerDeductMm: Number(base.innerDeduct ?? 0)
+        innerDeductMm: Number(base.innerDeduct ?? 0),
+        wallSetoffMm: input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55,
+        railClearanceMm: railBuildingClearanceMm(input, system)
       });
-      const holes = balusterHoles(bay.widthMm, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
+      const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
+      const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
       return {
         ...base,
         bay: bay.widthMm,
@@ -1822,20 +1883,40 @@
         holeCount: holes.count,
         holeSpacing: holes.spacingMm,
         holeFirst: holes.firstCutMm,
+        holeFirstEnd: holes.firstCutEndMm,
         holeMissing: holes.missing ? 1 : 0,
         holeDerived: holes.derivedPitch ? 1 : 0
       };
     });
-    const sectionContexts = sections.map((section) => ({
-      ...base,
-      sectionLength: section.slopeMm,
-      pitch: section.pitchDeg,
-      isFirstSection: section.isFirst,
-      isLastSection: section.isLast,
-      isFirst: section.isFirst,
-      isLast: section.isLast,
-      isEnd: section.isFirst || section.isLast
-    }));
+    const along = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
+    const capClear = buildingClearanceMm(input, system);
+    const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+    const joint = system.parameters.railJointGapMm ?? 3;
+    const overhang = system.parameters.railEndOverhangMm ?? 25;
+    const capExt = (atRunEnd, mitre, kind) => {
+      if (mitre) return 0;
+      if (!atRunEnd) return -joint;
+      const end = kind ?? "post";
+      const half = along / 2;
+      if (end === "building") return setoffMm + half - capClear;
+      if (end === "wall") return -wallPlateMm(system);
+      if (end === "corner" || end === "existing") return -joint;
+      return half + overhang;
+    };
+    const sectionContexts = sections.map((section, index) => {
+      const previous = index > 0 ? sections[index - 1] : void 0;
+      return {
+        ...base,
+        sectionLength: section.slopeMm,
+        pitch: section.pitchDeg,
+        isFirstSection: section.isFirst,
+        isLastSection: section.isLast,
+        isFirst: section.isFirst,
+        isLast: section.isLast,
+        isEnd: section.isFirst || section.isLast,
+        capLength: section.slopeMm + capExt(section.isFirst, previous?.transitionAfter === "mitre", input.startEnd) + capExt(section.isLast, section.transitionAfter === "mitre", input.finishEnd)
+      };
+    });
     const syncAggregates = () => {
       base.infillCount = infillCount;
       base.sumBottomRail = sums.bottomRail ?? 0;
@@ -1883,7 +1964,7 @@
     evaluateScope(1);
     syncAggregates();
     evaluateScope(2);
-    const lines = [...splitPostTops(mergeLines(raw), bays, system), ...endFittings(input, system)];
+    const lines = [...splitPostTops(mergeLines(splitCapStock(raw)), bays, system), ...endFittings(input, system)];
     const drawing = toDrawing(input, sections, bayDraw, system.postless);
     const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
     const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
@@ -1891,7 +1972,34 @@
       warnings.push({
         severity: "info",
         code: "building-overhang",
-        message: `The post is set ${setoff} mm off the building, to the outside face. The top rail overhangs that post by ${system.parameters.railEndOverhangMm ?? 25} mm. It does not run on to the wall. That choice is waiting on Matt.`
+        message: `A building end sets the post ${setoff} mm off the wall, to the outside face. The cap stops ${buildingClearanceMm(input, system)} mm off the wall and the top rail stops ${railBuildingClearanceMm(input, system)} mm off the wall.`
+      });
+    }
+    const freeEnd = (kind) => {
+      const end = kind ?? "post";
+      return end === "post" || end === "open";
+    };
+    if (system.parameters.railEndOverhangMm != null && (freeEnd(input.startEnd) || freeEnd(input.finishEnd))) {
+      warnings.push({
+        severity: "info",
+        code: "free-overhang",
+        message: `A free end overhangs the post by ${system.parameters.railEndOverhangMm} mm. That is waiting on Matt.`
+      });
+    }
+    if (system.parameters.balusterHeadroomMm) {
+      warnings.push({
+        severity: "info",
+        code: "baluster-headroom",
+        message: `Baluster length is the FFL height minus ${system.parameters.underspace ?? 68} mm deck gap, minus ${system.parameters.vrl3AboveGapMm ?? 24} mm, minus ${system.parameters.balusterHeadroomMm} mm. The last figure is the remainder on quote 13158, not a labeled profile size.`
+      });
+    }
+    const decking = input.deckingMm ?? system.parameters.deckingMm ?? 20;
+    const joist = input.joistMm ?? system.parameters.joistMm ?? 190;
+    if (input.fixing === "face" && faceDropMm(decking, joist, system).extended) {
+      warnings.push({
+        severity: "info",
+        code: "face-bolts",
+        message: `The face-fix screws need more post below the joist than the ${joist} mm joist provides, so the post is lengthened.`
       });
     }
     if (sections.some((section) => section.source.measure === "wall_to_wall") && input.startEnd !== "building" && input.finishEnd !== "building") {
@@ -2027,7 +2135,7 @@
     const line2 = {
       group: rule.group,
       code,
-      description: rule.description,
+      description: PROFILE_NAME[code] ?? rule.description,
       qty,
       unit: rule.unit,
       category: categoryOf(rule),
@@ -2049,9 +2157,11 @@
       } else if (Number(ctx.holeMissing) === 1) {
         line2.notes = [line2.notes, "First cut omitted: this system has no baluster width and hole pitch."].filter(Boolean).join(" ");
       } else {
-        const bottomFirst = Number(ctx.holeFirst);
-        const start = rule.role === "topInner" ? bottomFirst + Number(ctx.railStartExt) : bottomFirst;
-        const end = rule.role === "topInner" ? bottomFirst + Number(ctx.railEndExt) : bottomFirst;
+        const bottomStart = Number(ctx.holeFirst);
+        const bottomEnd = Number(ctx.holeFirstEnd ?? ctx.holeFirst);
+        const inset = Number(ctx.bottomRailCentres) ? 0 : Number(ctx.postAlong) / 2;
+        const start = rule.role === "topInner" ? bottomStart + Number(ctx.railStartExt) + inset : bottomStart;
+        const end = rule.role === "topInner" ? bottomEnd + Number(ctx.railEndExt) + inset : bottomEnd;
         line2.firstCutMm = Math.round(start);
         line2.firstCutEndMm = Math.round(end);
         line2.holeSpacingMm = Math.round(Number(ctx.holeSpacing));
@@ -2112,6 +2222,31 @@
       }));
     }
   }
+  var PROFILE_NAME = {
+    VPH2: "Post Heavy Duty",
+    VRE: "Rail Elliptical Top Outer",
+    "DRI2 P": "Rail Inner Top Punched 115mm Centres",
+    "VRL3 PU": "Rail Lower Punched 115mm Centres",
+    DTS3: "Baluster Standard",
+    AIR: "Infill Clip Concealed"
+  };
+  function splitCapStock(lines) {
+    const out = [];
+    for (const line2 of lines) {
+      const stock = line2.role === "cap" ? capStockMm(line2.code) : 0;
+      if (!stock || !line2.lengthMm || line2.lengthMm <= stock) {
+        out.push(line2);
+        continue;
+      }
+      let left = line2.lengthMm;
+      while (left > 0.5) {
+        const piece = Math.min(stock, left);
+        out.push({ ...line2, lengthMm: Math.round(piece) });
+        left -= piece;
+      }
+    }
+    return out;
+  }
   function mergeLines(lines) {
     const map = /* @__PURE__ */ new Map();
     for (const line2 of lines) {
@@ -2150,10 +2285,15 @@
       measureNote: measureLabel(section.source.measure),
       bays: [...bayDraw.values()].filter((bay) => bay.sectionIndex === section.index)
     }));
+    const deck = input.deckingMm ?? 20;
+    const joistDepth = input.joistMm ?? 190;
     return {
       heightMm: input.heightMm,
       postless,
       sections: drawn,
+      underspaceMm: 68,
+      faceDownMm: input.fixing === "face" ? deck + joistDepth : 0,
+      capAboveMm: 26,
       startLabel: endLabel(input.startEnd),
       finishLabel: endLabel(input.finishEnd),
       startPost: !postless && keepsEndPost(input.startEnd),
@@ -2287,6 +2427,9 @@
       finishEnd: endOf(body.finish_end)
     };
     if ((body.wall_setoff ?? "").trim()) input.wallSetoffMm = num2(body.wall_setoff);
+    if ((body.building_clearance ?? "").trim()) input.buildingEndClearanceMm = num2(body.building_clearance);
+    if ((body.decking ?? "").trim()) input.deckingMm = num2(body.decking);
+    if ((body.joist ?? "").trim()) input.joistMm = num2(body.joist);
     if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num2(body.bottom_deduct);
     if ((body.inner_deduct ?? "").trim()) input.innerDeductMm = num2(body.inner_deduct);
     if ((body.plate ?? "").trim()) input.basePlateOverride = body.plate.trim();
@@ -2348,6 +2491,9 @@
   // src/designer/svg.ts
   function renderElevation(model) {
     const height = model.heightMm;
+    const under = model.bare ? 0 : model.underspaceMm ?? 68;
+    const faceDown = model.bare ? 0 : model.faceDownMm ?? 0;
+    const capAbove = model.bare ? 0 : model.capAboveMm ?? 0;
     let horizontal = 0;
     let rise = 0;
     for (const section of model.sections) {
@@ -2357,11 +2503,11 @@
     if (horizontal <= 0) horizontal = 1;
     const margin = Math.max(70, horizontal * 0.04);
     const width = horizontal + margin * 2;
-    const drawnHeight = model.bare ? 0 : height;
-    const top = rise + drawnHeight + margin * 2;
+    const drawnHeight = model.bare ? 0 : height + capAbove;
+    const top = rise + drawnHeight + faceDown + margin * 2;
     const font = Math.max(16, Math.round(horizontal / 28));
     const parts = [];
-    const yOf = (riseAt, up) => top - margin - (riseAt + up);
+    const yOf = (riseAt, up) => top - margin - faceDown - (riseAt + up);
     let x = margin;
     let yRise = 0;
     let postIndex = 0;
@@ -2378,7 +2524,7 @@
       }
       const raked = Math.abs(section.pitchDeg) > 0.5 ? " raked" : "";
       parts.push(line(x0, yOf(y0, height), x1, yOf(y1, height), `rail${raked}`));
-      const under = Math.min(90, height * 0.08);
+      if (capAbove > 0) parts.push(line(x0, yOf(y0, height + capAbove), x1, yOf(y1, height + capAbove), `cap${raked}`));
       parts.push(line(x0, yOf(y0, under), x1, yOf(y1, under), `rail-bottom${raked}`));
       let along = 0;
       const slope = section.lengthMm || 1;
@@ -2390,7 +2536,7 @@
         const atRunStart = sectionIndex === 0 && bayIndex === 0;
         const drawPost = !model.postless && (!atRunStart || model.startPost !== false);
         if (drawPost) {
-          parts.push(line(bx0, yOf(by0, 0), bx0, yOf(by0, height), "post"));
+          parts.push(line(bx0, yOf(by0, -faceDown), bx0, yOf(by0, height), "post"));
           postIndex += 1;
           parts.push(`<text class="dim" x="${bx0 + 4}" y="${yOf(by0, height) - font}">P${postIndex} ${Math.round(bx0 - margin)}</text>`);
         }
@@ -2432,7 +2578,7 @@
         along += bay.widthMm;
       });
       if (!model.postless && model.finishPost !== false && sectionIndex === model.sections.length - 1) {
-        parts.push(line(x1, yOf(y1, 0), x1, yOf(y1, height), "post"));
+        parts.push(line(x1, yOf(y1, -faceDown), x1, yOf(y1, height), "post"));
         postIndex += 1;
         parts.push(`<text class="dim" x="${x1 + 4}" y="${yOf(y1, height) - font}">P${postIndex} ${Math.round(x1 - margin)}</text>`);
       }
@@ -2458,8 +2604,13 @@
     if (!model.bare) {
       parts.push(line(margin - 28, yOf(0, 0), margin - 28, yOf(0, height), "dimline"));
       parts.push(
-        `<text class="dim" x="${margin - 32}" y="${yOf(0, height / 2)}" text-anchor="end" transform="rotate(-90 ${margin - 32} ${yOf(0, height / 2)})">H ${Math.round(height)} mm from pitch line</text>`
+        `<text class="dim" x="${margin - 32}" y="${yOf(0, height / 2)}" text-anchor="end" transform="rotate(-90 ${margin - 32} ${yOf(0, height / 2)})">${Math.round(height)} mm to top of post</text>`
       );
+      parts.push(`<text class="dim" x="${margin}" y="${yOf(0, 0) + font}">FFL</text>`);
+      parts.push(`<text class="dim" x="${margin + 8}" y="${yOf(0, under) - 4}">${Math.round(under)} mm to bottom rail</text>`);
+      if (faceDown > 0) {
+        parts.push(`<text class="dim" x="${margin + 8}" y="${yOf(0, -faceDown / 2)}">${Math.round(faceDown)} mm below FFL</text>`);
+      }
     }
     const boxW = Math.ceil(width);
     const boxH = Math.ceil(top);
@@ -2467,7 +2618,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" class="elevation" viewBox="0 0 ${boxW} ${boxH}" width="${boxW}" height="${boxH}" preserveAspectRatio="xMinYMin meet" style="aspect-ratio:${boxW} / ${boxH}" role="img" aria-label="Balustrade elevation">
   <style>
     .pitch { stroke: #8a8175; stroke-width: 1; stroke-dasharray: 6 4; fill: none; }
-    .rail { stroke: #1e3a4c; stroke-width: 3; fill: none; }
+    .rail, .cap { stroke: #1e3a4c; stroke-width: 3; fill: none; }
+    .cap { stroke-width: 5; }
     .rail-bottom { stroke: #1e3a4c; stroke-width: 2; fill: none; }
     .post { stroke: #1e3a4c; stroke-width: 4; }
     .infill { stroke: #a24b2a; stroke-width: 2; }

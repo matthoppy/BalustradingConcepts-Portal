@@ -19,6 +19,10 @@ export function capsForInsert(inserts: string[]): CapProfile[] {
   return CAPS.filter((cap) => cap.inserts.some((insert) => inserts.includes(insert)));
 }
 
+export function capStockMm(code: string): number {
+  return CAPS.find((cap) => cap.code === code)?.stockMm ?? 6000;
+}
+
 const SQUARE = ["VPM2", "VPH2", "VPE"];
 const GLASS_SQUARE = ["VPC", "VPE2", "VPH2", "VPM2"];
 const RECESS = ["APS2", "APE2", "APQ2"];
@@ -39,15 +43,16 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
     insert: "DRI2",
     insertByCap: { ART: "DRI2 or DRH", PRR: "DRI2 or DRH", VRE: "DRI2 or DRH", VRR: "DRI2 or DRH", VRT: "DRI2 or DRH" },
     caps: capsForInsert(["DRI2", "DRH"]),
-    capCut: "insert",
+    capCut: "run",
     bottom: "VRL3",
     posts: SQUARE,
     infill: "DTS3 up to 1100 mm. DTH at 1200 mm when the barrier stops a fall.",
     residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1500, 1360, 1110] },
     fixings: FIX_FRAMED,
     unknown: [
-      "Bottom rail is still the measured bay. The sheet does not say whether that is post centres or the clear gap.",
-      "Cut deductions for the cap are Matt's workshop rules, not a figure printed as a cutting formula.",
+      "Baluster headroom of 23 mm is the remainder on quote 13158 (1000 − 68 − 24 − 885). It is not a labeled profile size.",
+      "TR 1009, 1049, 39, 79 and POST 1004 are on the V6 sheet and are not reproduced as drill marks.",
+      "A free end still overhangs the post by 25 mm. That is waiting on Matt.",
       "Crowd classes C1/C2, C5 and D are outside this sheet. Those jobs are Extreme.",
     ],
   }),

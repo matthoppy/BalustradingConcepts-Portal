@@ -292,6 +292,9 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
     finishEnd: endOf(body.finish_end),
   };
   if ((body.wall_setoff ?? "").trim()) input.wallSetoffMm = num(body.wall_setoff);
+  if ((body.building_clearance ?? "").trim()) input.buildingEndClearanceMm = num(body.building_clearance);
+  if ((body.decking ?? "").trim()) input.deckingMm = num(body.decking);
+  if ((body.joist ?? "").trim()) input.joistMm = num(body.joist);
   if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num(body.bottom_deduct);
   if ((body.inner_deduct ?? "").trim()) input.innerDeductMm = num(body.inner_deduct);
   if ((body.plate ?? "").trim()) input.basePlateOverride = body.plate.trim();

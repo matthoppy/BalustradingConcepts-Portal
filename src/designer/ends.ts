@@ -1,5 +1,5 @@
 import type { DesignInput, EndKind, MeasureRef, SectionInput, SystemDef } from "./types";
-import { evenSlatCount, evenSlatGap, punchedCount, punchedEndGap } from "./formula";
+import { evenSlatCount, evenSlatGap, punchedCount } from "./formula";
 import { pitchFromRiseGoing, resolveSegments } from "./stairs";
 
 /**
@@ -201,11 +201,12 @@ export interface WorkshopRail {
 
 /**
  * DRI2 top rail only. Bay width is centre to centre, along the rail.
- * A free end passes the post centre by half the post plus the overhang
- * (the overhang past the outer face). A joint stops short of the centre
- * by the joint gap, so two rails leave twice that gap, centred on the post.
+ * A free or open end passes the post centre by half the post plus the overhang
+ * (25 mm past the outer face). That free-end figure is still waiting on Matt.
+ * A joint stops short of the centre by the joint gap, so two rails leave twice
+ * that gap, centred on the post. A building end stops short of the wall by the
+ * rail clearance (19 mm on quote 13158) instead of using the free-end overhang.
  * The bottom rail does not use this. A wall bracket keeps the wall deduction.
- * A post set off a building is an end post: the rail overhangs it and does not run to the wall.
  */
 export function workshopTopRail(opts: {
   bayMm: number;
@@ -220,6 +221,10 @@ export function workshopTopRail(opts: {
   overhangMm: number;
   jointGapMm: number;
   innerDeductMm: number;
+  /** Building face to the outside face of a post set off the wall. */
+  wallSetoffMm?: number;
+  /** How far a building-end top rail stops short of the wall. */
+  railClearanceMm?: number;
 }): WorkshopRail {
   const startWall = opts.runStart && !opts.startMitre && opts.startEnd === "wall";
   const finishWall = opts.runFinish && !opts.endMitre && opts.finishEnd === "wall";
@@ -232,6 +237,7 @@ export function workshopTopRail(opts: {
     if (!atRunEnd) return -opts.jointGapMm;
     const end = kind ?? "post";
     if (end === "corner" || end === "existing") return -opts.jointGapMm;
+    if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
     return half + opts.overhangMm;
   };
   const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd);
@@ -243,8 +249,10 @@ export interface BalusterHoles {
   count: number;
   /** Centre to centre, along the rail. */
   spacingMm: number;
-  /** Bottom-rail end to the centre of the nearest baluster hole. The same at both ends. */
+  /** Bottom-rail start to the centre of the nearest baluster hole. Rounded down. */
   firstCutMm: number;
+  /** From the other end. The remainder, so the two cuts plus the pitch pattern fill the rail. */
+  firstCutEndMm: number;
   /** Punch pitch was not in the system data, so the spacing comes from the max clear gap. */
   derivedPitch: boolean;
   /** Width or a gap limit is missing, so a first cut would be a guess. */
@@ -259,20 +267,65 @@ export interface BalusterHoles {
  * The clear opening is pitch minus the baluster width, which is the sphere check.
  */
 export function balusterHoles(openingMm: number, pitchMm: number | undefined, widthMm: number | undefined, maxClearMm: number | undefined): BalusterHoles {
-  const blank: BalusterHoles = { count: 0, spacingMm: 0, firstCutMm: 0, derivedPitch: false, missing: true };
+  const blank: BalusterHoles = { count: 0, spacingMm: 0, firstCutMm: 0, firstCutEndMm: 0, derivedPitch: false, missing: true };
   if (!(openingMm > 0) || !(widthMm != null && widthMm > 0)) return blank;
   const maxClear = maxClearMm != null && maxClearMm >= 0 ? maxClearMm : pitchMm != null && pitchMm > 0 ? Math.max(0, pitchMm - widthMm) : -1;
   if (maxClear < 0) return blank;
   if (pitchMm != null && pitchMm > 0) {
     const count = punchedCount(openingMm, pitchMm, widthMm, maxClear);
     if (count < 1) return blank;
-    const endGap = punchedEndGap(openingMm, count, pitchMm, widthMm);
-    return { count, spacingMm: pitchMm, firstCutMm: endGap + widthMm / 2, derivedPitch: false, missing: false };
+    const leftover = openingMm - (count - 1) * pitchMm;
+    const firstCutMm = Math.floor(leftover / 2);
+    return { count, spacingMm: pitchMm, firstCutMm, firstCutEndMm: leftover - firstCutMm, derivedPitch: false, missing: false };
   }
   const count = evenSlatCount(openingMm, widthMm, maxClear);
   if (count < 1) return blank;
   const gap = evenSlatGap(openingMm, count, widthMm);
-  return { count, spacingMm: widthMm + gap, firstCutMm: gap + widthMm / 2, derivedPitch: true, missing: false };
+  return { count, spacingMm: widthMm + gap, firstCutMm: gap + widthMm / 2, firstCutEndMm: gap + widthMm / 2, derivedPitch: true, missing: false };
+}
+
+/** Face-fix drop below FFL. The bolt pattern can make this longer than decking plus joist. */
+export function faceDropMm(deckingMm: number, joistMm: number, system: SystemDef): { down: number; extended: boolean } {
+  const screwTop = system.parameters.faceScrewTopMm ?? 30;
+  const screwPitch = system.parameters.faceScrewPitchMm ?? 40;
+  const screwPast = system.parameters.faceScrewPastMm ?? 40;
+  const screws = joistMm >= 190 ? 4 : 3;
+  const cover = screwTop + (screws - 1) * screwPitch + screwPast;
+  const measured = deckingMm + joistMm;
+  const needed = deckingMm + cover;
+  return { down: Math.max(measured, needed), extended: needed > measured + 0.5 };
+}
+
+/** Top-fix plate thickness. Concrete or masonry stairs use the thicker offset plate. */
+export function topPlateMm(input: DesignInput, system: SystemDef): number {
+  const base = system.parameters.basePlateMm ?? 12;
+  const stair = system.parameters.stairPlateMm ?? base;
+  const pitched = input.sections.some((section) => section.pitchEntry === "steps" || Math.abs(section.pitchDeg ?? 0) > 0.5);
+  if (pitched && (input.substrate === "concrete" || input.substrate === "masonry")) return stair;
+  return base;
+}
+
+/**
+ * Post cut. Face fix is the height, minus the cap allowance, plus the drop below FFL.
+ * Top fix is the height, minus the cap allowance, minus the base plate.
+ */
+export function postCutMm(input: DesignInput, system: SystemDef): number {
+  const cap = system.parameters.postCapDeductMm ?? 0;
+  if (input.fixing === "face") {
+    const decking = input.deckingMm ?? system.parameters.deckingMm ?? 20;
+    const joist = input.joistMm ?? system.parameters.joistMm ?? 190;
+    return input.heightMm - cap + faceDropMm(decking, joist, system).down;
+  }
+  return input.heightMm - cap - topPlateMm(input, system);
+}
+
+/** Cap stops this far off a building. The top rail is tighter by railClearanceTightMm. */
+export function buildingClearanceMm(input: DesignInput, system: SystemDef): number {
+  return input.buildingEndClearanceMm ?? system.parameters.buildingEndClearanceMm ?? 20;
+}
+
+export function railBuildingClearanceMm(input: DesignInput, system: SystemDef): number {
+  return buildingClearanceMm(input, system) - (system.parameters.railClearanceTightMm ?? 0);
 }
 
 export function wallPlateCode(capProfile: string): string {

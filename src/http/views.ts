@@ -73,7 +73,7 @@ export function designerView(opts: {
       <section class="card">
         <h2>How it is built</h2>
         <div class="grid">
-          ${box("Barrier height (mm)", `<input name="height" value="${input.heightMm}" inputmode="decimal" ${lock}>`, "Straight up from the floor, or from the slope of a stair.")}
+          ${box("Height above FFL (mm)", `<input name="height" value="${input.heightMm}" inputmode="decimal" ${lock}>`, "To the top of the post. The post cut takes 26 mm off for the cap.")}
           ${fixingField(shape, input, lock)}
           ${shape.substrates ? box("What it fixes to", `<select name="substrate" ${lock}>${choices(SUBSTRATES, input.substrate)}</select>`) : hidden("substrate", input.substrate)}
           ${shape.posts && !system.sMaxMm ? box("Posts", `<input name="posts" value="${input.posts}" inputmode="numeric" ${lock}>`, "How many posts, including the ends.") : hidden("posts", String(input.posts))}
@@ -95,6 +95,9 @@ export function designerView(opts: {
         ${opts.editable ? `<p class="row noprint"><button type="button" id="add-flat">Add flat section</button><button type="button" class="ghost" id="add-stair">Add stair section</button></p>` : ""}
         ${shape.posts ? endSelect("finish_end", "End of the run", input.finishEnd, lock) : ""}
         ${shape.posts ? box("Building to outside of post (mm)", `<input name="wall_setoff" value="${input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55}" inputmode="decimal" ${lock}>`, "Used when an end is a building with the post set off. Measured to the outside face of the post.") : ""}
+        ${shape.posts ? box("Building end clearance (mm)", `<input name="building_clearance" value="${input.buildingEndClearanceMm ?? system.parameters.buildingEndClearanceMm ?? 20}" inputmode="decimal" ${lock}>`, "The cap stops this far off the wall. The top rail stops 1 mm closer.") : ""}
+        ${shape.posts ? box("Decking (mm)", `<input name="decking" value="${input.deckingMm ?? system.parameters.deckingMm ?? 20}" inputmode="decimal" ${lock}>`, "Face (side) fix only. Added to the joist for the post below FFL.") : ""}
+        ${shape.posts ? box("Joist (mm)", `<input name="joist" value="${input.joistMm ?? system.parameters.joistMm ?? 190}" inputmode="decimal" ${lock}>`, "Face (side) fix only. 20 mm decking plus 190 mm joist is 210 mm below FFL.") : ""}
       </section>
       <details class="card">
         <summary>Advanced</summary>
@@ -215,7 +218,7 @@ export function qtyText(qty: number, unit: string): string {
 }
 
 function fixingField(shape: StyleShape, input: DesignInput, lock: string): string {
-  const labels: Record<string, string> = { top: "Top fix", face: "Face fix" };
+  const labels: Record<string, string> = { top: "Top fix", face: "Face (side) fix" };
   if (shape.fixings.length === 1) {
     const only = shape.fixings[0] ?? "face";
     return box("Fixing", `<p>${labels[only]}</p>${hidden("fixing", only)}`, "This style only fixes this way.");
@@ -378,18 +381,25 @@ const BUILDER_SCRIPT = `<script>
 </script>`;
 
 /** Workshop columns. Lengths and first cuts are along the rail, including a stair. */
+function angleText(value: number | undefined): string {
+  return (value ?? 0).toFixed(1);
+}
+
 export function cutScheduleHtml(lines: BomLine[]): string {
-  const rails = lines.filter((line) => line.firstCutMm != null || line.wallEndCut || line.role === "bottomRail" || line.role === "topInner");
-  if (!rails.length) return "";
-  const rows = rails
+  const cuts = lines.filter((line) => line.group === "cut");
+  if (!cuts.length) return "";
+  const rows = cuts
     .map((line) => {
-      const angle = line.endAngleDeg || line.endAngle2Deg ? `${line.endAngleDeg ?? 0}° / ${line.endAngle2Deg ?? line.endAngleDeg ?? 0}°` : "square";
-      const first = line.wallEndCut ? "Wall bracket" : line.firstCutMm != null ? `${line.firstCutMm} / ${line.firstCutEndMm ?? line.firstCutMm}` : "";
-      return `<tr><td>${esc(line.code)}</td><td>${line.qty}</td><td>${line.lengthMm ?? ""}</td><td>${esc(first)}</td><td>${line.balusterQty ?? ""}</td><td>${line.holeSpacingMm ?? ""}</td><td>${esc(angle)}</td></tr>`;
+      const punch = line.wallEndCut
+        ? "Wall bracket"
+        : line.firstCutMm != null
+          ? `First cut ${line.firstCutMm}${line.firstCutEndMm != null ? ` / ${line.firstCutEndMm}` : ""}${line.balusterQty != null ? ` · Baluster qty ${line.balusterQty}` : ""}${line.holeSpacingMm != null ? ` · Hole spacing ${line.holeSpacingMm}` : ""}`
+          : "";
+      return `<tr><td>${esc(line.code)}</td><td>${esc(line.description)}</td><td>${line.lengthMm ?? ""}</td><td>${line.qty}</td><td>${angleText(line.endAngleDeg)}</td><td>${angleText(line.endAngle2Deg)}</td><td>${esc(punch)}</td></tr>`;
     })
     .join("");
-  return `<h2>Rail cuts</h2>
-    <table><thead><tr><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Baluster qty</th><th>Hole spacing</th><th>Angle</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `<h2>Cutting sheet</h2>
+    <table><thead><tr><th>Code</th><th>Description</th><th>Length</th><th>Qty</th><th>Angle L</th><th>Angle R</th><th>Punch / drilling</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 export function quoteLinks(jobId: number, versionId: number, status: string): string {

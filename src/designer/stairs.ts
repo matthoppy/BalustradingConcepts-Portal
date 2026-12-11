@@ -106,13 +106,14 @@ function segmentGeometry(source: SectionInput): {
     const steps = source.stepCount ?? 0;
     const riser = source.riserMm ?? 0;
     const tread = source.treadMm ?? 0;
-    const pitchDeg = pitchFromRiseGoing(riser, tread);
+    const sign = source.descends || (source.pitchDeg ?? 0) < 0 ? -1 : 1;
+    const pitchDeg = pitchFromRiseGoing(riser, tread) * sign;
     const slopeStep = Math.hypot(riser, tread);
     return {
       pitchDeg,
       slopeMm: steps * slopeStep,
       horizontalMm: steps * tread,
-      riseMm: steps * riser,
+      riseMm: steps * riser * sign,
     };
   }
   const pitchDeg = source.pitchDeg ?? 0;
@@ -155,7 +156,7 @@ function endCut(
   transition: "post" | "mitre" | "none",
   _which: "start" | "end",
 ): number {
-  if (!neighbour || transition === "none" || transition === "post") return roundAngle(segment.pitchDeg);
+  if (!neighbour || transition === "none" || transition === "post") return roundAngle(Math.abs(segment.pitchDeg));
   return roundAngle(Math.abs(segment.pitchDeg - neighbour.pitchDeg) / 2);
 }
 
@@ -188,12 +189,14 @@ function roundMm(n: number): number {
 export function postTopSchedule(
   bayPitches: number[],
   followPitch: boolean,
+  hasPost?: boolean[],
 ): PostTopCut[] {
   if (bayPitches.length === 0) return [];
   const angles: number[] = [];
   for (let i = 0; i <= bayPitches.length; i += 1) {
-    const left = i === 0 ? 0 : bayPitches[i - 1]!
-    const right = i === bayPitches.length ? 0 : bayPitches[i]!
+    if (hasPost && hasPost[i] === false) continue;
+    const left = i === 0 ? 0 : bayPitches[i - 1]!;
+    const right = i === bayPitches.length ? 0 : bayPitches[i]!;
     const top = followPitch ? Math.max(Math.abs(left), Math.abs(right)) : 0;
     angles.push(roundAngle(top));
   }

@@ -54,9 +54,17 @@ export function designerView(opts: {
   const systemJson = JSON.stringify(clientSystem).replaceAll("<", "\\u003c");
   return `<h1>${esc(system.name)}</h1>
     <div class="live-dock">
-      <div id="live-svg">${drawing}</div>
-      <p class="help">${limit ? `Posts are spaced in equal panels, none wider than ${limit} mm at this height.` : "The line follows what you type."} Calculate and save writes the bill and the cutting list.</p>
+      <div class="elev-tools">
+        <button type="button" id="elev-fit">Fit</button>
+        <button type="button" id="elev-in" aria-label="Zoom in">+</button>
+        <button type="button" id="elev-out" aria-label="Zoom out">−</button>
+        <button type="button" id="elev-undo" disabled>Undo</button>
+        <span id="elev-jumps"></span>
+      </div>
+      <div class="elev-viewport" id="elev-viewport"><div id="live-svg">${drawing}</div></div>
+      <p class="help">Tap an underlined dimension to change it. The drawing, the cutting list and the bill update together. ${limit ? `Posts stay inside ${limit} mm.` : ""} A rake is one straight line.</p>
     </div>
+    <div id="live-cuts"></div>
     <p class="muted">${esc(system.summary)}</p>
     ${system.completeness !== "complete" ? `<div class="warn">${esc(system.name)} is not fully set up, so some lines may be missing. A manual price can be added under Advanced.</div>` : ""}
     ${opts.error ? `<div class="warn">${esc(opts.error)}</div>` : ""}
@@ -91,7 +99,7 @@ export function designerView(opts: {
       </section>
       <section class="card" id="sections">
         <h2>The run</h2>
-        <p class="help">Add each straight piece in order. A flat piece asks for the length. A stair piece asks how you measured it, then either an angle or the steps.</p>
+        <p class="help">Add each straight piece in the order you walk it. Start at the top post, add the flat landing, then a stair that descends. A positive angle still rises when Direction is Rises.</p>
         ${shape.posts ? endSelect("start_end", "Start of the run", input.startEnd, lock) : ""}
         ${sections.map((section, index) => sectionCard(section, index, sections.length, lock)).join("")}
         ${opts.editable ? `<p class="row noprint"><button type="button" id="add-flat">Add flat section</button><button type="button" class="ghost" id="add-stair">Add stair section</button></p>` : ""}
@@ -100,6 +108,8 @@ export function designerView(opts: {
         ${shape.posts ? box("Building end clearance (mm)", `<input name="building_clearance" value="${input.buildingEndClearanceMm ?? system.parameters.buildingEndClearanceMm ?? 20}" inputmode="decimal" ${lock}>`, "The cap stops this far off the wall. The top rail stops 1 mm closer.") : ""}
         ${shape.posts ? box("Decking (mm)", `<input name="decking" value="${input.deckingMm ?? system.parameters.deckingMm ?? 20}" inputmode="decimal" ${lock}>`, "Face (side) fix only. Added to the joist for the post below FFL.") : ""}
         ${shape.posts ? box("Joist (mm)", `<input name="joist" value="${input.joistMm ?? system.parameters.joistMm ?? 190}" inputmode="decimal" ${lock}>`, "Face (side) fix only. 20 mm decking plus 190 mm joist is 210 mm below FFL.") : ""}
+        ${shape.posts ? box("Plate clearance past the edge (mm)", `<input name="plate_clearance" value="${input.plateClearanceMm ?? 0}" inputmode="decimal" ${lock}>`, "Used when an end is the stringer or deck edge. 0 keeps the base plate flush with the end. The post centre sits back by half the plate.") : ""}
+        ${box("Bottom rail gap (mm)", `<input name="underspace" value="${input.underspaceMm ?? system.parameters.underspace ?? 68}" inputmode="decimal" ${lock}>`, "Vertical gap from the fixing surface up to the bottom rail. The deck default is 68. This is not the height of the stringer.")}
       </section>
       <details class="card">
         <summary>Advanced</summary>
@@ -139,6 +149,7 @@ function liveDrawing(system: SystemDef, input: DesignInput, result: DesignResult
 
 const ENDS: Array<[string, string]> = [
   ["post", "End post"],
+  ["edge", "End of stringer or deck, plate stays on"],
   ["building", "Building, post set off"],
   ["wall", "Wall bracket"],
   ["corner", "Corner, shared with another run"],
@@ -192,7 +203,7 @@ function bomTable(lines: BomLine[], priced: PricedQuote | null, showSell: boolea
         `<tr><td>MANUAL</td><td>${esc(row.line.description)}</td><td>1 pc</td><td></td><td></td>${showSell ? `<td>${priceText(row, "sell")}</td>` : ""}${showCost ? `<td>${priceText(row, "cost")}</td>` : ""}</tr>`,
     )
     .join("");
-  return `<table>
+  return `<table id="bom-table">
     <thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Cut mm</th><th>Ends</th>${showSell ? "<th>Sell</th>" : ""}${showCost ? "<th>Cost</th>" : ""}</tr></thead>
     <tbody>${rows}${manual}</tbody>
   </table>`;
@@ -266,7 +277,8 @@ function sectionCard(section: SectionInput, index: number | string, total: numbe
       ${box("How did you measure the length?", `<select name="s${i}_length_kind" ${lock}>${option("slope", "Along the rail", section.lengthKind !== "horizontal")}${option("horizontal", "Horizontal going", section.lengthKind === "horizontal")}</select>`)}
       ${box("Pitch from", `<select name="s${i}_pitch_entry" class="pitch-entry" ${lock}>${option("angle", "An angle", !steps)}${option("steps", "The steps", steps)}</select>`)}
       <div class="when-angle pitch-angle">${box("Length (mm)", `<input name="s${i}_length" value="${section.lengthMm || ""}" inputmode="decimal" ${lock}>`)}</div>
-      <div class="pitch-angle">${box("Angle (degrees)", `<input name="s${i}_pitch" value="${section.pitchDeg || ""}" inputmode="decimal" ${lock}>`, "Degrees above horizontal.")}</div>
+      ${box("Direction", `<select name="s${i}_down" ${lock}>${option("0", "Rises", (section.pitchDeg ?? 0) >= 0 && !section.descends)}${option("1", "Descends", (section.pitchDeg ?? 0) < 0 || !!section.descends)}</select>`, "Rises climbs from the start of this piece. Descends drops, so the flat landing can sit at the top.")}
+      <div class="pitch-angle">${box("Angle (degrees)", `<input name="s${i}_pitch" value="${section.pitchDeg ? Math.abs(section.pitchDeg) : ""}" inputmode="decimal" ${lock}>`, "Degrees from horizontal. Use Descends for a flight that drops away from the top.")}</div>
       <div class="pitch-steps grid">
         ${box("Number of steps", `<input name="s${i}_steps" value="${section.stepCount || ""}" inputmode="numeric" ${lock}>`)}
         ${box("Riser (mm)", `<input name="s${i}_riser" value="${section.riserMm || ""}" inputmode="decimal" ${lock}>`)}
@@ -286,7 +298,8 @@ function sectionCard(section: SectionInput, index: number | string, total: numbe
         <summary>More options</summary>
         ${box("Join to the next section", `<select name="s${i}_transition" ${lock}>${option("post", "Plumb post", section.transitionAfter !== "mitre")}${option("mitre", "Mitre the rails", section.transitionAfter === "mitre")}</select>`, "A plumb post stands upright. A mitre cuts the rails where the slope changes.")}
         ${box("Corner in plan", `<select name="s${i}_corner" ${lock}>${option("0", "No", !section.cornerAfter)}${option("1", "Yes, a 90° turn", !!section.cornerAfter)}</select>`)}
-        ${box("Panel count", `<input name="s${i}_bays" value="${section.bays ?? ""}" inputmode="numeric" ${lock} placeholder="Automatic">`, "Leave blank. The style splits the length into equal panels.")}
+        ${hidden(`s${i}_widths`, section.bayWidthsMm?.join(",") ?? "")}
+        ${box("Panel count", `<input name="s${i}_bays" value="${section.bays ?? ""}" inputmode="numeric" ${lock} placeholder="Automatic">`, "Leave blank. The style splits the length into equal panels. A mitre does not get a post unless the span needs one.")}
       </details>
     </div>
   </article>`;
@@ -370,9 +383,9 @@ const BUILDER_SCRIPT = `<script>
     const stair = kind === "stair";
     article.innerHTML = '<div class="row"><h2></h2><button type="button" class="ghost remove-section">Remove</button></div>'
       + (stair
-        ? '<input type="hidden" name="sINDEX_kind" value="stair"><div><label>Length is measured to</label><select name="sINDEX_measure"><option value="centres">Post centres</option><option value="post_face">Outside of the post</option><option value="plate_edge">Edge of the base plate</option><option value="wall_face">Wall face</option><option value="wall_to_wall">Wall to wall</option></select></div><div><label>How did you measure the length?</label><select name="sINDEX_length_kind"><option value="slope">Along the rail</option><option value="horizontal">Horizontal going</option></select></div><div><label>Pitch from</label><select name="sINDEX_pitch_entry" class="pitch-entry"><option value="angle">An angle</option><option value="steps">The steps</option></select></div><div class="when-angle pitch-angle"><div><label>Length (mm)</label><input name="sINDEX_length" inputmode="decimal"></div></div><div class="pitch-angle"><div><label>Angle (degrees)</label><input name="sINDEX_pitch" inputmode="decimal"></div></div><div class="pitch-steps grid"><div><label>Number of steps</label><input name="sINDEX_steps" inputmode="numeric"></div><div><label>Riser (mm)</label><input name="sINDEX_riser" inputmode="decimal"></div><div><label>Going (mm)</label><input name="sINDEX_tread" inputmode="decimal"></div></div>'
+        ? '<input type="hidden" name="sINDEX_kind" value="stair"><div><label>Length is measured to</label><select name="sINDEX_measure"><option value="centres">Post centres</option><option value="post_face">Outside of the post</option><option value="plate_edge">Edge of the base plate</option><option value="wall_face">Wall face</option><option value="wall_to_wall">Wall to wall</option></select></div><div><label>How did you measure the length?</label><select name="sINDEX_length_kind"><option value="slope">Along the rail</option><option value="horizontal">Horizontal going</option></select></div><div><label>Pitch from</label><select name="sINDEX_pitch_entry" class="pitch-entry"><option value="angle">An angle</option><option value="steps">The steps</option></select></div><div class="when-angle pitch-angle"><div><label>Length (mm)</label><input name="sINDEX_length" inputmode="decimal"></div></div><div><label>Direction</label><select name="sINDEX_down"><option value="0">Rises</option><option value="1">Descends</option></select></div><div class="pitch-angle"><div><label>Angle (degrees)</label><input name="sINDEX_pitch" inputmode="decimal"></div></div><div class="pitch-steps grid"><div><label>Number of steps</label><input name="sINDEX_steps" inputmode="numeric"></div><div><label>Riser (mm)</label><input name="sINDEX_riser" inputmode="decimal"></div><div><label>Going (mm)</label><input name="sINDEX_tread" inputmode="decimal"></div></div>'
         : '<input type="hidden" name="sINDEX_kind" value="flat"><input type="hidden" name="sINDEX_length_kind" value="horizontal"><input type="hidden" name="sINDEX_pitch_entry" value="angle"><input type="hidden" name="sINDEX_pitch" value="0"><div><label>Length is measured to</label><select name="sINDEX_measure"><option value="centres">Post centres</option><option value="post_face">Outside of the post</option><option value="plate_edge">Edge of the base plate</option><option value="wall_face">Wall face</option><option value="wall_to_wall">Wall to wall</option></select></div><div><label>Length (mm)</label><input name="sINDEX_length" inputmode="decimal"></div>')
-      + '<div class="join" data-join><details><summary>More options</summary><div><label>Join to the next section</label><select name="sINDEX_transition"><option value="post">Plumb post</option><option value="mitre">Mitre the rails</option></select></div><div><label>Corner in plan</label><select name="sINDEX_corner"><option value="0">No</option><option value="1">Yes, a 90° turn</option></select></div><div><label>Panel count</label><input name="sINDEX_bays" inputmode="numeric" placeholder="Automatic"></div></details></div>';
+      + '<div class="join" data-join><details><summary>More options</summary><div><label>Join to the next section</label><select name="sINDEX_transition"><option value="post">Plumb post</option><option value="mitre">Mitre the rails</option></select></div><div><label>Corner in plan</label><select name="sINDEX_corner"><option value="0">No</option><option value="1">Yes, a 90° turn</option></select></div><input type="hidden" name="sINDEX_widths" value=""><div><label>Panel count</label><input name="sINDEX_bays" inputmode="numeric" placeholder="Automatic"></div></details></div>';
     return article;
   }
   document.getElementById("add-flat")?.addEventListener("click", () => { root.insertBefore(blank("flat"), root.querySelector(".row.noprint")); joins(); redraw(); });

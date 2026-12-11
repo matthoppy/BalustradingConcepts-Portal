@@ -298,7 +298,18 @@ tr:last-child td { border-bottom:0; }
 .split { display:grid; grid-template-columns:1.2fr .8fr; gap:.8rem; }
 svg.elevation, .sketch svg { width:100%; height:auto; background:#fff; border:1px solid var(--line); border-radius:10px; }
 .live-dock { position:sticky; top:var(--top); z-index:15; background:rgba(255,255,255,.96); backdrop-filter:blur(8px); padding:.35rem 0 .55rem; margin:0 0 .8rem; border-bottom:1px solid var(--line); }
-.live-dock svg.elevation { width:100%; max-width:100%; height:auto; max-height:none; display:block; }
+.live-dock svg.elevation { width:100%; max-width:none; height:auto; max-height:none; display:block; border:0; border-radius:0; }
+.elev-tools { display:flex; gap:.4rem; flex-wrap:wrap; align-items:center; margin:0 0 .4rem; }
+.elev-tools button { min-height:44px; min-width:44px; }
+.elev-viewport { overflow:auto; max-height:72vh; background:#fff; border:1px solid var(--line); border-radius:10px; touch-action:pan-x pan-y; }
+.elev-viewport svg.elevation text.edit { cursor:pointer; }
+#elev-jumps { display:flex; gap:.35rem; flex-wrap:wrap; }
+#live-cuts { margin:.6rem 0 1rem; }
+.elev-editor { position:fixed; z-index:40; font-size:16px; min-width:6rem; min-height:44px; padding:.35rem .5rem; }
+@media (max-width: 720px) {
+  .live-dock { position:static; }
+  .elev-viewport { max-height:68vh; }
+}
 .design-form input[type="hidden"] { display:none; }
 .design-form input, .design-form select, .design-form textarea { min-height:48px; font-size:1.05rem; }
 .design-form textarea { min-height:7rem; }

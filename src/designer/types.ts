@@ -3,8 +3,8 @@ export type Fixing = "face" | "top";
 export type HeightDatum = "post" | "cap";
 /** Where the typed length was taken. Centres need no extra inset. */
 export type MeasureRef = "centres" | "post_face" | "plate_edge" | "wall_face" | "wall_to_wall";
-/** What the run terminates into. Default is an end post. "building" is a post set off the wall. */
-export type EndKind = "post" | "wall" | "corner" | "existing" | "open" | "building";
+/** What the run terminates into. Default is an end post. "building" is a post set off the wall. "edge" keeps the whole base plate on the stringer or deck. */
+export type EndKind = "post" | "wall" | "corner" | "existing" | "open" | "building" | "edge";
 export type Occupancy = "housing" | "other" | "pool";
 /** housing = Residential F4, other = Commercial F4, pool = F9, none = no barrier checks. */
 export type BarrierRule = "housing" | "other" | "pool" | "none";
@@ -38,6 +38,14 @@ export interface SectionInput {
   transitionAfter?: "post" | "mitre";
   /** How this section's length was measured. Omitted means post centres. */
   measure?: MeasureRef;
+  /** Stair goes down from the start of this section. The pitch is stored negative as well. */
+  descends?: boolean;
+  /** Length before an end inset. Set on the calculated copy so the drawing can show the typed figure. */
+  typedLengthMm?: number;
+  /** A mitre after this section lands on a post. Otherwise the bend is a kink with no post. */
+  jointPost?: boolean;
+  /** Panels were chosen by the span rule. */
+  autoSpan?: boolean;
 }
 
 export interface HoleSpec {
@@ -110,6 +118,13 @@ export interface DesignInput {
   deckingMm?: number;
   /** Face-fix joist depth. Omitted uses 190 mm. */
   joistMm?: number;
+  /**
+   * Extra millimetres past the base plate before the stringer or deck edge.
+   * Omitted is 0: the plate edge is flush with the end and does not oversail.
+   */
+  plateClearanceMm?: number;
+  /** Bottom rail above the fixing surface. Omitted uses the style default, 68 mm. */
+  underspaceMm?: number;
 }
 
 export interface Rule {
@@ -249,6 +264,10 @@ export interface BayDrawing {
   infill: InfillMark[];
   glass?: { xMm: number; widthMm: number; heightMm: number };
   bottomRailMm?: number;
+  postAtStart?: boolean;
+  postAtEnd?: boolean;
+  /** True when the bay width came from equal span, so editing it becomes a manual override. */
+  auto?: boolean;
 }
 
 export interface SectionDrawing {
@@ -265,6 +284,11 @@ export interface SectionDrawing {
   measureNote?: string;
   /** Bottom rail above the fixing surface, vertical millimetres. */
   underspaceMm?: number;
+  /** Typed length before an end was pulled back to the post centre. */
+  typedLengthMm?: number;
+  riserMm?: number;
+  treadMm?: number;
+  stepCount?: number;
 }
 
 export interface DrawingModel {
@@ -292,6 +316,21 @@ export interface DrawingModel {
   /** False omits the post at that end (wall, open, shared or existing). */
   startPost?: boolean;
   finishPost?: boolean;
+  fixing?: Fixing;
+  substrate?: string;
+  deckingMm?: number;
+  joistMm?: number;
+  postWidthMm?: number;
+  plateCode?: string;
+  plateAlongMm?: number;
+  plateAcrossMm?: number;
+  plateThickMm?: number;
+  plateClearanceMm?: number;
+  colourName?: string;
+  systemName?: string;
+  finishGroup?: string;
+  startEnd?: EndKind;
+  finishEnd?: EndKind;
 }
 
 export interface GlassPane {

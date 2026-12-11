@@ -975,23 +975,88 @@ describe("flat landing then a raked flight", () => {
       capProfile: "VRE",
       postProfile: "VPH2",
       startEnd: "post",
-      finishEnd: "post",
+      finishEnd: "edge",
+      plateClearanceMm: 0,
       sections: [
         { lengthMm: 275, lengthKind: "horizontal", pitchDeg: 0, transitionAfter: "mitre", measure: "centres" },
-        { lengthMm: 4535, lengthKind: "slope", pitchDeg: 37.5, measure: "plate_edge" },
+        { lengthMm: 4535, lengthKind: "slope", pitchDeg: -37.5, measure: "centres" },
       ],
     });
     expect(suntory.drawing.capTopMm).toBe(950);
     expect(suntory.drawing.baseAboveMm).toBe(70);
     expect(suntory.drawing.postTopMm).toBe(924);
-    expect(qty(suntory, "VPH2", 842)).toBe(6);
-    expect(qty(suntory, "DTS3", 739)).toBe(38);
-    expect(qty(suntory, "VRE", 4528)).toBe(1);
+    expect(suntory.drawing.sections[0]?.pitchDeg).toBeCloseTo(0, 2);
+    expect(suntory.drawing.sections[0]?.riseMm).toBe(0);
+    expect(suntory.drawing.sections[1]?.pitchDeg).toBeCloseTo(-37.5, 2);
+    expect(suntory.drawing.sections[1]?.lengthMm).toBeCloseTo(4535 - 45, 0);
+    expect(suntory.drawing.sections[1]!.riseMm).toBeLessThan(0);
+    expect(suntory.meta.posts).toBe(5);
+    expect(qty(suntory, "VPH2", 842)).toBe(5);
+    const square = suntory.lines.find((item) => item.code === "VPH2" && item.description.includes("square"));
+    const raked = suntory.lines.find((item) => item.code === "VPH2" && item.description.includes("top cut"));
+    expect(square?.qty).toBe(1);
+    expect(raked?.qty).toBe(4);
+    expect(raked?.endAngle2Deg).toBeCloseTo(37.5, 1);
     expect(qty(suntory, "VRE", 325)).toBe(1);
-    expect(suntory.drawing.sections[1]?.lengthMm).toBeCloseTo(4535 - 115 / 2, 0);
+    expect(qty(suntory, "VRE", 4540)).toBe(1);
+    expect(suntory.lines.filter((item) => item.code === "VRE")).toHaveLength(2);
+    expect(qty(suntory, "DTS3", 739)).toBeGreaterThan(0);
     expect(suntory.warnings.some((warning) => warning.code === "height-datum" && warning.message.includes("vertical"))).toBe(true);
+    expect(suntory.warnings.some((warning) => warning.code === "plate-on-edge" && warning.message.includes("90"))).toBe(true);
+    expect(suntory.warnings.some((warning) => warning.code === "straight-rake")).toBe(true);
+    expect(suntory.warnings.some((warning) => warning.message.includes("no post"))).toBe(true);
     const svg = renderElevation(suntory.drawing);
     expect(svg).toContain("950 mm to top of cap");
     expect(svg).toContain("70 mm stringer");
+    expect(svg).toContain("4535 to stringer end");
+    expect(svg).toContain("one straight line");
+    const rails = [...svg.matchAll(/<line class="rail( raked)?" x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)"/g)];
+    expect(rails).toHaveLength(2);
+    expect(svg.match(/class="rail raked"/g)).toHaveLength(1);
+    expect(svg.match(/class="cap raked"/g)).toHaveLength(1);
+    const flatY1 = Number(rails[0]?.[3]);
+    const flatY2 = Number(rails[0]?.[5]);
+    const rakeY1 = Number(rails[1]?.[3]);
+    const rakeY2 = Number(rails[1]?.[5]);
+    expect(flatY1).toBeCloseTo(flatY2, 0);
+    expect(rakeY2).toBeGreaterThan(rakeY1);
+    const bendX = Number(rails[0]?.[4]);
+    const posts = [...svg.matchAll(/<line class="post" x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)"/g)];
+    expect(posts).toHaveLength(5);
+    expect(posts.every((post) => Math.abs(Number(post[1]) - bendX) > 2)).toBe(true);
+    const rakePosts = posts.filter((post) => Number(post[1]) > bendX + 2);
+    const x1 = Number(rails[1]?.[2]);
+    const yA = Number(rails[1]?.[3]);
+    const x2 = Number(rails[1]?.[4]);
+    const yB = Number(rails[1]?.[5]);
+    for (const post of rakePosts) {
+      const px = Number(post[1]);
+      const top = Number(post[4]);
+      const onLine = yA + ((yB - yA) * (px - x1)) / (x2 - x1);
+      expect(top).toBeCloseTo(onLine, 0);
+    }
+    const parsed = parseDesignForm({
+      height: "950",
+      height_to: "cap",
+      base_above: "70",
+      fixing: "top",
+      substrate: "timber",
+      cap: "VRE",
+      post: "VPH2",
+      finish_end: "edge",
+      plate_clearance: "0",
+      s0_kind: "flat",
+      s0_length: "275",
+      s0_measure: "centres",
+      s0_transition: "mitre",
+      s1_kind: "stair",
+      s1_length: "4535",
+      s1_length_kind: "slope",
+      s1_pitch: "37.5",
+      s1_down: "1",
+    });
+    expect(parsed.input.finishEnd).toBe("edge");
+    expect(parsed.input.sections[1]?.pitchDeg).toBeCloseTo(-37.5, 2);
+    expect(parsed.input.sections[1]?.descends).toBe(true);
   });
 });

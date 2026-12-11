@@ -1,5 +1,6 @@
 import type { DesignInput, EndKind, MeasureRef, SectionInput, SystemDef } from "./types";
 import { evenSlatCount, evenSlatGap, punchedCount } from "./formula";
+import { plateFootprintMm, resolvePlates } from "./plates";
 import { pitchFromRiseGoing, resolveSegments } from "./stairs";
 
 /**
@@ -53,7 +54,7 @@ export function railEndDeduct(kind: EndKind | undefined, capDeduct: number, wall
 
 export function keepsEndPost(kind: EndKind | undefined): boolean {
   const end = kind ?? "post";
-  return end === "post" || end === "building";
+  return end === "post" || end === "building" || end === "edge";
 }
 
 export function endCapCount(input: DesignInput): number {
@@ -76,6 +77,8 @@ export function endLabel(kind: EndKind | undefined): string {
       return "Existing balustrade";
     case "open":
       return "Open end";
+    case "edge":
+      return "Stringer or deck edge";
     default:
       return "End post";
   }
@@ -118,9 +121,10 @@ function dropsPost(kind: EndKind | undefined): boolean {
 
 /**
  * Copy used only for calculation. Typed lengths stay on the saved input.
- * A face or plate measurement is moved back to post centres, then the usual
- * rail tuck is applied. Sections without a panel override are split into
- * equal bays that stay inside the style's maximum span.
+ * A face or plate measurement is moved back to post centres. An edge end
+ * pulls the last length back by half the real base plate, plus any clearance,
+ * so the whole plate stays on the stringer. Mitred sections share one span
+ * run: a bend gets a post only when a post lands on it.
  */
 export function prepareMeasuredInput(system: SystemDef, input: DesignInput): DesignInput {
   const postAlong = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
@@ -129,28 +133,31 @@ export function prepareMeasuredInput(system: SystemDef, input: DesignInput): Des
   const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
   const start = input.startEnd ?? "post";
   const finish = input.finishEnd ?? "post";
+  const footprint = plateFootprintMm(resolvePlates(system.code, input).inline);
+  const edgeAlong = footprint?.along ?? postAlong;
+  const clearance = input.plateClearanceMm ?? 0;
   const last = input.sections.length - 1;
-  const sections = input.sections.map((section, index) => adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff));
+  const sections = input.sections.map((section, index) =>
+    adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff, edgeAlong, clearance),
+  );
   const next: DesignInput = { ...input, sections };
   const limit = spanLimitMm(system, input);
   if (system.postless || limit == null) return next;
-  const resolved = resolveSegments(sections);
-  let panels = 0;
-  next.sections = sections.map((section, index) => {
-    const slope = resolved[index]?.slopeMm ?? section.lengthMm;
-    if ((section.bays && section.bays > 0) || (section.bayWidthsMm && section.bayWidthsMm.length > 0)) {
-      panels += section.bays && section.bays > 0 ? section.bays : section.bayWidthsMm!.length;
-      return section;
-    }
-    const count = equalPanelCount(slope, limit);
-    panels += count;
-    return { ...section, bays: count };
-  });
-  let posts = panels + 1;
-  if (dropsPost(start)) posts -= 1;
-  if (dropsPost(finish)) posts -= 1;
-  next.posts = Math.max(0, posts);
+  next.posts = assignSpans(next.sections, limit, start, finish);
   return next;
+}
+
+function typedLengthOf(section: SectionInput): number {
+  if (section.pitchEntry === "steps") {
+    return (section.stepCount ?? 0) * Math.hypot(section.riserMm ?? 0, section.treadMm ?? 0);
+  }
+  return section.lengthMm;
+}
+
+function alongLoss(section: SectionInput, setback: number): number {
+  const pitch = Math.abs(section.pitchDeg ?? 0);
+  if (section.lengthKind === "horizontal" && pitch > 0.5) return setback * Math.cos((pitch * Math.PI) / 180);
+  return setback;
 }
 
 function adjustSection(
@@ -163,28 +170,118 @@ function adjustSection(
   plate: number,
   wall: number,
   wallSetoff: number,
+  edgeAlong: number,
+  clearance: number,
 ): SectionInput {
   const measure = section.measure ?? "centres";
-  if (measure === "centres") return section;
+  const typed = typedLengthOf(section);
   let loss = 0;
-  if (isFirst) loss += centreInset(start, measure, postAlong, plate, wall, wallSetoff);
-  if (isLast) loss += centreInset(finish, measure, postAlong, plate, wall, wallSetoff);
-  if (loss <= 0) return section;
+  const edgeSetback = edgeAlong / 2 + clearance;
+  if (isFirst) {
+    loss += start === "edge" ? alongLoss(section, edgeSetback) : measure === "centres" ? 0 : centreInset(start, measure, postAlong, plate, wall, wallSetoff);
+  }
+  if (isLast) {
+    loss += finish === "edge" ? alongLoss(section, edgeSetback) : measure === "centres" ? 0 : centreInset(finish, measure, postAlong, plate, wall, wallSetoff);
+  }
+  if (loss <= 0) return { ...section, typedLengthMm: typed > 0 ? typed : section.lengthMm };
   if (section.pitchEntry === "steps") {
-    const steps = section.stepCount ?? 0;
-    const riser = section.riserMm ?? 0;
-    const tread = section.treadMm ?? 0;
-    const slope = steps * Math.hypot(riser, tread);
+    const sign = section.descends || (section.pitchDeg ?? 0) < 0 ? -1 : 1;
     return {
       ...section,
+      typedLengthMm: typed,
       pitchEntry: "angle",
-      pitchDeg: pitchFromRiseGoing(riser, tread),
+      pitchDeg: pitchFromRiseGoing(section.riserMm ?? 0, section.treadMm ?? 0) * sign,
       lengthKind: "slope",
-      lengthMm: Math.max(1, slope - loss),
+      lengthMm: Math.max(1, typed - loss),
     };
   }
-  if (!(section.lengthMm > 0)) return section;
-  return { ...section, lengthMm: Math.max(1, section.lengthMm - loss) };
+  if (!(section.lengthMm > 0)) return { ...section, typedLengthMm: typed };
+  return { ...section, typedLengthMm: typed, lengthMm: Math.max(1, section.lengthMm - loss) };
+}
+
+function slopeOf(section: SectionInput): number {
+  return resolveSegments([section])[0]?.slopeMm ?? section.lengthMm;
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+/**
+ * Posts are spaced along each chain of mitred sections, not restarted at the bend.
+ * The bend is a kink. It is a post only when an equal station lands on it.
+ */
+function assignSpans(sections: SectionInput[], limit: number, start: EndKind, finish: EndKind): number {
+  const chains: number[][] = [];
+  let current: number[] = [];
+  sections.forEach((section, index) => {
+    current.push(index);
+    const joins = index < sections.length - 1 && (section.transitionAfter ?? "post") === "mitre" && !section.cornerAfter;
+    if (!joins) {
+      chains.push(current);
+      current = [];
+    }
+  });
+  let posts = 0;
+  chains.forEach((chain, chainIndex) => {
+    const manual = chain.some((index) => {
+      const section = sections[index]!;
+      return (section.bayWidthsMm != null && section.bayWidthsMm.length > 0) || (section.bays != null && section.bays > 0);
+    });
+    const chainPosts = chain.length > 1 && !manual ? equalChain(sections, chain, limit) : manualOrSingle(sections, chain, limit);
+    posts += chainPosts - (chainIndex > 0 ? 1 : 0);
+  });
+  if (dropsPost(start)) posts -= 1;
+  if (dropsPost(finish)) posts -= 1;
+  return Math.max(0, posts);
+}
+
+function manualOrSingle(sections: SectionInput[], chain: number[], limit: number): number {
+  let panels = 0;
+  for (const index of chain) {
+    const section = sections[index]!;
+    if (section.bayWidthsMm && section.bayWidthsMm.length > 0) {
+      panels += section.bayWidthsMm.length;
+      continue;
+    }
+    if (section.bays && section.bays > 0) {
+      panels += section.bays;
+      continue;
+    }
+    const count = equalPanelCount(slopeOf(section), limit);
+    sections[index] = { ...section, bays: count, autoSpan: true };
+    panels += count;
+  }
+  return panels + 1 - (chain.length - 1);
+}
+
+function equalChain(sections: SectionInput[], chain: number[], limit: number): number {
+  const slopes = chain.map((index) => slopeOf(sections[index]!));
+  const total = slopes.reduce((sum, slope) => sum + slope, 0);
+  const count = equalPanelCount(total, limit);
+  const step = total / count;
+  const stations = Array.from({ length: count + 1 }, (_, index) => round2(index * step));
+  stations[stations.length - 1] = round2(total);
+  let cursor = 0;
+  chain.forEach((index, chainPos) => {
+    const section = sections[index]!;
+    const slope = slopes[chainPos]!;
+    const startAt = cursor;
+    const endAt = round2(cursor + slope);
+    const cuts = [startAt];
+    for (const station of stations) {
+      if (station > startAt + 0.5 && station < endAt - 0.5) cuts.push(station);
+    }
+    cuts.push(endAt);
+    const widths: number[] = [];
+    for (let cut = 1; cut < cuts.length; cut += 1) widths.push(round2(cuts[cut]! - cuts[cut - 1]!));
+    const drift = round2(slope - widths.reduce((sum, width) => sum + width, 0));
+    if (widths.length > 0) widths[widths.length - 1] = round2((widths[widths.length - 1] ?? 0) + drift);
+    const jointPost = chainPos < chain.length - 1 && stations.some((station) => Math.abs(station - endAt) <= 1);
+    sections[index] = { ...section, bayWidthsMm: widths, bays: undefined, autoSpan: true, jointPost: jointPost || undefined };
+    cursor = endAt;
+  });
+  return count + 1;
 }
 
 export interface WorkshopRail {

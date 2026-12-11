@@ -248,7 +248,8 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
       lengthMm: num(body[prefix + "length"]),
       lengthKind: kind === "flat" ? "horizontal" : body[prefix + "length_kind"] === "horizontal" ? "horizontal" : "slope",
       pitchEntry: entry,
-      pitchDeg: kind === "flat" ? 0 : num(body[prefix + "pitch"]),
+      pitchDeg: kind === "flat" ? 0 : signedPitch(body[prefix + "pitch"], body[prefix + "down"]),
+      descends: kind !== "flat" && descends(body[prefix + "pitch"], body[prefix + "down"]),
       stepCount: kind === "flat" ? 0 : num(body[prefix + "steps"]),
       riserMm: kind === "flat" ? 0 : num(body[prefix + "riser"]),
       treadMm: kind === "flat" ? 0 : num(body[prefix + "tread"]),
@@ -256,8 +257,13 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
       cornerAfter: body[prefix + "corner"] === "1",
       measure: measureOf(body[prefix + "measure"]),
     };
+    const widths = (body[prefix + "widths"] ?? "")
+      .split(",")
+      .map((part) => Number(part.trim()))
+      .filter((value) => value > 0);
+    if (widths.length) section.bayWidthsMm = widths;
     const bays = body[prefix + "bays"]?.trim();
-    if (bays) section.bays = num(bays);
+    if (bays && !section.bayWidthsMm) section.bays = num(bays);
     if (entry === "steps" ? (section.stepCount ?? 0) > 0 : section.lengthMm > 0) sections.push(section);
   }
   if (sections.length === 0) {
@@ -297,6 +303,8 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
   if ((body.building_clearance ?? "").trim()) input.buildingEndClearanceMm = num(body.building_clearance);
   if ((body.decking ?? "").trim()) input.deckingMm = num(body.decking);
   if ((body.joist ?? "").trim()) input.joistMm = num(body.joist);
+  if ((body.plate_clearance ?? "").trim()) input.plateClearanceMm = num(body.plate_clearance);
+  if ((body.underspace ?? "").trim()) input.underspaceMm = num(body.underspace);
   if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num(body.bottom_deduct);
   if ((body.inner_deduct ?? "").trim()) input.innerDeductMm = num(body.inner_deduct);
   if ((body.plate ?? "").trim()) input.basePlateOverride = body.plate.trim();
@@ -329,8 +337,19 @@ function measureOf(value: string | undefined): DesignInput["sections"][number]["
 }
 
 function endOf(value: string | undefined): DesignInput["startEnd"] {
-  if (value === "post" || value === "wall" || value === "building" || value === "corner" || value === "existing" || value === "open") return value;
+  if (value === "post" || value === "wall" || value === "building" || value === "corner" || value === "existing" || value === "open" || value === "edge") return value;
   return undefined;
+}
+
+function descends(pitch: string | undefined, down: string | undefined): boolean {
+  if (down === "1") return true;
+  if (down === "0") return false;
+  return num(pitch) < 0;
+}
+
+function signedPitch(pitch: string | undefined, down: string | undefined): number {
+  const magnitude = Math.abs(num(pitch));
+  return descends(pitch, down) ? -magnitude : magnitude;
 }
 
 function num(value: string | undefined): number {

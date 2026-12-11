@@ -329,7 +329,7 @@
     rules: [
       { id: "ascot-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Rail Elliptical Top Outer", qty: "1", length: "capLength", unit: "mm", role: "cap", notes: "One length over a straight section. Split only when it is longer than the bar. A building end stops 20 mm off the wall." },
       { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Rail Inner Top Punched 115mm Centres", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "A building end stops 19 mm off the wall. A free end still overhangs the post by 25 mm, and that is waiting on Matt. A joining post stops short by the joint gap." },
-      { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Rail Lower Punched 115mm Centres", qty: "1", length: "bottomRailCentres ? bay : bay - postAlong", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "The clear gap between the posts. Joined by spigots. Set bottomRailCentres to 1 for a centre-to-centre bay. The old bay minus 130 figure was not stable across the fleet." },
+      { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Rail Lower Punched 115mm Centres", qty: "1", length: "bottomRailCentres ? bay : bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "The clear gap between the posts. A mitre end has no post, so that end is not deducted. Joined by spigots. Set bottomRailCentres to 1 for a centre-to-centre bay. The old bay minus 130 figure was not stable across the fleet." },
       { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Infill Clip Concealed", qty: "1", length: "bottomRail", unit: "mm" },
       { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster Standard", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - underspace - vrl3AboveGapMm - balusterHeadroomMm", unit: "mm", role: "infill", draw: "punched", notes: "885 mm on quote 13158 is 1000 minus 68 minus 24 minus 23. H is the top of the post above the fixing surface. The 23 mm is not a labeled profile size." },
       { id: "ascot-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post", notes: "Face fix is the FFL height, minus 26 mm for the cap, plus decking and joist. Top fix subtracts the base plate instead of adding the drop." },
@@ -1093,16 +1093,17 @@
   }
   function segmentGeometry(source) {
     if (source.pitchEntry === "steps") {
-      const steps = source.stepCount ?? 0;
+      const steps2 = source.stepCount ?? 0;
       const riser = source.riserMm ?? 0;
       const tread = source.treadMm ?? 0;
-      const pitchDeg2 = pitchFromRiseGoing(riser, tread);
+      const sign = source.descends || (source.pitchDeg ?? 0) < 0 ? -1 : 1;
+      const pitchDeg2 = pitchFromRiseGoing(riser, tread) * sign;
       const slopeStep = Math.hypot(riser, tread);
       return {
         pitchDeg: pitchDeg2,
-        slopeMm: steps * slopeStep,
-        horizontalMm: steps * tread,
-        riseMm: steps * riser
+        slopeMm: steps2 * slopeStep,
+        horizontalMm: steps2 * tread,
+        riseMm: steps2 * riser * sign
       };
     }
     const pitchDeg = source.pitchDeg ?? 0;
@@ -1134,7 +1135,7 @@
     };
   }
   function endCut(segment, neighbour, transition, _which) {
-    if (!neighbour || transition === "none" || transition === "post") return roundAngle(segment.pitchDeg);
+    if (!neighbour || transition === "none" || transition === "post") return roundAngle(Math.abs(segment.pitchDeg));
     return roundAngle(Math.abs(segment.pitchDeg - neighbour.pitchDeg) / 2);
   }
   function paneOutline(slopeWidthMm, verticalHeightMm, pitchDeg) {
@@ -1151,10 +1152,11 @@
   function roundMm(n2) {
     return Math.round(n2 * 100) / 100;
   }
-  function postTopSchedule(bayPitches, followPitch) {
+  function postTopSchedule(bayPitches, followPitch, hasPost) {
     if (bayPitches.length === 0) return [];
     const angles = [];
     for (let i = 0; i <= bayPitches.length; i += 1) {
+      if (hasPost && hasPost[i] === false) continue;
       const left = i === 0 ? 0 : bayPitches[i - 1];
       const right = i === bayPitches.length ? 0 : bayPitches[i];
       const top = followPitch ? Math.max(Math.abs(left), Math.abs(right)) : 0;
@@ -1289,7 +1291,7 @@
         }
       }
     }
-    const underspace = (system.parameters.underspace ?? 68) + (input.baseAbovePitchMm ?? 0);
+    const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + (input.baseAbovePitchMm ?? 0);
     let triangleNoted = false;
     if (rule !== "none") for (const segment of segments) {
       if (Math.abs(segment.pitchDeg) <= 0.5) continue;
@@ -1441,6 +1443,61 @@
     return warnings;
   }
 
+  // src/designer/plates.ts
+  function resolvePlates(systemCode, input) {
+    if (input.basePlateOverride && input.basePlateOverride !== "NONE") {
+      return { inline: input.basePlateOverride, corner: input.basePlateOverride };
+    }
+    const pitched = input.sections.some(
+      (s) => s.pitchEntry === "steps" || Math.abs(s.pitchDeg ?? 0) > 0.5
+    );
+    const sub = input.substrate;
+    if (systemCode === "vetro" && input.fixing === "face" && sub === "double_joist") {
+      return { inline: "BEMF", corner: "BEMF" };
+    }
+    if (input.fixing === "face") return { inline: "NONE", corner: "NONE" };
+    if (pitched && (sub === "concrete" || sub === "masonry")) {
+      return { inline: "BSORG", corner: "BEORG" };
+    }
+    if (sub === "concrete" || sub === "steel" || sub === "masonry") {
+      return { inline: "BSLR", corner: "BSLR" };
+    }
+    if (sub === "double_joist") return { inline: "BSMB", corner: "BSQB" };
+    if (sub === "timber" || sub === "single_joist") return { inline: "BSQB", corner: "BSQB" };
+    if (sub === "triple_joist") return { inline: "BSRB", corner: "BSRB" };
+    return { inline: "BSLR", corner: "BSLR" };
+  }
+  var END_CAPS = {
+    PRR: "PRCT",
+    VRE: "VECT",
+    VRR: "VRCT",
+    VRT: "VRCT",
+    CRR: "PRCT",
+    CRT: "CCL"
+  };
+  function endCapFor(capProfile) {
+    return END_CAPS[capProfile] ?? "PRCT";
+  }
+  function plateFootprintMm(code) {
+    switch (code) {
+      case "BSQB":
+        return { along: 90, across: 90 };
+      case "BSMB":
+      case "BEMF":
+      case "BMMB":
+      case "BSORG":
+      case "BEORG":
+        return { along: 115, across: 90 };
+      case "BSLR":
+      case "BSRR":
+        return { along: 115, across: 105 };
+      case "BSRB":
+        return { along: 115, across: 115 };
+      default:
+        return null;
+    }
+  }
+
   // src/designer/ends.ts
   var PLATE_ALONG_MM = 115;
   var WALL_PLATE_MM = 6;
@@ -1472,7 +1529,7 @@
   }
   function keepsEndPost(kind) {
     const end = kind ?? "post";
-    return end === "post" || end === "building";
+    return end === "post" || end === "building" || end === "edge";
   }
   function endCapCount(input) {
     const want = (kind) => {
@@ -1493,6 +1550,8 @@
         return "Existing balustrade";
       case "open":
         return "Open end";
+      case "edge":
+        return "Stringer or deck edge";
       default:
         return "End post";
     }
@@ -1535,51 +1594,131 @@
     const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
     const start = input.startEnd ?? "post";
     const finish = input.finishEnd ?? "post";
+    const footprint = plateFootprintMm(resolvePlates(system.code, input).inline);
+    const edgeAlong = footprint?.along ?? postAlong;
+    const clearance = input.plateClearanceMm ?? 0;
     const last = input.sections.length - 1;
-    const sections = input.sections.map((section, index) => adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff));
+    const sections = input.sections.map(
+      (section, index) => adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff, edgeAlong, clearance)
+    );
     const next = { ...input, sections };
     const limit = spanLimitMm(system, input);
     if (system.postless || limit == null) return next;
-    const resolved = resolveSegments(sections);
-    let panels = 0;
-    next.sections = sections.map((section, index) => {
-      const slope = resolved[index]?.slopeMm ?? section.lengthMm;
-      if (section.bays && section.bays > 0 || section.bayWidthsMm && section.bayWidthsMm.length > 0) {
-        panels += section.bays && section.bays > 0 ? section.bays : section.bayWidthsMm.length;
-        return section;
-      }
-      const count = equalPanelCount(slope, limit);
-      panels += count;
-      return { ...section, bays: count };
-    });
-    let posts = panels + 1;
-    if (dropsPost(start)) posts -= 1;
-    if (dropsPost(finish)) posts -= 1;
-    next.posts = Math.max(0, posts);
+    next.posts = assignSpans(next.sections, limit, start, finish);
     return next;
   }
-  function adjustSection(section, isFirst, isLast, start, finish, postAlong, plate, wall, wallSetoff) {
-    const measure = section.measure ?? "centres";
-    if (measure === "centres") return section;
-    let loss = 0;
-    if (isFirst) loss += centreInset(start, measure, postAlong, plate, wall, wallSetoff);
-    if (isLast) loss += centreInset(finish, measure, postAlong, plate, wall, wallSetoff);
-    if (loss <= 0) return section;
+  function typedLengthOf(section) {
     if (section.pitchEntry === "steps") {
-      const steps = section.stepCount ?? 0;
-      const riser = section.riserMm ?? 0;
-      const tread = section.treadMm ?? 0;
-      const slope = steps * Math.hypot(riser, tread);
+      return (section.stepCount ?? 0) * Math.hypot(section.riserMm ?? 0, section.treadMm ?? 0);
+    }
+    return section.lengthMm;
+  }
+  function alongLoss(section, setback) {
+    const pitch = Math.abs(section.pitchDeg ?? 0);
+    if (section.lengthKind === "horizontal" && pitch > 0.5) return setback * Math.cos(pitch * Math.PI / 180);
+    return setback;
+  }
+  function adjustSection(section, isFirst, isLast, start, finish, postAlong, plate, wall, wallSetoff, edgeAlong, clearance) {
+    const measure = section.measure ?? "centres";
+    const typed = typedLengthOf(section);
+    let loss = 0;
+    const edgeSetback = edgeAlong / 2 + clearance;
+    if (isFirst) {
+      loss += start === "edge" ? alongLoss(section, edgeSetback) : measure === "centres" ? 0 : centreInset(start, measure, postAlong, plate, wall, wallSetoff);
+    }
+    if (isLast) {
+      loss += finish === "edge" ? alongLoss(section, edgeSetback) : measure === "centres" ? 0 : centreInset(finish, measure, postAlong, plate, wall, wallSetoff);
+    }
+    if (loss <= 0) return { ...section, typedLengthMm: typed > 0 ? typed : section.lengthMm };
+    if (section.pitchEntry === "steps") {
+      const sign = section.descends || (section.pitchDeg ?? 0) < 0 ? -1 : 1;
       return {
         ...section,
+        typedLengthMm: typed,
         pitchEntry: "angle",
-        pitchDeg: pitchFromRiseGoing(riser, tread),
+        pitchDeg: pitchFromRiseGoing(section.riserMm ?? 0, section.treadMm ?? 0) * sign,
         lengthKind: "slope",
-        lengthMm: Math.max(1, slope - loss)
+        lengthMm: Math.max(1, typed - loss)
       };
     }
-    if (!(section.lengthMm > 0)) return section;
-    return { ...section, lengthMm: Math.max(1, section.lengthMm - loss) };
+    if (!(section.lengthMm > 0)) return { ...section, typedLengthMm: typed };
+    return { ...section, typedLengthMm: typed, lengthMm: Math.max(1, section.lengthMm - loss) };
+  }
+  function slopeOf(section) {
+    return resolveSegments([section])[0]?.slopeMm ?? section.lengthMm;
+  }
+  function round2(n2) {
+    return Math.round(n2 * 100) / 100;
+  }
+  function assignSpans(sections, limit, start, finish) {
+    const chains = [];
+    let current = [];
+    sections.forEach((section, index) => {
+      current.push(index);
+      const joins = index < sections.length - 1 && (section.transitionAfter ?? "post") === "mitre" && !section.cornerAfter;
+      if (!joins) {
+        chains.push(current);
+        current = [];
+      }
+    });
+    let posts = 0;
+    chains.forEach((chain, chainIndex) => {
+      const manual = chain.some((index) => {
+        const section = sections[index];
+        return section.bayWidthsMm != null && section.bayWidthsMm.length > 0 || section.bays != null && section.bays > 0;
+      });
+      const chainPosts = chain.length > 1 && !manual ? equalChain(sections, chain, limit) : manualOrSingle(sections, chain, limit);
+      posts += chainPosts - (chainIndex > 0 ? 1 : 0);
+    });
+    if (dropsPost(start)) posts -= 1;
+    if (dropsPost(finish)) posts -= 1;
+    return Math.max(0, posts);
+  }
+  function manualOrSingle(sections, chain, limit) {
+    let panels = 0;
+    for (const index of chain) {
+      const section = sections[index];
+      if (section.bayWidthsMm && section.bayWidthsMm.length > 0) {
+        panels += section.bayWidthsMm.length;
+        continue;
+      }
+      if (section.bays && section.bays > 0) {
+        panels += section.bays;
+        continue;
+      }
+      const count = equalPanelCount(slopeOf(section), limit);
+      sections[index] = { ...section, bays: count, autoSpan: true };
+      panels += count;
+    }
+    return panels + 1 - (chain.length - 1);
+  }
+  function equalChain(sections, chain, limit) {
+    const slopes = chain.map((index) => slopeOf(sections[index]));
+    const total = slopes.reduce((sum, slope) => sum + slope, 0);
+    const count = equalPanelCount(total, limit);
+    const step = total / count;
+    const stations = Array.from({ length: count + 1 }, (_, index) => round2(index * step));
+    stations[stations.length - 1] = round2(total);
+    let cursor = 0;
+    chain.forEach((index, chainPos) => {
+      const section = sections[index];
+      const slope = slopes[chainPos];
+      const startAt = cursor;
+      const endAt = round2(cursor + slope);
+      const cuts = [startAt];
+      for (const station of stations) {
+        if (station > startAt + 0.5 && station < endAt - 0.5) cuts.push(station);
+      }
+      cuts.push(endAt);
+      const widths = [];
+      for (let cut = 1; cut < cuts.length; cut += 1) widths.push(round2(cuts[cut] - cuts[cut - 1]));
+      const drift = round2(slope - widths.reduce((sum, width) => sum + width, 0));
+      if (widths.length > 0) widths[widths.length - 1] = round2((widths[widths.length - 1] ?? 0) + drift);
+      const jointPost = chainPos < chain.length - 1 && stations.some((station) => Math.abs(station - endAt) <= 1);
+      sections[index] = { ...section, bayWidthsMm: widths, bays: void 0, autoSpan: true, jointPost: jointPost || void 0 };
+      cursor = endAt;
+    });
+    return count + 1;
   }
   function workshopTopRail(opts) {
     const startWall = opts.runStart && !opts.startMitre && opts.startEnd === "wall";
@@ -1678,42 +1817,6 @@
     return "PRWT";
   }
 
-  // src/designer/plates.ts
-  function resolvePlates(systemCode, input) {
-    if (input.basePlateOverride && input.basePlateOverride !== "NONE") {
-      return { inline: input.basePlateOverride, corner: input.basePlateOverride };
-    }
-    const pitched = input.sections.some(
-      (s) => s.pitchEntry === "steps" || Math.abs(s.pitchDeg ?? 0) > 0.5
-    );
-    const sub = input.substrate;
-    if (systemCode === "vetro" && input.fixing === "face" && sub === "double_joist") {
-      return { inline: "BEMF", corner: "BEMF" };
-    }
-    if (input.fixing === "face") return { inline: "NONE", corner: "NONE" };
-    if (pitched && (sub === "concrete" || sub === "masonry")) {
-      return { inline: "BSORG", corner: "BEORG" };
-    }
-    if (sub === "concrete" || sub === "steel" || sub === "masonry") {
-      return { inline: "BSLR", corner: "BSLR" };
-    }
-    if (sub === "double_joist") return { inline: "BSMB", corner: "BSQB" };
-    if (sub === "timber" || sub === "single_joist") return { inline: "BSQB", corner: "BSQB" };
-    if (sub === "triple_joist") return { inline: "BSRB", corner: "BSRB" };
-    return { inline: "BSLR", corner: "BSLR" };
-  }
-  var END_CAPS = {
-    PRR: "PRCT",
-    VRE: "VECT",
-    VRR: "VRCT",
-    VRT: "VRCT",
-    CRR: "PRCT",
-    CRT: "CCL"
-  };
-  function endCapFor(capProfile) {
-    return END_CAPS[capProfile] ?? "PRCT";
-  }
-
   // src/designer/engine.ts
   function roundDp(n2, dp) {
     const f = 10 ** dp;
@@ -1761,10 +1864,13 @@
     const total = planned.reduce((s, p) => s + p.widths.length, 0);
     const bays = [];
     let index = 0;
+    const saw = (pitch) => roundAngle(Math.abs(pitch));
     for (const plan of planned) {
       plan.widths.forEach((width, bayInSection) => {
         const firstInSection = bayInSection === 0;
         const lastInSection = bayInSection === plan.widths.length - 1;
+        const postAtStart = bayInSection > 0 || boundaryPost(plan.section, "start", sections, input.startEnd);
+        const postAtEnd = bayInSection < plan.widths.length - 1 || boundaryPost(plan.section, "end", sections, input.finishEnd);
         bays.push({
           widthMm: width,
           pitchDeg: plan.section.pitchDeg,
@@ -1774,13 +1880,27 @@
           isFirstInSection: firstInSection,
           isLastInSection: lastInSection,
           sectionIndex: plan.section.index,
-          cutStartDeg: firstInSection ? plan.section.cutStartDeg : roundAngle(plan.section.pitchDeg),
-          cutEndDeg: lastInSection ? plan.section.cutEndDeg : roundAngle(plan.section.pitchDeg)
+          cutStartDeg: firstInSection ? plan.section.cutStartDeg : saw(plan.section.pitchDeg),
+          cutEndDeg: lastInSection ? plan.section.cutEndDeg : saw(plan.section.pitchDeg),
+          postAtStart,
+          postAtEnd,
+          auto: plan.section.source.autoSpan === true
         });
         index += 1;
       });
     }
     return { sections, bays };
+  }
+  function boundaryPost(section, side, sections, kind) {
+    if (side === "start") {
+      if (section.index === 0) return keepsEndPost(kind);
+      const previous = sections[section.index - 1];
+      if (!previous || previous.transitionAfter !== "mitre") return true;
+      return previous.source.jointPost === true;
+    }
+    if (section.index === sections.length - 1) return keepsEndPost(kind);
+    if (section.transitionAfter !== "mitre") return true;
+    return section.source.jointPost === true;
   }
   function bandLimit(table, height) {
     if (!table || table.length === 0) return 1200;
@@ -1851,6 +1971,8 @@
       sumBottomRail: 0,
       sumTopInner: 0
     };
+    const railGap = input.underspaceMm ?? system.parameters.underspace ?? 68;
+    base.underspace = railGap;
     if (input.bottomDeductMm != null) {
       base.bottomDeduct = input.bottomDeductMm;
       if (input.fixing === "face") base.bottomDeductFace = input.bottomDeductMm;
@@ -1866,16 +1988,24 @@
         sectionIndex: bay.sectionIndex,
         widthMm: bay.widthMm,
         pitchDeg: bay.pitchDeg,
-        infill: []
+        infill: [],
+        postAtStart: bay.postAtStart,
+        postAtEnd: bay.postAtEnd,
+        auto: bay.auto
       });
       const workshop = system.parameters.railEndOverhangMm != null ? 1 : 0;
+      const alongBay = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
+      const halfBay = alongBay / 2;
       const previous = bay.sectionIndex > 0 ? sections[bay.sectionIndex - 1] : void 0;
+      const startMitre = bay.isFirstInSection && !bay.postAtStart && previous?.transitionAfter === "mitre";
+      const endMitre = bay.isLastInSection && !bay.postAtEnd && sections[bay.sectionIndex]?.transitionAfter === "mitre";
+      const bayPostDeduct = (startMitre ? 0 : halfBay) + (endMitre ? 0 : halfBay);
       const cut = workshopTopRail({
         bayMm: bay.widthMm,
         runStart: bay.isFirst,
         runFinish: bay.isLast,
-        startMitre: bay.isFirstInSection && previous?.transitionAfter === "mitre",
-        endMitre: bay.isLastInSection && sections[bay.sectionIndex]?.transitionAfter === "mitre",
+        startMitre,
+        endMitre,
         startEnd: input.startEnd,
         finishEnd: input.finishEnd,
         postAlongMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
@@ -1885,11 +2015,15 @@
         wallSetoffMm: input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55,
         railClearanceMm: railBuildingClearanceMm(input, system)
       });
-      const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
+      const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - bayPostDeduct;
       const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
       return {
         ...base,
         bay: bay.widthMm,
+        bayPostDeduct,
+        bayInfillOffset: startMitre ? 0 : halfBay,
+        holeInsetStart: startMitre ? 0 : halfBay,
+        holeInsetEnd: endMitre ? 0 : halfBay,
         bayIndex: bay.index,
         isFirst: bay.isFirst,
         isLast: bay.isLast,
@@ -1928,6 +2062,8 @@
     };
     const sectionContexts = sections.map((section, index) => {
       const previous = index > 0 ? sections[index - 1] : void 0;
+      const startMitre = previous?.transitionAfter === "mitre" && previous.source.jointPost !== true;
+      const endMitre = section.transitionAfter === "mitre" && section.source.jointPost !== true;
       return {
         ...base,
         sectionLength: section.slopeMm,
@@ -1937,7 +2073,7 @@
         isFirst: section.isFirst,
         isLast: section.isLast,
         isEnd: section.isFirst || section.isLast,
-        capLength: section.slopeMm + capExt(section.isFirst, previous?.transitionAfter === "mitre", input.startEnd) + capExt(section.isLast, section.transitionAfter === "mitre", input.finishEnd)
+        capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd) + capExt(section.isLast, endMitre, input.finishEnd)
       };
     });
     const syncAggregates = () => {
@@ -2000,7 +2136,7 @@
     }
     const freeEnd = (kind) => {
       const end = kind ?? "post";
-      return end === "post" || end === "open";
+      return end === "post" || end === "open" || end === "edge";
     };
     if (system.parameters.railEndOverhangMm != null && (freeEnd(input.startEnd) || freeEnd(input.finishEnd))) {
       warnings.push({
@@ -2019,14 +2155,35 @@
       warnings.push({
         severity: "info",
         code: "height-datum",
-        message: `Heights are vertical. ${measured}. The fixing surface is ${base2} mm above the pitch line, so the post top is ${postTop} mm above that surface${allowance}. The bottom rail stays ${system.parameters.underspace ?? 68} mm above the fixing surface. That 68 mm is the deck gap, not the ${base2} mm mark.${plateNote}`
+        message: `Heights are vertical. ${measured}. The fixing surface is ${base2} mm above the pitch line, so the post top is ${postTop} mm above that surface${allowance}. The bottom rail stays ${railGap} mm above the fixing surface. That ${railGap} mm is the deck gap, not the ${base2} mm mark.${plateNote}`
       });
     }
     if (system.parameters.balusterHeadroomMm) {
       warnings.push({
         severity: "info",
         code: "baluster-headroom",
-        message: `Baluster length is the FFL height minus ${system.parameters.underspace ?? 68} mm deck gap, minus ${system.parameters.vrl3AboveGapMm ?? 24} mm, minus ${system.parameters.balusterHeadroomMm} mm. The last figure is the remainder on quote 13158, not a labeled profile size.`
+        message: `Baluster length is the FFL height minus ${railGap} mm deck gap, minus ${system.parameters.vrl3AboveGapMm ?? 24} mm, minus ${system.parameters.balusterHeadroomMm} mm. The last figure is the remainder on quote 13158, not a labeled profile size.`
+      });
+    }
+    if (input.startEnd === "edge" || input.finishEnd === "edge") {
+      const footprint = plateFootprintMm(plates2.inline);
+      const alongPlate = footprint?.along ?? postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
+      const acrossPlate = footprint?.across ?? alongPlate;
+      const clearance = input.plateClearanceMm ?? 0;
+      const back = alongPlate / 2 + clearance;
+      const past = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2 + (system.parameters.railEndOverhangMm ?? 25) - back;
+      const code = plates2.inline === "NONE" ? "the post" : plates2.inline;
+      warnings.push({
+        severity: clearance < -0.5 ? "warning" : "info",
+        code: "plate-on-edge",
+        message: clearance < -0.5 ? `${code} is ${alongPlate} \xD7 ${acrossPlate} mm. Clearance is ${clearance} mm, so the plate hangs past the edge by ${Math.abs(clearance).toFixed(0)} mm.` : `${code} is ${alongPlate} \xD7 ${acrossPlate} mm and ${topPlateMm(input, system)} mm thick. The post centre is ${back} mm back from the stringer end along the rail. Clearance past the plate is ${clearance} mm, so the plate sits fully on the stringer and does not oversail. The fixing holes are inside the plate, so no extra setback is added. The free-end rail overhang passes the stringer end by about ${Math.round(past)} mm, and that overhang is still waiting on Matt.`
+      });
+    }
+    if (sections.some((section) => Math.abs(section.pitchDeg) > 0.5)) {
+      warnings.push({
+        severity: "info",
+        code: "straight-rake",
+        message: "Each raked run is one straight line. Posts on the rake are cut so their tops sit on that line, and the cap and the bottom rail follow it. The only change of direction is a mitre."
       });
     }
     const decking = input.deckingMm ?? system.parameters.deckingMm ?? 20;
@@ -2077,7 +2234,7 @@
       warnings.push({
         severity: "info",
         code: "pitch-change",
-        message: left.transitionAfter === "mitre" ? `Pitch changes from ${left.pitchDeg.toFixed(2)}\xB0 to ${right.pitchDeg.toFixed(2)}\xB0. Rails are mitred at ${left.cutEndDeg.toFixed(2)}\xB0 each side.` : `Pitch changes from ${left.pitchDeg.toFixed(2)}\xB0 to ${right.pitchDeg.toFixed(2)}\xB0. A plumb post is assumed: the landing rail is cut square and the stair rail at its own pitch. Include that post in the post count.`
+        message: left.transitionAfter === "mitre" ? `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. Rails are mitred at ${left.cutEndDeg.toFixed(2)}\xB0 each side. ${left.source.jointPost ? "A post lands on the bend." : "The bend has no post: the span between the posts either side stays inside the limit, and the rake continues as one straight line."}` : `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. A plumb post is assumed: the landing rail is cut square and the stair rail at its own pitch. Include that post in the post count.`
       });
     }
     if (sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
@@ -2113,11 +2270,17 @@
       }
     };
   }
+  function pitchText(deg) {
+    const abs = Math.abs(deg).toFixed(2);
+    return deg < -0.05 ? `${abs}\xB0 down` : `${abs}\xB0`;
+  }
   function splitPostTops(lines, bays, system) {
     const follow = (system.parameters.stairPostTopFollowsPitch ?? 1) !== 0;
+    const hasPost = bays.length ? [bays[0].postAtStart, ...bays.map((bay) => bay.postAtEnd)] : [];
     const schedule = postTopSchedule(
       bays.map((bay) => bay.pitchDeg),
-      follow
+      follow,
+      hasPost
     );
     const geometric = schedule.reduce((sum, group) => sum + group.count, 0);
     const out = [];
@@ -2195,9 +2358,11 @@
       } else {
         const bottomStart = Number(ctx.holeFirst);
         const bottomEnd = Number(ctx.holeFirstEnd ?? ctx.holeFirst);
-        const inset = Number(ctx.bottomRailCentres) ? 0 : Number(ctx.postAlong) / 2;
-        const start = rule.role === "topInner" ? bottomStart + Number(ctx.railStartExt) + inset : bottomStart;
-        const end = rule.role === "topInner" ? bottomEnd + Number(ctx.railEndExt) + inset : bottomEnd;
+        const centred = Number(ctx.bottomRailCentres) ? 0 : Number(ctx.postAlong) / 2;
+        const insetStart = ctx.holeInsetStart != null ? Number(ctx.holeInsetStart) : centred;
+        const insetEnd = ctx.holeInsetEnd != null ? Number(ctx.holeInsetEnd) : centred;
+        const start = rule.role === "topInner" ? bottomStart + Number(ctx.railStartExt) + insetStart : bottomStart;
+        const end = rule.role === "topInner" ? bottomEnd + Number(ctx.railEndExt) + insetEnd : bottomEnd;
         line2.firstCutMm = Math.round(start);
         line2.firstCutEndMm = Math.round(end);
         line2.holeSpacingMm = Math.round(Number(ctx.holeSpacing));
@@ -2230,7 +2395,7 @@
       const n2 = Math.round(line2.qty);
       const pattern = (n2 - 1) * pitch + width;
       const endGap = (opening - pattern) / 2;
-      const offset = (bayWidth - opening) / 2;
+      const offset = ctx.bayInfillOffset != null ? Number(ctx.bayInfillOffset) : (bayWidth - opening) / 2;
       bay.infill = Array.from({ length: n2 }, (_, i) => ({
         xMm: offset + endGap + width / 2 + i * pitch,
         widthMm: width
@@ -2320,17 +2485,24 @@
       transitionAfter: section.transitionAfter,
       cornerAfter: section.cornerAfter,
       measureNote: measureLabel(section.source.measure),
-      underspaceMm: system.parameters.underspace ?? 68,
+      underspaceMm: input.underspaceMm ?? system.parameters.underspace ?? 68,
+      typedLengthMm: section.source.typedLengthMm ?? section.slopeMm,
+      riserMm: section.riserMm,
+      treadMm: section.treadMm,
+      stepCount: section.stepCount,
       bays: [...bayDraw.values()].filter((bay) => bay.sectionIndex === section.index)
     }));
-    const deck = input.deckingMm ?? 20;
+    const deck2 = input.deckingMm ?? 20;
     const joistDepth = input.joistMm ?? 190;
+    const choice = resolvePlates(system.code, input);
+    const footprint = plateFootprintMm(choice.inline);
+    const gap = input.underspaceMm ?? system.parameters.underspace ?? 68;
     return {
       heightMm: input.heightMm,
       postless,
       sections: drawn,
-      underspaceMm: system.parameters.underspace ?? 68,
-      faceDownMm: input.fixing === "face" ? deck + joistDepth : 0,
+      underspaceMm: gap,
+      faceDownMm: input.fixing === "face" ? deck2 + joistDepth : 0,
       capAboveMm: capAllowanceMm(system),
       postTopMm: postTopAbovePitchMm(input, system),
       capTopMm: capTopAbovePitchMm(input, system),
@@ -2339,7 +2511,22 @@
       startLabel: endLabel(input.startEnd),
       finishLabel: endLabel(input.finishEnd),
       startPost: !postless && keepsEndPost(input.startEnd),
-      finishPost: !postless && keepsEndPost(input.finishEnd)
+      finishPost: !postless && keepsEndPost(input.finishEnd),
+      fixing: input.fixing,
+      substrate: input.substrate,
+      deckingMm: deck2,
+      joistMm: joistDepth,
+      postWidthMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
+      plateCode: choice.inline,
+      plateAlongMm: footprint?.along,
+      plateAcrossMm: footprint?.across,
+      plateThickMm: input.fixing === "top" ? topPlateMm(input, system) : 0,
+      plateClearanceMm: input.plateClearanceMm ?? 0,
+      colourName: input.colourName,
+      systemName: system.name,
+      finishGroup: input.finishGroup,
+      startEnd: input.startEnd,
+      finishEnd: input.finishEnd
     };
   }
   function endFittings(input, system) {
@@ -2425,7 +2612,8 @@
         lengthMm: num2(body[prefix + "length"]),
         lengthKind: kind === "flat" ? "horizontal" : body[prefix + "length_kind"] === "horizontal" ? "horizontal" : "slope",
         pitchEntry: entry,
-        pitchDeg: kind === "flat" ? 0 : num2(body[prefix + "pitch"]),
+        pitchDeg: kind === "flat" ? 0 : signedPitch(body[prefix + "pitch"], body[prefix + "down"]),
+        descends: kind !== "flat" && descends(body[prefix + "pitch"], body[prefix + "down"]),
         stepCount: kind === "flat" ? 0 : num2(body[prefix + "steps"]),
         riserMm: kind === "flat" ? 0 : num2(body[prefix + "riser"]),
         treadMm: kind === "flat" ? 0 : num2(body[prefix + "tread"]),
@@ -2433,8 +2621,10 @@
         cornerAfter: body[prefix + "corner"] === "1",
         measure: measureOf(body[prefix + "measure"])
       };
+      const widths = (body[prefix + "widths"] ?? "").split(",").map((part) => Number(part.trim())).filter((value) => value > 0);
+      if (widths.length) section.bayWidthsMm = widths;
       const bays = body[prefix + "bays"]?.trim();
-      if (bays) section.bays = num2(bays);
+      if (bays && !section.bayWidthsMm) section.bays = num2(bays);
       if (entry === "steps" ? (section.stepCount ?? 0) > 0 : section.lengthMm > 0) sections.push(section);
     }
     if (sections.length === 0) {
@@ -2474,6 +2664,8 @@
     if ((body.building_clearance ?? "").trim()) input.buildingEndClearanceMm = num2(body.building_clearance);
     if ((body.decking ?? "").trim()) input.deckingMm = num2(body.decking);
     if ((body.joist ?? "").trim()) input.joistMm = num2(body.joist);
+    if ((body.plate_clearance ?? "").trim()) input.plateClearanceMm = num2(body.plate_clearance);
+    if ((body.underspace ?? "").trim()) input.underspaceMm = num2(body.underspace);
     if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num2(body.bottom_deduct);
     if ((body.inner_deduct ?? "").trim()) input.innerDeductMm = num2(body.inner_deduct);
     if ((body.plate ?? "").trim()) input.basePlateOverride = body.plate.trim();
@@ -2502,8 +2694,17 @@
     return void 0;
   }
   function endOf(value) {
-    if (value === "post" || value === "wall" || value === "building" || value === "corner" || value === "existing" || value === "open") return value;
+    if (value === "post" || value === "wall" || value === "building" || value === "corner" || value === "existing" || value === "open" || value === "edge") return value;
     return void 0;
+  }
+  function descends(pitch, down) {
+    if (down === "1") return true;
+    if (down === "0") return false;
+    return num2(pitch) < 0;
+  }
+  function signedPitch(pitch, down) {
+    const magnitude = Math.abs(num2(pitch));
+    return descends(pitch, down) ? -magnitude : magnitude;
   }
   function num2(value) {
     const n2 = Number(value);
@@ -2538,159 +2739,397 @@
     const capTop = model.capTopMm ?? postTop + (model.capAboveMm ?? 0);
     const base = model.bare ? 0 : model.baseAboveMm ?? 0;
     const underGap = model.bare ? 0 : model.underspaceMm ?? 68;
-    const under = base + underGap;
     const faceDown = model.bare ? 0 : model.faceDownMm ?? 0;
-    const postStart = faceDown > 0 ? -faceDown : base;
+    const postW = model.postWidthMm ?? 50;
     let horizontal = 0;
-    let rise = 0;
+    let cursor = 0;
+    let minRise = 0;
+    let maxRise = 0;
     for (const section of model.sections) {
       horizontal += section.horizontalMm;
-      rise += section.riseMm;
+      cursor += section.riseMm;
+      minRise = Math.min(minRise, cursor);
+      maxRise = Math.max(maxRise, cursor);
     }
     if (horizontal <= 0) horizontal = 1;
-    const font = Math.max(14, Math.round(horizontal / 70));
+    const font = Math.max(16, Math.round(horizontal / 52));
+    const pitched = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
+    const structureDrop = model.bare ? 0 : structureDepth(model, pitched, faceDown);
+    const worldTop = maxRise + (model.bare ? font : Math.max(capTop, postTop));
+    const worldBottom = minRise - structureDrop;
+    const padTop = Math.max(font * 6.4, 110);
+    const padLeft = Math.max(font * 8.2, 150);
+    const padRight = Math.max(font * 2.2, 48);
+    const padBottom = Math.max(font * 9, 160);
+    const width = horizontal + padLeft + padRight;
+    const height = worldTop - worldBottom + padTop + padBottom;
+    const yOf = (riseAt, up) => padTop + (worldTop - (riseAt + up));
     const heightLabel = model.heightDatum === "cap" ? `${Math.round(model.heightMm)} mm to top of cap` : `${Math.round(model.heightMm)} mm to top of post`;
-    const margin = Math.max(70, Math.ceil(font * 2.2), horizontal * 0.04);
-    const width = horizontal + margin * 2;
-    const drawnHeight = model.bare ? 0 : Math.max(capTop, postTop);
-    const top = rise + drawnHeight + faceDown + margin * 2;
     const parts = [];
-    const yOf = (riseAt, up) => top - margin - faceDown - (riseAt + up);
-    let x = margin;
+    const rails = [];
+    parts.push(structure(model, pitched, yOf, padLeft, font, postW));
+    let x = padLeft;
     let yRise = 0;
     let postIndex = 0;
     model.sections.forEach((section, sectionIndex) => {
       const x0 = x;
-      const y0 = yRise;
       const x1 = x + section.horizontalMm;
+      const y0 = yRise;
       const y1 = yRise + section.riseMm;
-      parts.push(line(x0, yOf(y0, 0), x1, yOf(y1, 0), "pitch"));
-      if (model.bare) {
-        x = x1;
-        yRise = y1;
-        return;
-      }
       const raked = Math.abs(section.pitchDeg) > 0.5 ? " raked" : "";
-      const railUp = base + (section.underspaceMm ?? underGap);
-      parts.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
-      if (capTop > postTop) parts.push(line(x0, yOf(y0, capTop), x1, yOf(y1, capTop), `cap${raked}`));
-      if (base > 0) parts.push(line(x0, yOf(y0, base), x1, yOf(y1, base), "stringer"));
-      parts.push(line(x0, yOf(y0, railUp), x1, yOf(y1, railUp), `rail-bottom${raked}`));
-      let along = 0;
       const slope = section.lengthMm || 1;
-      section.bays.forEach((bay, bayIndex) => {
-        const t0 = along / slope;
-        const t1 = (along + bay.widthMm) / slope;
-        const bx0 = x0 + (x1 - x0) * t0;
-        const by0 = y0 + (y1 - y0) * t0;
-        const atRunStart = sectionIndex === 0 && bayIndex === 0;
-        const drawPost = !model.postless && (!atRunStart || model.startPost !== false);
-        if (drawPost) {
-          parts.push(line(bx0, yOf(by0, postStart), bx0, yOf(by0, postTop), "post"));
+      const label = Math.abs(section.pitchDeg) < 0.05 ? "Landing" : "Stair";
+      parts.push(`<g data-section-band="${sectionIndex}" data-x="${n(x0)}" data-w="${n(Math.max(x1 - x0, 1))}" data-label="${xml(label)}">`);
+      parts.push(line(x0, yOf(y0, 0), x1, yOf(y1, 0), "pitch"));
+      if (!model.bare) {
+        let along = 0;
+        section.bays.forEach((bay, bayIndex) => {
+          const tPost = (fraction) => ({ x: x0 + (x1 - x0) * fraction, rise: y0 + (y1 - y0) * fraction });
+          if (!model.postless && bay.postAtStart) {
+            const at = tPost(along / slope);
+            postIndex += 1;
+            parts.push(postMark(model, at.x, at.rise, yOf, postTop, base, faceDown, font, postIndex, section.pitchDeg));
+          }
+          drawBay2(parts, model, section, bay, along, slope, x0, x1, y0, y1, yOf, postTop, base, underGap);
+          along += bay.widthMm;
+          const endOfRun = sectionIndex === model.sections.length - 1 && bayIndex === section.bays.length - 1;
+          if (!model.postless && bay.postAtEnd && endOfRun) {
+            const at = tPost(along / slope);
+            postIndex += 1;
+            parts.push(postMark(model, at.x, at.rise, yOf, postTop, base, faceDown, font, postIndex, section.pitchDeg));
+          }
+        });
+        if (section.bays.length === 0 && !model.postless && sectionIndex === 0 && model.startPost !== false) {
           postIndex += 1;
-          parts.push(`<text class="dim" x="${bx0 + 4}" y="${yOf(by0, postTop) - font}">P${postIndex} ${Math.round(bx0 - margin)}</text>`);
+          parts.push(postMark(model, x0, y0, yOf, postTop, base, faceDown, font, postIndex, section.pitchDeg));
         }
-        const mid = (t0 + t1) / 2;
-        const mx = x0 + (x1 - x0) * mid;
-        const my = y0 + (y1 - y0) * mid;
-        parts.push(`<text class="dim" x="${n(mx)}" y="${n(yOf(my, 0) + font)}" text-anchor="middle">${Math.round(bay.widthMm)}</text>`);
-        if (bay.glass) {
-          const g0 = along + bay.glass.xMm;
-          const g1 = g0 + bay.glass.widthMm;
-          const u0 = g0 / slope;
-          const u1 = g1 / slope;
-          const gx0 = x0 + (x1 - x0) * u0;
-          const gy0 = y0 + (y1 - y0) * u0;
-          const gx1 = x0 + (x1 - x0) * u1;
-          const gy1 = y0 + (y1 - y0) * u1;
-          const gh = bay.glass.heightMm;
-          parts.push(
-            `<polygon class="glass" points="${gx0},${yOf(gy0, railUp)} ${gx1},${yOf(gy1, railUp)} ${gx1},${yOf(gy1, railUp + gh)} ${gx0},${yOf(gy0, railUp + gh)}" />`
+        rails.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
+        const capStart = capExtend(section, model, "start", sectionIndex);
+        const capEnd = capExtend(section, model, "end", sectionIndex);
+        const cap0 = pointAlong(x0, y0, x1, y1, slope, -capStart);
+        const cap1 = pointAlong(x0, y0, x1, y1, slope, slope + capEnd);
+        rails.push(line(cap0.x, yOf(cap0.rise, capTop), cap1.x, yOf(cap1.rise, capTop), `cap${raked}`));
+        bottomRun(rails, section, x0, x1, y0, y1, slope, yOf, base + underGap, postW);
+        const above = yOf(maxRise, capTop);
+        const row = sectionIndex % 2 === 0 ? font * 4.3 : font * 2.5;
+        rails.push(sectionDim(section, sectionIndex, model, x0, x1, above - row, font));
+        if (Math.abs(section.pitchDeg) > 0.5) {
+          const ax = x0 + font * 0.4;
+          const ay = above - font * 1.15;
+          const down = section.pitchDeg < 0 ? " down" : "";
+          rails.push(
+            `<text class="dim edit" data-edit="pitch" data-section="${sectionIndex}" data-value="${Math.abs(section.pitchDeg)}" x="${n(ax)}" y="${n(ay)}" text-anchor="start">${xml(`${Math.abs(section.pitchDeg).toFixed(2)}\xB0${down}`)}</text>`
           );
         }
-        for (const infill of bay.infill) {
-          if (infill.axis === "across") {
-            const y = infill.yMm ?? railUp;
-            const u0 = along / slope;
-            const u1 = (along + bay.widthMm) / slope;
-            const sx0 = x0 + (x1 - x0) * u0;
-            const sy0 = y0 + (y1 - y0) * u0;
-            const sx1 = x0 + (x1 - x0) * u1;
-            const sy1 = y0 + (y1 - y0) * u1;
-            parts.push(line(sx0, yOf(sy0, y), sx1, yOf(sy1, y), "infill"));
-          } else {
-            const u = (along + infill.xMm) / slope;
-            const ix = x0 + (x1 - x0) * u;
-            const iy = y0 + (y1 - y0) * u;
-            parts.push(line(ix, yOf(iy, railUp), ix, yOf(iy, postTop - 8), "infill"));
-          }
-        }
-        along += bay.widthMm;
-      });
-      if (!model.postless && model.finishPost !== false && sectionIndex === model.sections.length - 1) {
-        parts.push(line(x1, yOf(y1, postStart), x1, yOf(y1, postTop), "post"));
-        postIndex += 1;
-        parts.push(`<text class="dim" x="${x1 + 4}" y="${yOf(y1, postTop) - font}">P${postIndex} ${Math.round(x1 - margin)}</text>`);
+        if (section.bays.length > 1) bayDims(rails, section, sectionIndex, x0, x1, y0, y1, yOf, font, structureDrop);
       }
-      const labelX = (x0 + x1) / 2;
-      const labelY = yOf((y0 + y1) / 2, postTop) - font;
-      const pitchLabel = Math.abs(section.pitchDeg) < 0.05 ? "level" : `${section.pitchDeg.toFixed(2)}\xB0`;
-      const measured = section.measureNote ? ` \xB7 ${section.measureNote}` : "";
-      parts.push(
-        `<text class="dim" x="${labelX}" y="${labelY}" text-anchor="middle">slope ${Math.round(section.lengthMm)} mm \xB7 ${pitchLabel}${measured}</text>`
-      );
-      if (sectionIndex === 0 && model.startLabel) {
-        parts.push(`<text class="dim" x="${x0}" y="${yOf(y0, 0) + font * 2}">${model.startLabel}</text>`);
-      }
-      if (sectionIndex === model.sections.length - 1 && model.finishLabel) {
-        parts.push(`<text class="dim" x="${x1}" y="${yOf(y1, 0) + font * 2}" text-anchor="end">${model.finishLabel}</text>`);
-      }
-      if (section.transitionAfter === "mitre") {
-        parts.push(`<text class="dim" x="${x1 + 6}" y="${yOf(y1, postTop / 2)}">mitre ${section.cutEndDeg.toFixed(1)}\xB0</text>`);
-      }
+      parts.push(`</g>`);
       x = x1;
       yRise = y1;
     });
     if (!model.bare) {
       const dimTop = model.heightDatum === "cap" ? capTop : postTop;
-      const dimX = font + 8;
-      const dimY = yOf(0, dimTop / 2);
-      parts.push(line(dimX + font, yOf(0, 0), dimX + font, yOf(0, dimTop), "dimline"));
+      const dimX = font * 1.4;
+      const yHi = yOf(maxRise, dimTop);
+      const yLo = yOf(maxRise, 0);
+      parts.push(line(dimX, yLo, dimX, yHi, "dimline"));
+      parts.push(tick(dimX, yLo, font, true));
+      parts.push(tick(dimX, yHi, font, true));
+      const midY = (yHi + yLo) / 2;
       parts.push(
-        `<text class="dim" x="${dimX}" y="${dimY}" text-anchor="middle" transform="rotate(-90 ${dimX} ${dimY})">${heightLabel}</text>`
+        `<text class="dim edit" data-edit="height" data-value="${model.heightMm}" x="${n(dimX - font * 0.8)}" y="${n(midY)}" text-anchor="middle" transform="rotate(-90 ${n(dimX - font * 0.8)} ${n(midY)})">${xml(heightLabel)}</text>`
       );
-      parts.push(`<text class="dim" x="${margin}" y="${yOf(0, 0) + font}">${base > 0 ? "Pitch line" : "FFL"}</text>`);
-      if (base > 0) parts.push(`<text class="dim" x="${margin + 8}" y="${yOf(0, base) + font}">${Math.round(base)} mm stringer</text>`);
-      parts.push(`<text class="dim" x="${margin + 8}" y="${yOf(0, under) - 4}">${Math.round(underGap)} mm to bottom rail</text>`);
-      if (faceDown > 0) {
-        parts.push(`<text class="dim" x="${margin + 8}" y="${yOf(0, -faceDown / 2)}">${Math.round(faceDown)} mm below FFL</text>`);
-      }
+      parts.push(`<text class="dim" x="${n(font * 0.3)}" y="${n(yOf(maxRise, 0))}" text-anchor="start">${base > 0 ? "Pitch line" : "FFL"}</text>`);
     }
+    const legendY = height - font * 2.15;
+    parts.push(legend(model, font, legendY, padLeft, underGap, base));
     const boxW = Math.ceil(width);
-    const boxH = Math.ceil(top);
+    const boxH = Math.ceil(height);
     return `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" class="elevation" viewBox="0 0 ${boxW} ${boxH}" width="100%" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:${boxW} / ${boxH}" role="img" aria-label="Balustrade elevation">
   <style>
-    .pitch { stroke: #8a8175; stroke-width: 1; stroke-dasharray: 6 4; fill: none; }
-    .rail, .cap, .stringer { stroke: #1e3a4c; stroke-width: 3; fill: none; }
-    .stringer { stroke-width: 2; stroke-dasharray: 2 3; }
-    .cap { stroke-width: 5; }
-    .rail-bottom { stroke: #1e3a4c; stroke-width: 2; fill: none; }
-    .post { stroke: #1e3a4c; stroke-width: 4; }
-    .infill { stroke: #a24b2a; stroke-width: 2; }
+    .pitch { stroke: #8a8175; stroke-width: ${Math.max(1, font / 18)}; stroke-dasharray: ${font * 0.35} ${font * 0.22}; fill: none; }
+    .rail, .cap, .rail-bottom { stroke: #1e3a4c; fill: none; }
+    .rail { stroke-width: ${Math.max(2, font / 14)}; }
+    .cap { stroke-width: ${Math.max(4, font / 8)}; }
+    .rail-bottom { stroke-width: ${Math.max(2, font / 16)}; }
+    .post { stroke: #1e3a4c; stroke-width: ${Math.max(3, font / 10)}; }
+    .plate { fill: #4a5560; stroke: #1e3a4c; stroke-width: 1; }
+    .infill { stroke: #a24b2a; stroke-width: ${Math.max(1.5, font / 18)}; }
     .glass { fill: #d5e4ea; stroke: #3d6d82; stroke-width: 1; opacity: 0.85; }
+    .structure { fill: #d9d0c3; stroke: #8a8175; stroke-width: ${Math.max(1, font / 20)}; }
+    .structure-line { fill: none; stroke: #8a8175; stroke-width: ${Math.max(1, font / 22)}; }
+    .hatch { fill: url(#hatch); stroke: #8a8175; stroke-width: 1; }
     .dim, .dimline { stroke: #8a8175; fill: #3f3a34; font: ${font}px sans-serif; }
-    .dimline { fill: none; }
+    .dimline { fill: none; stroke-width: 1; }
+    .edit { cursor: pointer; text-decoration: underline; }
+    .note { fill: #5c564e; font: ${Math.max(13, Math.round(font * 0.72))}px sans-serif; }
   </style>
+  <defs>
+    <pattern id="hatch" width="${Math.max(8, font / 4)}" height="${Math.max(8, font / 4)}" patternUnits="userSpaceOnUse">
+      <path d="M0,${Math.max(8, font / 4)} l${Math.max(8, font / 4)},-${Math.max(8, font / 4)}" stroke="#b7ad9f" stroke-width="1" />
+    </pattern>
+  </defs>
   <rect width="100%" height="100%" fill="#f7f4ee" />
   ${parts.join("\n  ")}
+  ${rails.join("\n  ")}
 </svg>`;
+  }
+  function structureDepth(model, pitched, faceDown) {
+    if (pitched) return Math.max(faceDown, 260, (model.baseAboveMm ?? 0) + 200);
+    return Math.max(faceDown, (model.deckingMm ?? 20) + (model.joistMm ?? 190), 80);
+  }
+  function structure(model, pitched, yOf, origin, font, postW) {
+    if (model.bare) return "";
+    const sub = model.substrate ?? "";
+    const slab = sub === "concrete" || sub === "masonry" || sub === "steel";
+    const out = [];
+    let x = origin;
+    let rise = 0;
+    const base = model.baseAboveMm ?? 0;
+    const depth = 220;
+    model.sections.forEach((section, index) => {
+      const x0 = x;
+      const x1 = x + section.horizontalMm;
+      const y0 = rise;
+      const y1 = rise + section.riseMm;
+      const raked = Math.abs(section.pitchDeg) > 0.5;
+      const extend = endExtension(model, section, index);
+      const xEnd = x1 + extend.dx;
+      const yEnd = y1 + extend.dy;
+      if (raked && slab) {
+        out.push(band2(x0, y0, xEnd, yEnd, base, base - depth, yOf, "hatch"));
+      } else if (raked) {
+        out.push(band2(x0, y0, xEnd, yEnd, base, base - depth, yOf, "structure"));
+        out.push(steps(section, x0, y0, x1, y1, yOf));
+      } else if (slab) {
+        out.push(band2(x0, y0, x1, y1, base, base - 160, yOf, "hatch"));
+      } else if ((model.faceDownMm ?? 0) > 0 && !pitched) {
+        out.push(deck(model, x0, x1, y0, yOf));
+      } else {
+        const board = model.deckingMm ?? 32;
+        out.push(band2(x0, y0, x1, y1, base, base - board, yOf, "structure"));
+      }
+      if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall") || index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) {
+        const atStart = index === 0 && (model.startEnd === "building" || model.startEnd === "wall");
+        const wx = atStart ? x0 - font * 1.1 : x1;
+        out.push(`<rect class="hatch" x="${n(wx)}" y="${n(yOf(atStart ? y0 : y1, (model.capTopMm ?? model.heightMm) + font))}" width="${n(font * 1.1)}" height="${n(font * 8)}" />`);
+      }
+      x = x1;
+      rise = y1;
+    });
+    void postW;
+    void font;
+    return out.join("\n  ");
+  }
+  function deck(model, x0, x1, rise, yOf) {
+    const decking = model.deckingMm ?? 20;
+    const joist = model.joistMm ?? 190;
+    const yTop = yOf(rise, 0);
+    const yBoard = yOf(rise, -decking);
+    const yJoist = yOf(rise, -(decking + joist));
+    const boards = [];
+    const span = Math.max(x1 - x0, 1);
+    const count = Math.max(2, Math.round(span / 140));
+    for (let i = 1; i < count; i += 1) {
+      const bx = x0 + span * i / count;
+      boards.push(line(bx, yTop, bx, yBoard, "structure-line"));
+    }
+    return `<rect class="structure" x="${n(x0)}" y="${n(yBoard)}" width="${n(span)}" height="${n(yJoist - yBoard)}" />
+  <rect class="structure" x="${n(x0)}" y="${n(yTop)}" width="${n(span)}" height="${n(Math.max(yBoard - yTop, 1))}" />
+  ${boards.join("\n  ")}`;
+  }
+  function band2(x0, y0, x1, y1, upTop, upBottom, yOf, cls) {
+    return `<polygon class="${cls}" points="${n(x0)},${n(yOf(y0, upTop))} ${n(x1)},${n(yOf(y1, upTop))} ${n(x1)},${n(yOf(y1, upBottom))} ${n(x0)},${n(yOf(y0, upBottom))}" />`;
+  }
+  function steps(section, x0, y0, x1, y1, yOf) {
+    const count = section.stepCount && section.stepCount > 0 ? section.stepCount : Math.max(1, Math.round(section.horizontalMm / 250));
+    if (!(count > 0) || section.horizontalMm < 40) return "";
+    const going = section.horizontalMm / count;
+    const riser = section.riseMm / count;
+    const pts = [];
+    for (let i = 0; i < count; i += 1) {
+      const xA = x0 + going * i;
+      const riseA = y0 + riser * i;
+      const xB = x0 + going * (i + 1);
+      const riseB = y0 + riser * (i + 1);
+      pts.push(line(xA, yOf(riseA, 0), xB, yOf(riseA, 0), "structure-line"));
+      pts.push(line(xB, yOf(riseA, 0), xB, yOf(riseB, 0), "structure-line"));
+    }
+    return pts.join("\n  ");
+  }
+  function endExtension(model, section, index) {
+    const last = index === model.sections.length - 1;
+    const first = index === 0;
+    const clearance = model.plateClearanceMm ?? 0;
+    const half = (model.plateAlongMm ?? 0) / 2;
+    if (!(half > 0)) return { dx: 0, dy: 0 };
+    const setback = half + clearance;
+    const rad = section.pitchDeg * Math.PI / 180;
+    const dx = setback * Math.cos(rad);
+    const dy = setback * Math.sin(rad);
+    if (last && model.finishEnd === "edge") return { dx, dy };
+    if (first && model.startEnd === "edge" && model.sections.length === 1) return { dx: -dx, dy: -dy };
+    return { dx: 0, dy: 0 };
+  }
+  function postMark(model, x, rise, yOf, postTop, base, faceDown, font, index, pitch) {
+    const postStart = faceDown > 0 ? -faceDown : base;
+    const plate = model.fixing === "top" && (model.plateAlongMm ?? 0) > 0 ? plateMark(model, x, rise, yOf, base, pitch) : "";
+    return `${plate}${line(x, yOf(rise, postStart), x, yOf(rise, postTop), "post")}<text class="dim" x="${n(x + 4)}" y="${n(yOf(rise, postTop) - font * 0.25)}">P${index}</text>`;
+  }
+  function plateMark(model, x, rise, yOf, base, pitch) {
+    const along = model.plateAlongMm ?? 90;
+    const thick = Math.max(model.plateThickMm ?? 12, 8);
+    const rad = pitch * Math.PI / 180;
+    const ux = Math.cos(rad);
+    const uy = Math.sin(rad);
+    const half = along / 2;
+    const x0 = x - ux * half;
+    const r0 = rise - uy * half;
+    const x1 = x + ux * half;
+    const r1 = rise + uy * half;
+    const yTop = (r) => yOf(r, base + thick);
+    const yBot = (r) => yOf(r, base);
+    return `<polygon class="plate" points="${n(x0)},${n(yBot(r0))} ${n(x1)},${n(yBot(r1))} ${n(x1)},${n(yTop(r1))} ${n(x0)},${n(yTop(r0))}" />`;
+  }
+  function drawBay2(parts, model, section, bay, along, slope, x0, x1, y0, y1, yOf, postTop, base, underGap) {
+    const railUp = base + (section.underspaceMm ?? underGap);
+    if (bay.glass) {
+      const g0 = (along + bay.glass.xMm) / slope;
+      const g1 = (along + bay.glass.xMm + bay.glass.widthMm) / slope;
+      const gx0 = x0 + (x1 - x0) * g0;
+      const gy0 = y0 + (y1 - y0) * g0;
+      const gx1 = x0 + (x1 - x0) * g1;
+      const gy1 = y0 + (y1 - y0) * g1;
+      parts.push(
+        `<polygon class="glass" points="${n(gx0)},${n(yOf(gy0, railUp))} ${n(gx1)},${n(yOf(gy1, railUp))} ${n(gx1)},${n(yOf(gy1, railUp + bay.glass.heightMm))} ${n(gx0)},${n(yOf(gy0, railUp + bay.glass.heightMm))}" />`
+      );
+    }
+    for (const infill of bay.infill) {
+      if (infill.axis === "across") {
+        const u0 = along / slope;
+        const u1 = (along + bay.widthMm) / slope;
+        parts.push(line(x0 + (x1 - x0) * u0, yOf(y0 + (y1 - y0) * u0, infill.yMm ?? railUp), x0 + (x1 - x0) * u1, yOf(y0 + (y1 - y0) * u1, infill.yMm ?? railUp), "infill"));
+      } else {
+        const u = (along + infill.xMm) / slope;
+        const ix = x0 + (x1 - x0) * u;
+        const iy = y0 + (y1 - y0) * u;
+        parts.push(line(ix, yOf(iy, railUp), ix, yOf(iy, postTop - 8), "infill"));
+      }
+    }
+    void model;
+  }
+  function bottomRun(rails, section, x0, x1, y0, y1, slope, yOf, up, postW) {
+    const raked = Math.abs(section.pitchDeg) > 0.5 ? " raked" : "";
+    let along = 0;
+    if (section.bays.length === 0) {
+      rails.push(line(x0, yOf(y0, up), x1, yOf(y1, up), `rail-bottom${raked}`));
+      return;
+    }
+    for (const bay of section.bays) {
+      const inset0 = bay.postAtStart ? postW / 2 : 0;
+      const inset1 = bay.postAtEnd ? postW / 2 : 0;
+      const a = pointAlong(x0, y0, x1, y1, slope, along + inset0);
+      const b = pointAlong(x0, y0, x1, y1, slope, along + bay.widthMm - inset1);
+      rails.push(line(a.x, yOf(a.rise, up), b.x, yOf(b.rise, up), `rail-bottom${raked}`));
+      along += bay.widthMm;
+    }
+  }
+  function pointAlong(x0, y0, x1, y1, slope, distance) {
+    const t = slope === 0 ? 0 : distance / slope;
+    return { x: x0 + (x1 - x0) * t, rise: y0 + (y1 - y0) * t };
+  }
+  function capExtend(section, model, side, index) {
+    const postW = model.postWidthMm ?? 50;
+    const overhang = 25;
+    const last = index === model.sections.length - 1;
+    const first = index === 0;
+    if (side === "start") {
+      if (!first) return section.transitionAfter === "mitre" ? 0 : 0;
+      if (model.startEnd === "wall" || model.startEnd === "existing" || model.startEnd === "corner") return 0;
+      if (model.startPost === false) return 0;
+      return postW / 2 + overhang;
+    }
+    if (!last) return 0;
+    if (model.finishEnd === "wall" || model.finishEnd === "existing" || model.finishEnd === "corner") return 0;
+    if (model.finishPost === false) return 0;
+    return postW / 2 + overhang;
+  }
+  function sectionDim(section, index, model, x0, x1, dimY, font) {
+    const typed = Math.round(section.typedLengthMm ?? section.lengthMm);
+    const edgeHere = index === model.sections.length - 1 && model.finishEnd === "edge" || index === 0 && model.startEnd === "edge" && model.sections.length === 1;
+    const edgeNote = edgeHere ? "to stringer end" : section.measureNote ?? "";
+    const label = `${typed} ${edgeNote}`.trim();
+    const mid = (x0 + x1) / 2;
+    return `${line(x0, dimY, x1, dimY, "dimline")}${tick(x0, dimY, font, false)}${tick(x1, dimY, font, false)}<text class="dim edit" data-edit="length" data-section="${index}" data-value="${typed}" x="${n(mid)}" y="${n(dimY - font * 0.35)}" text-anchor="middle">${xml(label)}</text>`;
+  }
+  function bayDims(rails, section, sectionIndex, x0, x1, y0, y1, yOf, font, structureDrop) {
+    const widths = section.bays.map((bay) => bay.widthMm);
+    const y = yOf(Math.min(y0, y1), -structureDrop) + font * 1.15;
+    let along = 0;
+    const slope = section.lengthMm || 1;
+    section.bays.forEach((bay, bayIndex) => {
+      const a = pointAlong(x0, y0, x1, y1, slope, along);
+      const b = pointAlong(x0, y0, x1, y1, slope, along + bay.widthMm);
+      const mid = (a.x + b.x) / 2;
+      const value = Math.round(bay.widthMm * 100) / 100;
+      rails.push(
+        `${line(a.x, y, b.x, y, "dimline")}${tick(a.x, y, font, false)}${tick(b.x, y, font, false)}<text class="dim edit" data-edit="bay" data-section="${sectionIndex}" data-bay="${bayIndex}" data-value="${value}" data-widths="${widths.join(",")}" data-auto="${bay.auto ? "1" : "0"}" x="${n(mid)}" y="${n(y + font)}" text-anchor="middle">${xml(String(Math.round(value)))}</text>`
+      );
+      along += bay.widthMm;
+    });
+  }
+  function legend(model, font, y, x, underGap, base) {
+    const fixing = model.fixing === "face" ? "Face fix" : model.fixing === "top" ? "Top fix" : "";
+    const plate = model.plateCode && model.plateCode !== "NONE" ? `${model.plateCode} ${model.plateAlongMm ?? ""}\xD7${model.plateAcrossMm ?? ""}` : "";
+    const ends2 = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
+    const title = [model.systemName, model.finishGroup, model.colourName, fixing, substrateLabel(model.substrate), plate, ends2].filter(Boolean).join(" \xB7 ");
+    const gap = Math.round(underGap);
+    const gapText = `<text class="dim edit" data-edit="underspace" data-value="${gap}" x="${n(x)}" y="${n(y + font)}" text-anchor="start">${gap} mm to bottom rail</text>`;
+    const stringer = base > 0 ? `<text class="dim edit" data-edit="base" data-value="${base}" x="${n(x + font * 18)}" y="${n(y + font)}" text-anchor="start">${Math.round(base)} mm stringer</text>` : "";
+    const note = "Rake is one straight line. Underlined dimensions edit the run.";
+    return `<rect class="structure" x="${n(x)}" y="${n(y - font * 0.8)}" width="${n(font)}" height="${n(font * 0.55)}" />
+  <text class="note" x="${n(x + font * 1.3)}" y="${n(y)}" text-anchor="start">Structure</text>
+  <rect x="${n(x + font * 7)}" y="${n(y - font * 0.8)}" width="${n(font)}" height="${n(font * 0.55)}" fill="#1e3a4c" />
+  <text class="note" x="${n(x + font * 8.4)}" y="${n(y)}" text-anchor="start">Balustrade</text>
+  <text class="note" x="${n(x + font * 16)}" y="${n(y)}" text-anchor="start">${xml(title)}</text>
+  ${gapText}
+  ${stringer}
+  <text class="note" x="${n(x + font * 24)}" y="${n(y + font)}" text-anchor="start">${xml(note)}</text>`;
+  }
+  function substrateLabel(substrate) {
+    switch (substrate) {
+      case "timber":
+        return "Timber";
+      case "single_joist":
+        return "Single joist";
+      case "double_joist":
+        return "Double joist";
+      case "triple_joist":
+        return "Triple joist";
+      case "concrete":
+        return "Concrete";
+      case "masonry":
+        return "Masonry";
+      case "steel":
+        return "Steel";
+      default:
+        return substrate ?? "";
+    }
+  }
+  function tick(x, y, font, vertical) {
+    const t = Math.max(7, font * 0.28);
+    return vertical ? line(x - t, y, x + t, y, "dimline") : line(x, y - t, x, y + t, "dimline");
   }
   function line(x1, y1, x2, y2, cls) {
     return `<line class="${cls}" x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" />`;
   }
   function n(value) {
+    if (!Number.isFinite(value)) return "0";
     return (Math.round(value * 10) / 10).toString();
+  }
+  function xml(value) {
+    return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
 
   // client/live.ts
@@ -2722,8 +3161,61 @@
       ]
     });
   }
-  function draw() {
+  var zoom = 1;
+  var undo = null;
+  var editor = null;
+  function formOf() {
     const form2 = document.querySelector("form.design-form");
+    return form2 instanceof HTMLFormElement ? form2 : null;
+  }
+  function named(form2, name) {
+    const field = form2.querySelector(`[name="${name}"]`);
+    if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) return field;
+    return null;
+  }
+  function applyZoom() {
+    const svg = document.querySelector("#live-svg svg.elevation");
+    if (!(svg instanceof SVGElement)) return;
+    svg.style.width = `${zoom * 100}%`;
+  }
+  function jumps() {
+    const host = document.getElementById("elev-jumps");
+    const svg = document.querySelector("#live-svg svg");
+    if (!host || !(svg instanceof SVGElement)) return;
+    host.replaceChildren();
+    svg.querySelectorAll("[data-section-band]").forEach((band3) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = band3.getAttribute("data-label") || "Section";
+      button.dataset.x = band3.getAttribute("data-x") || "0";
+      button.dataset.w = band3.getAttribute("data-w") || "1";
+      host.appendChild(button);
+    });
+  }
+  function sheet(lines) {
+    const cuts = lines.filter((line2) => line2.group === "cut");
+    if (!cuts.length) return "";
+    const rows = cuts.map((line2) => {
+      const punch = line2.firstCutMm != null ? `${line2.firstCutMm} / ${line2.firstCutEndMm ?? line2.firstCutMm}` : "";
+      return `<tr><td>${line2.code}</td><td>${line2.description}</td><td>${line2.lengthMm ?? ""}</td><td>${line2.qty}</td><td>${(line2.endAngleDeg ?? 0).toFixed(1)}</td><td>${(line2.endAngle2Deg ?? 0).toFixed(1)}</td><td>${punch}</td></tr>`;
+    }).join("");
+    return `<h2>Cutting list</h2><table><thead><tr><th>Code</th><th>Description</th><th>Length</th><th>Qty</th><th>Angle L</th><th>Angle R</th><th>First cut</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }
+  function patchBom(lines) {
+    const table = document.getElementById("bom-table");
+    if (!(table instanceof HTMLTableElement)) return;
+    const body = table.querySelector("tbody");
+    const cols = table.querySelectorAll("thead th").length;
+    if (!body) return;
+    body.innerHTML = lines.map((line2) => {
+      const size = line2.lengthMm ? String(line2.lengthMm) : "";
+      const angles = line2.endAngleDeg || line2.endAngle2Deg ? `${line2.endAngleDeg ?? 0}\xB0 / ${line2.endAngle2Deg ?? 0}\xB0` : "";
+      const extra = cols > 5 ? `<td>Save to price</td>`.repeat(cols - 5) : "";
+      return `<tr><td>${line2.code}</td><td>${line2.description}</td><td>${line2.qty}</td><td>${size}</td><td>${angles}</td>${extra}</tr>`;
+    }).join("");
+  }
+  function draw() {
+    const form2 = formOf();
     const host = document.getElementById("live-svg");
     const raw = document.getElementById("system-json")?.textContent;
     if (!(form2 instanceof HTMLFormElement) || !host || !raw) return;
@@ -2734,24 +3226,183 @@
       return;
     }
     const parsed = parseDesignForm(fields(form2));
+    const cuts = document.getElementById("live-cuts");
     if (parsed.error) {
       const height = Number(form2.querySelector('[name="height"]')?.value);
       host.innerHTML = bare(height);
+      if (cuts) cuts.innerHTML = "";
       return;
     }
+    let result;
     try {
-      host.innerHTML = renderElevation(design(system, parsed.input).drawing);
+      result = design(system, parsed.input);
+      host.innerHTML = renderElevation(result.drawing);
     } catch {
       host.innerHTML = bare(parsed.input.heightMm);
+      return;
     }
+    applyZoom();
+    jumps();
+    if (cuts) cuts.innerHTML = sheet(result.lines);
+    patchBom(result.lines);
+    const undoButton = document.getElementById("elev-undo");
+    if (undoButton instanceof HTMLButtonElement) undoButton.disabled = !undo;
+  }
+  function remember(pairs) {
+    undo = pairs;
+    const undoButton = document.getElementById("elev-undo");
+    if (undoButton instanceof HTMLButtonElement) undoButton.disabled = false;
+  }
+  function writeField(form2, name, value, previous) {
+    const field = named(form2, name);
+    if (!field) return;
+    previous.push({ name, value: field.value });
+    field.value = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function commit(target, value) {
+    const form2 = formOf();
+    if (!form2 || !Number.isFinite(value)) return;
+    const kind = target.getAttribute("data-edit");
+    const section = target.getAttribute("data-section");
+    const previous = [];
+    if (kind === "length" && section != null) writeField(form2, `s${section}_length`, String(value), previous);
+    else if (kind === "pitch" && section != null) {
+      const down = named(form2, `s${section}_down`);
+      writeField(form2, `s${section}_pitch`, String(Math.abs(value)), previous);
+      if (down && value < 0) writeField(form2, `s${section}_down`, "1", previous);
+    } else if (kind === "height") writeField(form2, "height", String(value), previous);
+    else if (kind === "base") writeField(form2, "base_above", String(value), previous);
+    else if (kind === "underspace") writeField(form2, "underspace", String(value), previous);
+    else if (kind === "clearance") writeField(form2, "plate_clearance", String(value), previous);
+    else if (kind === "setoff") writeField(form2, "wall_setoff", String(value), previous);
+    else if (kind === "bay" && section != null) {
+      const widths = (target.getAttribute("data-widths") || "").split(",").map((part) => Number(part));
+      const bay = Number(target.getAttribute("data-bay"));
+      if (Number.isInteger(bay) && bay >= 0 && bay < widths.length) widths[bay] = value;
+      writeField(form2, `s${section}_widths`, widths.join(","), previous);
+      writeField(form2, `s${section}_bays`, "", previous);
+    }
+    if (previous.length) remember(previous);
+  }
+  function closeEditor(save) {
+    if (!editor) return;
+    const input = editor;
+    editor = null;
+    const value = Number(input.value);
+    input.remove();
+    if (save && input.dataset.ready === "1") commit(input, value);
+  }
+  function openEditor(target) {
+    closeEditor(false);
+    const box = target.getBoundingClientRect();
+    const input = document.createElement("input");
+    input.type = "number";
+    input.step = "any";
+    input.className = "elev-editor";
+    input.value = target.getAttribute("data-value") || "";
+    input.style.left = `${Math.max(8, box.left)}px`;
+    input.style.top = `${Math.max(8, box.top)}px`;
+    input.style.width = `${Math.max(box.width, 88)}px`;
+    input.dataset.ready = "0";
+    const kind = target.getAttribute("data-edit") || "";
+    const section = target.getAttribute("data-section") || "";
+    const bay = target.getAttribute("data-bay") || "";
+    const widths = target.getAttribute("data-widths") || "";
+    input.dataset.edit = kind;
+    input.dataset.section = section;
+    input.dataset.bay = bay;
+    input.dataset.widths = widths;
+    document.body.appendChild(input);
+    editor = input;
+    input.focus();
+    input.select();
+    window.setTimeout(() => {
+      input.dataset.ready = "1";
+    }, 0);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        input.dataset.ready = "0";
+        closeEditor(false);
+      }
+      if (event.key === "Enter") {
+        event.preventDefault();
+        closeEditor(true);
+      }
+    });
+    input.addEventListener("blur", () => closeEditor(true));
   }
   document.addEventListener("bcl-redraw", draw);
-  var form = document.querySelector("form.design-form");
+  var form = formOf();
   form?.addEventListener("input", draw);
   form?.addEventListener("change", (event) => {
     const target = event.target;
     if (target instanceof Element && target.getAttribute("name") === "system") return;
     draw();
+  });
+  document.getElementById("elev-viewport")?.addEventListener("click", (event) => {
+    const target = event.target instanceof Element ? event.target.closest("[data-edit]") : null;
+    if (!target) return;
+    event.preventDefault();
+    openEditor(target);
+  });
+  document.getElementById("elev-fit")?.addEventListener("click", () => {
+    zoom = 1;
+    applyZoom();
+  });
+  document.getElementById("elev-in")?.addEventListener("click", () => {
+    zoom = Math.min(6, zoom * 1.4);
+    applyZoom();
+  });
+  document.getElementById("elev-out")?.addEventListener("click", () => {
+    zoom = Math.max(0.6, zoom / 1.4);
+    applyZoom();
+  });
+  document.getElementById("elev-undo")?.addEventListener("click", () => {
+    const formNow = formOf();
+    if (!formNow || !undo) return;
+    const snapshot = undo;
+    undo = null;
+    for (const pair of snapshot) {
+      const field = named(formNow, pair.name);
+      if (field) field.value = pair.value;
+    }
+    draw();
+  });
+  document.getElementById("elev-jumps")?.addEventListener("click", (event) => {
+    const button = event.target instanceof Element ? event.target.closest("button") : null;
+    if (!(button instanceof HTMLButtonElement)) return;
+    const svg = document.querySelector("#live-svg svg");
+    const viewport2 = document.getElementById("elev-viewport");
+    if (!(svg instanceof SVGSVGElement) || !viewport2) return;
+    const w = Number(button.dataset.w) || 1;
+    const x = Number(button.dataset.x) || 0;
+    const box = svg.viewBox.baseVal;
+    zoom = Math.min(6, Math.max(1, box.width / w * 0.72));
+    applyZoom();
+    window.requestAnimationFrame(() => {
+      const scale = svg.getBoundingClientRect().width / box.width;
+      viewport2.scrollLeft = Math.max(0, x * scale - 24);
+    });
+  });
+  var viewport = document.getElementById("elev-viewport");
+  var drag = null;
+  viewport?.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "mouse" || event.button !== 0) return;
+    if (event.target instanceof Element && event.target.closest("[data-edit]")) return;
+    drag = { x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop };
+  });
+  viewport?.addEventListener("pointermove", (event) => {
+    if (!drag) return;
+    viewport.scrollLeft = drag.left - (event.clientX - drag.x);
+    viewport.scrollTop = drag.top - (event.clientY - drag.y);
+  });
+  viewport?.addEventListener("pointerup", () => {
+    drag = null;
+  });
+  viewport?.addEventListener("pointerleave", () => {
+    drag = null;
   });
   draw();
 })();

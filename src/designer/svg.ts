@@ -147,8 +147,14 @@ export function renderElevation(model: DrawingModel): string {
       const capEnd = capExtend(section, model, "end", sectionIndex);
       const c0 = pointAlong(x0, y0, x1, y1, slope, -capStart);
       const c1 = pointAlong(x0, y0, x1, y1, slope, slope + capEnd);
-      capLayer.push(railBand(ctx, c0.x, c0.rise, c1.x, c1.rise, capTop - ctx.capH / Math.cos((section.pitchDeg * Math.PI) / 180), capTop, `cap${raked}`));
-      bottomRun(ctx, metal, section, x0, x1, y0, y1, slope);
+      const prev = model.sections[sectionIndex - 1];
+      const next = model.sections[sectionIndex + 1];
+      const capLow = (s: SectionDrawing) => capTop - ctx.capH / cosOf(s);
+      const cut: BandCuts = {};
+      if (prev) cut.start = { low: jointX(prev, section, x0, capLow(prev), capLow(section)), high: x0 };
+      if (next) cut.end = { low: jointX(section, next, x1, capLow(section), capLow(next)), high: x1 };
+      capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut));
+      bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
       const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
       dims.push(sectionDim(ctx, section, sectionIndex, x0, x1, dimRowTop - font * 1.9 + row));
       if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1));
@@ -633,28 +639,71 @@ function drawBay(
   }
 }
 
-function bottomRun(ctx: Ctx, metal: string[], section: SectionDrawing, x0: number, x1: number, y0: number, y1: number, slope: number): void {
+function bottomRun(ctx: Ctx, metal: string[], section: SectionDrawing, x0: number, x1: number, y0: number, y1: number, slope: number, prev?: SectionDrawing, next?: SectionDrawing): void {
   const { base, underGap, postW } = ctx;
   const raked = Math.abs(section.pitchDeg) > 0.5 ? " raked" : "";
   const up = base + (section.underspaceMm ?? underGap);
-  const h = ctx.bottomRailH;
+  // Same section square to the rail on a rake, so it reads taller on the drawing.
+  const hOf = (s: SectionDrawing) => ctx.bottomRailH / cosOf(s);
+  const h = hOf(section);
+  const k = kOf(section);
+  const cls = `rail-bottom${raked}`;
   if (section.bays.length === 0) {
-    metal.push(railBand(ctx, x0, y0, x1, y1, up, up + h, `rail-bottom${raked}`));
+    metal.push(cutBand(ctx, x0, y0, x1, k, up, up + h, cls, {}));
     return;
   }
+  // VRL3 butts the post face on its spigot, cut plumb. On a rake the face is
+  // postW / 2 across, which is further than that along the rail.
+  const cos = cosOf(section);
+  const face = postW / 2 / Math.max(cos, 0.2);
   let along = 0;
-  for (const bay of section.bays) {
-    // VRL3 butts the post face on its spigot, cut plumb. On a rake the face is
-    // postW / 2 across, which is further than that along the rail.
-    const cos = slope > 0 ? Math.min(1, Math.abs(x1 - x0) / slope) : 1;
-    const face = postW / 2 / Math.max(cos, 0.2);
+  section.bays.forEach((bay, index) => {
     const inset0 = bay.postAtStart ? face : 0;
     const inset1 = bay.postAtEnd ? face : 0;
     const a = pointAlong(x0, y0, x1, y1, slope, along + inset0);
     const b = pointAlong(x0, y0, x1, y1, slope, along + bay.widthMm - inset1);
-    metal.push(railBand(ctx, a.x, a.rise, b.x, b.rise, up, up + h, `rail-bottom${raked}`));
+    const cut: BandCuts = {};
+    // A kink with no post: both pieces are mitred on the same line.
+    if (index === 0 && !bay.postAtStart && prev) cut.start = { low: x0, high: jointX(prev, section, x0, up + hOf(prev), up + h) };
+    if (index === section.bays.length - 1 && !bay.postAtEnd && next) cut.end = { low: x1, high: jointX(section, next, x1, up + h, up + hOf(next)) };
+    metal.push(cutBand(ctx, a.x, a.rise, b.x, k, up, up + h, cls, cut));
     along += bay.widthMm;
-  }
+  });
+}
+
+function kOf(section: SectionDrawing): number {
+  return section.horizontalMm > 0.5 ? section.riseMm / section.horizontalMm : 0;
+}
+
+function cosOf(section: SectionDrawing): number {
+  return Math.max(0.2, Math.cos((section.pitchDeg * Math.PI) / 180));
+}
+
+/**
+ * Where one edge of a band crosses the joint between two sections. Each edge is a line
+ * "up" above its section's pitch line, and both pitch lines pass through the kink at xK,
+ * so the two edges meet at xK + (upB - upA) / (kA - kB). Joining the two crossings gives
+ * the mitre, which bisects the angle, so both pieces are cut to the same angle.
+ */
+function jointX(a: SectionDrawing, b: SectionDrawing, xK: number, upA: number, upB: number): number {
+  const dk = kOf(a) - kOf(b);
+  return Math.abs(dk) < 1e-6 ? xK : xK + (upB - upA) / dk;
+}
+
+interface BandCuts {
+  start?: { low: number; high: number };
+  end?: { low: number; high: number };
+}
+
+/** A band between two heights above a pitch line of slope k, with plumb or mitred ends. */
+function cutBand(ctx: Ctx, xa: number, ra: number, xb: number, k: number, upLow: number, upHigh: number, cls: string, cut: BandCuts): string {
+  const { yOf } = ctx;
+  const rise = (x: number) => ra + k * (x - xa);
+  const sl = cut.start?.low ?? xa;
+  const sh = cut.start?.high ?? xa;
+  const el = cut.end?.low ?? xb;
+  const eh = cut.end?.high ?? xb;
+  return `<polygon class="${cls}" points="${n(sh)},${n(yOf(rise(sh), upHigh))} ${n(eh)},${n(yOf(rise(eh), upHigh))} ${n(el)},${n(yOf(rise(el), upLow))} ${n(sl)},${n(yOf(rise(sl), upLow))}" />`;
 }
 
 function pointAlong(x0: number, y0: number, x1: number, y1: number, slope: number, distance: number): { x: number; rise: number } {

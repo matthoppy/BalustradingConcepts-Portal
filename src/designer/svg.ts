@@ -563,13 +563,10 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   ${tag}`;
 }
 
-const STAIR_PLATE_ALONG_MM = 115;
-
 /** A flat plate. On a rake it lies on the stringer: same thickness, square ends, turned to the pitch. */
 function plateShape(ctx: Ctx, x: number, rise: number, pitch: number): string {
   const { model, yOf, base } = ctx;
-  // Stair plates are 115 x 90 (Matt, 11 Dec 2026) with the long side up the stringer.
-  const along = Math.max(model.plateAlongMm ?? 90, STAIR_PLATE_ALONG_MM);
+  const along = model.plateAlongMm ?? 90;
   const thick = Math.max(model.plateThickMm ?? 12, 8);
   const rad = (pitch * Math.PI) / 180;
   const ux = Math.cos(rad);

@@ -29,6 +29,9 @@ export function resolvePlates(systemCode: string, input: DesignInput): PlateChoi
   if (sub === "concrete" || sub === "steel" || sub === "masonry") {
     return { inline: "BSLR", corner: "BSLR" };
   }
+  // Matt, 11 Dec 2026: a timber stringer is 90 wide, so the 115 x 90 x 12 plate runs
+  // 115 up the stringer and 90 across it.
+  if (pitched && (sub === "timber" || sub === "single_joist")) return { inline: "BSMB", corner: "BSMB" };
   if (sub === "double_joist") return { inline: "BSMB", corner: "BSQB" };
   if (sub === "timber" || sub === "single_joist") return { inline: "BSQB", corner: "BSQB" };
   if (sub === "triple_joist") return { inline: "BSRB", corner: "BSRB" };

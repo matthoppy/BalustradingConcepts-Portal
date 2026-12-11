@@ -397,6 +397,15 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   evaluateScope(2);
 
   const rakes = sections.map((_, i) => topRakeOf(sections, i));
+  // A raked cap's free ends are cut square to the rail so the end cap fits.
+  for (const line of raw) {
+    const index = tags.get(line)?.section;
+    if (index == null || line.role !== "cap") continue;
+    const section = sections[index]!;
+    if (Math.abs(section.pitchDeg) <= 0.5) continue;
+    if (index === 0 && keepsEndPost(input.startEnd) && input.startEnd !== "wall") line.endAngleDeg = 0;
+    if (index === sections.length - 1 && keepsEndPost(input.finishEnd) && input.finishEnd !== "wall") line.endAngle2Deg = 0;
+  }
   const raked = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
   const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
   const drawing = toDrawing(input, sections, bayDraw, system);

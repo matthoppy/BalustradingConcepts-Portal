@@ -202,7 +202,7 @@ export function renderElevation(model: DrawingModel): string {
       }
       const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
       dims.push(sectionDim(ctx, section, sectionIndex, x0, x1, dimRowTop - font * 1.9 + row));
-      if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1));
+      if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1, structureDrop));
       dims.push(stairDims(ctx, section, sectionIndex, x0, y0));
       if (section.bays.length > 1) bayDims(ctx, dims, section, sectionIndex, x0, x1, y0, y1, structureDrop);
     }
@@ -833,13 +833,17 @@ function sectionDim(ctx: Ctx, section: SectionDrawing, index: number, x0: number
   return `${line(x0, dimY, x1, dimY, "dimline")}${tick(x0, dimY, font, false)}${tick(x1, dimY, font, false)}${chip(ctx, mid, dimY, label, attrs, "middle")}`;
 }
 
-function pitchChip(ctx: Ctx, section: SectionDrawing, index: number, x0: number, y0: number, x1: number, y1: number): string {
-  const { yOf, font, capTop } = ctx;
+function pitchChip(ctx: Ctx, section: SectionDrawing, index: number, x0: number, y0: number, x1: number, y1: number, structureDrop: number): string {
+  const { yOf, font } = ctx;
   const deg = Math.abs(section.pitchDeg);
   const down = section.pitchDeg < 0 ? " down" : "";
   const editable = (section.surfaceMode ?? "angle") === "angle";
-  const mx = x0 + (x1 - x0) * 0.3;
-  const my = yOf(y0 + (y1 - y0) * 0.3, capTop) - font * 1.6;
+  // Off the balustrade: under the stringer, on the open side, clear of the bay dimensions.
+  const t = section.pitchDeg < 0 ? 0.35 : 0.65;
+  const mx = x0 + (x1 - x0) * t;
+  const under = yOf(y0 + (y1 - y0) * t, -structureDrop) + font * 3.4;
+  const bayRow = yOf(Math.min(y0, y1), -structureDrop) + font * 1.2;
+  const my = Math.min(under, bayRow - font * 1.8);
   const attrs: Record<string, string> = editable ? { "data-edit": "pitch", "data-section": String(index), "data-value": String(deg) } : {};
   return chip(ctx, mx, my, `${deg.toFixed(2)}°${down}`, attrs, "middle", 0, !editable);
 }
@@ -885,7 +889,16 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const chips: string[] = [];
   const chipY = y + font * 2.9;
   chips.push(chip(ctx, x, chipY, `${gap} mm under bottom rail`, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
-  if (base > 0) chips.push(chip(ctx, x + textWidth(`${gap} mm under bottom rail`, font) + font * 2, chipY, `${Math.round(base)} mm stringer above pitch line`, { "data-edit": "base", "data-value": String(base) }, "start"));
+  let chipX = x + textWidth(`${gap} mm under bottom rail`, font) + font * 2;
+  if (base > 0) {
+    const text = `${Math.round(base)} mm stringer above pitch line`;
+    chips.push(chip(ctx, chipX, chipY, text, { "data-edit": "base", "data-value": String(base) }, "start"));
+    chipX += textWidth(text, font) + font * 2;
+  }
+  if (model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5)) {
+    const both = model.sides === 2;
+    chips.push(chip(ctx, chipX, chipY, both ? "x 2, one each side of the stair" : "One side", { "data-edit": "sides", "data-value": both ? "2" : "1" }, "start"));
+  }
   void right;
   return `<line class="dimline" x1="${n(x)}" y1="${n(y - font * 1.3)}" x2="${n(right)}" y2="${n(y - font * 1.3)}" />
   <rect x="${n(x)}" y="${n(y - font * 0.95)}" width="${n(sw)}" height="${n(sw)}" rx="${n(font * 0.3)}" fill="${coat}" stroke="${ctx.edge}" stroke-width="${n(Math.max(1, font / 30))}" />

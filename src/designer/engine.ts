@@ -278,7 +278,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       railClearanceMm: railBuildingClearanceMm(input, system),
     });
     const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - bayPostDeduct;
-    const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
+    const rakeCos = Math.cos((bay.pitchDeg * Math.PI) / 180);
+    const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
     return {
       ...base,
       bay: bay.widthMm,
@@ -291,6 +292,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       isLast: bay.isLast,
       isEnd: bay.isFirst || bay.isLast,
       pitch: bay.pitchDeg,
+      rakeCos,
       sectionLength: sections[bay.sectionIndex]?.slopeMm ?? bay.widthMm,
       isFirstSection: bay.sectionIndex === 0,
       isLastSection: bay.sectionIndex === sections.length - 1,
@@ -565,6 +567,13 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     });
   });
   const panes = buildPanes(lines, input);
+  // Both sides of a stair: the other side is the mirror image, with the same cuts, so every quantity doubles.
+  const sides = input.sides === 2 ? 2 : 1;
+  if (sides > 1) {
+    for (const line of lines) line.qty *= sides;
+    for (const pane of panes) pane.qty *= sides;
+    drawing.sides = sides;
+  }
   return {
     lines,
     warnings,
@@ -580,6 +589,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       cornerPlate: plates.corner,
       panelCount: bays.length,
       infillCount,
+      sides,
     },
   };
 }
@@ -806,29 +816,56 @@ function placeChain(chain: FormulaContext[], pitch: number, width: number, maxCl
   const openings = chain.map((ctx) => Number(ctx.holeOpening ?? 0));
   if (openings.some((w) => !(w > 0)) || chain.some((ctx) => Number(ctx.holeMissing) === 1)) return;
   const total = openings.reduce((a, b) => a + b, 0);
-  const count = punchedCount(total, pitch, width, maxClear);
-  if (count < 1) return;
   const kinks: number[] = [];
   let run = 0;
   for (const w of openings.slice(0, -1)) {
     run += w;
     kinks.push(run);
   }
+  // Balusters are plumb, so gaps are measured level: each piece of the chain counts at its own cos.
+  const coses = chain.map((ctx) => Math.cos((Number(ctx.pitch ?? 0) * Math.PI) / 180));
+  const level = (x: number): number => {
+    let h = 0;
+    let at = 0;
+    openings.forEach((w, i) => {
+      const part = Math.max(0, Math.min(w, x - at));
+      h += part * coses[i]!;
+      at += w;
+    });
+    return h;
+  };
+  const levelTotal = level(total);
   // A hole centre this close to a mitre joint would cut into the joint.
   const clearOfJoint = width / 2 + 15;
-  const span = (count - 1) * pitch;
-  const lo = Math.ceil(Math.max(width / 2, total - span - width / 2 - maxClear));
-  const hi = Math.floor(Math.min(width / 2 + maxClear, total - span - width / 2));
-  const centred = Math.floor((total - span) / 2);
-  const fits = (first: number) =>
-    kinks.every((k) => Array.from({ length: count }, (_, n) => first + n * pitch).every((x) => Math.abs(x - k) >= clearOfJoint));
-  let first = centred;
-  if (!fits(first)) {
-    for (let d = 1; d <= Math.max(centred - lo, hi - centred); d += 1) {
-      if (centred - d >= lo && fits(centred - d)) { first = centred - d; break; }
-      if (centred + d <= hi && fits(centred + d)) { first = centred + d; break; }
+  const ok = (count: number, first: number): boolean => {
+    const xs = Array.from({ length: count }, (_, n) => first + n * pitch);
+    if (xs[0]! < width / 2 || xs[count - 1]! > total - width / 2) return false;
+    if (!kinks.every((k) => xs.every((x) => Math.abs(x - k) >= clearOfJoint))) return false;
+    const hs = xs.map(level);
+    // Under the limit, not on it: a gap of exactly 100 would let the sphere through.
+    const under = maxClear - 0.5;
+    if (hs[0]! - width / 2 > under || levelTotal - hs[count - 1]! - width / 2 > under) return false;
+    return hs.every((h, n) => n === 0 || h - hs[n - 1]! - width <= under);
+  };
+  // The fewest balusters that keep every level gap within the limit, set as near centred as fits.
+  let count = 0;
+  let first = 0;
+  const most = punchedCount(total, pitch, width, maxClear);
+  for (let n = 1; n <= most && !count; n += 1) {
+    const span = (n - 1) * pitch;
+    const centred = Math.floor((total - span) / 2);
+    for (let d = 0; d <= total; d += 1) {
+      if (ok(n, centred - d)) { count = n; first = centred - d; break; }
+      if (d && ok(n, centred + d)) { count = n; first = centred + d; break; }
+      if (centred - d < 0 && centred + d > total) break;
     }
   }
+  if (count < 1) {
+    // Nothing clears the joint and the gaps together: keep the plain centred set-out.
+    count = most;
+    first = Math.floor((total - (most - 1) * pitch) / 2);
+  }
+  if (count < 1) return;
   const positions = Array.from({ length: count }, (_, n) => first + n * pitch);
   let start = 0;
   chain.forEach((ctx, index) => {

@@ -363,13 +363,18 @@ export interface BalusterHoles {
  * the gaps including both ends are equal and no wider than that maximum.
  * The clear opening is pitch minus the baluster width, which is the sphere check.
  */
-export function balusterHoles(openingMm: number, pitchMm: number | undefined, widthMm: number | undefined, maxClearMm: number | undefined): BalusterHoles {
+/**
+ * cos is the cosine of the rake. Balusters are plumb, so the clear gap a 100 mm sphere has to pass is
+ * measured level: along-the-rail distances shrink by cos when the count is chosen.
+ */
+export function balusterHoles(openingMm: number, pitchMm: number | undefined, widthMm: number | undefined, maxClearMm: number | undefined, cos = 1): BalusterHoles {
   const blank: BalusterHoles = { count: 0, spacingMm: 0, firstCutMm: 0, firstCutEndMm: 0, derivedPitch: false, missing: true };
   if (!(openingMm > 0) || !(widthMm != null && widthMm > 0)) return blank;
   const maxClear = maxClearMm != null && maxClearMm >= 0 ? maxClearMm : pitchMm != null && pitchMm > 0 ? Math.max(0, pitchMm - widthMm) : -1;
   if (maxClear < 0) return blank;
   if (pitchMm != null && pitchMm > 0) {
-    const count = punchedCount(openingMm, pitchMm, widthMm, maxClear);
+    const fit = 1 + Math.floor((openingMm - widthMm) / pitchMm + 1e-9);
+    const count = Math.min(fit, punchedCount(openingMm * cos, pitchMm * cos, widthMm, maxClear));
     if (count < 1) return blank;
     const leftover = openingMm - (count - 1) * pitchMm;
     const firstCutMm = Math.floor(leftover / 2);

@@ -302,6 +302,14 @@ document.getElementById("elev-viewport")?.addEventListener("click", (event) => {
     toggleTopRake(target);
     return;
   }
+  if (target.getAttribute("data-edit") === "sides") {
+    const form = formOf();
+    if (!form) return;
+    const previous: Array<{ name: string; value: string }> = [];
+    writeField(form, "sides", target.getAttribute("data-value") === "2" ? "1" : "2", previous);
+    if (previous.length) remember(previous);
+    return;
+  }
   openEditor(target);
 });
 

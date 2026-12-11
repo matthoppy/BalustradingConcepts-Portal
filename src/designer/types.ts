@@ -95,6 +95,8 @@ export interface CutoutSpec {
 
 export interface DesignInput {
   heightMm: number;
+  /** 2 builds this run on both sides of a stair, as a mirror image: every quantity is doubled. Omitted is 1. */
+  sides?: number;
   /** Omitted means the top of the post, which is the deck default. */
   heightDatum?: HeightDatum;
   /**
@@ -337,6 +339,8 @@ export interface SectionDrawing {
 
 export interface DrawingModel {
   heightMm: number;
+  /** 2 when the run is built on both sides of the stair. */
+  sides?: number;
   postless: boolean;
   sections: SectionDrawing[];
   /** Bottom rail above FFL, vertical. */
@@ -423,5 +427,6 @@ export interface DesignResult {
     cornerPlate: string;
     panelCount: number;
     infillCount: number;
+    sides: number;
   };
 }

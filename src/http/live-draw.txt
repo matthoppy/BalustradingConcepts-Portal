@@ -3038,7 +3038,7 @@
           if (!model.postless && bay.postAtStart) {
             postIndex += 1;
             const p = at(along);
-            metal.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
+            metal.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg, treadRiseAt(section, x0, y0, p.x)));
           }
           drawBay2(ctx, metal, glass, section, bay, along, slope, x0, x1, y0, y1);
           along += bay.widthMm;
@@ -3046,12 +3046,12 @@
           if (!model.postless && bay.postAtEnd && endOfRun) {
             postIndex += 1;
             const p = at(along);
-            metal.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
+            metal.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg, treadRiseAt(section, x0, y0, p.x)));
           }
         });
         if (section.bays.length === 0 && !model.postless && sectionIndex === 0 && model.startPost !== false) {
           postIndex += 1;
-          metal.push(postShape(ctx, x0, y0, postIndex, section.pitchDeg));
+          metal.push(postShape(ctx, x0, y0, postIndex, section.pitchDeg, treadRiseAt(section, x0, y0, x0)));
         }
         metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
         const capStart = capExtend(section, model, "start", sectionIndex);
@@ -3403,44 +3403,41 @@
     if (first && model.startEnd === "edge" && model.sections.length === 1) return { dx: -dx, dy: -dy };
     return { dx: 0, dy: 0 };
   }
-  function postShape(ctx, x, rise, index, pitch) {
+  function treadRiseAt(section, x0, y0, x) {
+    const pts = stepPoints(section, x0, y0);
+    if (pts.length < 3) return void 0;
+    let best;
+    for (let i = 0; i + 1 < pts.length; i += 1) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      if (Math.abs(a.rise - b.rise) > 0.01 || b.x - a.x < 0.5) continue;
+      if (x >= a.x - 0.5 && x <= b.x + 0.5) best = best == null ? a.rise : Math.max(best, a.rise);
+    }
+    return best;
+  }
+  function postShape(ctx, x, rise, index, pitch, tread) {
     const { model, yOf, postW, postTop, base, faceDown, font } = ctx;
     const postStart = faceDown > 0 ? -faceDown : base;
     const plated = model.fixing === "top" && (model.plateAlongMm ?? 0) > 0;
-    const plate = plated ? plateShape(ctx, x, rise, pitch) : "";
+    const onTread = Math.abs(pitch) > 0.5 && tread != null && faceDown <= 0;
+    const seat = onTread ? tread : rise;
+    const seatUp = onTread ? 0 : base;
+    const plate = plated ? plateShape(ctx, x, seat, seatUp) : "";
     const top = yOf(rise, postTop);
-    const bottom = plated && Math.abs(pitch) > 0.5 ? plateSeatY(ctx, x, rise, pitch) : yOf(rise, postStart);
+    const bottom = onTread ? yOf(seat, plated ? Math.max(model.plateThickMm ?? 12, 8) : 0) : yOf(rise, postStart);
     const tagY = top - font * 1.15;
     const r = font * 0.62;
     return `${plate}<rect class="post-body" x="${n(x - postW / 2)}" y="${n(top)}" width="${n(postW)}" height="${n(bottom - top)}" />
   ${line(x, bottom, x, top, "post")}
   <g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
   }
-  function plateGeometry(ctx, x, rise, pitch) {
-    const { model, base } = ctx;
+  function plateShape(ctx, x, rise, up) {
+    const { model, yOf } = ctx;
     const along = model.plateAlongMm ?? 90;
     const thick = Math.max(model.plateThickMm ?? 12, 8);
     const half = along / 2;
-    const slope = Math.tan(pitch * Math.PI / 180);
-    const r0 = rise - slope * half;
-    const r1 = rise + slope * half;
-    const top = Math.max(r0, r1) + base + thick;
-    return { x0: x - half, x1: x + half, r0, r1, top };
-  }
-  function plateSeatY(ctx, x, rise, pitch) {
-    return ctx.yOf(plateGeometry(ctx, x, rise, pitch).top, 0);
-  }
-  function plateShape(ctx, x, rise, pitch) {
-    const { model, yOf, base } = ctx;
-    if (Math.abs(pitch) > 0.5) {
-      const g = plateGeometry(ctx, x, rise, pitch);
-      return `<polygon class="plate" data-kind="shelf" points="${n(g.x0)},${n(yOf(g.r0, base))} ${n(g.x1)},${n(yOf(g.r1, base))} ${n(g.x1)},${n(yOf(g.top, 0))} ${n(g.x0)},${n(yOf(g.top, 0))}" />`;
-    }
-    const along = model.plateAlongMm ?? 90;
-    const thick = Math.max(model.plateThickMm ?? 12, 8);
-    const half = along / 2;
-    const yTop = yOf(rise, base + thick);
-    const yBot = yOf(rise, base);
+    const yTop = yOf(rise, up + thick);
+    const yBot = yOf(rise, up);
     return `<polygon class="plate" points="${n(x - half)},${n(yBot)} ${n(x + half)},${n(yBot)} ${n(x + half)},${n(yTop)} ${n(x - half)},${n(yTop)}" />`;
   }
   function railBand(ctx, xa, ra, xb, rb, upLow, upHigh, cls) {

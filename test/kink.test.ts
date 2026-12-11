@@ -30,8 +30,9 @@ describe("mitre kink", () => {
     const landingPiece = pieces.find((line) => line.lengthMm === 325)!;
     expect(landingPiece.balusterQty).toBe(result.drawing.sections[0]!.bays[0]!.infill.length);
   });
-  it("seats raked posts on a level shelf", () => {
+  it("stands stair posts on a tread with a flat plate", () => {
     const svg = renderElevation(result.drawing);
-    expect(svg).toContain('data-kind="shelf"');
+    expect(svg).toContain('class="plate"');
+    expect(svg).not.toContain('data-kind="shelf"');
   });
 });

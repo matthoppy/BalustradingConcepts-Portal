@@ -59,11 +59,21 @@ describe("landing top follows the stair rake", () => {
   });
   it("lengthens each landing baluster to the rake and keeps the bottom rail level", () => {
     const landingBalusters = cut("DTS3").filter((line) => line.description.includes("top cut"));
-    expect(landingBalusters).toHaveLength(2);
+    expect(landingBalusters).toHaveLength(3);
     const lengths = landingBalusters.map((line) => line.lengthMm!).sort((a, b) => a - b);
     const level = 115 * Math.cos((37.5 * Math.PI) / 180);
     expect(Math.abs(lengths[1]! - lengths[0]! - level * Math.tan((37.5 * Math.PI) / 180))).toBeLessThanOrEqual(1);
     expect(cut("VRL3").find((line) => line.lengthMm === 250)?.endAngleDeg).toBe(0);
+  });
+  it("sets the top panel so the balusters sit evenly either side of P2", () => {
+    const cos = Math.cos((37.5 * Math.PI) / 180);
+    const top = cut("VRL3 PU").find((line) => line.lengthMm === 891)!;
+    const next = cut("VRL3 PU").find((line) => line.lengthMm === 1141)!;
+    const left = top.firstCutEndMm! * cos - 8;
+    const right = next.firstCutMm! * cos - 8;
+    expect(Math.abs(left - right)).toBeLessThan(10);
+    const landing = cut("VRL3").find((line) => line.lengthMm === 250)!;
+    expect(landing.firstCutMm! - 8).toBeLessThan(100);
   });
   it("drills the landing bottom rail at the stair's level spacing and keeps the standard punch on top", () => {
     const bottom = cut("VRL3").find((line) => line.lengthMm === 250)!;

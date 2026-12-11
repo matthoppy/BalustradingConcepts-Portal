@@ -2650,11 +2650,18 @@
     while (i < contexts.length) {
       let j = i;
       while (j + 1 < contexts.length && Number(contexts[j].mitreEnd) === 1 && Number(contexts[j + 1].mitreStart) === 1) j += 1;
-      if (j > i) placeChain(contexts.slice(i, j + 1), pitchMm, widthMm, maxClear);
+      if (j > i) {
+        const levelGap = (ctx, key) => {
+          if (!ctx || Number(ctx.holeMissing) === 1 || ctx[key] == null) return void 0;
+          const cos = Number(ctx.rakeCos ?? 1) || 1;
+          return Number(ctx[key]) * cos - widthMm / 2;
+        };
+        placeChain(contexts.slice(i, j + 1), pitchMm, widthMm, maxClear, levelGap(contexts[i - 1], "holeFirstEnd"), levelGap(contexts[j + 1], "holeFirst"));
+      }
       i = j + 1;
     }
   }
-  function placeChain(chain, pitch, width, maxClear) {
+  function placeChain(chain, pitch, width, maxClear, beforeGap, afterGap) {
     const real = chain.map((ctx) => Number(ctx.holeOpening ?? 0));
     if (real.some((w) => !(w > 0)) || chain.some((ctx) => Number(ctx.holeMissing) === 1)) return;
     const stretch = chain.map((ctx) => Number(ctx.matchCos) > 0 ? 1 / Number(ctx.matchCos) : 1);
@@ -2702,19 +2709,28 @@
     let count = 0;
     let first = 0;
     const most = punchedCount(total, pitch, width, maxClear);
+    const score = (n2, f) => {
+      const hs = [f, f + (n2 - 1) * pitch].map(level);
+      const startGap = hs[0] - width / 2;
+      const endGap = levelTotal - hs[1] - width / 2;
+      let s = 0;
+      if (beforeGap != null) s += Math.abs(startGap - beforeGap);
+      if (afterGap != null) s += Math.abs(endGap - afterGap);
+      return s;
+    };
     for (let n2 = 1; n2 <= most && !count; n2 += 1) {
       const span = (n2 - 1) * pitch;
       const centred = Math.floor((total - span) / 2);
+      let best = Infinity;
       for (let d = 0; d <= total; d += 1) {
-        if (ok(n2, centred - d)) {
-          count = n2;
-          first = centred - d;
-          break;
-        }
-        if (d && ok(n2, centred + d)) {
-          count = n2;
-          first = centred + d;
-          break;
+        for (const f of d ? [centred - d, centred + d] : [centred]) {
+          if (!ok(n2, f)) continue;
+          const s = score(n2, f);
+          if (s < best - 0.5) {
+            best = s;
+            count = n2;
+            first = f;
+          }
         }
         if (centred - d < 0 && centred + d > total) break;
       }

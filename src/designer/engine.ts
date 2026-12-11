@@ -822,12 +822,20 @@ export function chainMitreHoles(
   while (i < contexts.length) {
     let j = i;
     while (j + 1 < contexts.length && Number(contexts[j]!.mitreEnd) === 1 && Number(contexts[j + 1]!.mitreStart) === 1) j += 1;
-    if (j > i) placeChain(contexts.slice(i, j + 1), pitchMm, widthMm, maxClear);
+    if (j > i) {
+      // The level gap on the far side of each end post, so the chain can match it.
+      const levelGap = (ctx: FormulaContext | undefined, key: "holeFirst" | "holeFirstEnd"): number | undefined => {
+        if (!ctx || Number(ctx.holeMissing) === 1 || ctx[key] == null) return undefined;
+        const cos = Number(ctx.rakeCos ?? 1) || 1;
+        return Number(ctx[key]) * cos - widthMm / 2;
+      };
+      placeChain(contexts.slice(i, j + 1), pitchMm, widthMm, maxClear, levelGap(contexts[i - 1], "holeFirstEnd"), levelGap(contexts[j + 1], "holeFirst"));
+    }
     i = j + 1;
   }
 }
 
-function placeChain(chain: FormulaContext[], pitch: number, width: number, maxClear: number): void {
+function placeChain(chain: FormulaContext[], pitch: number, width: number, maxClear: number, beforeGap?: number, afterGap?: number): void {
   const real = chain.map((ctx) => Number(ctx.holeOpening ?? 0));
   if (real.some((w) => !(w > 0)) || chain.some((ctx) => Number(ctx.holeMissing) === 1)) return;
   // Set out in "pattern" millimetres. A landing that matches the stair is stretched by 1/cos, so a
@@ -877,16 +885,31 @@ function placeChain(chain: FormulaContext[], pitch: number, width: number, maxCl
     if (hs[0]! - width / 2 > under || levelTotal - hs[count - 1]! - width / 2 > under) return false;
     return hs.every((h, n) => n === 0 || h - hs[n - 1]! - width <= under);
   };
-  // The fewest balusters that keep every level gap within the limit, set as near centred as fits.
+  // The fewest balusters that keep every level gap within the limit. Where a post has a bay on its
+  // other side, the gap here is set to match the gap there, so the balusters sit evenly either side
+  // of the post. Otherwise the set-out is as near centred as fits.
   let count = 0;
   let first = 0;
   const most = punchedCount(total, pitch, width, maxClear);
+  const score = (n: number, f: number): number => {
+    const hs = [f, f + (n - 1) * pitch].map(level);
+    const startGap = hs[0]! - width / 2;
+    const endGap = levelTotal - hs[1]! - width / 2;
+    let s = 0;
+    if (beforeGap != null) s += Math.abs(startGap - beforeGap);
+    if (afterGap != null) s += Math.abs(endGap - afterGap);
+    return s;
+  };
   for (let n = 1; n <= most && !count; n += 1) {
     const span = (n - 1) * pitch;
     const centred = Math.floor((total - span) / 2);
+    let best = Infinity;
     for (let d = 0; d <= total; d += 1) {
-      if (ok(n, centred - d)) { count = n; first = centred - d; break; }
-      if (d && ok(n, centred + d)) { count = n; first = centred + d; break; }
+      for (const f of d ? [centred - d, centred + d] : [centred]) {
+        if (!ok(n, f)) continue;
+        const s = score(n, f);
+        if (s < best - 0.5) { best = s; count = n; first = f; }
+      }
       if (centred - d < 0 && centred + d > total) break;
     }
   }

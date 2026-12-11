@@ -2,8 +2,9 @@ import { complianceWarnings } from "./checks";
 import { evalBool, evalNumber, type FormulaContext } from "./formula";
 import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
+import { colourHex, infillWidthMm } from "./profiles";
 import { endCapFor, plateFootprintMm, resolvePlates } from "./plates";
-import { paneOutline, postTopSchedule, resolveSegments, roundAngle, type ResolvedSegment } from "./stairs";
+import { applySurface, paneOutline, postTopSchedule, resolveSegments, roundAngle, surfaceSteps, type ResolvedSegment } from "./stairs";
 import type {
   BayDrawing,
   BomLine,
@@ -135,7 +136,7 @@ function bandLimit(table: Array<[number, number]> | undefined, height: number): 
 }
 
 function prepareInput(system: SystemDef, input: DesignInput): DesignInput {
-  const next: DesignInput = { ...input, sections: input.sections.map((section) => ({ ...section })) };
+  const next: DesignInput = { ...input, sections: input.sections.map((section) => applySurface({ ...section })) };
   if (system.sharedBlocks.includes("safa-slats")) {
     if (!next.slatCode) next.slatCode = "SAF";
     if (next.slatCode !== "STH") next.slatCode = "SAF";
@@ -761,6 +762,9 @@ function toDrawing(
     riserMm: section.riserMm,
     treadMm: section.treadMm,
     stepCount: section.stepCount,
+    steps: surfaceSteps(section.source),
+    surfaceMode: section.source.surface?.mode ?? (section.source.pitchEntry === "steps" ? "steps" : "angle"),
+    cornerDeg: section.cornerAfter ? (section.source.cornerDeg ?? 90) : undefined,
     bays: [...bayDraw.values()].filter((bay) => bay.sectionIndex === section.index),
   }));
   const deck = input.deckingMm ?? 20;
@@ -794,6 +798,10 @@ function toDrawing(
     plateThickMm: input.fixing === "top" ? topPlateMm(input, system) : 0,
     plateClearanceMm: input.plateClearanceMm ?? 0,
     colourName: input.colourName,
+    colourHex: colourHex(input.colourName, input.finishGroup),
+    capProfile: input.capProfile,
+    postProfile: input.postProfile,
+    infillWidthMm: infillWidthMm(input),
     systemName: system.name,
     finishGroup: input.finishGroup,
     startEnd: input.startEnd,

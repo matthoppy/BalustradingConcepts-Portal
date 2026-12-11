@@ -3,6 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { optimiseCuts } from "./cutting";
 import { applyBarrier } from "./designer/checks";
 import { applyStyleDefaults } from "./designer/form";
+import { renderElevation, renderPlan } from "./designer/svg";
 import { dashboardHtml, aucklandToday } from "./http/dashboard";
 import { assignedToJob, createSnag, finishVisit, resolveSnag, saveFieldFile, scheduleReturn, snagList, todayHtml, SNAG_CATEGORIES } from "./http/field";
 import { jobsPage, moveJobStage } from "./http/pipeline";
@@ -1143,6 +1144,43 @@ app.post("/app/jobs/:jobId/quotes/:versionId/copy", async (c) => {
   }
   await recalcVersion(c.env.DB, versionId);
   return c.redirect(`/app/jobs/${ctx.job.id}/quotes/${versionId}`);
+});
+
+/** Drawings for the customer and the team: each run in its colour, no prices. */
+app.get("/app/jobs/:jobId/quotes/:versionId/drawings", async (c) => {
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
+  const items = await many<{ id: number; description: string | null; result_json: string | null }>(
+    c.env.DB,
+    "SELECT id, description, result_json FROM quote_items WHERE version_id = ? ORDER BY sort_order, id",
+    ctx.version.id,
+  );
+  const sheets = items
+    .map((item, index) => {
+      const title = `${index + 1}. ${item.description || "Run"}`;
+      if (!item.result_json) return `<section class="sheet"><h2>${esc(title)}</h2><p class="muted">Open this run and press Calculate and save to draw it.</p></section>`;
+      const result = JSON.parse(item.result_json) as DesignResult;
+      const plan = renderPlan(result.drawing);
+      return `<section class="sheet"><h2>${esc(title)}</h2><div class="sheet-drawing">${renderElevation(result.drawing)}</div>${plan ? `<div class="sheet-plan">${plan}</div>` : ""}</section>`;
+    })
+    .join("");
+  return html(
+    c,
+    `Drawings ${ctx.quote.number}`,
+    `<style>
+      .sheet { break-inside:avoid; page-break-inside:avoid; margin:0 0 1.5rem; }
+      .sheet + .sheet { break-before:page; }
+      .sheet-drawing svg.elevation { width:100%; height:auto; max-height:none; border:1px solid var(--line); border-radius:10px; }
+      .sheet-plan svg { width:50%; height:auto; margin-top:.6rem; border:1px solid var(--line); border-radius:10px; }
+      @media print { @page { size: A4 landscape; margin: 10mm; } .sheet-drawing svg.elevation { max-height:170mm; } .sheet .chip.edit rect { fill:#fff; } }
+    </style>
+    <h1>${esc(ctx.quote.number)} · v${ctx.version.version_no} drawings</h1>
+    <p>${esc(ctx.customer.name)} · ${esc(ctx.job.number)}${ctx.job.title ? ` · ${esc(ctx.job.title)}` : ""}</p>
+    <p class="muted noprint">Use Print to save a PDF for the customer. Prices are not shown. Colours on screen are a guide only.</p>
+    ${sheets || "<p>No runs on this quote yet.</p>"}
+    ${quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status)}`,
+  );
 });
 
 app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {

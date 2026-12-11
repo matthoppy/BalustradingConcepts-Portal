@@ -898,7 +898,7 @@ describe("flat landing then a raked flight", () => {
     expect(html).not.toContain(">CRT<");
     expect(html).toContain("Top fix");
     expect(html).toContain("Advanced");
-    expect(html).toContain("More options");
+    expect(html).toContain("Join and corner");
     expect(html).not.toContain("s2_length");
     expect(html).not.toContain(">Glass<");
     const bom = html.slice(html.lastIndexOf("<h2>Bill of materials</h2>"));
@@ -1027,13 +1027,12 @@ describe("flat landing then a raked flight", () => {
       .find((points) => Math.abs(points[0][0] - points[1][0]) > 1000);
     expect(flight?.[0][1]).toBeCloseTo(pitchAt(flight?.[0][0] ?? 0) - 70, 0);
     expect(flight?.[1][1]).toBeCloseTo(pitchAt(flight?.[1][0] ?? 0) - 70, 0);
-    const housed = [...svg.matchAll(/<line class="structure-line" x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)"/g)];
-    expect(housed.length).toBeGreaterThan(4);
-    for (const step of housed) {
-      for (const [x, y] of [[Number(step[1]), Number(step[2])], [Number(step[3]), Number(step[4])]] as const) {
-        if (x < Number(rakePitch?.[1]) - 1 || x > Number(rakePitch?.[3]) + 1) continue;
-        expect(y).toBeGreaterThanOrEqual(pitchAt(x) - 0.6);
-      }
+    const profile = svg.match(/<polygon class="step" points="([^"]+)"/);
+    const housed = (profile?.[1] ?? "").split(" ").map((pair) => pair.split(",").map(Number));
+    expect(housed.length).toBeGreaterThan(8);
+    for (const [x, y] of housed) {
+      if (x! < Number(rakePitch?.[1]) - 1 || x! > Number(rakePitch?.[3]) + 1) continue;
+      expect(y).toBeGreaterThanOrEqual(pitchAt(x!) - 0.6);
     }
     expect(svg).toContain("one straight line");
     const rails = [...svg.matchAll(/<line class="rail( raked)?" x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)"/g)];

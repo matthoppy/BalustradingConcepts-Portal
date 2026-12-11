@@ -3,7 +3,9 @@ import { design } from "../designer/engine";
 import { spanLimitMm } from "../designer/ends";
 import { FINISHES, POSTS, SUBSTRATES, styleShape, type StyleShape } from "../designer/form";
 import { capsForSystem } from "../designer/unex";
-import { renderElevation } from "../designer/svg";
+import { renderElevation, renderPlan } from "../designer/svg";
+import { colourHex, POWDER_COATS } from "../designer/profiles";
+import { stepsText } from "../designer/stairs";
 import liveJs from "./live-draw.txt";
 import type { PricedLine, PricedQuote } from "../pricing";
 import { esc, money, statusLabel } from "./html";
@@ -32,6 +34,7 @@ export function designerView(opts: {
     .map((warning) => `<div class="${warning.severity === "warning" ? "warn" : "info"}">${esc(warning.message)}</div>`)
     .join("");
   const drawing = liveDrawing(system, input, opts.result);
+  const plan = livePlan(system, input, opts.result);
   const bom = opts.result ? bomTable(opts.result.lines, opts.priced, opts.showSell, opts.showCost) : "";
   const missing = (opts.priced?.lines ?? []).some((row) => row.missingPrice);
   const totals = opts.priced
@@ -61,8 +64,8 @@ export function designerView(opts: {
         <button type="button" id="elev-undo" disabled>Undo</button>
         <span id="elev-jumps"></span>
       </div>
-      <div class="elev-viewport" id="elev-viewport"><div id="live-svg">${drawing}</div></div>
-      <p class="help">Tap an underlined dimension to change it. The drawing, the cutting list and the bill update together. ${limit ? `Posts stay inside ${limit} mm.` : ""} A rake is one straight line.</p>
+      <div class="elev-viewport" id="elev-viewport"><div id="live-svg">${drawing}</div><div id="live-plan">${plan}</div></div>
+      <p class="help">Tap a blue figure to change it: lengths, steps, rise and going, angles and corners. The balustrade is rebuilt on the surface, and the cutting list and the bill update with it. ${limit ? `Posts stay inside ${limit} mm.` : ""} A rake is one straight line.</p>
     </div>
     <div id="live-cuts"></div>
     <p class="muted">${esc(system.summary)}</p>
@@ -94,7 +97,7 @@ export function designerView(opts: {
           ${shape.post ? box("Post", `<select name="post" ${lock}>${codeChoices(POSTS, input.postProfile)}</select>`) : hidden("post", input.postProfile)}
           ${shape.glass ? glassFields(opts.fills, input, shape, lock) : hiddenGlass(input)}
           ${box("Finish", `<select name="finish" ${lock}>${choices(FINISHES, input.finishGroup)}</select>`)}
-          ${box("Colour", `<input name="colour" value="${esc(input.colourName ?? "")}" ${lock}>`, "The powder coat colour, if it has one.")}
+          ${colourField(input, lock)}
         </div>
       </section>
       <section class="card" id="sections">
@@ -102,7 +105,9 @@ export function designerView(opts: {
         <p class="help">Add each straight piece in the order you walk it. Start at the top post, add the flat landing, then a stair that descends. A positive angle still rises when Direction is Rises.</p>
         ${shape.posts ? endSelect("start_end", "Start of the run", input.startEnd, lock) : ""}
         ${sections.map((section, index) => sectionCard(section, index, sections.length, lock)).join("")}
-        ${opts.editable ? `<p class="row noprint"><button type="button" id="add-flat">Add flat section</button><button type="button" class="ghost" id="add-stair">Add stair section</button></p>` : ""}
+        ${opts.editable ? `<p class="row noprint"><button type="button" id="add-flat">Add flat section</button><button type="button" class="ghost" id="add-stair">Add stair section</button></p>
+        <template id="tpl-flat">${sectionCard({ lengthMm: 0 }, "INDEX", 2, "")}</template>
+        <template id="tpl-stair">${sectionCard({ lengthMm: 0, pitchEntry: "steps", pitchDeg: 1 }, "INDEX", 2, "")}</template>` : ""}
         ${shape.posts ? endSelect("finish_end", "End of the run", input.finishEnd, lock) : ""}
         ${shape.posts ? box("Building to outside of post (mm)", `<input name="wall_setoff" value="${input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55}" inputmode="decimal" ${lock}>`, "Used when an end is a building with the post set off. Measured to the outside face of the post.") : ""}
         ${shape.posts ? box("Building end clearance (mm)", `<input name="building_clearance" value="${input.buildingEndClearanceMm ?? system.parameters.buildingEndClearanceMm ?? 20}" inputmode="decimal" ${lock}>`, "The cap stops this far off the wall. The top rail stops 1 mm closer.") : ""}
@@ -132,6 +137,27 @@ export function designerView(opts: {
     ${bom ? `<h2>Bill of materials</h2>${bom}` : ""}
     ${totals}
     ${opts.extraLinks ?? ""}`;
+}
+
+function livePlan(system: SystemDef, input: DesignInput, result: DesignResult | null): string {
+  try {
+    return renderPlan(result?.drawing ?? design(system, input).drawing);
+  } catch {
+    return "";
+  }
+}
+
+function colourField(input: DesignInput, lock: string): string {
+  const hex = colourHex(input.colourName, input.finishGroup);
+  const list = POWDER_COATS.map((coat) => `<option value="${esc(coat.name)}"></option>`).join("");
+  const chips = POWDER_COATS.map(
+    (coat) => `<button type="button" class="swatch" data-colour="${esc(coat.name)}" title="${esc(coat.name)}" style="background:${coat.hex}" ${lock}></button>`,
+  ).join("");
+  return `<div class="colour-field"><label>Powder coat colour</label>
+    <div class="row"><span class="swatch big" id="colour-swatch" style="background:${hex}"></span><input name="colour" list="coat-list" value="${esc(input.colourName ?? "")}" placeholder="For example Ironsand" ${lock}></div>
+    <datalist id="coat-list">${list}</datalist>
+    <div class="swatches noprint">${chips}</div>
+    <p class="help">Unex P1 standard range. Any other name or a #hex code also works. Shades on screen are a guide only.</p></div>`;
 }
 
 function liveDrawing(system: SystemDef, input: DesignInput, result: DesignResult | null): string {
@@ -265,48 +291,78 @@ function hiddenGlass(input: DesignInput): string {
   return hidden("glass", input.glassCode) + hidden("thickness", String(input.glassThicknessMm || "")) + hidden("laminated", input.glassLaminated ? "1" : "0") + hidden("interlayer", input.glassInterlayer || "none") + hidden("side_rail", input.sideRail ? "1" : "0");
 }
 
+const PITCH_ENTRIES: Array<[string, string]> = [
+  ["steps", "Steps, all the same"],
+  ["each_step", "Each step on its own"],
+  ["rise_going", "Total rise and going (stringer or pitch line)"],
+  ["angle", "Length and angle"],
+];
+
+function pitchEntryOf(section: SectionInput): string {
+  if (section.surface?.mode) return section.surface.mode;
+  return section.pitchEntry === "steps" ? "steps" : "angle";
+}
+
 function sectionCard(section: SectionInput, index: number | string, total: number, lock: string): string {
   const stair = isStair(section);
   const last = typeof index === "number" && index === total - 1;
   const open = section.transitionAfter === "mitre" || section.cornerAfter || section.bays != null;
   const i = String(index);
-  const steps = section.pitchEntry === "steps";
+  const entry = pitchEntryOf(section);
+  const surface = section.surface;
   const body = stair
     ? `${hidden(`s${i}_kind`, "stair")}
-      ${measureSelect(i, section.measure, lock)}
-      ${box("How did you measure the length?", `<select name="s${i}_length_kind" ${lock}>${option("slope", "Along the rail", section.lengthKind !== "horizontal")}${option("horizontal", "Horizontal going", section.lengthKind === "horizontal")}</select>`)}
-      ${box("Pitch from", `<select name="s${i}_pitch_entry" class="pitch-entry" ${lock}>${option("angle", "An angle", !steps)}${option("steps", "The steps", steps)}</select>`)}
-      <div class="when-angle pitch-angle">${box("Length (mm)", `<input name="s${i}_length" value="${section.lengthMm || ""}" inputmode="decimal" ${lock}>`)}</div>
-      ${box("Direction", `<select name="s${i}_down" ${lock}>${option("0", "Rises", (section.pitchDeg ?? 0) >= 0 && !section.descends)}${option("1", "Descends", (section.pitchDeg ?? 0) < 0 || !!section.descends)}</select>`, "Rises climbs from the start of this piece. Descends drops, so the flat landing can sit at the top.")}
-      <div class="pitch-angle">${box("Angle (degrees)", `<input name="s${i}_pitch" value="${section.pitchDeg ? Math.abs(section.pitchDeg) : ""}" inputmode="decimal" ${lock}>`, "Degrees from horizontal. Use Descends for a flight that drops away from the top.")}</div>
-      <div class="pitch-steps grid">
-        ${box("Number of steps", `<input name="s${i}_steps" value="${section.stepCount || ""}" inputmode="numeric" ${lock}>`)}
-        ${box("Riser (mm)", `<input name="s${i}_riser" value="${section.riserMm || ""}" inputmode="decimal" ${lock}>`)}
-        ${box("Going (mm)", `<input name="s${i}_tread" value="${section.treadMm || ""}" inputmode="decimal" ${lock}>`, "The length is worked out from the steps.")}
+      <div class="grid">
+        ${box("Measure the stair by", `<select name="s${i}_pitch_entry" class="pitch-entry" ${lock}>${PITCH_ENTRIES.map(([value, label]) => option(value, label, value === entry)).join("")}</select>`, "Pick whatever you measured on site. The rake runs from the first nosing to the last, and the balustrade is built on it.")}
+        ${box("Direction", `<select name="s${i}_down" ${lock}>${option("0", "Rises", (section.pitchDeg ?? 0) >= 0 && !section.descends)}${option("1", "Descends", (section.pitchDeg ?? 0) < 0 || !!section.descends)}</select>`, "Rises climbs from the start of this piece. Descends drops, so the flat landing can sit at the top.")}
+        ${measureSelect(i, section.measure, lock)}
+      </div>
+      <div class="pg grid" data-for="steps">
+        ${box("Number of steps", `<input name="s${i}_steps" value="${section.pitchEntry === "steps" ? section.stepCount || "" : ""}" inputmode="numeric" ${lock}>`)}
+        ${box("Riser (mm)", `<input name="s${i}_riser" value="${section.pitchEntry === "steps" ? section.riserMm || "" : ""}" inputmode="decimal" ${lock}>`)}
+        ${box("Going (mm)", `<input name="s${i}_tread" value="${section.pitchEntry === "steps" ? section.treadMm || "" : ""}" inputmode="decimal" ${lock}>`, "Nosing to nosing. The length is worked out from the steps.")}
+      </div>
+      <div class="pg" data-for="each_step">
+        ${box("Each step, riser then going (mm)", `<textarea name="s${i}_each" rows="5" class="steps-list" placeholder="180 250&#10;178 255&#10;182 250" ${lock}>${esc(stepsText(surface?.mode === "each_step" ? surface.steps : undefined))}</textarea>`, "One step per line, in walking order. Tap a riser or going on the drawing to change it.")}
+      </div>
+      <div class="pg grid" data-for="rise_going">
+        ${box("Total rise (mm)", `<input name="s${i}_total_rise" value="${surface?.mode === "rise_going" ? surface.riseMm || "" : ""}" inputmode="decimal" ${lock}>`, "Vertical, first nosing to last nosing, or along the stringer top.")}
+        ${box("Total going (mm)", `<input name="s${i}_total_going" value="${surface?.mode === "rise_going" ? surface.goingMm || "" : ""}" inputmode="decimal" ${lock}>`, "Horizontal over the same points.")}
+        ${box("Steps (optional)", `<input name="s${i}_rg_steps" value="${surface?.mode === "rise_going" ? surface.stepCount || "" : ""}" inputmode="numeric" ${lock}>`, "Draws the steps and checks the gap under the bottom rail.")}
+      </div>
+      <div class="pg grid" data-for="angle">
+        ${box("Length (mm)", `<input name="s${i}_length" value="${!surface && section.pitchEntry !== "steps" ? section.lengthMm || "" : ""}" inputmode="decimal" ${lock}>`)}
+        ${box("Length is", `<select name="s${i}_length_kind" ${lock}>${option("slope", "Along the rail", section.lengthKind !== "horizontal")}${option("horizontal", "Horizontal going", section.lengthKind === "horizontal")}</select>`)}
+        ${box("Angle (degrees)", `<input name="s${i}_pitch" value="${section.pitchDeg && !surface && section.pitchEntry !== "steps" ? Math.round(Math.abs(section.pitchDeg) * 100) / 100 : ""}" inputmode="decimal" ${lock}>`, "Degrees from horizontal.")}
       </div>`
     : `${hidden(`s${i}_kind`, "flat")}
       ${hidden(`s${i}_length_kind`, "horizontal")}
       ${hidden(`s${i}_pitch_entry`, "angle")}
       ${hidden(`s${i}_pitch`, "0")}
-      ${measureSelect(i, section.measure, lock)}
-      ${box("Length (mm)", `<input name="s${i}_length" value="${section.lengthMm || ""}" inputmode="decimal" ${lock}>`, "Straight, measured along the floor.")}`;
-  return `<article class="card section" data-section data-kind="${stair ? "stair" : "flat"}" data-pitch="${steps ? "steps" : "angle"}">
+      <div class="grid">
+        ${box("Length (mm)", `<input name="s${i}_length" value="${section.lengthMm || ""}" inputmode="decimal" ${lock}>`, "Straight, measured along the floor.")}
+        ${measureSelect(i, section.measure, lock)}
+      </div>`;
+  return `<article class="card section" data-section data-kind="${stair ? "stair" : "flat"}" data-pitch="${stair ? entry : "angle"}">
     <div class="row"><h2>Section ${typeof index === "number" ? index + 1 : ""} · ${stair ? "Stair" : "Flat"}</h2>${lock ? "" : `<button type="button" class="ghost remove-section">Remove</button>`}</div>
     ${body}
     <div class="join" data-join ${last ? "hidden" : ""}>
       <details ${open ? "open" : ""}>
-        <summary>More options</summary>
+        <summary>Join and corner</summary>
+        <div class="grid">
         ${box("Join to the next section", `<select name="s${i}_transition" ${lock}>${option("post", "Plumb post", section.transitionAfter !== "mitre")}${option("mitre", "Mitre the rails", section.transitionAfter === "mitre")}</select>`, "A plumb post stands upright. A mitre cuts the rails where the slope changes.")}
-        ${box("Corner in plan", `<select name="s${i}_corner" ${lock}>${option("0", "No", !section.cornerAfter)}${option("1", "Yes, a 90° turn", !!section.cornerAfter)}</select>`)}
+        ${box("Corner in plan", `<select name="s${i}_corner" ${lock}>${option("0", "No, straight on", !section.cornerAfter)}${option("1", "Yes, it turns", !!section.cornerAfter)}</select>`)}
+        ${box("Corner angle (degrees)", `<input name="s${i}_corner_deg" value="${section.cornerDeg ?? 90}" inputmode="decimal" ${lock}>`, "How far the run turns in plan. 90 is square. Tap the angle on the plan to change it.")}
         ${hidden(`s${i}_widths`, section.bayWidthsMm?.join(",") ?? "")}
         ${box("Panel count", `<input name="s${i}_bays" value="${section.bays ?? ""}" inputmode="numeric" ${lock} placeholder="Automatic">`, "Leave blank. The style splits the length into equal panels. A mitre does not get a post unless the span needs one.")}
+        </div>
       </details>
     </div>
   </article>`;
 }
 
 function isStair(section: SectionInput): boolean {
-  return section.pitchEntry === "steps" || Math.abs(section.pitchDeg ?? 0) > 0.05;
+  return !!section.surface || section.pitchEntry === "steps" || Math.abs(section.pitchDeg ?? 0) > 0.05;
 }
 
 function capHelp(system: SystemDef): string {
@@ -344,7 +400,7 @@ const BUILDER_SCRIPT = `<script>
   if (!root) return;
   function pitchOf(article) {
     const entry = article.querySelector(".pitch-entry");
-    article.dataset.pitch = entry && entry.value === "steps" ? "steps" : "angle";
+    if (article.dataset.kind === "stair") article.dataset.pitch = entry ? entry.value : "steps";
   }
   function joins() {
     const articles = [...root.querySelectorAll("[data-section]")];
@@ -375,21 +431,27 @@ const BUILDER_SCRIPT = `<script>
     redraw();
   });
   function blank(kind) {
-    const article = document.createElement("article");
-    article.className = "card section";
-    article.dataset.section = "";
-    article.dataset.kind = kind;
-    article.dataset.pitch = "angle";
-    const stair = kind === "stair";
-    article.innerHTML = '<div class="row"><h2></h2><button type="button" class="ghost remove-section">Remove</button></div>'
-      + (stair
-        ? '<input type="hidden" name="sINDEX_kind" value="stair"><div><label>Length is measured to</label><select name="sINDEX_measure"><option value="centres">Post centres</option><option value="post_face">Outside of the post</option><option value="plate_edge">Edge of the base plate</option><option value="wall_face">Wall face</option><option value="wall_to_wall">Wall to wall</option></select></div><div><label>How did you measure the length?</label><select name="sINDEX_length_kind"><option value="slope">Along the rail</option><option value="horizontal">Horizontal going</option></select></div><div><label>Pitch from</label><select name="sINDEX_pitch_entry" class="pitch-entry"><option value="angle">An angle</option><option value="steps">The steps</option></select></div><div class="when-angle pitch-angle"><div><label>Length (mm)</label><input name="sINDEX_length" inputmode="decimal"></div></div><div><label>Direction</label><select name="sINDEX_down"><option value="0">Rises</option><option value="1">Descends</option></select></div><div class="pitch-angle"><div><label>Angle (degrees)</label><input name="sINDEX_pitch" inputmode="decimal"></div></div><div class="pitch-steps grid"><div><label>Number of steps</label><input name="sINDEX_steps" inputmode="numeric"></div><div><label>Riser (mm)</label><input name="sINDEX_riser" inputmode="decimal"></div><div><label>Going (mm)</label><input name="sINDEX_tread" inputmode="decimal"></div></div>'
-        : '<input type="hidden" name="sINDEX_kind" value="flat"><input type="hidden" name="sINDEX_length_kind" value="horizontal"><input type="hidden" name="sINDEX_pitch_entry" value="angle"><input type="hidden" name="sINDEX_pitch" value="0"><div><label>Length is measured to</label><select name="sINDEX_measure"><option value="centres">Post centres</option><option value="post_face">Outside of the post</option><option value="plate_edge">Edge of the base plate</option><option value="wall_face">Wall face</option><option value="wall_to_wall">Wall to wall</option></select></div><div><label>Length (mm)</label><input name="sINDEX_length" inputmode="decimal"></div>')
-      + '<div class="join" data-join><details><summary>More options</summary><div><label>Join to the next section</label><select name="sINDEX_transition"><option value="post">Plumb post</option><option value="mitre">Mitre the rails</option></select></div><div><label>Corner in plan</label><select name="sINDEX_corner"><option value="0">No</option><option value="1">Yes, a 90° turn</option></select></div><input type="hidden" name="sINDEX_widths" value=""><div><label>Panel count</label><input name="sINDEX_bays" inputmode="numeric" placeholder="Automatic"></div></details></div>';
-    return article;
+    const tpl = document.getElementById(kind === "stair" ? "tpl-stair" : "tpl-flat");
+    return tpl.content.firstElementChild.cloneNode(true);
   }
   document.getElementById("add-flat")?.addEventListener("click", () => { root.insertBefore(blank("flat"), root.querySelector(".row.noprint")); joins(); redraw(); });
   document.getElementById("add-stair")?.addEventListener("click", () => { root.insertBefore(blank("stair"), root.querySelector(".row.noprint")); joins(); redraw(); });
+  const form = root.closest("form");
+  const swatch = document.getElementById("colour-swatch");
+  form?.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-colour]");
+    if (!chip) return;
+    const input = form.querySelector('[name="colour"]');
+    if (!input) return;
+    input.value = chip.dataset.colour;
+    if (swatch) swatch.style.background = chip.style.background;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  form?.querySelector('[name="colour"]')?.addEventListener("input", (event) => {
+    const value = event.target.value.trim().toLowerCase();
+    const chip = [...form.querySelectorAll("[data-colour]")].find((item) => item.dataset.colour.toLowerCase() === value);
+    if (swatch) swatch.style.background = chip ? chip.style.background : (/^#[0-9a-f]{6}$/.test(value) ? value : "#2f3a42");
+  });
   joins();
   redraw();
 })();
@@ -419,6 +481,7 @@ export function cutScheduleHtml(lines: BomLine[]): string {
 
 export function quoteLinks(jobId: number, versionId: number, status: string): string {
   return `<p class="noprint row">
+    <a class="button quiet" href="/app/jobs/${jobId}/quotes/${versionId}/drawings">Drawings</a>
     <a class="button quiet" href="/app/jobs/${jobId}/quotes/${versionId}/cutting">Cutting list</a>
     <a class="button quiet" href="/app/jobs/${jobId}/quotes/${versionId}/glass.pdf">Glass PDF</a>
     <a class="button quiet" href="/app/jobs/${jobId}/quotes/${versionId}/glass.zip">Glass DXF zip</a>

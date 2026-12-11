@@ -1,4 +1,4 @@
-import type { SectionInput } from "./types";
+import type { SectionInput, StepMeasure } from "./types";
 
 export interface Point {
   x: number;
@@ -233,3 +233,81 @@ export function stairOpening(riserMm: number, treadMm: number, underspaceVertica
     sphereFitsRailGap: perpGapMm > 150 + 0.05,
   };
 }
+
+/** Steps of a measured surface, in walking order. Uniform when only a count is known. */
+export function surfaceSteps(section: SectionInput): StepMeasure[] {
+  const surface = section.surface;
+  if (surface?.mode === "each_step") {
+    return (surface.steps ?? []).filter((step) => step.riserMm > 0 && step.goingMm > 0);
+  }
+  if (surface?.mode === "rise_going") {
+    const count = Math.round(surface.stepCount ?? 0);
+    const rise = surface.riseMm ?? 0;
+    const going = surface.goingMm ?? 0;
+    if (!(count > 0 && rise > 0 && going > 0)) return [];
+    return Array.from({ length: count }, () => ({ riserMm: rise / count, goingMm: going / count }));
+  }
+  if ((section.stepCount ?? 0) > 0) {
+    const count = Math.round(section.stepCount ?? 0);
+    const riser = section.riserMm ?? 0;
+    const going = section.treadMm ?? 0;
+    if (!(count > 0 && riser > 0 && going > 0)) return [];
+    return Array.from({ length: count }, () => ({ riserMm: riser, goingMm: going }));
+  }
+  return [];
+}
+
+/**
+ * Turn a measured surface into the angle and horizontal going the engine uses.
+ * The rake runs nosing to nosing, so total rise over total going sets the pitch
+ * even when the steps are not all the same. The steepest step is kept as the
+ * riser and going for the stair opening check. Sections without a surface are
+ * returned unchanged.
+ */
+export function applySurface(section: SectionInput): SectionInput {
+  const surface = section.surface;
+  if (!surface) return section;
+  let rise = 0;
+  let going = 0;
+  const steps = surfaceSteps(section);
+  if (surface.mode === "each_step") {
+    for (const step of steps) {
+      rise += step.riserMm;
+      going += step.goingMm;
+    }
+  } else {
+    rise = surface.riseMm ?? 0;
+    going = surface.goingMm ?? 0;
+  }
+  if (!(going > 0) || !(rise > 0)) return { ...section, pitchEntry: "angle", lengthKind: "horizontal", lengthMm: 0 };
+  const sign = section.descends || (section.pitchDeg ?? 0) < 0 ? -1 : 1;
+  const steepest = steps.reduce<StepMeasure | null>(
+    (best, step) => (!best || step.riserMm / step.goingMm > best.riserMm / best.goingMm ? step : best),
+    null,
+  );
+  return {
+    ...section,
+    pitchEntry: "angle",
+    lengthKind: "horizontal",
+    lengthMm: roundAngle(going),
+    pitchDeg: pitchFromRiseGoing(rise, going) * sign,
+    descends: sign < 0,
+    stepCount: steps.length || undefined,
+    riserMm: steepest?.riserMm,
+    treadMm: steepest?.goingMm,
+  };
+}
+
+/** One step per line: riser then going, in mm. "180 250", "180x250" and "180, 250" all work. */
+export function parseSteps(text: string): StepMeasure[] {
+  return text
+    .split(/[\n;]+/)
+    .map((row) => row.trim().split(/[^0-9.]+/).filter(Boolean).map(Number))
+    .filter((parts) => parts.length >= 2 && parts[0]! > 0 && parts[1]! > 0)
+    .map((parts) => ({ riserMm: parts[0]!, goingMm: parts[1]! }));
+}
+
+export function stepsText(steps: StepMeasure[] | undefined): string {
+  return (steps ?? []).map((step) => `${step.riserMm} ${step.goingMm}`).join("\n");
+}
+

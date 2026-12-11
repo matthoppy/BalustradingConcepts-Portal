@@ -520,9 +520,11 @@ function endExtension(model: DrawingModel, section: SectionDrawing, index: numbe
 function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: number): string {
   const { model, yOf, postW, postTop, base, faceDown, font } = ctx;
   const postStart = faceDown > 0 ? -faceDown : base;
-  const plate = model.fixing === "top" && (model.plateAlongMm ?? 0) > 0 ? plateShape(ctx, x, rise, pitch) : "";
+  const plated = model.fixing === "top" && (model.plateAlongMm ?? 0) > 0;
+  const plate = plated ? plateShape(ctx, x, rise, pitch) : "";
   const top = yOf(rise, postTop);
-  const bottom = yOf(rise, postStart);
+  // On a rake the post stands square on the level top of its plate seat.
+  const bottom = plated && Math.abs(pitch) > 0.5 ? plateSeatY(ctx, x, rise, pitch) : yOf(rise, postStart);
   const tagY = top - font * 1.15;
   const r = font * 0.62;
   return `${plate}<rect class="post-body" x="${n(x - postW / 2)}" y="${n(top)}" width="${n(postW)}" height="${n(bottom - top)}" />
@@ -530,21 +532,35 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   <g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
 }
 
-function plateShape(ctx: Ctx, x: number, rise: number, pitch: number): string {
-  const { model, yOf, base } = ctx;
+/** A level shelf on a rake: its top is square to the post, its underside follows the pitch. */
+function plateGeometry(ctx: Ctx, x: number, rise: number, pitch: number) {
+  const { model, base } = ctx;
   const along = model.plateAlongMm ?? 90;
   const thick = Math.max(model.plateThickMm ?? 12, 8);
-  const rad = (pitch * Math.PI) / 180;
-  const ux = Math.cos(rad);
-  const uy = Math.sin(rad);
   const half = along / 2;
-  const x0 = x - ux * half;
-  const r0 = rise - uy * half;
-  const x1 = x + ux * half;
-  const r1 = rise + uy * half;
-  const yTop = (r: number) => yOf(r, base + thick);
-  const yBot = (r: number) => yOf(r, base);
-  return `<polygon class="plate" points="${n(x0)},${n(yBot(r0))} ${n(x1)},${n(yBot(r1))} ${n(x1)},${n(yTop(r1))} ${n(x0)},${n(yTop(r0))}" />`;
+  const slope = Math.tan((pitch * Math.PI) / 180);
+  const r0 = rise - slope * half;
+  const r1 = rise + slope * half;
+  const top = Math.max(r0, r1) + base + thick;
+  return { x0: x - half, x1: x + half, r0, r1, top };
+}
+
+function plateSeatY(ctx: Ctx, x: number, rise: number, pitch: number): number {
+  return ctx.yOf(plateGeometry(ctx, x, rise, pitch).top, 0);
+}
+
+function plateShape(ctx: Ctx, x: number, rise: number, pitch: number): string {
+  const { model, yOf, base } = ctx;
+  if (Math.abs(pitch) > 0.5) {
+    const g = plateGeometry(ctx, x, rise, pitch);
+    return `<polygon class="plate" data-kind="shelf" points="${n(g.x0)},${n(yOf(g.r0, base))} ${n(g.x1)},${n(yOf(g.r1, base))} ${n(g.x1)},${n(yOf(g.top, 0))} ${n(g.x0)},${n(yOf(g.top, 0))}" />`;
+  }
+  const along = model.plateAlongMm ?? 90;
+  const thick = Math.max(model.plateThickMm ?? 12, 8);
+  const half = along / 2;
+  const yTop = yOf(rise, base + thick);
+  const yBot = yOf(rise, base);
+  return `<polygon class="plate" points="${n(x - half)},${n(yBot)} ${n(x + half)},${n(yBot)} ${n(x + half)},${n(yTop)} ${n(x - half)},${n(yTop)}" />`;
 }
 
 /** A band between two heights above the pitch line, following the rake. */

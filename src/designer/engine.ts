@@ -1,5 +1,5 @@
 import { complianceWarnings } from "./checks";
-import { evalBool, evalNumber, type FormulaContext } from "./formula";
+import { evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
 import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
 import { colourHex, infillWidthMm } from "./profiles";
@@ -276,8 +276,12 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       holeFirstEnd: holes.firstCutEndMm,
       holeMissing: holes.missing ? 1 : 0,
       holeDerived: holes.derivedPitch ? 1 : 0,
+      holeOpening: opening,
+      mitreStart: startMitre ? 1 : 0,
+      mitreEnd: endMitre ? 1 : 0,
     };
   });
+  chainMitreHoles(bayContexts, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
   const along = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
   const capClear = buildingClearanceMm(input, system);
   const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
@@ -571,6 +575,74 @@ function splitPostTops(lines: BomLine[], bays: BuiltBay[], system: SystemDef): B
   return out;
 }
 
+/**
+ * Bays joined by a mitre kink (a landing running into a stair, or a corner with
+ * no post) share one continuous bottom rail. Spacing the holes over each piece
+ * on its own leaves two end gaps back to back at the kink, which can pass the
+ * 100 mm sphere. So the holes are set out over the whole chain at the punch
+ * pitch, kept clear of the mitre joint, and then split into each piece.
+ */
+export function chainMitreHoles(
+  contexts: FormulaContext[],
+  pitchMm: number | undefined,
+  widthMm: number | undefined,
+  maxClearMm: number | undefined,
+): void {
+  if (!(pitchMm && pitchMm > 0) || !(widthMm && widthMm > 0)) return;
+  const maxClear = maxClearMm != null && maxClearMm >= 0 ? maxClearMm : Math.max(0, pitchMm - widthMm);
+  let i = 0;
+  while (i < contexts.length) {
+    let j = i;
+    while (j + 1 < contexts.length && Number(contexts[j]!.mitreEnd) === 1 && Number(contexts[j + 1]!.mitreStart) === 1) j += 1;
+    if (j > i) placeChain(contexts.slice(i, j + 1), pitchMm, widthMm, maxClear);
+    i = j + 1;
+  }
+}
+
+function placeChain(chain: FormulaContext[], pitch: number, width: number, maxClear: number): void {
+  const openings = chain.map((ctx) => Number(ctx.holeOpening ?? 0));
+  if (openings.some((w) => !(w > 0)) || chain.some((ctx) => Number(ctx.holeMissing) === 1)) return;
+  const total = openings.reduce((a, b) => a + b, 0);
+  const count = punchedCount(total, pitch, width, maxClear);
+  if (count < 1) return;
+  const kinks: number[] = [];
+  let run = 0;
+  for (const w of openings.slice(0, -1)) {
+    run += w;
+    kinks.push(run);
+  }
+  // A hole centre this close to a mitre joint would cut into the joint.
+  const clearOfJoint = width / 2 + 15;
+  const span = (count - 1) * pitch;
+  const lo = Math.ceil(Math.max(width / 2, total - span - width / 2 - maxClear));
+  const hi = Math.floor(Math.min(width / 2 + maxClear, total - span - width / 2));
+  const centred = Math.floor((total - span) / 2);
+  const fits = (first: number) =>
+    kinks.every((k) => Array.from({ length: count }, (_, n) => first + n * pitch).every((x) => Math.abs(x - k) >= clearOfJoint));
+  let first = centred;
+  if (!fits(first)) {
+    for (let d = 1; d <= Math.max(centred - lo, hi - centred); d += 1) {
+      if (centred - d >= lo && fits(centred - d)) { first = centred - d; break; }
+      if (centred + d <= hi && fits(centred + d)) { first = centred + d; break; }
+    }
+  }
+  const positions = Array.from({ length: count }, (_, n) => first + n * pitch);
+  let start = 0;
+  chain.forEach((ctx, index) => {
+    const end = start + openings[index]!;
+    const mine = positions.filter((x) => x >= start && x < end);
+    ctx.holeChain = 1;
+    ctx.holeCount = mine.length;
+    ctx.holeSpacing = pitch;
+    ctx.holeDerived = 0;
+    if (mine.length) {
+      ctx.holeFirst = Math.round(mine[0]! - start);
+      ctx.holeFirstEnd = Math.round(end - mine[mine.length - 1]!);
+    }
+    start = end;
+  });
+}
+
 function addExport(sums: Record<string, number>, name: string, line: BomLine): void {
   const length = line.lengthMm ?? 0;
   sums[name] = (sums[name] ?? 0) + length * line.qty;
@@ -587,7 +659,8 @@ function emit(
   if (rule.when && !evalBool(rule.when, ctx, label)) return;
   const code = rule.code ?? String(ctx[rule.productFrom ?? ""] ?? "");
   if (!code || code === "NONE" || code === "undefined") return;
-  const qty = roundQty(rule.unit, evalNumber(rule.qty, ctx, label));
+  const chained = rule.draw === "punched" && Number(ctx.holeChain) === 1;
+  const qty = chained ? Math.round(Number(ctx.holeCount)) : roundQty(rule.unit, evalNumber(rule.qty, ctx, label));
   if (!(qty > 0)) return;
   const line: BomLine = {
     group: rule.group,
@@ -655,8 +728,9 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
     const pattern = (n - 1) * pitch + width;
     const endGap = (opening - pattern) / 2;
     const offset = ctx.bayInfillOffset != null ? Number(ctx.bayInfillOffset) : (bayWidth - opening) / 2;
+    const chained = Number(ctx.holeChain) === 1;
     bay.infill = Array.from({ length: n }, (_, i) => ({
-      xMm: offset + endGap + width / 2 + i * pitch,
+      xMm: chained ? offset + Number(ctx.holeFirst) + i * pitch : offset + endGap + width / 2 + i * pitch,
       widthMm: width,
     }));
   }

@@ -656,8 +656,8 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
           out.push({
             ...line,
             lengthMm: Math.round(line.lengthMm + (capOver.get(sectionIndex) ?? 0)),
-            ...(fromLandingStart ? { endAngleDeg: 0 } : { endAngle2Deg: 0 }),
-            notes: [line.notes, "One length over the landing and the stair: the top follows the rake to the landing post."].filter(Boolean).join(" "),
+            ...(fromLandingStart ? { endAngleDeg: landing.deg } : { endAngle2Deg: landing.deg }),
+            notes: [line.notes, "One length over the landing and the stair: the top follows the rake to the landing post, and that end is cut plumb."].filter(Boolean).join(" "),
           });
           continue;
         }

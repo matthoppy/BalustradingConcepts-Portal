@@ -2509,8 +2509,8 @@
             out.push({
               ...line2,
               lengthMm: Math.round(line2.lengthMm + (capOver.get(sectionIndex) ?? 0)),
-              ...fromLandingStart ? { endAngleDeg: 0 } : { endAngle2Deg: 0 },
-              notes: [line2.notes, "One length over the landing and the stair: the top follows the rake to the landing post."].filter(Boolean).join(" ")
+              ...fromLandingStart ? { endAngleDeg: landing.deg } : { endAngle2Deg: landing.deg },
+              notes: [line2.notes, "One length over the landing and the stair: the top follows the rake to the landing post, and that end is cut plumb."].filter(Boolean).join(" ")
             });
             continue;
           }
@@ -3242,12 +3242,20 @@
         if (next && !fedFromNext) cut.end = { low: jointX(section, next, x1, capLow(section), capLow(next)), high: x1 };
         const sin = Math.sin(section.pitchDeg * Math.PI / 180);
         const endCaps = [];
-        if (raked && (!prev || fedFromPrev) && startRun > 0) {
+        if (fedFromPrev && startRun > 0) {
+          cut.start = { high: c0.x, low: c0.x };
+          const e = pointAlong(x0, y0, x1, y1, slope, -startRun - 4 / cosHere);
+          endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", {}));
+        } else if (raked && !prev && startRun > 0) {
           cut.start = { high: c0.x + ctx.capH * sin, low: c0.x };
           const e = pointAlong(x0, y0, x1, y1, slope, -startRun - 4);
           endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: e.x + ctx.capH * sin, low: e.x }, end: { high: c0.x + ctx.capH * sin, low: c0.x } }));
         }
-        if (raked && (!next || fedFromNext) && endRun > 0) {
+        if (fedFromNext && endRun > 0) {
+          cut.end = { high: c1.x, low: c1.x };
+          const e = pointAlong(x0, y0, x1, y1, slope, slope + endRun + 4 / cosHere);
+          endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", {}));
+        } else if (raked && !next && endRun > 0) {
           cut.end = { high: c1.x - ctx.capH * sin, low: c1.x };
           const e = pointAlong(x0, y0, x1, y1, slope, slope + endRun + 4);
           endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: c1.x - ctx.capH * sin, low: c1.x }, end: { high: e.x - ctx.capH * sin, low: e.x } }));

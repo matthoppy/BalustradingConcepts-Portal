@@ -167,13 +167,22 @@ export function renderElevation(model: DrawingModel): string {
       // A raked cap is cut square to the rail at a free end and takes a 4 mm end cap.
       const sin = Math.sin((section.pitchDeg * Math.PI) / 180);
       const endCaps: string[] = [];
-      if (raked && (!prev || fedFromPrev) && startRun > 0) {
+      if (fedFromPrev && startRun > 0) {
+        // Over a landing post the cap end is cut plumb.
+        cut.start = { high: c0.x, low: c0.x };
+        const e = pointAlong(x0, y0, x1, y1, slope, -startRun - 4 / cosHere);
+        endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", {}));
+      } else if (raked && !prev && startRun > 0) {
         // The overhang is held on the underside, so the square cut leans out at the top.
         cut.start = { high: c0.x + ctx.capH * sin, low: c0.x };
         const e = pointAlong(x0, y0, x1, y1, slope, -startRun - 4);
         endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: e.x + ctx.capH * sin, low: e.x }, end: { high: c0.x + ctx.capH * sin, low: c0.x } }));
       }
-      if (raked && (!next || fedFromNext) && endRun > 0) {
+      if (fedFromNext && endRun > 0) {
+        cut.end = { high: c1.x, low: c1.x };
+        const e = pointAlong(x0, y0, x1, y1, slope, slope + endRun + 4 / cosHere);
+        endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", {}));
+      } else if (raked && !next && endRun > 0) {
         cut.end = { high: c1.x - ctx.capH * sin, low: c1.x };
         const e = pointAlong(x0, y0, x1, y1, slope, slope + endRun + 4);
         endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: c1.x - ctx.capH * sin, low: c1.x }, end: { high: e.x - ctx.capH * sin, low: e.x } }));

@@ -331,7 +331,7 @@
       { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Rail Inner Top Punched 115mm Centres", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "A building end stops 19 mm off the wall. A free end still overhangs the post by 25 mm, and that is waiting on Matt. A joining post stops short by the joint gap." },
       { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Rail Lower Punched 115mm Centres", qty: "1", length: "bottomRailCentres ? bay : bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "The clear gap between the posts. A mitre end has no post, so that end is not deducted. Joined by spigots. Set bottomRailCentres to 1 for a centre-to-centre bay. The old bay minus 130 figure was not stable across the fleet." },
       { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Infill Clip Concealed", qty: "1", length: "bottomRail", unit: "mm" },
-      { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster Standard", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - underspace - vrl3AboveGapMm - balusterHeadroomMm", unit: "mm", role: "infill", draw: "punched", notes: "885 mm on quote 13158 is 1000 minus 68 minus 24 minus 23. H is the top of the post above the fixing surface. The 23 mm is not a labeled profile size." },
+      { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster Standard", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap)", length: "H - underspace - vrl3AboveGapMm - balusterHeadroomMm", unit: "mm", role: "infill", draw: "punched", notes: "885 mm on quote 13158 is 1000 minus 68 minus 24 minus 23. H is the top of the post above the fixing surface. The 23 mm is not a labeled profile size." },
       { id: "ascot-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post", notes: "Face fix is the FFL height, minus 26 mm for the cap, plus decking and joist. Top fix subtracts the base plate instead of adding the drop." },
       ...plates(),
       { id: "ascot-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", unit: "each", notes: "The top-fix worked example still carries coach screws. Confirm before switching concrete top-fix to rod." },
@@ -503,7 +503,7 @@
       { id: "wind-drh", scope: "bay", group: "cut", code: "DRH", description: "Inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm" },
       { id: "wind-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Bottom rail, punched", qty: "1", length: "bay - bottomDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail" },
       { id: "wind-diap", scope: "bay", group: "cut", code: "DIAP", description: "Infill adaptor, punched", qty: "1", length: "bay - bottomDeduct", unit: "mm" },
-      { id: "wind-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - balusterDrop", unit: "mm", role: "infill", draw: "punched", notes: "Length not confirmed for Windsor." },
+      { id: "wind-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap)", length: "H - balusterDrop", unit: "mm", role: "infill", draw: "punched", notes: "Length not confirmed for Windsor." },
       { id: "wind-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
       ...plates()
     ]
@@ -1339,9 +1339,10 @@
         });
       }
       for (const bay of bays) {
-        const opening = bay.bottomRailMm ?? bay.widthMm;
-        const n2 = punchedCount(opening, pitch, balW, maxClear);
-        const endGap = punchedEndGap(opening, n2, pitch, balW);
+        const cos = Math.cos((bay.pitchDeg ?? 0) * Math.PI / 180);
+        const opening = (bay.bottomRailMm ?? bay.widthMm) * cos;
+        const n2 = punchedCount(opening, pitch * cos, balW, maxClear);
+        const endGap = punchedEndGap(opening, n2, pitch * cos, balW);
         if (n2 > 0 && endGap > gapLimit + 0.05) {
           warnings.push({
             severity: "warning",
@@ -1799,13 +1800,14 @@
     const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd);
     return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
   }
-  function balusterHoles(openingMm, pitchMm, widthMm, maxClearMm) {
+  function balusterHoles(openingMm, pitchMm, widthMm, maxClearMm, cos = 1) {
     const blank = { count: 0, spacingMm: 0, firstCutMm: 0, firstCutEndMm: 0, derivedPitch: false, missing: true };
     if (!(openingMm > 0) || !(widthMm != null && widthMm > 0)) return blank;
     const maxClear = maxClearMm != null && maxClearMm >= 0 ? maxClearMm : pitchMm != null && pitchMm > 0 ? Math.max(0, pitchMm - widthMm) : -1;
     if (maxClear < 0) return blank;
     if (pitchMm != null && pitchMm > 0) {
-      const count2 = punchedCount(openingMm, pitchMm, widthMm, maxClear);
+      const fit = 1 + Math.floor((openingMm - widthMm) / pitchMm + 1e-9);
+      const count2 = Math.min(fit, punchedCount(openingMm * cos, pitchMm * cos, widthMm, maxClear));
       if (count2 < 1) return blank;
       const leftover = openingMm - (count2 - 1) * pitchMm;
       const firstCutMm = Math.floor(leftover / 2);
@@ -2157,7 +2159,8 @@
         railClearanceMm: railBuildingClearanceMm(input, system)
       });
       const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - bayPostDeduct;
-      const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
+      const rakeCos = Math.cos(bay.pitchDeg * Math.PI / 180);
+      const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
       return {
         ...base,
         bay: bay.widthMm,
@@ -2170,6 +2173,7 @@
         isLast: bay.isLast,
         isEnd: bay.isFirst || bay.isLast,
         pitch: bay.pitchDeg,
+        rakeCos,
         sectionLength: sections[bay.sectionIndex]?.slopeMm ?? bay.widthMm,
         isFirstSection: bay.sectionIndex === 0,
         isLastSection: bay.sectionIndex === sections.length - 1,
@@ -2642,33 +2646,59 @@
     const openings = chain.map((ctx) => Number(ctx.holeOpening ?? 0));
     if (openings.some((w) => !(w > 0)) || chain.some((ctx) => Number(ctx.holeMissing) === 1)) return;
     const total = openings.reduce((a, b) => a + b, 0);
-    const count = punchedCount(total, pitch, width, maxClear);
-    if (count < 1) return;
     const kinks = [];
     let run = 0;
     for (const w of openings.slice(0, -1)) {
       run += w;
       kinks.push(run);
     }
+    const coses = chain.map((ctx) => Math.cos(Number(ctx.pitch ?? 0) * Math.PI / 180));
+    const level = (x) => {
+      let h = 0;
+      let at = 0;
+      openings.forEach((w, i) => {
+        const part = Math.max(0, Math.min(w, x - at));
+        h += part * coses[i];
+        at += w;
+      });
+      return h;
+    };
+    const levelTotal = level(total);
     const clearOfJoint = width / 2 + 15;
-    const span = (count - 1) * pitch;
-    const lo = Math.ceil(Math.max(width / 2, total - span - width / 2 - maxClear));
-    const hi = Math.floor(Math.min(width / 2 + maxClear, total - span - width / 2));
-    const centred = Math.floor((total - span) / 2);
-    const fits = (first2) => kinks.every((k) => Array.from({ length: count }, (_, n2) => first2 + n2 * pitch).every((x) => Math.abs(x - k) >= clearOfJoint));
-    let first = centred;
-    if (!fits(first)) {
-      for (let d = 1; d <= Math.max(centred - lo, hi - centred); d += 1) {
-        if (centred - d >= lo && fits(centred - d)) {
+    const ok = (count2, first2) => {
+      const xs = Array.from({ length: count2 }, (_, n2) => first2 + n2 * pitch);
+      if (xs[0] < width / 2 || xs[count2 - 1] > total - width / 2) return false;
+      if (!kinks.every((k) => xs.every((x) => Math.abs(x - k) >= clearOfJoint))) return false;
+      const hs = xs.map(level);
+      const under = maxClear - 0.5;
+      if (hs[0] - width / 2 > under || levelTotal - hs[count2 - 1] - width / 2 > under) return false;
+      return hs.every((h, n2) => n2 === 0 || h - hs[n2 - 1] - width <= under);
+    };
+    let count = 0;
+    let first = 0;
+    const most = punchedCount(total, pitch, width, maxClear);
+    for (let n2 = 1; n2 <= most && !count; n2 += 1) {
+      const span = (n2 - 1) * pitch;
+      const centred = Math.floor((total - span) / 2);
+      for (let d = 0; d <= total; d += 1) {
+        if (ok(n2, centred - d)) {
+          count = n2;
           first = centred - d;
           break;
         }
-        if (centred + d <= hi && fits(centred + d)) {
+        if (d && ok(n2, centred + d)) {
+          count = n2;
           first = centred + d;
           break;
         }
+        if (centred - d < 0 && centred + d > total) break;
       }
     }
+    if (count < 1) {
+      count = most;
+      first = Math.floor((total - (most - 1) * pitch) / 2);
+    }
+    if (count < 1) return;
     const positions = Array.from({ length: count }, (_, n2) => first + n2 * pitch);
     let start = 0;
     chain.forEach((ctx, index) => {

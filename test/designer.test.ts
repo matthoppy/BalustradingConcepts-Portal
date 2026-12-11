@@ -232,7 +232,7 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
     const along = raked.lines.filter((item) => item.code === "DRI2 P");
     expect(along).toHaveLength(2);
     expect(along.every((item) => item.lengthMm === 1000 + 25 + 25 - 3)).toBe(true);
-    expect(along.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 8)).toBe(true);
+    expect(along.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 7)).toBe(true);
     expect(along.every((item) => (item.firstCutMm ?? 0) > 0 && (item.firstCutEndMm ?? 0) > 0)).toBe(true);
     expect(along.some((item) => (item.endAngleDeg ?? 0) > 30)).toBe(true);
     const rakedBottom = raked.lines.find((item) => item.code === "VRL3 PU");

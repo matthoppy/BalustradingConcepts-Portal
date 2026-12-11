@@ -123,9 +123,11 @@ export function complianceWarnings(
       });
     }
     for (const bay of bays) {
-      const opening = bay.bottomRailMm ?? bay.widthMm;
-      const n = punchedCount(opening, pitch, balW, maxClear);
-      const endGap = punchedEndGap(opening, n, pitch, balW);
+      // Plumb balusters on a rake: the gap is measured level.
+      const cos = Math.cos(((bay.pitchDeg ?? 0) * Math.PI) / 180);
+      const opening = (bay.bottomRailMm ?? bay.widthMm) * cos;
+      const n = punchedCount(opening, pitch * cos, balW, maxClear);
+      const endGap = punchedEndGap(opening, n, pitch * cos, balW);
       if (n > 0 && endGap > gapLimit + 0.05) {
         warnings.push({
           severity: "warning",

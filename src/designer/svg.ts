@@ -58,6 +58,9 @@ export function renderElevation(model: DrawingModel): string {
   let minRise = 0;
   let maxRise = 0;
   for (const section of model.sections) {
+    // A landing whose top follows the rake carries its top higher at the far post.
+    const lift = (section.topLiftPerMm ?? 0) * section.horizontalMm;
+    maxRise = Math.max(maxRise, cursor + lift);
     horizontal += section.horizontalMm;
     cursor += section.riseMm;
     minRise = Math.min(minRise, cursor);
@@ -121,54 +124,73 @@ export function renderElevation(model: DrawingModel): string {
     ground.push(line(x0, yOf(y0, 0), x1, yOf(y1, 0), "pitch"));
     ground.push(`</g>`);
     if (!model.bare) {
+      const top = topLineOf(section, x0, x1);
       let along = 0;
       section.bays.forEach((bay, bayIndex) => {
         const at = (distance: number) => pointAlong(x0, y0, x1, y1, slope, distance);
         if (!model.postless && bay.postAtStart) {
           postIndex += 1;
           const p = at(along);
-          postLayer.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
+          postLayer.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg, top));
         }
-        drawBay(ctx, metal, glass, section, bay, along, slope, x0, x1, y0, y1);
+        drawBay(ctx, metal, glass, section, bay, along, slope, x0, x1, y0, y1, top);
         along += bay.widthMm;
         const endOfRun = sectionIndex === model.sections.length - 1 && bayIndex === section.bays.length - 1;
         if (!model.postless && bay.postAtEnd && endOfRun) {
           postIndex += 1;
           const p = at(along);
-          postLayer.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
+          postLayer.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg, top));
         }
       });
       if (section.bays.length === 0 && !model.postless && sectionIndex === 0 && model.startPost !== false) {
         postIndex += 1;
         postLayer.push(postShape(ctx, x0, y0, postIndex, section.pitchDeg));
       }
-      metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
+      if (top) metal.push(line(x0, yOf(y0 + top.lift(x0), postTop), x1, yOf(y1 + top.lift(x1), postTop), "rail raked"));
+      else metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
       const capStart = capExtend(section, model, "start", sectionIndex);
       const capEnd = capExtend(section, model, "end", sectionIndex);
-      const c0 = pointAlong(x0, y0, x1, y1, slope, -capStart);
-      const c1 = pointAlong(x0, y0, x1, y1, slope, slope + capEnd);
       const prev = model.sections[sectionIndex - 1];
       const next = model.sections[sectionIndex + 1];
+      // A landing whose top follows this rake: the cap runs straight on over it to the landing post.
+      const fedFromPrev = !!prev?.topLiftPerMm && prev.topKinkAtEnd === true;
+      const fedFromNext = !!next?.topLiftPerMm && next.topKinkAtEnd === false;
+      const cosHere = cosOf(section);
+      const startRun = fedFromPrev ? (prev!.horizontalMm + capExtend(prev!, model, "start", sectionIndex - 1)) / cosHere : capStart;
+      const endRun = fedFromNext ? (next!.horizontalMm + capExtend(next!, model, "end", sectionIndex + 1)) / cosHere : capEnd;
+      const c0 = pointAlong(x0, y0, x1, y1, slope, -startRun);
+      const c1 = pointAlong(x0, y0, x1, y1, slope, slope + endRun);
       const capLow = (s: SectionDrawing) => capTop - ctx.capH / cosOf(s);
       const cut: BandCuts = {};
-      if (prev) cut.start = { low: jointX(prev, section, x0, capLow(prev), capLow(section)), high: x0 };
-      if (next) cut.end = { low: jointX(section, next, x1, capLow(section), capLow(next)), high: x1 };
+      if (prev && !fedFromPrev) cut.start = { low: jointX(prev, section, x0, capLow(prev), capLow(section)), high: x0 };
+      if (next && !fedFromNext) cut.end = { low: jointX(section, next, x1, capLow(section), capLow(next)), high: x1 };
       // A raked cap is cut square to the rail at a free end and takes a 4 mm end cap.
       const sin = Math.sin((section.pitchDeg * Math.PI) / 180);
       const endCaps: string[] = [];
-      if (raked && !prev && capStart > 0) {
+      if (raked && (!prev || fedFromPrev) && startRun > 0) {
         // The overhang is held on the underside, so the square cut leans out at the top.
         cut.start = { high: c0.x + ctx.capH * sin, low: c0.x };
-        const e = pointAlong(x0, y0, x1, y1, slope, -capStart - 4);
+        const e = pointAlong(x0, y0, x1, y1, slope, -startRun - 4);
         endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: e.x + ctx.capH * sin, low: e.x }, end: { high: c0.x + ctx.capH * sin, low: c0.x } }));
       }
-      if (raked && !next && capEnd > 0) {
+      if (raked && (!next || fedFromNext) && endRun > 0) {
         cut.end = { high: c1.x - ctx.capH * sin, low: c1.x };
-        const e = pointAlong(x0, y0, x1, y1, slope, slope + capEnd + 4);
+        const e = pointAlong(x0, y0, x1, y1, slope, slope + endRun + 4);
         endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: c1.x - ctx.capH * sin, low: c1.x }, end: { high: e.x - ctx.capH * sin, low: e.x } }));
       }
-      capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
+      if (!top) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
       bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
+      if (section.topRakeOption && !model.bare) {
+        // Tap the top over a landing to switch it between level and following the stair.
+        const on = !!top;
+        const attrs = { "data-edit": "top_rake", "data-section": String(sectionIndex), "data-value": on ? "1" : "0" };
+        const mid = (x0 + x1) / 2;
+        const riseMid = y0 + (top ? top.lift(mid) : 0);
+        const hitTop = Math.max(y0 + (top ? top.lift(x0) : 0), y1 + (top ? top.lift(x1) : 0));
+        const extra = Object.entries(attrs).map(([key, value]) => ` ${key}="${xml(value)}"`).join("");
+        metal.push(`<rect class="hit"${extra} x="${n(x0)}" y="${n(yOf(hitTop, capTop + font * 0.6))}" width="${n(Math.max(x1 - x0, 1))}" height="${n(yOf(y0, capTop - ctx.capH - font * 0.6) - yOf(hitTop, capTop + font * 0.6))}" />`);
+        dims.push(chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, on ? "Top follows stair" : "Level top", attrs, "middle", 0, true));
+      }
       const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
       dims.push(sectionDim(ctx, section, sectionIndex, x0, x1, dimRowTop - font * 1.9 + row));
       if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1));
@@ -182,15 +204,20 @@ export function renderElevation(model: DrawingModel): string {
   if (!model.bare) {
     const dimTop = model.heightDatum === "cap" ? capTop : postTop;
     const dimX = padLeft - font * 2.2;
+    const first = model.sections[0];
+    const firstLift = first?.topLiftPerMm && first.topKinkAtEnd ? first.topLiftPerMm * first.horizontalMm : 0;
     const firstRise = 0;
-    const yHi = yOf(firstRise, dimTop);
+    const yHi = yOf(firstRise + firstLift, dimTop);
     const yLo = yOf(firstRise, 0);
     dims.push(line(dimX, yLo, dimX, yHi, "dimline"));
     dims.push(tick(dimX, yLo, font, true));
     dims.push(tick(dimX, yHi, font, true));
     dims.push(line(dimX - font * 0.3, yHi, padLeft - font * 0.4, yHi, "leader"));
     const midY = (yHi + yLo) / 2;
-    const heightLabel = model.heightDatum === "cap" ? `${Math.round(model.heightMm)} mm to top of cap` : `${Math.round(model.heightMm)} mm to top of post`;
+    const datumWord = model.heightDatum === "cap" ? "cap" : "post";
+    const heightLabel = firstLift > 0.5
+      ? `${Math.round(model.heightMm + firstLift)} at P1, ${Math.round(model.heightMm)} on stair`
+      : `${Math.round(model.heightMm)} mm to top of ${datumWord}`;
     dims.push(chip(ctx, dimX - font * 0.9, midY, heightLabel, { "data-edit": "height", "data-value": String(model.heightMm) }, "middle", -90));
     dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * 0.35)}" text-anchor="end">${base > 0 ? "Pitch line" : "FFL"}</text>`);
   }
@@ -226,6 +253,8 @@ export function renderElevation(model: DrawingModel): string {
     .chip text { fill: #1452b8; font: 600 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
     .chip.quiet rect { fill: #ffffff; stroke: #b9c2cc; }
     .chip.quiet text { fill: #4b535b; font-weight: 500; }
+    .hit { fill: transparent; stroke: none; cursor: pointer; }
+    .hit:hover { fill: rgba(47, 111, 214, .08); }
     .edit { cursor: pointer; }
     .edit:hover rect { fill: #d4e5fc; }
     .note { fill: #5c6670; font: ${n(Math.max(13, font * 0.72))}px system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -541,15 +570,16 @@ function endExtension(model: DrawingModel, section: SectionDrawing, index: numbe
   return { dx: 0, dy: 0 };
 }
 
-function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: number): string {
+function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: number, topLine?: TopLine): string {
   const { model, yOf, postW, postTop, base, faceDown, font } = ctx;
   const postStart = faceDown > 0 ? -faceDown : base;
   const plated = model.fixing === "top" && (model.plateAlongMm ?? 0) > 0;
   const plate = plated ? plateShape(ctx, x, rise, pitch) : "";
-  const top = yOf(rise, postTop);
+  const lift = topLine ? topLine.lift(x) : 0;
+  const top = yOf(rise + lift, postTop);
   // The tag sits clear above the cap, which climbs past the post on a rake.
   const climb = Math.abs(Math.tan((pitch * Math.PI) / 180)) * (postW / 2 + font * 0.62);
-  const tagY = Math.min(top, yOf(rise, ctx.capTop + climb)) - font * 1.15;
+  const tagY = Math.min(top, yOf(rise + lift, ctx.capTop + climb + (topLine ? Math.abs(topLine.k) * (postW / 2 + font * 0.62) : 0))) - font * 1.15;
   const r = font * 0.62;
   const tag = `<g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
   if (plated && Math.abs(pitch) > 0.5) {
@@ -576,6 +606,15 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   ${tag}`;
   }
   const bottom = yOf(rise, postStart);
+  if (topLine) {
+    // A landing post under a raked top: square foot, top cut to the rake.
+    const half = postW / 2;
+    const tl = yOf(rise + lift - topLine.k * half, postTop);
+    const tr = yOf(rise + lift + topLine.k * half, postTop);
+    return `${plate}<polygon class="post-body" data-kind="raked-top" points="${n(x - half)},${n(tl)} ${n(x + half)},${n(tr)} ${n(x + half)},${n(bottom)} ${n(x - half)},${n(bottom)}" />
+  ${line(x, bottom, x, top, "post")}
+  ${tag}`;
+  }
   return `${plate}<rect class="post-body" x="${n(x - postW / 2)}" y="${n(top)}" width="${n(postW)}" height="${n(bottom - top)}" />
   ${line(x, bottom, x, top, "post")}
   ${tag}`;
@@ -619,6 +658,7 @@ function drawBay(
   x1: number,
   y0: number,
   y1: number,
+  topLine?: TopLine,
 ): void {
   const { yOf, base, underGap, postTop, infillW, font } = ctx;
   const railUp = base + (section.underspaceMm ?? underGap);
@@ -652,7 +692,10 @@ function drawBay(
       const r = p.rise + (k * w) / 2;
       const lo = railUp + rail;
       const hi = postTop - 6;
-      metal.push(`<polygon class="infill" points="${n(p.x - w / 2)},${n(yOf(l, hi))} ${n(p.x + w / 2)},${n(yOf(r, hi))} ${n(p.x + w / 2)},${n(yOf(r, lo))} ${n(p.x - w / 2)},${n(yOf(l, lo))}" />`);
+      // Under a raked top over a level landing, the baluster reaches up to the rake and its top is cut to it.
+      const tl = topLine ? p.rise + topLine.lift(p.x) - (topLine.k * w) / 2 : l;
+      const tr = topLine ? p.rise + topLine.lift(p.x) + (topLine.k * w) / 2 : r;
+      metal.push(`<polygon class="infill" points="${n(p.x - w / 2)},${n(yOf(tl, hi))} ${n(p.x + w / 2)},${n(yOf(tr, hi))} ${n(p.x + w / 2)},${n(yOf(r, lo))} ${n(p.x - w / 2)},${n(yOf(l, lo))}" />`);
     }
   }
 }
@@ -687,6 +730,22 @@ function bottomRun(ctx: Ctx, metal: string[], section: SectionDrawing, x0: numbe
     metal.push(cutBand(ctx, a.x, a.rise, b.x, k, up, up + h, cls, cut));
     along += bay.widthMm;
   });
+}
+
+interface TopLine {
+  /** How far the top sits above the section's own top at drawing x. */
+  lift: (x: number) => number;
+  /** Rise per mm of the top line. */
+  k: number;
+}
+
+/** A level landing whose top follows the stair rake. */
+function topLineOf(section: SectionDrawing, x0: number, x1: number): TopLine | undefined {
+  const t = section.topLiftPerMm;
+  if (!t) return undefined;
+  return section.topKinkAtEnd
+    ? { lift: (x) => t * Math.max(0, x1 - x), k: -t }
+    : { lift: (x) => t * Math.max(0, x - x0), k: t };
 }
 
 function kOf(section: SectionDrawing): number {

@@ -116,6 +116,35 @@ function layout(system: SystemDef, input: DesignInput): { sections: BuiltSection
   return { sections, bays };
 }
 
+export interface TopRake {
+  deg: number;
+  tan: number;
+  cos: number;
+  /** The kink is at the end of the landing (landing before the stair). */
+  kinkAtEnd: boolean;
+  horizontal: number;
+}
+
+/** The rake a level landing's top follows, or null when it does not. */
+export function topRakeOf(sections: BuiltSection[], i: number): TopRake | null {
+  const s = sections[i];
+  if (!s?.source.topRake || Math.abs(s.pitchDeg) > 0.5) return null;
+  const next = sections[i + 1];
+  const prev = sections[i - 1];
+  let other: BuiltSection;
+  let kinkAtEnd: boolean;
+  // Only a top that rises into the landing (the landing at the high end of the stair).
+  if (next && s.transitionAfter === "mitre" && s.source.jointPost !== true && next.pitchDeg < -0.5) {
+    other = next;
+    kinkAtEnd = true;
+  } else if (prev && prev.transitionAfter === "mitre" && prev.source.jointPost !== true && prev.pitchDeg > 0.5) {
+    other = prev;
+    kinkAtEnd = false;
+  } else return null;
+  const rad = (Math.abs(other.pitchDeg) * Math.PI) / 180;
+  return { deg: roundAngle(Math.abs(other.pitchDeg)), tan: Math.tan(rad), cos: Math.cos(rad), kinkAtEnd, horizontal: s.horizontalMm };
+}
+
 function boundaryPost(section: BuiltSection, side: "start" | "end", sections: BuiltSection[], kind: DesignInput["startEnd"]): boolean {
   if (side === "start") {
     if (section.index === 0) return keepsEndPost(kind);
@@ -325,6 +354,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     }
   };
 
+  const tags = new Map<BomLine, LineTag>();
   const evaluateScope = (pass: 1 | 2) => {
     const rules = system.rules.filter((rule) => (rule.pass ?? 1) === pass);
     for (const scope of ["bay", "section", "run"] as const) {
@@ -334,6 +364,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
             const ctx = bayContexts[i]!;
             emit(rule, ctx, bay.cutStartDeg, bay.cutEndDeg, (line, ctxAfter) => {
               raw.push(line);
+              tags.set(line, { bay, rule });
               if (rule.role === "infill") infillCount += line.qty;
               if (rule.exportAs) addExport(sums, rule.exportAs, line);
               drawBay(bayDraw.get(bay.index)!, rule, line, ctxAfter, bay.widthMm);
@@ -344,6 +375,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
             const ctx = sectionContexts[i]!;
             emit(rule, ctx, section.cutStartDeg, section.cutEndDeg, (line) => {
               raw.push(line);
+              tags.set(line, { section: section.index, rule });
               if (rule.exportAs) addExport(sums, rule.exportAs, line);
             });
           });
@@ -364,8 +396,24 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   syncAggregates();
   evaluateScope(2);
 
-  const lines = [...splitPostTops(mergeLines(splitCapStock(raw)), bays, system), ...endFittings(input, system)];
+  const rakes = sections.map((_, i) => topRakeOf(sections, i));
+  const raked = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
+  const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
   const drawing = toDrawing(input, sections, bayDraw, system);
+  sections.forEach((section, i) => {
+    const drawn = drawing.sections[i];
+    if (!drawn || Math.abs(section.pitchDeg) > 0.5) return;
+    const next = sections[i + 1];
+    const prev = sections[i - 1];
+    drawn.topRakeOption = (!!next && next.pitchDeg < -0.5) || (!!prev && prev.pitchDeg > 0.5);
+  });
+  rakes.forEach((rake, i) => {
+    const drawn = drawing.sections[i];
+    if (!rake || !drawn) return;
+    drawn.topLiftPerMm = rake.tan;
+    drawn.topKinkAtEnd = rake.kinkAtEnd;
+  });
+
   const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
   const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
   if (input.startEnd === "building" || input.finishEnd === "building") {
@@ -498,6 +546,15 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       message: "Corner: V6 splits the shared post into two posts 90 mm apart. Include both posts in the post count.",
     });
   }
+  rakes.forEach((rake) => {
+    if (!rake) return;
+    const lift = Math.round(rake.horizontal * rake.tan);
+    warnings.push({
+      severity: "info",
+      code: "top-rake",
+      message: `The top follows the ${rake.deg}° rake over the landing, so the landing post stands ${lift} mm taller than the stair height and the landing balusters lengthen to suit. Only the bottom rail doglegs. The landing top rail is cut on the rake, so its holes are not the standard punch.`,
+    });
+  });
   const panes = buildPanes(lines, input);
   return {
     lines,
@@ -516,6 +573,143 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       infillCount,
     },
   };
+}
+
+interface LineTag {
+  bay?: BuiltBay;
+  section?: number;
+  rule: Rule;
+}
+
+/** Where each bay starts along its section. */
+function bayOffsets(bays: BuiltBay[]): Map<number, number> {
+  const out = new Map<number, number>();
+  const along = new Map<number, number>();
+  for (const bay of bays) {
+    const at = along.get(bay.sectionIndex) ?? 0;
+    out.set(bay.index, at);
+    along.set(bay.sectionIndex, at + bay.widthMm);
+  }
+  return out;
+}
+
+/**
+ * A level landing whose top follows the stair rake: the landing top rail is cut on the
+ * rake, the landing cap joins the stair cap as one length, and each landing baluster is
+ * lengthened by its own rise with its top cut to the rake. The bottom rail stays level.
+ */
+function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: BuiltSection[], bays: BuiltBay[], bayDraw: Map<number, BayDrawing>, rakes: Array<TopRake | null>): BomLine[] {
+  if (!rakes.some(Boolean)) return raw;
+  const offsets = bayOffsets(bays);
+  const capOver = new Map<number, number>();
+  const out: BomLine[] = [];
+  const otherOf = (i: number) => (rakes[i]!.kinkAtEnd ? i + 1 : i - 1);
+  rakes.forEach((rake, i) => {
+    if (!rake) return;
+    const cap = raw.find((line) => tags.get(line)?.section === i && line.role === "cap");
+    if (cap?.lengthMm) capOver.set(otherOf(i), (capOver.get(otherOf(i)) ?? 0) + cap.lengthMm / rake.cos);
+  });
+  for (const line of raw) {
+    const tag = tags.get(line);
+    const sectionIndex = tag?.bay?.sectionIndex ?? tag?.section;
+    const rake = sectionIndex != null ? rakes[sectionIndex] : null;
+    if (tag && rake && tag.section != null && line.role === "cap") continue;
+    if (tag?.bay && rake && line.role === "topInner" && line.lengthMm) {
+      const scale = (v: number | undefined) => (v == null ? v : Math.round(v / rake.cos));
+      out.push({
+        ...line,
+        lengthMm: scale(line.lengthMm),
+        firstCutMm: scale(line.firstCutMm),
+        firstCutEndMm: scale(line.firstCutEndMm),
+        holeSpacingMm: scale(line.holeSpacingMm),
+        endAngleDeg: rake.deg,
+        endAngle2Deg: rake.deg,
+        description: `${line.description} (on the rake over the landing)`,
+        notes: [line.notes, `Runs on the ${rake.deg}° rake over a level landing, so its holes sit at the level bottom rail's spacing divided by cos ${rake.deg}°. Not the standard punch.`].filter(Boolean).join(" "),
+      });
+      continue;
+    }
+    if (tag?.bay && rake && tag.rule.draw === "punched" && line.role === "infill" && line.lengthMm) {
+      const drawn = bayDraw.get(tag.bay.index);
+      const start = offsets.get(tag.bay.index) ?? 0;
+      for (const mark of drawn?.infill ?? []) {
+        const x = start + mark.xMm;
+        const d = rake.kinkAtEnd ? rake.horizontal - x : x;
+        out.push({
+          ...line,
+          qty: 1,
+          lengthMm: line.lengthMm + Math.round(Math.max(0, d) * rake.tan),
+          endAngleDeg: 0,
+          endAngle2Deg: rake.deg,
+          description: `${line.description} (top cut ${rake.deg}°)`,
+        });
+      }
+      continue;
+    }
+    // The stair piece that meets the landing: the top now runs straight on, so no mitre there.
+    if (tag && sectionIndex != null) {
+      const fed = rakes.findIndex((r, i) => r != null && otherOf(i) === sectionIndex);
+      if (fed >= 0) {
+        const landing = rakes[fed]!;
+        const fromLandingStart = landing.kinkAtEnd;
+        if (tag.section != null && line.role === "cap" && line.lengthMm) {
+          out.push({
+            ...line,
+            lengthMm: Math.round(line.lengthMm + (capOver.get(sectionIndex) ?? 0)),
+            ...(fromLandingStart ? { endAngleDeg: 0 } : { endAngle2Deg: 0 }),
+            notes: [line.notes, "One length over the landing and the stair: the top follows the rake to the landing post."].filter(Boolean).join(" "),
+          });
+          continue;
+        }
+        if (tag.bay && line.role === "topInner") {
+          const adjacent = fromLandingStart ? tag.bay.isFirstInSection : tag.bay.isLastInSection;
+          if (adjacent) {
+            out.push({ ...line, ...(fromLandingStart ? { endAngleDeg: landing.deg } : { endAngle2Deg: landing.deg }) });
+            continue;
+          }
+        }
+      }
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/** Posts on a raked-top landing rise by their distance from the kink times the rake, with an angled top. */
+function raiseRakePosts(lines: BomLine[], sections: BuiltSection[], bays: BuiltBay[], rakes: Array<TopRake | null>): BomLine[] {
+  if (!rakes.some(Boolean)) return lines;
+  const lifts: Array<{ lift: number; deg: number }> = [];
+  const offsets = bayOffsets(bays);
+  rakes.forEach((rake, i) => {
+    if (!rake) return;
+    for (const bay of bays.filter((b) => b.sectionIndex === i)) {
+      const start = offsets.get(bay.index) ?? 0;
+      const posts: number[] = [];
+      if (bay.postAtStart) posts.push(start);
+      if (bay.postAtEnd && (rake.kinkAtEnd ? false : bay.isLastInSection)) posts.push(start + bay.widthMm);
+      for (const x of posts) {
+        const d = rake.kinkAtEnd ? rake.horizontal - x : x;
+        if (d > 0.5) lifts.push({ lift: d * rake.tan, deg: rake.deg });
+      }
+    }
+  });
+  const out = lines.map((line) => ({ ...line }));
+  for (const { lift, deg } of lifts) {
+    const from = out.find((line) => line.role === "post" && line.qty >= 1 && !(Number(line.endAngle2Deg) > 0.05)) ?? out.find((line) => line.role === "post" && line.qty >= 1);
+    if (!from?.lengthMm) continue;
+    from.qty -= 1;
+    const name = from.description.replace(/ \((square top|top cut [^)]*)\)$/, "");
+    out.push({
+      ...from,
+      qty: 1,
+      lengthMm: Math.round(from.lengthMm + lift),
+      endAngleDeg: 0,
+      endAngle2Deg: deg,
+      description: `${name} (top cut ${deg}°, landing post)`,
+      notes: [from.notes, `Stands on the landing and rises ${Math.round(lift)} mm to meet the rake.`].filter(Boolean).join(" "),
+    });
+  }
+  return out.filter((line) => !(line.role === "post" && line.qty <= 0));
 }
 
 function pitchText(deg: number): string {

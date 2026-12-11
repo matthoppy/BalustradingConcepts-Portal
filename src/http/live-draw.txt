@@ -2015,6 +2015,23 @@
     }
     return { sections, bays };
   }
+  function topRakeOf(sections, i) {
+    const s = sections[i];
+    if (!s?.source.topRake || Math.abs(s.pitchDeg) > 0.5) return null;
+    const next = sections[i + 1];
+    const prev = sections[i - 1];
+    let other;
+    let kinkAtEnd;
+    if (next && s.transitionAfter === "mitre" && s.source.jointPost !== true && next.pitchDeg < -0.5) {
+      other = next;
+      kinkAtEnd = true;
+    } else if (prev && prev.transitionAfter === "mitre" && prev.source.jointPost !== true && prev.pitchDeg > 0.5) {
+      other = prev;
+      kinkAtEnd = false;
+    } else return null;
+    const rad = Math.abs(other.pitchDeg) * Math.PI / 180;
+    return { deg: roundAngle(Math.abs(other.pitchDeg)), tan: Math.tan(rad), cos: Math.cos(rad), kinkAtEnd, horizontal: s.horizontalMm };
+  }
   function boundaryPost(section, side, sections, kind) {
     if (side === "start") {
       if (section.index === 0) return keepsEndPost(kind);
@@ -2214,6 +2231,7 @@
         ctx.sumTopInner = sums.topInner ?? 0;
       }
     };
+    const tags = /* @__PURE__ */ new Map();
     const evaluateScope = (pass) => {
       const rules = system.rules.filter((rule) => (rule.pass ?? 1) === pass);
       for (const scope of ["bay", "section", "run"]) {
@@ -2223,6 +2241,7 @@
               const ctx = bayContexts[i];
               emit(rule, ctx, bay.cutStartDeg, bay.cutEndDeg, (line2, ctxAfter) => {
                 raw.push(line2);
+                tags.set(line2, { bay, rule });
                 if (rule.role === "infill") infillCount += line2.qty;
                 if (rule.exportAs) addExport(sums, rule.exportAs, line2);
                 drawBay(bayDraw.get(bay.index), rule, line2, ctxAfter, bay.widthMm);
@@ -2233,6 +2252,7 @@
               const ctx = sectionContexts[i];
               emit(rule, ctx, section.cutStartDeg, section.cutEndDeg, (line2) => {
                 raw.push(line2);
+                tags.set(line2, { section: section.index, rule });
                 if (rule.exportAs) addExport(sums, rule.exportAs, line2);
               });
             });
@@ -2251,8 +2271,23 @@
     evaluateScope(1);
     syncAggregates();
     evaluateScope(2);
-    const lines = [...splitPostTops(mergeLines(splitCapStock(raw)), bays, system), ...endFittings(input, system)];
+    const rakes = sections.map((_, i) => topRakeOf(sections, i));
+    const raked = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
+    const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
     const drawing = toDrawing(input, sections, bayDraw, system);
+    sections.forEach((section, i) => {
+      const drawn = drawing.sections[i];
+      if (!drawn || Math.abs(section.pitchDeg) > 0.5) return;
+      const next = sections[i + 1];
+      const prev = sections[i - 1];
+      drawn.topRakeOption = !!next && next.pitchDeg < -0.5 || !!prev && prev.pitchDeg > 0.5;
+    });
+    rakes.forEach((rake, i) => {
+      const drawn = drawing.sections[i];
+      if (!rake || !drawn) return;
+      drawn.topLiftPerMm = rake.tan;
+      drawn.topKinkAtEnd = rake.kinkAtEnd;
+    });
     const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
     const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
     if (input.startEnd === "building" || input.finishEnd === "building") {
@@ -2379,6 +2414,15 @@
         message: "Corner: V6 splits the shared post into two posts 90 mm apart. Include both posts in the post count."
       });
     }
+    rakes.forEach((rake) => {
+      if (!rake) return;
+      const lift = Math.round(rake.horizontal * rake.tan);
+      warnings.push({
+        severity: "info",
+        code: "top-rake",
+        message: `The top follows the ${rake.deg}\xB0 rake over the landing, so the landing post stands ${lift} mm taller than the stair height and the landing balusters lengthen to suit. Only the bottom rail doglegs. The landing top rail is cut on the rake, so its holes are not the standard punch.`
+      });
+    });
     const panes = buildPanes(lines, input);
     return {
       lines,
@@ -2397,6 +2441,126 @@
         infillCount
       }
     };
+  }
+  function bayOffsets(bays) {
+    const out = /* @__PURE__ */ new Map();
+    const along = /* @__PURE__ */ new Map();
+    for (const bay of bays) {
+      const at = along.get(bay.sectionIndex) ?? 0;
+      out.set(bay.index, at);
+      along.set(bay.sectionIndex, at + bay.widthMm);
+    }
+    return out;
+  }
+  function applyTopRake(raw, tags, sections, bays, bayDraw, rakes) {
+    if (!rakes.some(Boolean)) return raw;
+    const offsets = bayOffsets(bays);
+    const capOver = /* @__PURE__ */ new Map();
+    const out = [];
+    const otherOf = (i) => rakes[i].kinkAtEnd ? i + 1 : i - 1;
+    rakes.forEach((rake, i) => {
+      if (!rake) return;
+      const cap = raw.find((line2) => tags.get(line2)?.section === i && line2.role === "cap");
+      if (cap?.lengthMm) capOver.set(otherOf(i), (capOver.get(otherOf(i)) ?? 0) + cap.lengthMm / rake.cos);
+    });
+    for (const line2 of raw) {
+      const tag = tags.get(line2);
+      const sectionIndex = tag?.bay?.sectionIndex ?? tag?.section;
+      const rake = sectionIndex != null ? rakes[sectionIndex] : null;
+      if (tag && rake && tag.section != null && line2.role === "cap") continue;
+      if (tag?.bay && rake && line2.role === "topInner" && line2.lengthMm) {
+        const scale = (v) => v == null ? v : Math.round(v / rake.cos);
+        out.push({
+          ...line2,
+          lengthMm: scale(line2.lengthMm),
+          firstCutMm: scale(line2.firstCutMm),
+          firstCutEndMm: scale(line2.firstCutEndMm),
+          holeSpacingMm: scale(line2.holeSpacingMm),
+          endAngleDeg: rake.deg,
+          endAngle2Deg: rake.deg,
+          description: `${line2.description} (on the rake over the landing)`,
+          notes: [line2.notes, `Runs on the ${rake.deg}\xB0 rake over a level landing, so its holes sit at the level bottom rail's spacing divided by cos ${rake.deg}\xB0. Not the standard punch.`].filter(Boolean).join(" ")
+        });
+        continue;
+      }
+      if (tag?.bay && rake && tag.rule.draw === "punched" && line2.role === "infill" && line2.lengthMm) {
+        const drawn = bayDraw.get(tag.bay.index);
+        const start = offsets.get(tag.bay.index) ?? 0;
+        for (const mark of drawn?.infill ?? []) {
+          const x = start + mark.xMm;
+          const d = rake.kinkAtEnd ? rake.horizontal - x : x;
+          out.push({
+            ...line2,
+            qty: 1,
+            lengthMm: line2.lengthMm + Math.round(Math.max(0, d) * rake.tan),
+            endAngleDeg: 0,
+            endAngle2Deg: rake.deg,
+            description: `${line2.description} (top cut ${rake.deg}\xB0)`
+          });
+        }
+        continue;
+      }
+      if (tag && sectionIndex != null) {
+        const fed = rakes.findIndex((r, i) => r != null && otherOf(i) === sectionIndex);
+        if (fed >= 0) {
+          const landing = rakes[fed];
+          const fromLandingStart = landing.kinkAtEnd;
+          if (tag.section != null && line2.role === "cap" && line2.lengthMm) {
+            out.push({
+              ...line2,
+              lengthMm: Math.round(line2.lengthMm + (capOver.get(sectionIndex) ?? 0)),
+              ...fromLandingStart ? { endAngleDeg: 0 } : { endAngle2Deg: 0 },
+              notes: [line2.notes, "One length over the landing and the stair: the top follows the rake to the landing post."].filter(Boolean).join(" ")
+            });
+            continue;
+          }
+          if (tag.bay && line2.role === "topInner") {
+            const adjacent = fromLandingStart ? tag.bay.isFirstInSection : tag.bay.isLastInSection;
+            if (adjacent) {
+              out.push({ ...line2, ...fromLandingStart ? { endAngleDeg: landing.deg } : { endAngle2Deg: landing.deg } });
+              continue;
+            }
+          }
+        }
+      }
+      out.push(line2);
+    }
+    return out;
+  }
+  function raiseRakePosts(lines, sections, bays, rakes) {
+    if (!rakes.some(Boolean)) return lines;
+    const lifts = [];
+    const offsets = bayOffsets(bays);
+    rakes.forEach((rake, i) => {
+      if (!rake) return;
+      for (const bay of bays.filter((b) => b.sectionIndex === i)) {
+        const start = offsets.get(bay.index) ?? 0;
+        const posts = [];
+        if (bay.postAtStart) posts.push(start);
+        if (bay.postAtEnd && (rake.kinkAtEnd ? false : bay.isLastInSection)) posts.push(start + bay.widthMm);
+        for (const x of posts) {
+          const d = rake.kinkAtEnd ? rake.horizontal - x : x;
+          if (d > 0.5) lifts.push({ lift: d * rake.tan, deg: rake.deg });
+        }
+      }
+    });
+    const out = lines.map((line2) => ({ ...line2 }));
+    for (const { lift, deg } of lifts) {
+      const from = out.find((line2) => line2.role === "post" && line2.qty >= 1 && !(Number(line2.endAngle2Deg) > 0.05)) ?? out.find((line2) => line2.role === "post" && line2.qty >= 1);
+      if (!from?.lengthMm) continue;
+      from.qty -= 1;
+      const name = from.description.replace(/ \((square top|top cut [^)]*)\)$/, "");
+      out.push({
+        ...from,
+        qty: 1,
+        lengthMm: Math.round(from.lengthMm + lift),
+        endAngleDeg: 0,
+        endAngle2Deg: deg,
+        description: `${name} (top cut ${deg}\xB0, landing post)`,
+        notes: [from.notes, `Stands on the landing and rises ${Math.round(lift)} mm to meet the rake.`].filter(Boolean).join(" ")
+      });
+    }
+    return out.filter((line2) => !(line2.role === "post" && line2.qty <= 0));
   }
   function pitchText(deg) {
     const abs = Math.abs(deg).toFixed(2);
@@ -2823,6 +2987,7 @@
         section.riserMm = 0;
         section.treadMm = 0;
       }
+      if (kind === "flat" && body[prefix + "top_rake"] === "1") section.topRake = true;
       const cornerDeg = num2(body[prefix + "corner_deg"]);
       if (section.cornerAfter && cornerDeg > 0 && Math.abs(cornerDeg - 90) > 0.01) section.cornerDeg = cornerDeg;
       if (surfaceMode === "each_step") {
@@ -2974,6 +3139,8 @@
     let minRise = 0;
     let maxRise = 0;
     for (const section of model.sections) {
+      const lift = (section.topLiftPerMm ?? 0) * section.horizontalMm;
+      maxRise = Math.max(maxRise, cursor + lift);
       horizontal += section.horizontalMm;
       cursor += section.riseMm;
       minRise = Math.min(minRise, cursor);
@@ -3034,52 +3201,69 @@
       ground.push(line(x0, yOf(y0, 0), x1, yOf(y1, 0), "pitch"));
       ground.push(`</g>`);
       if (!model.bare) {
+        const top = topLineOf(section, x0, x1);
         let along = 0;
         section.bays.forEach((bay, bayIndex) => {
           const at = (distance) => pointAlong(x0, y0, x1, y1, slope, distance);
           if (!model.postless && bay.postAtStart) {
             postIndex += 1;
             const p = at(along);
-            postLayer.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
+            postLayer.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg, top));
           }
-          drawBay2(ctx, metal, glass, section, bay, along, slope, x0, x1, y0, y1);
+          drawBay2(ctx, metal, glass, section, bay, along, slope, x0, x1, y0, y1, top);
           along += bay.widthMm;
           const endOfRun = sectionIndex === model.sections.length - 1 && bayIndex === section.bays.length - 1;
           if (!model.postless && bay.postAtEnd && endOfRun) {
             postIndex += 1;
             const p = at(along);
-            postLayer.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
+            postLayer.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg, top));
           }
         });
         if (section.bays.length === 0 && !model.postless && sectionIndex === 0 && model.startPost !== false) {
           postIndex += 1;
           postLayer.push(postShape(ctx, x0, y0, postIndex, section.pitchDeg));
         }
-        metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
+        if (top) metal.push(line(x0, yOf(y0 + top.lift(x0), postTop), x1, yOf(y1 + top.lift(x1), postTop), "rail raked"));
+        else metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
         const capStart = capExtend(section, model, "start", sectionIndex);
         const capEnd = capExtend(section, model, "end", sectionIndex);
-        const c0 = pointAlong(x0, y0, x1, y1, slope, -capStart);
-        const c1 = pointAlong(x0, y0, x1, y1, slope, slope + capEnd);
         const prev = model.sections[sectionIndex - 1];
         const next = model.sections[sectionIndex + 1];
+        const fedFromPrev = !!prev?.topLiftPerMm && prev.topKinkAtEnd === true;
+        const fedFromNext = !!next?.topLiftPerMm && next.topKinkAtEnd === false;
+        const cosHere = cosOf(section);
+        const startRun = fedFromPrev ? (prev.horizontalMm + capExtend(prev, model, "start", sectionIndex - 1)) / cosHere : capStart;
+        const endRun = fedFromNext ? (next.horizontalMm + capExtend(next, model, "end", sectionIndex + 1)) / cosHere : capEnd;
+        const c0 = pointAlong(x0, y0, x1, y1, slope, -startRun);
+        const c1 = pointAlong(x0, y0, x1, y1, slope, slope + endRun);
         const capLow = (s) => capTop - ctx.capH / cosOf(s);
         const cut = {};
-        if (prev) cut.start = { low: jointX(prev, section, x0, capLow(prev), capLow(section)), high: x0 };
-        if (next) cut.end = { low: jointX(section, next, x1, capLow(section), capLow(next)), high: x1 };
+        if (prev && !fedFromPrev) cut.start = { low: jointX(prev, section, x0, capLow(prev), capLow(section)), high: x0 };
+        if (next && !fedFromNext) cut.end = { low: jointX(section, next, x1, capLow(section), capLow(next)), high: x1 };
         const sin = Math.sin(section.pitchDeg * Math.PI / 180);
         const endCaps = [];
-        if (raked && !prev && capStart > 0) {
+        if (raked && (!prev || fedFromPrev) && startRun > 0) {
           cut.start = { high: c0.x + ctx.capH * sin, low: c0.x };
-          const e = pointAlong(x0, y0, x1, y1, slope, -capStart - 4);
+          const e = pointAlong(x0, y0, x1, y1, slope, -startRun - 4);
           endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: e.x + ctx.capH * sin, low: e.x }, end: { high: c0.x + ctx.capH * sin, low: c0.x } }));
         }
-        if (raked && !next && capEnd > 0) {
+        if (raked && (!next || fedFromNext) && endRun > 0) {
           cut.end = { high: c1.x - ctx.capH * sin, low: c1.x };
-          const e = pointAlong(x0, y0, x1, y1, slope, slope + capEnd + 4);
+          const e = pointAlong(x0, y0, x1, y1, slope, slope + endRun + 4);
           endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: c1.x - ctx.capH * sin, low: c1.x }, end: { high: e.x - ctx.capH * sin, low: e.x } }));
         }
-        capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
+        if (!top) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
         bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
+        if (section.topRakeOption && !model.bare) {
+          const on = !!top;
+          const attrs = { "data-edit": "top_rake", "data-section": String(sectionIndex), "data-value": on ? "1" : "0" };
+          const mid = (x0 + x1) / 2;
+          const riseMid = y0 + (top ? top.lift(mid) : 0);
+          const hitTop = Math.max(y0 + (top ? top.lift(x0) : 0), y1 + (top ? top.lift(x1) : 0));
+          const extra = Object.entries(attrs).map(([key, value]) => ` ${key}="${xml(value)}"`).join("");
+          metal.push(`<rect class="hit"${extra} x="${n(x0)}" y="${n(yOf(hitTop, capTop + font * 0.6))}" width="${n(Math.max(x1 - x0, 1))}" height="${n(yOf(y0, capTop - ctx.capH - font * 0.6) - yOf(hitTop, capTop + font * 0.6))}" />`);
+          dims.push(chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, on ? "Top follows stair" : "Level top", attrs, "middle", 0, true));
+        }
         const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
         dims.push(sectionDim(ctx, section, sectionIndex, x0, x1, dimRowTop - font * 1.9 + row));
         if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1));
@@ -3092,15 +3276,18 @@
     if (!model.bare) {
       const dimTop = model.heightDatum === "cap" ? capTop : postTop;
       const dimX = padLeft - font * 2.2;
+      const first = model.sections[0];
+      const firstLift = first?.topLiftPerMm && first.topKinkAtEnd ? first.topLiftPerMm * first.horizontalMm : 0;
       const firstRise = 0;
-      const yHi = yOf(firstRise, dimTop);
+      const yHi = yOf(firstRise + firstLift, dimTop);
       const yLo = yOf(firstRise, 0);
       dims.push(line(dimX, yLo, dimX, yHi, "dimline"));
       dims.push(tick(dimX, yLo, font, true));
       dims.push(tick(dimX, yHi, font, true));
       dims.push(line(dimX - font * 0.3, yHi, padLeft - font * 0.4, yHi, "leader"));
       const midY = (yHi + yLo) / 2;
-      const heightLabel = model.heightDatum === "cap" ? `${Math.round(model.heightMm)} mm to top of cap` : `${Math.round(model.heightMm)} mm to top of post`;
+      const datumWord = model.heightDatum === "cap" ? "cap" : "post";
+      const heightLabel = firstLift > 0.5 ? `${Math.round(model.heightMm + firstLift)} at P1, ${Math.round(model.heightMm)} on stair` : `${Math.round(model.heightMm)} mm to top of ${datumWord}`;
       dims.push(chip(ctx, dimX - font * 0.9, midY, heightLabel, { "data-edit": "height", "data-value": String(model.heightMm) }, "middle", -90));
       dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * 0.35)}" text-anchor="end">${base > 0 ? "Pitch line" : "FFL"}</text>`);
     }
@@ -3135,6 +3322,8 @@
     .chip text { fill: #1452b8; font: 600 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
     .chip.quiet rect { fill: #ffffff; stroke: #b9c2cc; }
     .chip.quiet text { fill: #4b535b; font-weight: 500; }
+    .hit { fill: transparent; stroke: none; cursor: pointer; }
+    .hit:hover { fill: rgba(47, 111, 214, .08); }
     .edit { cursor: pointer; }
     .edit:hover rect { fill: #d4e5fc; }
     .note { fill: #5c6670; font: ${n(Math.max(13, font * 0.72))}px system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -3424,21 +3613,22 @@
     if (first && model.startEnd === "edge" && model.sections.length === 1) return { dx: -dx, dy: -dy };
     return { dx: 0, dy: 0 };
   }
-  function postShape(ctx, x, rise, index, pitch) {
+  function postShape(ctx, x, rise, index, pitch, topLine) {
     const { model, yOf, postW, postTop, base, faceDown, font } = ctx;
     const postStart = faceDown > 0 ? -faceDown : base;
     const plated = model.fixing === "top" && (model.plateAlongMm ?? 0) > 0;
     const plate = plated ? plateShape(ctx, x, rise, pitch) : "";
-    const top = yOf(rise, postTop);
+    const lift = topLine ? topLine.lift(x) : 0;
+    const top = yOf(rise + lift, postTop);
     const climb = Math.abs(Math.tan(pitch * Math.PI / 180)) * (postW / 2 + font * 0.62);
-    const tagY = Math.min(top, yOf(rise, ctx.capTop + climb)) - font * 1.15;
+    const tagY = Math.min(top, yOf(rise + lift, ctx.capTop + climb + (topLine ? Math.abs(topLine.k) * (postW / 2 + font * 0.62) : 0))) - font * 1.15;
     const r = font * 0.62;
     const tag = `<g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
     if (plated && Math.abs(pitch) > 0.5) {
       const rad = pitch * Math.PI / 180;
       const slope = Math.tan(rad);
-      const lift = Math.max(model.plateThickMm ?? 12, 8) / Math.cos(rad);
-      const seatAt = (dx) => yOf(rise + slope * dx, base + lift);
+      const lift2 = Math.max(model.plateThickMm ?? 12, 8) / Math.cos(rad);
+      const seatAt = (dx) => yOf(rise + slope * dx, base + lift2);
       const half = postW / 2;
       const topAt = (dx) => yOf(rise + slope * dx, postTop);
       const body = `<polygon class="post-body" data-kind="raked-foot" points="${n(x - half)},${n(topAt(-half))} ${n(x + half)},${n(topAt(half))} ${n(x + half)},${n(seatAt(half))} ${n(x - half)},${n(seatAt(-half))}" />`;
@@ -3452,6 +3642,14 @@
   ${tag}`;
     }
     const bottom = yOf(rise, postStart);
+    if (topLine) {
+      const half = postW / 2;
+      const tl = yOf(rise + lift - topLine.k * half, postTop);
+      const tr = yOf(rise + lift + topLine.k * half, postTop);
+      return `${plate}<polygon class="post-body" data-kind="raked-top" points="${n(x - half)},${n(tl)} ${n(x + half)},${n(tr)} ${n(x + half)},${n(bottom)} ${n(x - half)},${n(bottom)}" />
+  ${line(x, bottom, x, top, "post")}
+  ${tag}`;
+    }
     return `${plate}<rect class="post-body" x="${n(x - postW / 2)}" y="${n(top)}" width="${n(postW)}" height="${n(bottom - top)}" />
   ${line(x, bottom, x, top, "post")}
   ${tag}`;
@@ -3474,7 +3672,7 @@
     const { yOf } = ctx;
     return `<polygon class="${cls}" points="${n(xa)},${n(yOf(ra, upHigh))} ${n(xb)},${n(yOf(rb, upHigh))} ${n(xb)},${n(yOf(rb, upLow))} ${n(xa)},${n(yOf(ra, upLow))}" />`;
   }
-  function drawBay2(ctx, metal, glass, section, bay, along, slope, x0, x1, y0, y1) {
+  function drawBay2(ctx, metal, glass, section, bay, along, slope, x0, x1, y0, y1, topLine) {
     const { yOf, base, underGap, postTop, infillW, font } = ctx;
     const railUp = base + (section.underspaceMm ?? underGap);
     const at = (distance) => pointAlong(x0, y0, x1, y1, slope, distance);
@@ -3506,7 +3704,9 @@
         const r = p.rise + k * w / 2;
         const lo = railUp + rail;
         const hi = postTop - 6;
-        metal.push(`<polygon class="infill" points="${n(p.x - w / 2)},${n(yOf(l, hi))} ${n(p.x + w / 2)},${n(yOf(r, hi))} ${n(p.x + w / 2)},${n(yOf(r, lo))} ${n(p.x - w / 2)},${n(yOf(l, lo))}" />`);
+        const tl = topLine ? p.rise + topLine.lift(p.x) - topLine.k * w / 2 : l;
+        const tr = topLine ? p.rise + topLine.lift(p.x) + topLine.k * w / 2 : r;
+        metal.push(`<polygon class="infill" points="${n(p.x - w / 2)},${n(yOf(tl, hi))} ${n(p.x + w / 2)},${n(yOf(tr, hi))} ${n(p.x + w / 2)},${n(yOf(r, lo))} ${n(p.x - w / 2)},${n(yOf(l, lo))}" />`);
       }
     }
   }
@@ -3536,6 +3736,11 @@
       metal.push(cutBand(ctx, a.x, a.rise, b.x, k, up, up + h, cls, cut));
       along += bay.widthMm;
     });
+  }
+  function topLineOf(section, x0, x1) {
+    const t = section.topLiftPerMm;
+    if (!t) return void 0;
+    return section.topKinkAtEnd ? { lift: (x) => t * Math.max(0, x1 - x), k: -t } : { lift: (x) => t * Math.max(0, x - x0), k: t };
   }
   function kOf(section) {
     return section.horizontalMm > 0.5 ? section.riseMm / section.horizontalMm : 0;
@@ -3906,6 +4111,23 @@
     }
     if (previous.length) remember(previous);
   }
+  function toggleTopRake(target) {
+    const form2 = formOf();
+    const section = target.getAttribute("data-section");
+    if (!form2 || section == null) return;
+    const on = target.getAttribute("data-value") === "1";
+    const previous = [];
+    writeField(form2, `s${section}_top_rake`, on ? "0" : "1", previous);
+    if (!on) {
+      const index = Number(section);
+      const after = named(form2, `s${index}_transition`);
+      const before = index > 0 ? named(form2, `s${index - 1}_transition`) : null;
+      const nextCard = document.querySelectorAll("article[data-section]")[index + 1];
+      const join = nextCard && nextCard.getAttribute("data-kind") === "stair" ? after : before;
+      if (join && join.value !== "mitre") writeField(form2, join.getAttribute("name") || "", "mitre", previous);
+    }
+    if (previous.length) remember(previous);
+  }
   function closeEditor(save) {
     if (!editor) return;
     const input = editor;
@@ -3967,6 +4189,10 @@
     const target = event.target instanceof Element ? event.target.closest("[data-edit]") : null;
     if (!target) return;
     event.preventDefault();
+    if (target.getAttribute("data-edit") === "top_rake") {
+      toggleTopRake(target);
+      return;
+    }
     openEditor(target);
   });
   document.getElementById("elev-fit")?.addEventListener("click", () => {

@@ -209,6 +209,26 @@ function commit(target: Element, value: number): void {
   if (previous.length) remember(previous);
 }
 
+/** Switch a landing's top between level and following the stair. Following needs a mitre with no post at the kink. */
+function toggleTopRake(target: Element): void {
+  const form = formOf();
+  const section = target.getAttribute("data-section");
+  if (!form || section == null) return;
+  const on = target.getAttribute("data-value") === "1";
+  const previous: Array<{ name: string; value: string }> = [];
+  writeField(form, `s${section}_top_rake`, on ? "0" : "1", previous);
+  if (!on) {
+    const index = Number(section);
+    // The kink is after this landing when the next section is the stair, otherwise before it.
+    const after = named(form, `s${index}_transition`);
+    const before = index > 0 ? named(form, `s${index - 1}_transition`) : null;
+    const nextCard = document.querySelectorAll("article[data-section]")[index + 1];
+    const join = nextCard && nextCard.getAttribute("data-kind") === "stair" ? after : before;
+    if (join && join.value !== "mitre") writeField(form, join.getAttribute("name") || "", "mitre", previous);
+  }
+  if (previous.length) remember(previous);
+}
+
 function closeEditor(save: boolean): void {
   if (!editor) return;
   const input = editor;
@@ -273,6 +293,10 @@ document.getElementById("elev-viewport")?.addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target.closest("[data-edit]") : null;
   if (!target) return;
   event.preventDefault();
+  if (target.getAttribute("data-edit") === "top_rake") {
+    toggleTopRake(target);
+    return;
+  }
   openEditor(target);
 });
 

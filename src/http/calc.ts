@@ -265,6 +265,7 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
       section.riserMm = 0;
       section.treadMm = 0;
     }
+    if (kind === "flat" && body[prefix + "top_rake"] === "1") section.topRake = true;
     const cornerDeg = num(body[prefix + "corner_deg"]);
     if (section.cornerAfter && cornerDeg > 0 && Math.abs(cornerDeg - 90) > 0.01) section.cornerDeg = cornerDeg;
     if (surfaceMode === "each_step") {

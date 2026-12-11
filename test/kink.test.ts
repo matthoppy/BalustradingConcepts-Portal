@@ -36,3 +36,40 @@ describe("mitre kink", () => {
     expect(svg).not.toContain('data-kind="shelf"');
   });
 });
+
+describe("landing top follows the stair rake", () => {
+  const raked = design(getSystem("ascot")!, {
+    ...input,
+    heightMm: 915,
+    sections: [{ ...input.sections[0], topRake: true }, input.sections[1]],
+  });
+  const cut = (code: string) => raked.lines.filter((line) => line.code === code);
+  it("raises the landing post by the landing going times the rake and cuts its top", () => {
+    const posts = cut("VPH2");
+    const stair = posts.find((line) => line.qty === 4)!;
+    const landing = posts.find((line) => line.description.includes("landing post"))!;
+    expect(landing.qty).toBe(1);
+    expect(landing.lengthMm! - stair.lengthMm!).toBe(Math.round(275 * Math.tan((37.5 * Math.PI) / 180)));
+    expect(landing.endAngle2Deg).toBeCloseTo(37.5, 1);
+  });
+  it("runs one cap over the landing and the stair", () => {
+    const caps = cut("VRE");
+    expect(caps).toHaveLength(1);
+    expect(caps[0]!.lengthMm).toBe(4540 + Math.round(325 / Math.cos((37.5 * Math.PI) / 180)));
+  });
+  it("lengthens each landing baluster to the rake and keeps the bottom rail level", () => {
+    const landingBalusters = cut("DTS3").filter((line) => line.description.includes("top cut"));
+    expect(landingBalusters).toHaveLength(2);
+    const lengths = landingBalusters.map((line) => line.lengthMm!).sort((a, b) => a - b);
+    expect(lengths[1]! - lengths[0]!).toBe(Math.round(115 * Math.tan((37.5 * Math.PI) / 180)));
+    expect(cut("VRL3 PU").find((line) => line.lengthMm === 250)?.endAngleDeg).toBe(0);
+  });
+  it("draws a tappable switch on the landing top", () => {
+    const svg = renderElevation(raked.drawing);
+    expect(svg).toContain('data-edit="top_rake"');
+    expect(svg).toContain("Top follows stair");
+    expect(svg).toContain("1126 at P1, 915 on stair");
+    const level = renderElevation(design(getSystem("ascot")!, input).drawing);
+    expect(level).toContain("Level top");
+  });
+});

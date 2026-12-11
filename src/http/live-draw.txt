@@ -2272,6 +2272,14 @@
     syncAggregates();
     evaluateScope(2);
     const rakes = sections.map((_, i) => topRakeOf(sections, i));
+    for (const line2 of raw) {
+      const index = tags.get(line2)?.section;
+      if (index == null || line2.role !== "cap") continue;
+      const section = sections[index];
+      if (Math.abs(section.pitchDeg) <= 0.5) continue;
+      if (index === 0 && keepsEndPost(input.startEnd) && input.startEnd !== "wall") line2.endAngleDeg = 0;
+      if (index === sections.length - 1 && keepsEndPost(input.finishEnd) && input.finishEnd !== "wall") line2.endAngle2Deg = 0;
+    }
     const raked = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
     const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
     const drawing = toDrawing(input, sections, bayDraw, system);
@@ -3184,6 +3192,7 @@
     const capLayer = [];
     const glass = [];
     const dims = [];
+    const topChips = [];
     ground.push(structure(ctx, pitched, padLeft));
     let x = padLeft;
     let yRise = 0;
@@ -3243,9 +3252,9 @@
         const sin = Math.sin(section.pitchDeg * Math.PI / 180);
         const endCaps = [];
         if (raked && (!prev || fedFromPrev) && startRun > 0) {
-          cut.start = { high: c0.x + ctx.capH * sin, low: c0.x };
+          cut.start = { high: c0.x - ctx.capH * sin, low: c0.x };
           const e = pointAlong(x0, y0, x1, y1, slope, -startRun - 4);
-          endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: e.x + ctx.capH * sin, low: e.x }, end: { high: c0.x + ctx.capH * sin, low: c0.x } }));
+          endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: e.x - ctx.capH * sin, low: e.x }, end: { high: c0.x - ctx.capH * sin, low: c0.x } }));
         }
         if (raked && (!next || fedFromNext) && endRun > 0) {
           cut.end = { high: c1.x - ctx.capH * sin, low: c1.x };
@@ -3262,7 +3271,10 @@
           const hitTop = Math.max(y0 + (top ? top.lift(x0) : 0), y1 + (top ? top.lift(x1) : 0));
           const extra = Object.entries(attrs).map(([key, value]) => ` ${key}="${xml(value)}"`).join("");
           metal.push(`<rect class="hit"${extra} x="${n(x0)}" y="${n(yOf(hitTop, capTop + font * 0.6))}" width="${n(Math.max(x1 - x0, 1))}" height="${n(yOf(y0, capTop - ctx.capH - font * 0.6) - yOf(hitTop, capTop + font * 0.6))}" />`);
-          dims.push(chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, on ? "Top follows stair" : "Level top", attrs, "middle", 0, true));
+          const highAtStart = !top || top.lift(x0) >= top.lift(x1);
+          const postX = highAtStart ? x0 : x1;
+          const chipY = yOf((highAtStart ? y0 : y1) + (top ? top.lift(postX) : 0), capTop) - font * 1.5;
+          topChips.push(on ? chip(ctx, postX + (highAtStart ? font * 1.1 : -font * 1.1), chipY, "Top follows stair", attrs, highAtStart ? "start" : "end", 0, true) : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, "Level top", attrs, "middle", 0, true));
         }
         const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
         dims.push(sectionDim(ctx, section, sectionIndex, x0, x1, dimRowTop - font * 1.9 + row));
@@ -3294,6 +3306,7 @@
       dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * 0.35)}" text-anchor="end">${base > 0 && firstLift <= 0.5 ? "Pitch line" : "FFL"}</text>`);
       if (firstLift > 0.5 && base > 0) dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yOf(firstRise, 0) + font * 0.35)}" text-anchor="end">Pitch line</text>`);
     }
+    dims.push(...topChips);
     const blockY = height - font * 5;
     dims.push(titleBlock(ctx, blockY, padLeft, width - padRight));
     const boxW = Math.ceil(width);

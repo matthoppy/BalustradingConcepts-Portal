@@ -105,6 +105,8 @@ export function renderElevation(model: DrawingModel): string {
   const capLayer: string[] = [];
   const glass: string[] = [];
   const dims: string[] = [];
+  // Drawn last so no dimension line crosses them.
+  const topChips: string[] = [];
 
   ground.push(structure(ctx, pitched, padLeft));
 
@@ -168,10 +170,11 @@ export function renderElevation(model: DrawingModel): string {
       const sin = Math.sin((section.pitchDeg * Math.PI) / 180);
       const endCaps: string[] = [];
       if (raked && (!prev || fedFromPrev) && startRun > 0) {
-        // The overhang is held on the underside, so the square cut leans out at the top.
-        cut.start = { high: c0.x + ctx.capH * sin, low: c0.x };
+        // The overhang is held on the underside; a square cut is perpendicular to the cap, so the top
+        // corner sits back up the slope at the high end and out past the underside at the low end.
+        cut.start = { high: c0.x - ctx.capH * sin, low: c0.x };
         const e = pointAlong(x0, y0, x1, y1, slope, -startRun - 4);
-        endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: e.x + ctx.capH * sin, low: e.x }, end: { high: c0.x + ctx.capH * sin, low: c0.x } }));
+        endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: e.x - ctx.capH * sin, low: e.x }, end: { high: c0.x - ctx.capH * sin, low: c0.x } }));
       }
       if (raked && (!next || fedFromNext) && endRun > 0) {
         cut.end = { high: c1.x - ctx.capH * sin, low: c1.x };
@@ -189,7 +192,13 @@ export function renderElevation(model: DrawingModel): string {
         const hitTop = Math.max(y0 + (top ? top.lift(x0) : 0), y1 + (top ? top.lift(x1) : 0));
         const extra = Object.entries(attrs).map(([key, value]) => ` ${key}="${xml(value)}"`).join("");
         metal.push(`<rect class="hit"${extra} x="${n(x0)}" y="${n(yOf(hitTop, capTop + font * 0.6))}" width="${n(Math.max(x1 - x0, 1))}" height="${n(yOf(y0, capTop - ctx.capH - font * 0.6) - yOf(hitTop, capTop + font * 0.6))}" />`);
-        dims.push(chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, on ? "Top follows stair" : "Level top", attrs, "middle", 0, true));
+        // Beside the landing post's tag, on the side the top falls away from, so it clears the tag and the cap.
+        const highAtStart = !top || top.lift(x0) >= top.lift(x1);
+        const postX = highAtStart ? x0 : x1;
+        const chipY = yOf((highAtStart ? y0 : y1) + (top ? top.lift(postX) : 0), capTop) - font * 1.5;
+        topChips.push(on
+          ? chip(ctx, postX + (highAtStart ? font * 1.1 : -font * 1.1), chipY, "Top follows stair", attrs, highAtStart ? "start" : "end", 0, true)
+          : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, "Level top", attrs, "middle", 0, true));
       }
       const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
       dims.push(sectionDim(ctx, section, sectionIndex, x0, x1, dimRowTop - font * 1.9 + row));
@@ -228,6 +237,7 @@ export function renderElevation(model: DrawingModel): string {
     if (firstLift > 0.5 && base > 0) dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yOf(firstRise, 0) + font * 0.35)}" text-anchor="end">Pitch line</text>`);
   }
 
+  dims.push(...topChips);
   const blockY = height - font * 5;
   dims.push(titleBlock(ctx, blockY, padLeft, width - padRight));
   const boxW = Math.ceil(width);

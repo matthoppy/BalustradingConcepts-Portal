@@ -61,8 +61,17 @@ describe("landing top follows the stair rake", () => {
     const landingBalusters = cut("DTS3").filter((line) => line.description.includes("top cut"));
     expect(landingBalusters).toHaveLength(2);
     const lengths = landingBalusters.map((line) => line.lengthMm!).sort((a, b) => a - b);
-    expect(Math.abs(lengths[1]! - lengths[0]! - Math.round(115 * Math.tan((37.5 * Math.PI) / 180)))).toBeLessThanOrEqual(1);
-    expect(cut("VRL3 PU").find((line) => line.lengthMm === 250)?.endAngleDeg).toBe(0);
+    const level = 115 * Math.cos((37.5 * Math.PI) / 180);
+    expect(Math.abs(lengths[1]! - lengths[0]! - level * Math.tan((37.5 * Math.PI) / 180))).toBeLessThanOrEqual(1);
+    expect(cut("VRL3").find((line) => line.lengthMm === 250)?.endAngleDeg).toBe(0);
+  });
+  it("drills the landing bottom rail at the stair's level spacing and keeps the standard punch on top", () => {
+    const bottom = cut("VRL3").find((line) => line.lengthMm === 250)!;
+    expect(bottom.holeSpacingMm).toBe(Math.round(115 * Math.cos((37.5 * Math.PI) / 180)));
+    expect(bottom.description).toContain("unpunched");
+    const top = cut("DRI2 P").find((line) => line.description.includes("over the landing"))!;
+    expect(top.holeSpacingMm).toBe(115);
+    expect(top.notes).toContain("standard 115 punch");
   });
   it("draws a tappable switch on the landing top", () => {
     const svg = renderElevation(raked.drawing);

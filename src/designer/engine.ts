@@ -279,6 +279,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     });
     const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - bayPostDeduct;
     const rakeCos = Math.cos((bay.pitchDeg * Math.PI) / 180);
+    // A landing whose top follows the stair: its bottom rail is unpunched and drilled at the stair's level spacing.
+    const matchRake = topRakeOf(sections, bay.sectionIndex);
     const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
     return {
       ...base,
@@ -293,6 +295,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       isEnd: bay.isFirst || bay.isLast,
       pitch: bay.pitchDeg,
       rakeCos,
+      matchCos: matchRake ? matchRake.cos : 0,
       sectionLength: sections[bay.sectionIndex]?.slopeMm ?? bay.widthMm,
       isFirstSection: bay.sectionIndex === 0,
       isLastSection: bay.sectionIndex === sections.length - 1,
@@ -633,8 +636,18 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
     const sectionIndex = tag?.bay?.sectionIndex ?? tag?.section;
     const rake = sectionIndex != null ? rakes[sectionIndex] : null;
     if (tag && rake && tag.section != null && line.role === "cap") continue;
+    if (tag?.bay && rake && line.role === "bottomRail" && line.code.endsWith(" PU")) {
+      out.push({
+        ...line,
+        code: line.code.replace(/ PU$/, ""),
+        description: "Rail Lower, unpunched (drilled on site)",
+        notes: [line.notes, `Unpunched: drilled at ${Math.round(line.holeSpacingMm ?? 0)} mm centres, the stair's level baluster spacing, so the landing balusters match the stair.`].filter(Boolean).join(" "),
+      });
+      continue;
+    }
     if (tag?.bay && rake && line.role === "topInner" && line.lengthMm) {
       const scale = (v: number | undefined) => (v == null ? v : Math.round(v / rake.cos));
+      const standard = Math.abs((line.holeSpacingMm ?? 0) / rake.cos - 115) < 1;
       out.push({
         ...line,
         lengthMm: scale(line.lengthMm),
@@ -644,7 +657,9 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
         endAngleDeg: rake.deg,
         endAngle2Deg: rake.deg,
         description: `${line.description} (on the rake over the landing)`,
-        notes: [line.notes, `Runs on the ${rake.deg}° rake over a level landing, so its holes sit at the level bottom rail's spacing divided by cos ${rake.deg}°. Not the standard punch.`].filter(Boolean).join(" "),
+        notes: [line.notes, standard
+          ? `Runs on the ${rake.deg}° rake over a level landing. The landing bottom rail is drilled at the stair's level spacing, so this rail takes the standard 115 punch.`
+          : `Runs on the ${rake.deg}° rake over a level landing, so its holes sit at the level bottom rail's spacing divided by cos ${rake.deg}°. Not the standard punch.`].filter(Boolean).join(" "),
       });
       continue;
     }
@@ -813,8 +828,22 @@ export function chainMitreHoles(
 }
 
 function placeChain(chain: FormulaContext[], pitch: number, width: number, maxClear: number): void {
-  const openings = chain.map((ctx) => Number(ctx.holeOpening ?? 0));
-  if (openings.some((w) => !(w > 0)) || chain.some((ctx) => Number(ctx.holeMissing) === 1)) return;
+  const real = chain.map((ctx) => Number(ctx.holeOpening ?? 0));
+  if (real.some((w) => !(w > 0)) || chain.some((ctx) => Number(ctx.holeMissing) === 1)) return;
+  // Set out in "pattern" millimetres. A landing that matches the stair is stretched by 1/cos, so a
+  // 115 pitch there lands at the stair's level spacing on the real, level rail.
+  const stretch = chain.map((ctx) => (Number(ctx.matchCos) > 0 ? 1 / Number(ctx.matchCos) : 1));
+  const openings = real.map((w, i) => w * stretch[i]!);
+  const toReal = (u: number): number => {
+    let x = 0;
+    let at = 0;
+    openings.forEach((w, i) => {
+      const part = Math.max(0, Math.min(w, u - at));
+      x += part / stretch[i]!;
+      at += w;
+    });
+    return x;
+  };
   const total = openings.reduce((a, b) => a + b, 0);
   const kinks: number[] = [];
   let run = 0;
@@ -823,7 +852,7 @@ function placeChain(chain: FormulaContext[], pitch: number, width: number, maxCl
     kinks.push(run);
   }
   // Balusters are plumb, so gaps are measured level: each piece of the chain counts at its own cos.
-  const coses = chain.map((ctx) => Math.cos((Number(ctx.pitch ?? 0) * Math.PI) / 180));
+  const coses = chain.map((ctx, i) => Math.cos((Number(ctx.pitch ?? 0) * Math.PI) / 180) / stretch[i]!);
   const level = (x: number): number => {
     let h = 0;
     let at = 0;
@@ -837,10 +866,11 @@ function placeChain(chain: FormulaContext[], pitch: number, width: number, maxCl
   const levelTotal = level(total);
   // A hole centre this close to a mitre joint would cut into the joint.
   const clearOfJoint = width / 2 + 15;
+  const realTotal = toReal(total);
   const ok = (count: number, first: number): boolean => {
     const xs = Array.from({ length: count }, (_, n) => first + n * pitch);
-    if (xs[0]! < width / 2 || xs[count - 1]! > total - width / 2) return false;
-    if (!kinks.every((k) => xs.every((x) => Math.abs(x - k) >= clearOfJoint))) return false;
+    if (toReal(xs[0]!) < width / 2 || toReal(xs[count - 1]!) > realTotal - width / 2) return false;
+    if (!kinks.every((k) => xs.every((x) => Math.abs(toReal(x) - toReal(k)) >= clearOfJoint))) return false;
     const hs = xs.map(level);
     // Under the limit, not on it: a gap of exactly 100 would let the sphere through.
     const under = maxClear - 0.5;
@@ -873,11 +903,12 @@ function placeChain(chain: FormulaContext[], pitch: number, width: number, maxCl
     const mine = positions.filter((x) => x >= start && x < end);
     ctx.holeChain = 1;
     ctx.holeCount = mine.length;
-    ctx.holeSpacing = pitch;
+    const s = stretch[index]!;
+    ctx.holeSpacing = pitch / s;
     ctx.holeDerived = 0;
     if (mine.length) {
-      ctx.holeFirst = Math.round(mine[0]! - start);
-      ctx.holeFirstEnd = Math.round(end - mine[mine.length - 1]!);
+      ctx.holeFirst = Math.round((mine[0]! - start) / s);
+      ctx.holeFirstEnd = Math.round((end - mine[mine.length - 1]!) / s);
     }
     start = end;
   });
@@ -970,7 +1001,7 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
     const offset = ctx.bayInfillOffset != null ? Number(ctx.bayInfillOffset) : (bayWidth - opening) / 2;
     const chained = Number(ctx.holeChain) === 1;
     bay.infill = Array.from({ length: n }, (_, i) => ({
-      xMm: chained ? offset + Number(ctx.holeFirst) + i * pitch : offset + endGap + width / 2 + i * pitch,
+      xMm: chained ? offset + Number(ctx.holeFirst) + i * Number(ctx.holeSpacing ?? pitch) : offset + endGap + width / 2 + i * pitch,
       widthMm: width,
     }));
   }

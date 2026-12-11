@@ -2160,6 +2160,7 @@
       });
       const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - bayPostDeduct;
       const rakeCos = Math.cos(bay.pitchDeg * Math.PI / 180);
+      const matchRake = topRakeOf(sections, bay.sectionIndex);
       const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
       return {
         ...base,
@@ -2174,6 +2175,7 @@
         isEnd: bay.isFirst || bay.isLast,
         pitch: bay.pitchDeg,
         rakeCos,
+        matchCos: matchRake ? matchRake.cos : 0,
         sectionLength: sections[bay.sectionIndex]?.slopeMm ?? bay.widthMm,
         isFirstSection: bay.sectionIndex === 0,
         isLastSection: bay.sectionIndex === sections.length - 1,
@@ -2487,8 +2489,18 @@
       const sectionIndex = tag?.bay?.sectionIndex ?? tag?.section;
       const rake = sectionIndex != null ? rakes[sectionIndex] : null;
       if (tag && rake && tag.section != null && line2.role === "cap") continue;
+      if (tag?.bay && rake && line2.role === "bottomRail" && line2.code.endsWith(" PU")) {
+        out.push({
+          ...line2,
+          code: line2.code.replace(/ PU$/, ""),
+          description: "Rail Lower, unpunched (drilled on site)",
+          notes: [line2.notes, `Unpunched: drilled at ${Math.round(line2.holeSpacingMm ?? 0)} mm centres, the stair's level baluster spacing, so the landing balusters match the stair.`].filter(Boolean).join(" ")
+        });
+        continue;
+      }
       if (tag?.bay && rake && line2.role === "topInner" && line2.lengthMm) {
         const scale = (v) => v == null ? v : Math.round(v / rake.cos);
+        const standard = Math.abs((line2.holeSpacingMm ?? 0) / rake.cos - 115) < 1;
         out.push({
           ...line2,
           lengthMm: scale(line2.lengthMm),
@@ -2498,7 +2510,7 @@
           endAngleDeg: rake.deg,
           endAngle2Deg: rake.deg,
           description: `${line2.description} (on the rake over the landing)`,
-          notes: [line2.notes, `Runs on the ${rake.deg}\xB0 rake over a level landing, so its holes sit at the level bottom rail's spacing divided by cos ${rake.deg}\xB0. Not the standard punch.`].filter(Boolean).join(" ")
+          notes: [line2.notes, standard ? `Runs on the ${rake.deg}\xB0 rake over a level landing. The landing bottom rail is drilled at the stair's level spacing, so this rail takes the standard 115 punch.` : `Runs on the ${rake.deg}\xB0 rake over a level landing, so its holes sit at the level bottom rail's spacing divided by cos ${rake.deg}\xB0. Not the standard punch.`].filter(Boolean).join(" ")
         });
         continue;
       }
@@ -2643,8 +2655,20 @@
     }
   }
   function placeChain(chain, pitch, width, maxClear) {
-    const openings = chain.map((ctx) => Number(ctx.holeOpening ?? 0));
-    if (openings.some((w) => !(w > 0)) || chain.some((ctx) => Number(ctx.holeMissing) === 1)) return;
+    const real = chain.map((ctx) => Number(ctx.holeOpening ?? 0));
+    if (real.some((w) => !(w > 0)) || chain.some((ctx) => Number(ctx.holeMissing) === 1)) return;
+    const stretch = chain.map((ctx) => Number(ctx.matchCos) > 0 ? 1 / Number(ctx.matchCos) : 1);
+    const openings = real.map((w, i) => w * stretch[i]);
+    const toReal = (u) => {
+      let x = 0;
+      let at = 0;
+      openings.forEach((w, i) => {
+        const part = Math.max(0, Math.min(w, u - at));
+        x += part / stretch[i];
+        at += w;
+      });
+      return x;
+    };
     const total = openings.reduce((a, b) => a + b, 0);
     const kinks = [];
     let run = 0;
@@ -2652,7 +2676,7 @@
       run += w;
       kinks.push(run);
     }
-    const coses = chain.map((ctx) => Math.cos(Number(ctx.pitch ?? 0) * Math.PI / 180));
+    const coses = chain.map((ctx, i) => Math.cos(Number(ctx.pitch ?? 0) * Math.PI / 180) / stretch[i]);
     const level = (x) => {
       let h = 0;
       let at = 0;
@@ -2665,10 +2689,11 @@
     };
     const levelTotal = level(total);
     const clearOfJoint = width / 2 + 15;
+    const realTotal = toReal(total);
     const ok = (count2, first2) => {
       const xs = Array.from({ length: count2 }, (_, n2) => first2 + n2 * pitch);
-      if (xs[0] < width / 2 || xs[count2 - 1] > total - width / 2) return false;
-      if (!kinks.every((k) => xs.every((x) => Math.abs(x - k) >= clearOfJoint))) return false;
+      if (toReal(xs[0]) < width / 2 || toReal(xs[count2 - 1]) > realTotal - width / 2) return false;
+      if (!kinks.every((k) => xs.every((x) => Math.abs(toReal(x) - toReal(k)) >= clearOfJoint))) return false;
       const hs = xs.map(level);
       const under = maxClear - 0.5;
       if (hs[0] - width / 2 > under || levelTotal - hs[count2 - 1] - width / 2 > under) return false;
@@ -2706,11 +2731,12 @@
       const mine = positions.filter((x) => x >= start && x < end);
       ctx.holeChain = 1;
       ctx.holeCount = mine.length;
-      ctx.holeSpacing = pitch;
+      const s = stretch[index];
+      ctx.holeSpacing = pitch / s;
       ctx.holeDerived = 0;
       if (mine.length) {
-        ctx.holeFirst = Math.round(mine[0] - start);
-        ctx.holeFirstEnd = Math.round(end - mine[mine.length - 1]);
+        ctx.holeFirst = Math.round((mine[0] - start) / s);
+        ctx.holeFirstEnd = Math.round((end - mine[mine.length - 1]) / s);
       }
       start = end;
     });
@@ -2794,7 +2820,7 @@
       const offset = ctx.bayInfillOffset != null ? Number(ctx.bayInfillOffset) : (bayWidth - opening) / 2;
       const chained = Number(ctx.holeChain) === 1;
       bay.infill = Array.from({ length: n2 }, (_, i) => ({
-        xMm: chained ? offset + Number(ctx.holeFirst) + i * pitch : offset + endGap + width / 2 + i * pitch,
+        xMm: chained ? offset + Number(ctx.holeFirst) + i * Number(ctx.holeSpacing ?? pitch) : offset + endGap + width / 2 + i * pitch,
         widthMm: width
       }));
     }

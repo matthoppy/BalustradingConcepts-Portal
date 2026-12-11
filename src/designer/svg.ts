@@ -644,8 +644,12 @@ function bottomRun(ctx: Ctx, metal: string[], section: SectionDrawing, x0: numbe
   }
   let along = 0;
   for (const bay of section.bays) {
-    const inset0 = bay.postAtStart ? postW / 2 : 0;
-    const inset1 = bay.postAtEnd ? postW / 2 : 0;
+    // VRL3 butts the post face on its spigot, cut plumb. On a rake the face is
+    // postW / 2 across, which is further than that along the rail.
+    const cos = slope > 0 ? Math.min(1, Math.abs(x1 - x0) / slope) : 1;
+    const face = postW / 2 / Math.max(cos, 0.2);
+    const inset0 = bay.postAtStart ? face : 0;
+    const inset1 = bay.postAtEnd ? face : 0;
     const a = pointAlong(x0, y0, x1, y1, slope, along + inset0);
     const b = pointAlong(x0, y0, x1, y1, slope, along + bay.widthMm - inset1);
     metal.push(railBand(ctx, a.x, a.rise, b.x, b.rise, up, up + h, `rail-bottom${raked}`));

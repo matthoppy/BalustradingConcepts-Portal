@@ -116,7 +116,7 @@ export function renderElevation(model: DrawingModel): string {
     parts.push(`<text class="dim" x="${n(font * 0.3)}" y="${n(yOf(maxRise, 0))}" text-anchor="start">${base > 0 ? "Pitch line" : "FFL"}</text>`);
   }
 
-  const legendY = height - font * 2.15;
+  const legendY = height - font * 3.3;
   parts.push(legend(model, font, legendY, padLeft, underGap, base));
   const boxW = Math.ceil(width);
   const boxH = Math.ceil(height);
@@ -448,8 +448,9 @@ function legend(model: DrawingModel, font: number, y: number, x: number, underGa
   const title = [model.systemName, model.finishGroup, model.colourName, fixing, substrateLabel(model.substrate), plate, ends].filter(Boolean).join(" · ");
   const gap = Math.round(underGap);
   const gapText = `<text class="dim edit" data-edit="underspace" data-value="${gap}" x="${n(x)}" y="${n(y + font)}" text-anchor="start">${gap} mm to bottom rail</text>`;
-  const stringer = base > 0 ? `<text class="dim edit" data-edit="base" data-value="${base}" x="${n(x + font * 18)}" y="${n(y + font)}" text-anchor="start">${Math.round(base)} mm stringer</text>` : "";
-  const note = "Rake is one straight line. Underlined dimensions edit the run.";
+  const stringer = base > 0 ? `<text class="dim edit" data-edit="base" data-value="${base}" x="${n(x + font * 16)}" y="${n(y + font)}" text-anchor="start">${Math.round(base)} mm stringer</text>` : "";
+  const pitched = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
+  const note = pitched ? "Rake is one straight line. Underlined dimensions edit the run." : "Underlined dimensions edit the run.";
   return `<rect class="structure" x="${n(x)}" y="${n(y - font * 0.8)}" width="${n(font)}" height="${n(font * 0.55)}" />
   <text class="note" x="${n(x + font * 1.3)}" y="${n(y)}" text-anchor="start">Structure</text>
   <rect x="${n(x + font * 7)}" y="${n(y - font * 0.8)}" width="${n(font)}" height="${n(font * 0.55)}" fill="#1e3a4c" />
@@ -457,7 +458,7 @@ function legend(model: DrawingModel, font: number, y: number, x: number, underGa
   <text class="note" x="${n(x + font * 16)}" y="${n(y)}" text-anchor="start">${xml(title)}</text>
   ${gapText}
   ${stringer}
-  <text class="note" x="${n(x + font * 24)}" y="${n(y + font)}" text-anchor="start">${xml(note)}</text>`;
+  <text class="note" x="${n(x)}" y="${n(y + font * 2)}" text-anchor="start">${xml(note)}</text>`;
 }
 
 function substrateLabel(substrate: string | undefined): string {

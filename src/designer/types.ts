@@ -72,6 +72,12 @@ export interface SectionInput {
   surface?: SurfaceInput;
   /** Plan turn at a corner after this section, degrees. Omitted is 90. Positive turns left. */
   cornerDeg?: number;
+  /**
+   * A level landing whose top (cap, top rail, post tops) carries on up the rake of the
+   * stair it meets at a mitre kink. Only the bottom rail doglegs. The far post rises by the
+   * landing going times the rake, and the landing balusters lengthen to suit.
+   */
+  topRake?: boolean;
 }
 
 export interface HoleSpec {
@@ -321,6 +327,12 @@ export interface SectionDrawing {
   surfaceMode?: "steps" | "each_step" | "rise_going" | "angle";
   /** Plan turn after this section, degrees. */
   cornerDeg?: number;
+  /** The top follows this rake over a level landing: the top rises this many mm per mm away from the kink. */
+  topLiftPerMm?: number;
+  /** The kink the top rake comes from is at the end of this section. */
+  topKinkAtEnd?: boolean;
+  /** A level landing next to a stair, so its top can be switched between level and following the rake. */
+  topRakeOption?: boolean;
 }
 
 export interface DrawingModel {

@@ -176,6 +176,11 @@ function commit(target: Element, value: number): void {
     writeField(form, `s${section}_pitch`, String(Math.abs(value)), previous);
     if (down && value < 0) writeField(form, `s${section}_down`, "1", previous);
   } else if (kind === "height") writeField(form, "height", String(value), previous);
+  else if (kind === "height_p1") {
+    // Typed as the landing post above FFL; the run height is the stair figure above the pitch line.
+    const offset = Number(target.getAttribute("data-offset") || "0");
+    writeField(form, "height", String(Math.round((value - offset) * 10) / 10), previous);
+  }
   else if (kind === "base") writeField(form, "base_above", String(value), previous);
   else if (kind === "underspace") writeField(form, "underspace", String(value), previous);
   else if (kind === "clearance") writeField(form, "plate_clearance", String(value), previous);
@@ -205,6 +210,26 @@ function commit(target: Element, value: number): void {
     if (Number.isInteger(bay) && bay >= 0 && bay < widths.length) widths[bay] = value;
     writeField(form, `s${section}_widths`, widths.join(","), previous);
     writeField(form, `s${section}_bays`, "", previous);
+  }
+  if (previous.length) remember(previous);
+}
+
+/** Switch a landing's top between level and following the stair. Following needs a mitre with no post at the kink. */
+function toggleTopRake(target: Element): void {
+  const form = formOf();
+  const section = target.getAttribute("data-section");
+  if (!form || section == null) return;
+  const on = target.getAttribute("data-value") === "1";
+  const previous: Array<{ name: string; value: string }> = [];
+  writeField(form, `s${section}_top_rake`, on ? "0" : "1", previous);
+  if (!on) {
+    const index = Number(section);
+    // The kink is after this landing when the next section is the stair, otherwise before it.
+    const after = named(form, `s${index}_transition`);
+    const before = index > 0 ? named(form, `s${index - 1}_transition`) : null;
+    const nextCard = document.querySelectorAll("article[data-section]")[index + 1];
+    const join = nextCard && nextCard.getAttribute("data-kind") === "stair" ? after : before;
+    if (join && join.value !== "mitre") writeField(form, join.getAttribute("name") || "", "mitre", previous);
   }
   if (previous.length) remember(previous);
 }
@@ -273,6 +298,10 @@ document.getElementById("elev-viewport")?.addEventListener("click", (event) => {
   const target = event.target instanceof Element ? event.target.closest("[data-edit]") : null;
   if (!target) return;
   event.preventDefault();
+  if (target.getAttribute("data-edit") === "top_rake") {
+    toggleTopRake(target);
+    return;
+  }
   openEditor(target);
 });
 

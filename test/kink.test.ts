@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { getSystem } from "../src/designer/catalogue";
+import { design } from "../src/designer/engine";
+import { renderElevation } from "../src/designer/svg";
+
+// Landing into a stair with a mitre and no post at the kink (the Suntory stair).
+const input: any = {
+  wallEnds: 0, gapMm: 115, plaMm: 200, glassLaminated: false, glassInterlayer: "none", finishGroup: "PC1", occupancy: "housing",
+  childrenPresent: true, edgework: "flat polish", posts: 3, glassCode: "", glassThicknessMm: 0,
+  heightMm: 950, heightDatum: "cap", baseAbovePitchMm: 70, fixing: "top", substrate: "timber", capProfile: "VRE", postProfile: "VPH2",
+  colourName: "Black", startEnd: "post", finishEnd: "edge", plateClearanceMm: 0,
+  sections: [
+    { lengthMm: 275, lengthKind: "horizontal", pitchDeg: 0, transitionAfter: "mitre", measure: "centres" },
+    { lengthMm: 4535, lengthKind: "slope", pitchDeg: -37.5, measure: "centres" },
+  ],
+};
+
+describe("mitre kink", () => {
+  const result = design(getSystem("ascot")!, input);
+  it("keeps balusters at the punch pitch across the kink", () => {
+    const [landing, stair] = result.drawing.sections;
+    const lastBay = landing!.bays[landing!.bays.length - 1]!;
+    const before = lastBay.widthMm - lastBay.infill[lastBay.infill.length - 1]!.xMm;
+    const after = stair!.bays[0]!.infill[0]!.xMm;
+    expect(before + after).toBeLessThanOrEqual(115.5);
+    expect(Math.min(before, after)).toBeGreaterThanOrEqual(23);
+  });
+  it("cuts the rail pieces to match the drawing", () => {
+    const pieces = result.lines.filter((line) => line.code.startsWith("DRI2"));
+    const landingPiece = pieces.find((line) => line.lengthMm === 325)!;
+    expect(landingPiece.balusterQty).toBe(result.drawing.sections[0]!.bays[0]!.infill.length);
+  });
+  it("cuts raked post feet to sit flush on the stringer plate", () => {
+    const svg = renderElevation(result.drawing);
+    expect(svg).toContain('data-kind="raked-foot"');
+    expect(svg).not.toContain('data-kind="shelf"');
+  });
+});
+
+describe("landing top follows the stair rake", () => {
+  const raked = design(getSystem("ascot")!, {
+    ...input,
+    heightMm: 915,
+    sections: [{ ...input.sections[0], topRake: true }, input.sections[1]],
+  });
+  const cut = (code: string) => raked.lines.filter((line) => line.code === code);
+  it("raises the landing post by the landing going times the rake and cuts its top", () => {
+    const posts = cut("VPH2");
+    const stair = posts.find((line) => line.qty === 4)!;
+    const landing = posts.find((line) => line.description.includes("landing post"))!;
+    expect(landing.qty).toBe(1);
+    expect(landing.lengthMm! - stair.lengthMm!).toBe(Math.round(275 * Math.tan((37.5 * Math.PI) / 180)));
+    expect(landing.endAngle2Deg).toBeCloseTo(37.5, 1);
+  });
+  it("runs one cap over the landing and the stair", () => {
+    const caps = cut("VRE");
+    expect(caps).toHaveLength(1);
+    expect(caps[0]!.lengthMm).toBe(4540 + Math.round(325 / Math.cos((37.5 * Math.PI) / 180)));
+  });
+  it("lengthens each landing baluster to the rake and keeps the bottom rail level", () => {
+    const landingBalusters = cut("DTS3").filter((line) => line.description.includes("top cut"));
+    expect(landingBalusters).toHaveLength(2);
+    const lengths = landingBalusters.map((line) => line.lengthMm!).sort((a, b) => a - b);
+    expect(lengths[1]! - lengths[0]!).toBe(Math.round(115 * Math.tan((37.5 * Math.PI) / 180)));
+    expect(cut("VRL3 PU").find((line) => line.lengthMm === 250)?.endAngleDeg).toBe(0);
+  });
+  it("draws a tappable switch on the landing top", () => {
+    const svg = renderElevation(raked.drawing);
+    expect(svg).toContain('data-edit="top_rake"');
+    expect(svg).toContain("Top follows stair");
+    expect(svg).toContain("at P1 above FFL");
+    const level = renderElevation(design(getSystem("ascot")!, input).drawing);
+    expect(level).toContain("Level top");
+  });
+});

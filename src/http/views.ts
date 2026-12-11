@@ -351,6 +351,7 @@ function sectionCard(section: SectionInput, index: number | string, total: numbe
         <summary>Join and corner</summary>
         <div class="grid">
         ${box("Join to the next section", `<select name="s${i}_transition" ${lock}>${option("post", "Plumb post", section.transitionAfter !== "mitre")}${option("mitre", "Mitre the rails", section.transitionAfter === "mitre")}</select>`, "A plumb post stands upright. A mitre cuts the rails where the slope changes.")}
+        ${stair ? "" : box("Top over this landing", `<select name="s${i}_top_rake" ${lock}>${option("0", "Level", !section.topRake)}${option("1", "Follows the stair rake", !!section.topRake)}</select>`, "Following the rake runs the cap and top rail straight on to the landing post, which is cut taller. Only the bottom rail doglegs. Needs a mitre join with no post at the top of the stair. Tap the top rail on the drawing to switch.")}
         ${box("Corner in plan", `<select name="s${i}_corner" ${lock}>${option("0", "No, straight on", !section.cornerAfter)}${option("1", "Yes, it turns", !!section.cornerAfter)}</select>`)}
         ${box("Corner angle (degrees)", `<input name="s${i}_corner_deg" value="${section.cornerDeg ?? 90}" inputmode="decimal" ${lock}>`, "How far the run turns in plan. 90 is square. Tap the angle on the plan to change it.")}
         ${hidden(`s${i}_widths`, section.bayWidthsMm?.join(",") ?? "")}

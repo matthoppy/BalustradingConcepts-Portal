@@ -167,22 +167,13 @@ export function renderElevation(model: DrawingModel): string {
       // A raked cap is cut square to the rail at a free end and takes a 4 mm end cap.
       const sin = Math.sin((section.pitchDeg * Math.PI) / 180);
       const endCaps: string[] = [];
-      if (fedFromPrev && startRun > 0) {
-        // Over a landing post the cap end is cut plumb.
-        cut.start = { high: c0.x, low: c0.x };
-        const e = pointAlong(x0, y0, x1, y1, slope, -startRun - 4 / cosHere);
-        endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", {}));
-      } else if (raked && !prev && startRun > 0) {
+      if (raked && (!prev || fedFromPrev) && startRun > 0) {
         // The overhang is held on the underside, so the square cut leans out at the top.
         cut.start = { high: c0.x + ctx.capH * sin, low: c0.x };
         const e = pointAlong(x0, y0, x1, y1, slope, -startRun - 4);
         endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: e.x + ctx.capH * sin, low: e.x }, end: { high: c0.x + ctx.capH * sin, low: c0.x } }));
       }
-      if (fedFromNext && endRun > 0) {
-        cut.end = { high: c1.x, low: c1.x };
-        const e = pointAlong(x0, y0, x1, y1, slope, slope + endRun + 4 / cosHere);
-        endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", {}));
-      } else if (raked && !next && endRun > 0) {
+      if (raked && (!next || fedFromNext) && endRun > 0) {
         cut.end = { high: c1.x - ctx.capH * sin, low: c1.x };
         const e = pointAlong(x0, y0, x1, y1, slope, slope + endRun + 4);
         endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: c1.x - ctx.capH * sin, low: c1.x }, end: { high: e.x - ctx.capH * sin, low: e.x } }));
@@ -217,18 +208,24 @@ export function renderElevation(model: DrawingModel): string {
     const firstLift = first?.topLiftPerMm && first.topKinkAtEnd ? first.topLiftPerMm * first.horizontalMm : 0;
     const firstRise = 0;
     const yHi = yOf(firstRise + firstLift, dimTop);
-    const yLo = yOf(firstRise, 0);
+    // A raked-top landing post is measured from the landing floor (FFL), not the pitch line.
+    const yLo = yOf(firstRise, firstLift > 0.5 ? base : 0);
     dims.push(line(dimX, yLo, dimX, yHi, "dimline"));
     dims.push(tick(dimX, yLo, font, true));
     dims.push(tick(dimX, yHi, font, true));
     dims.push(line(dimX - font * 0.3, yHi, padLeft - font * 0.4, yHi, "leader"));
     const midY = (yHi + yLo) / 2;
     const datumWord = model.heightDatum === "cap" ? "cap" : "post";
+    const p1 = Math.round(model.heightMm + firstLift - base);
     const heightLabel = firstLift > 0.5
-      ? `${Math.round(model.heightMm + firstLift)} at P1, ${Math.round(model.heightMm)} on stair`
+      ? `${p1} at P1 above FFL`
       : `${Math.round(model.heightMm)} mm to top of ${datumWord}`;
-    dims.push(chip(ctx, dimX - font * 0.9, midY, heightLabel, { "data-edit": "height", "data-value": String(model.heightMm) }, "middle", -90));
-    dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * 0.35)}" text-anchor="end">${base > 0 ? "Pitch line" : "FFL"}</text>`);
+    const heightAttrs: Record<string, string> = firstLift > 0.5
+      ? { "data-edit": "height_p1", "data-value": String(p1), "data-offset": String(Math.round((firstLift - base) * 10) / 10) }
+      : { "data-edit": "height", "data-value": String(model.heightMm) };
+    dims.push(chip(ctx, dimX - font * 0.9, midY, heightLabel, heightAttrs, "middle", -90));
+    dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * 0.35)}" text-anchor="end">${base > 0 && firstLift <= 0.5 ? "Pitch line" : "FFL"}</text>`);
+    if (firstLift > 0.5 && base > 0) dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yOf(firstRise, 0) + font * 0.35)}" text-anchor="end">Pitch line</text>`);
   }
 
   const blockY = height - font * 5;

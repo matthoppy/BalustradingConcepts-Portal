@@ -68,7 +68,7 @@ describe("landing top follows the stair rake", () => {
     const svg = renderElevation(raked.drawing);
     expect(svg).toContain('data-edit="top_rake"');
     expect(svg).toContain("Top follows stair");
-    expect(svg).toContain("1126 at P1, 915 on stair");
+    expect(svg).toContain("at P1 above FFL");
     const level = renderElevation(design(getSystem("ascot")!, input).drawing);
     expect(level).toContain("Level top");
   });

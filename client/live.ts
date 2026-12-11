@@ -176,6 +176,11 @@ function commit(target: Element, value: number): void {
     writeField(form, `s${section}_pitch`, String(Math.abs(value)), previous);
     if (down && value < 0) writeField(form, `s${section}_down`, "1", previous);
   } else if (kind === "height") writeField(form, "height", String(value), previous);
+  else if (kind === "height_p1") {
+    // Typed as the landing post above FFL; the run height is the stair figure above the pitch line.
+    const offset = Number(target.getAttribute("data-offset") || "0");
+    writeField(form, "height", String(Math.round((value - offset) * 10) / 10), previous);
+  }
   else if (kind === "base") writeField(form, "base_above", String(value), previous);
   else if (kind === "underspace") writeField(form, "underspace", String(value), previous);
   else if (kind === "clearance") writeField(form, "plate_clearance", String(value), previous);

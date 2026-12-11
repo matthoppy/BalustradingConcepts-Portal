@@ -97,6 +97,9 @@ export function renderElevation(model: DrawingModel): string {
   };
   const ground: string[] = [];
   const metal: string[] = [];
+  // Posts go over the rails and infill so the bottom rail stops at the post; the cap goes over the posts.
+  const postLayer: string[] = [];
+  const capLayer: string[] = [];
   const glass: string[] = [];
   const dims: string[] = [];
 
@@ -124,7 +127,7 @@ export function renderElevation(model: DrawingModel): string {
         if (!model.postless && bay.postAtStart) {
           postIndex += 1;
           const p = at(along);
-          metal.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
+          postLayer.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
         }
         drawBay(ctx, metal, glass, section, bay, along, slope, x0, x1, y0, y1);
         along += bay.widthMm;
@@ -132,19 +135,19 @@ export function renderElevation(model: DrawingModel): string {
         if (!model.postless && bay.postAtEnd && endOfRun) {
           postIndex += 1;
           const p = at(along);
-          metal.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
+          postLayer.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
         }
       });
       if (section.bays.length === 0 && !model.postless && sectionIndex === 0 && model.startPost !== false) {
         postIndex += 1;
-        metal.push(postShape(ctx, x0, y0, postIndex, section.pitchDeg));
+        postLayer.push(postShape(ctx, x0, y0, postIndex, section.pitchDeg));
       }
       metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
       const capStart = capExtend(section, model, "start", sectionIndex);
       const capEnd = capExtend(section, model, "end", sectionIndex);
       const c0 = pointAlong(x0, y0, x1, y1, slope, -capStart);
       const c1 = pointAlong(x0, y0, x1, y1, slope, slope + capEnd);
-      metal.push(railBand(ctx, c0.x, c0.rise, c1.x, c1.rise, capTop - ctx.capH / Math.cos((section.pitchDeg * Math.PI) / 180), capTop, `cap${raked}`));
+      capLayer.push(railBand(ctx, c0.x, c0.rise, c1.x, c1.rise, capTop - ctx.capH / Math.cos((section.pitchDeg * Math.PI) / 180), capTop, `cap${raked}`));
       bottomRun(ctx, metal, section, x0, x1, y0, y1, slope);
       const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
       dims.push(sectionDim(ctx, section, sectionIndex, x0, x1, dimRowTop - font * 1.9 + row));
@@ -225,7 +228,7 @@ export function renderElevation(model: DrawingModel): string {
   <rect width="100%" height="100%" fill="#fbfaf7" />
   ${ground.join("\n  ")}
   ${glass.join("\n  ")}
-  ${metal.join("\n  ")}
+  ${[...metal, ...postLayer, ...capLayer].join("\n  ")}
   ${dims.join("\n  ")}
 </svg>`;
 }
@@ -554,17 +557,22 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   ${tag}`;
 }
 
+const STAIR_PLATE_ALONG_MM = 115;
+
 /** A flat plate. On a rake it lies on the stringer: same thickness, square ends, turned to the pitch. */
 function plateShape(ctx: Ctx, x: number, rise: number, pitch: number): string {
   const { model, yOf, base } = ctx;
-  const along = model.plateAlongMm ?? 90;
+  // Stair plates are 115 x 90 (Matt, 11 Dec 2026) with the long side up the stringer.
+  const along = Math.max(model.plateAlongMm ?? 90, STAIR_PLATE_ALONG_MM);
   const thick = Math.max(model.plateThickMm ?? 12, 8);
   const rad = (pitch * Math.PI) / 180;
   const ux = Math.cos(rad);
   const uy = Math.sin(rad);
   const half = along / 2;
+  // Shift along the rake so the middle of the plate's top face is under the post centre.
+  const mid = (uy * thick) / ux;
   // Corners in (x, rise) with the plate's underside on the stringer at base.
-  const corner = (s: number, t: number) => ({ x: x + ux * s - uy * t, rise: rise + uy * s + ux * t });
+  const corner = (s: number, t: number) => ({ x: x + ux * (s + mid) - uy * t, rise: rise + uy * (s + mid) + ux * t });
   const pts = [corner(-half, 0), corner(half, 0), corner(half, thick), corner(-half, thick)];
   return `<polygon class="plate" points="${pts.map((p) => `${n(p.x)},${n(yOf(p.rise, base))}`).join(" ")}" />`;
 }
@@ -614,9 +622,13 @@ function drawBay(
     } else {
       const p = at(along + infill.xMm);
       const w = infill.widthMm > 0 && infill.widthMm < 120 ? infill.widthMm : infillW;
-      const low = yOf(p.rise, railUp + rail);
-      const high = yOf(p.rise, postTop - 6);
-      metal.push(`<rect class="infill" x="${n(p.x - w / 2)}" y="${n(high)}" width="${n(w)}" height="${n(Math.max(low - high, 1))}" />`);
+      // On a rake both ends are cut to the pitch, so they sit flush in the rails.
+      const k = x1 - x0 > 0.5 ? (y1 - y0) / (x1 - x0) : 0;
+      const l = p.rise - (k * w) / 2;
+      const r = p.rise + (k * w) / 2;
+      const lo = railUp + rail;
+      const hi = postTop - 6;
+      metal.push(`<polygon class="infill" points="${n(p.x - w / 2)},${n(yOf(l, hi))} ${n(p.x + w / 2)},${n(yOf(r, hi))} ${n(p.x + w / 2)},${n(yOf(r, lo))} ${n(p.x - w / 2)},${n(yOf(l, lo))}" />`);
     }
   }
 }

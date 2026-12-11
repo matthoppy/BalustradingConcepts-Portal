@@ -106,3 +106,18 @@ describe("both sides of the stair", () => {
     expect(renderElevation(one.drawing)).toContain("One side");
   });
 });
+
+describe("3D view", () => {
+  it("draws a run with returns in 3D, and skips a straight run", async () => {
+    const { render3d } = await import("../src/designer/svg");
+    const siena = getSystem("siena")!;
+    const base: any = { ...siena.defaults, wallEnds: 0, plaMm: 0, glassLaminated: false, glassInterlayer: "none", occupancy: "housing", childrenPresent: true, edgework: "flat polish",
+      heightMm: 1000, fixing: "face", substrate: "timber", colourName: "Black", startEnd: "post", finishEnd: "post", posts: 11,
+      sections: [{ lengthMm: 1000, pitchDeg: 0, cornerAfter: true, bays: 1 }, { lengthMm: 3600, pitchDeg: 0, cornerAfter: true, bays: 4 }, { lengthMm: 2500, pitchDeg: 0, bays: 3 }] };
+    const svg = render3d(design(siena, base).drawing);
+    expect(svg).toContain('class="iso"');
+    expect((svg.match(/class="glass3d"/g) ?? []).length).toBe(8);
+    expect(svg).not.toContain("NaN");
+    expect(render3d(design(siena, { ...base, posts: 3, sections: [{ lengthMm: 2000, pitchDeg: 0, bays: 2 }] }).drawing)).toBe("");
+  });
+});

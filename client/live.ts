@@ -1,6 +1,6 @@
 import { parseDesignForm } from "../src/http/calc";
 import { design } from "../src/designer/engine";
-import { renderElevation, renderPlan } from "../src/designer/svg";
+import { render3d, renderElevation, renderPlan } from "../src/designer/svg";
 import { parseSteps, stepsText } from "../src/designer/stairs";
 import type { BomLine, DesignResult, SystemDef } from "../src/designer/types";
 
@@ -135,7 +135,7 @@ function draw(): void {
       lastDrawing = key;
       host.innerHTML = renderElevation(result.drawing);
       const planHost = document.getElementById("live-plan");
-      if (planHost) planHost.innerHTML = renderPlan(result.drawing);
+      if (planHost) planHost.innerHTML = renderPlan(result.drawing) + render3d(result.drawing);
     }
   } catch {
     host.innerHTML = bare(parsed.input.heightMm);

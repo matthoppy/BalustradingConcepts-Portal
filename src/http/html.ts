@@ -326,6 +326,7 @@ svg.elevation, .sketch svg { width:100%; height:auto; background:#fff; border:1p
 .swatch.big { width:40px; height:40px; flex:none; display:inline-block; }
 #live-plan:empty { display:none; }
 #live-plan svg { width:100%; height:auto; display:block; border-top:1px solid var(--line); max-height:380px; }
+#live-plan svg.iso { max-height:560px; }
 .design-form [hidden] { display:none !important; }
 .missing { color:#9a3412; font-weight:700; }
 .bom-note summary { cursor:pointer; color:var(--muted); font-size:.82rem; }

@@ -3,7 +3,7 @@ import { design } from "../designer/engine";
 import { spanLimitMm } from "../designer/ends";
 import { FINISHES, POSTS, SUBSTRATES, styleShape, type StyleShape } from "../designer/form";
 import { capsForSystem } from "../designer/unex";
-import { renderElevation, renderPlan } from "../designer/svg";
+import { render3d, renderElevation, renderPlan } from "../designer/svg";
 import { colourHex, POWDER_COATS } from "../designer/profiles";
 import { stepsText } from "../designer/stairs";
 import liveJs from "./live-draw.txt";
@@ -142,7 +142,8 @@ export function designerView(opts: {
 
 function livePlan(system: SystemDef, input: DesignInput, result: DesignResult | null): string {
   try {
-    return renderPlan(result?.drawing ?? design(system, input).drawing);
+    const drawing = result?.drawing ?? design(system, input).drawing;
+    return renderPlan(drawing) + render3d(drawing);
   } catch {
     return "";
   }

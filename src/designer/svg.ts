@@ -1000,3 +1000,197 @@ function n(value: number): string {
 function xml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
+
+type P3 = { x: number; y: number; z: number };
+
+/**
+ * A 3D view of the run from above, so returns and corners read at a glance. Built from the
+ * same drawing model as the elevation and plan: posts, glass or balusters, rails and cap.
+ */
+export function render3d(model: DrawingModel): string {
+  if (model.bare || model.sections.length === 0) return "";
+  if (!model.sections.some((section) => section.cornerAfter)) return "";
+  const coat = model.colourHex ?? "#2f3a42";
+  const base = model.baseAboveMm ?? 0;
+  const postTop = model.postTopMm ?? model.heightMm;
+  const capTop = model.capTopMm ?? postTop + 26;
+  const capH = 30;
+  const capW = 64;
+  const postW = model.postWidthMm ?? 50;
+  const under = model.underspaceMm ?? 68;
+  const railH = 28;
+  const down = model.faceDownMm ? Math.min(model.faceDownMm, 260) : 0;
+  const fascia = Math.max(down, 180);
+  // Walk the plan in 3D: x and y in plan, z up.
+  const runs: Array<{ a: P3; b: P3; ux: number; uy: number; section: SectionDrawing }> = [];
+  let heading = 0;
+  let at: P3 = { x: 0, y: 0, z: 0 };
+  for (const section of model.sections) {
+    const ux = Math.cos(heading);
+    const uy = Math.sin(heading);
+    const b = { x: at.x + ux * section.horizontalMm, y: at.y + uy * section.horizontalMm, z: at.z + section.riseMm };
+    runs.push({ a: at, b, ux, uy, section });
+    at = b;
+    if (section.cornerAfter) heading -= ((section.cornerDeg ?? 90) * Math.PI) / 180;
+  }
+  // View from the side most of the run faces, so the returns are seen from the front.
+  let sumNx = 0;
+  let sumNy = 0;
+  for (const r of runs) {
+    sumNx += -r.uy * r.section.horizontalMm;
+    sumNy += r.ux * r.section.horizontalMm;
+  }
+  const view = Math.atan2(sumNy, sumNx) + Math.PI;
+  const turn = -view - Math.PI / 4;
+  const ct = Math.cos(turn);
+  const st = Math.sin(turn);
+  const rot = (p: P3): P3 => ({ x: p.x * ct - p.y * st, y: p.x * st + p.y * ct, z: p.z });
+  const c30 = Math.cos(Math.PI / 6);
+  const s30 = 0.5;
+  // Nearer to the viewer is larger x + y after the turn.
+  const proj = (p: P3) => {
+    const q = rot(p);
+    return { sx: (q.x - q.y) * c30, sy: (q.x + q.y) * s30 - q.z, depth: q.x + q.y };
+  };
+  const faces: Array<{ depth: number; svg: string }> = [];
+  const poly = (pts: P3[], cls: string, bias = 0) => {
+    const ps = pts.map(proj);
+    const depth = ps.reduce((sum, p) => sum + p.depth, 0) / ps.length + bias;
+    faces.push({ depth, svg: `<polygon class="${cls}" points="${ps.map((p) => `${n(p.sx)},${n(p.sy)}`).join(" ")}" />` });
+  };
+  const lerp = (a: P3, b: P3, t: number): P3 => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
+  const up = (p: P3, dz: number): P3 => ({ x: p.x, y: p.y, z: p.z + dz });
+  const off = (p: P3, nx: number, ny: number, d: number): P3 => ({ x: p.x + nx * d, y: p.y + ny * d, z: p.z });
+  // A box between two plan points, w wide across, from z0 to z1 above the points.
+  const box = (a: P3, b: P3, w: number, z0: number, z1: number, cls: string, bias = 0) => {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const c = [off(a, nx, ny, -w / 2), off(b, nx, ny, -w / 2), off(b, nx, ny, w / 2), off(a, nx, ny, w / 2)];
+    const lo = c.map((p) => up(p, z0));
+    const hi = c.map((p) => up(p, z1));
+    const sides: P3[][] = [
+      [lo[0]!, lo[1]!, hi[1]!, hi[0]!],
+      [lo[1]!, lo[2]!, hi[2]!, hi[1]!],
+      [lo[2]!, lo[3]!, hi[3]!, hi[2]!],
+      [lo[3]!, lo[0]!, hi[0]!, hi[3]!],
+    ];
+    // Only the faces turned towards the viewer.
+    for (const face of sides) {
+      const mid = lerp(face[0]!, face[1]!, 0.5);
+      const centre = lerp(lerp(lo[0]!, lo[2]!, 0.5), mid, 0);
+      const outward = rot({ x: mid.x - centre.x, y: mid.y - centre.y, z: 0 });
+      if (outward.x + outward.y > 0.001) poly(face, `${cls} side`, bias);
+    }
+    poly(hi, `${cls} top`, bias + 0.5);
+  };
+  // The deck is on the side of the run towards the middle of the shape.
+  const ends = runs.flatMap((r) => [r.a, r.b]);
+  const mid = { x: ends.reduce((s, p) => s + p.x, 0) / ends.length, y: ends.reduce((s, p) => s + p.y, 0) / ends.length };
+  const flat = runs.every((r) => Math.abs(r.section.riseMm) < 1);
+  if (flat && runs.length > 1) {
+    // Close the shape for the deck surface.
+    const ring = [runs[0]!.a, ...runs.map((r) => r.b)];
+    poly(ring, "deck", -1e9);
+  }
+  for (const r of runs) {
+    const { a, b, section } = r;
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    // Deck edge: the fascia under the line, and a strip of deck on the inside.
+    let nx = -r.uy;
+    let ny = r.ux;
+    const m = lerp(a, b, 0.5);
+    if ((mid.x - m.x) * nx + (mid.y - m.y) * ny < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    // A run whose outside faces away is seen over the deck, so its fascia and post feet are hidden.
+    const outward = rot({ x: -nx, y: -ny, z: 0 });
+    const facing = outward.x + outward.y > 0;
+    if (facing) poly([a, b, up(b, -fascia), up(a, -fascia)], "fascia", -2e9);
+    if (!flat || runs.length < 2) poly([a, b, off(b, nx, ny, 900), off(a, nx, ny, 900)], "deck", -400);
+    if (model.bare) continue;
+    let along = 0;
+    const slopeLen = section.lengthMm || len;
+    const toPlan = (d: number) => lerp(a, b, Math.max(0, Math.min(1, d / slopeLen)));
+    section.bays.forEach((bay) => {
+      const p0 = toPlan(along);
+      const p1 = toPlan(along + bay.widthMm);
+      const g0 = toPlan(along + postW / 2);
+      const g1 = toPlan(along + bay.widthMm - postW / 2);
+      if (bay.glass) {
+        poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
+      }
+      if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
+      for (const mark of bay.infill) {
+        const m = toPlan(along + mark.xMm);
+        const w = mark.widthMm || 16;
+        const dirx = (b.x - a.x) / len;
+        const diry = (b.y - a.y) / len;
+        const m0 = { x: m.x - dirx * w / 2, y: m.y - diry * w / 2, z: m.z };
+        const m1 = { x: m.x + dirx * w / 2, y: m.y + diry * w / 2, z: m.z };
+        box(m0, m1, 19, base + under + railH, base + capTop - capH, "metal3d", 3);
+      }
+      along += bay.widthMm;
+      void p0;
+      void p1;
+    });
+    // Posts at every bay end.
+    let d = 0;
+    const posts: number[] = [];
+    section.bays.forEach((bay, index) => {
+      if (index === 0 && bay.postAtStart !== false) posts.push(0);
+      d += bay.widthMm;
+      if (bay.postAtEnd !== false) posts.push(d);
+    });
+    if (model.postless) posts.length = 0;
+    const dirx = (b.x - a.x) / len;
+    const diry = (b.y - a.y) / len;
+    for (const at of posts) {
+      const c = toPlan(at);
+      const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
+      const p1 = { x: c.x + dirx * postW / 2, y: c.y + diry * postW / 2, z: c.z };
+      const shift = model.fixing === "face" ? postW / 2 + 6 : 0;
+      box(off(p0, nx, ny, -shift), off(p1, nx, ny, -shift), postW, facing ? -down : 0, base + postTop, "post3d", 4);
+    }
+    box(off(a, -r.ux, -r.uy, 0), off(b, r.ux, r.uy, 0), capW, base + capTop - capH, base + capTop, "cap3d", 5);
+  }
+  faces.sort((p, q) => p.depth - q.depth);
+  const all = runs.flatMap((r) => [r.a, r.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]);
+  const xs = all.map((p) => p.sx);
+  const ys = all.map((p) => p.sy);
+  const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1000);
+  const pad = size * 0.06;
+  const minX = Math.min(...xs) - pad;
+  const minY = Math.min(...ys) - pad;
+  const w = Math.max(...xs) - minX + pad;
+  const h = Math.max(...ys) - minY + pad;
+  const font = Math.max(18, Math.round(size / 40));
+  drawingCount += 1;
+  const id = `iso${drawingCount}`;
+  const stroke = n(Math.max(1, size / 1400));
+  return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="iso" viewBox="${n(minX)} ${n(minY)} ${n(w)} ${n(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="3D view of the run">
+  <style>${scoped(id, `
+    polygon { stroke-linejoin: round; }
+    .fascia { fill: #d8c7a8; stroke: #a08a6c; stroke-width: ${stroke}; }
+    .deck { fill: #eee3d0; stroke: #c9b79a; stroke-width: ${stroke}; }
+    .glass3d { fill: #bfe0ea; fill-opacity: .45; stroke: #6f97a8; stroke-width: ${stroke}; }
+    .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
+    .post3d.top, .metal3d.top, .cap3d.top { fill: ${mixWhite(coat, 0.35)}; }
+    .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
+  </style>
+  <rect x="${n(minX)}" y="${n(minY)}" width="${n(w)}" height="${n(h)}" fill="#fbfaf7" />
+  <text class="label" x="${n(minX + font * 0.6)}" y="${n(minY + font * 1.2)}">3D view</text>
+  ${faces.map((f) => f.svg).join("\n  ")}
+</svg>`;
+}
+
+function mixWhite(hex: string, t: number): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return hex;
+  const v = parseInt(m[1]!, 16);
+  const ch = (shift: number) => Math.round(((v >> shift) & 255) * (1 - t) + 255 * t);
+  return `#${[16, 8, 0].map((s) => ch(s).toString(16).padStart(2, "0")).join("")}`;
+}

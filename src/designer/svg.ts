@@ -157,14 +157,15 @@ export function renderElevation(model: DrawingModel): string {
       const sin = Math.sin((section.pitchDeg * Math.PI) / 180);
       const endCaps: string[] = [];
       if (raked && !prev && capStart > 0) {
-        cut.start = { high: c0.x, low: c0.x + ctx.capH * sin };
+        // The overhang is held on the underside, so the square cut leans out at the top.
+        cut.start = { high: c0.x + ctx.capH * sin, low: c0.x };
         const e = pointAlong(x0, y0, x1, y1, slope, -capStart - 4);
-        endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: e.x, low: e.x + ctx.capH * sin }, end: { high: c0.x, low: c0.x + ctx.capH * sin } }));
+        endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: e.x + ctx.capH * sin, low: e.x }, end: { high: c0.x + ctx.capH * sin, low: c0.x } }));
       }
       if (raked && !next && capEnd > 0) {
-        cut.end = { high: c1.x, low: c1.x + ctx.capH * sin };
+        cut.end = { high: c1.x - ctx.capH * sin, low: c1.x };
         const e = pointAlong(x0, y0, x1, y1, slope, slope + capEnd + 4);
-        endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: c1.x, low: c1.x + ctx.capH * sin }, end: { high: e.x, low: e.x + ctx.capH * sin } }));
+        endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: c1.x - ctx.capH * sin, low: c1.x }, end: { high: e.x - ctx.capH * sin, low: e.x } }));
       }
       capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
       bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);

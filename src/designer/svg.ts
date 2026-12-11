@@ -183,6 +183,7 @@ export function renderElevation(model: DrawingModel): string {
   <style>${scoped(id, `
     .pitch { stroke: #9a9183; stroke-width: ${n(Math.max(1.2, font / 16))}; stroke-dasharray: ${n(font * 0.5)} ${n(font * 0.25)}; fill: none; }
     .rail { stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1.5, font / 18))}; fill: none; }
+    .screw { stroke: #c9cdd1; stroke-width: ${n(Math.max(1, font / 34))}; stroke-dasharray: ${n(font * 0.18)} ${n(font * 0.12)}; }
     .post { stroke: ${ctx.edge}; stroke-opacity: .55; stroke-width: ${n(Math.max(1, font / 40))}; stroke-dasharray: ${n(font * 0.6)} ${n(font * 0.2)} ${n(font * 0.1)} ${n(font * 0.2)}; }
     .cap, .rail-bottom, .post-body, .infill, .plate { fill: ${coat}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; stroke-linejoin: round; }
     .glass { fill: url(#${id}-glassfill); stroke: #6f97a8; stroke-width: ${n(Math.max(1, font / 30))}; }
@@ -527,15 +528,24 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   const r = font * 0.62;
   const tag = `<g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
   if (plated && Math.abs(pitch) > 0.5) {
-    // Top fix on a raked stringer: the post foot is cut to the pitch and sits flush on the plate.
-    const seat = base + Math.max(model.plateThickMm ?? 12, 8);
-    const slope = Math.tan((pitch * Math.PI) / 180);
+    // Top fix on a raked stringer: a flat plate lies on the stringer, the post foot is
+    // cut to the pitch and sits flush on it, and the screw holes are angled so the
+    // screws run straight up into the post.
+    const rad = (pitch * Math.PI) / 180;
+    const slope = Math.tan(rad);
+    const lift = Math.max(model.plateThickMm ?? 12, 8) / Math.cos(rad);
+    const seatAt = (dx: number) => yOf(rise + slope * dx, base + lift);
     const half = postW / 2;
-    const yL = yOf(rise - slope * half, seat);
-    const yR = yOf(rise + slope * half, seat);
-    const body = `<polygon class="post-body" data-kind="raked-foot" points="${n(x - half)},${n(top)} ${n(x + half)},${n(top)} ${n(x + half)},${n(yR)} ${n(x - half)},${n(yL)}" />`;
-    return `${plate}${body}
-  ${line(x, yOf(rise, seat), x, top, "post")}
+    const body = `<polygon class="post-body" data-kind="raked-foot" points="${n(x - half)},${n(top)} ${n(x + half)},${n(top)} ${n(x + half)},${n(seatAt(half))} ${n(x - half)},${n(seatAt(-half))}" />`;
+    const screws = [-0.25, 0.25]
+      .map((f) => {
+        const dx = postW * f;
+        const yLow = yOf(rise + slope * dx, base);
+        return line(x + dx, yLow, x + dx, seatAt(dx) - postW * 0.9, "screw");
+      })
+      .join("");
+    return `${plate}${body}${screws}
+  ${line(x, seatAt(0), x, top, "post")}
   ${tag}`;
   }
   const bottom = yOf(rise, postStart);
@@ -544,6 +554,7 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   ${tag}`;
 }
 
+/** A flat plate. On a rake it lies on the stringer: same thickness, square ends, turned to the pitch. */
 function plateShape(ctx: Ctx, x: number, rise: number, pitch: number): string {
   const { model, yOf, base } = ctx;
   const along = model.plateAlongMm ?? 90;
@@ -552,13 +563,10 @@ function plateShape(ctx: Ctx, x: number, rise: number, pitch: number): string {
   const ux = Math.cos(rad);
   const uy = Math.sin(rad);
   const half = along / 2;
-  const x0 = x - ux * half;
-  const r0 = rise - uy * half;
-  const x1 = x + ux * half;
-  const r1 = rise + uy * half;
-  const yTop = (r: number) => yOf(r, base + thick);
-  const yBot = (r: number) => yOf(r, base);
-  return `<polygon class="plate" points="${n(x0)},${n(yBot(r0))} ${n(x1)},${n(yBot(r1))} ${n(x1)},${n(yTop(r1))} ${n(x0)},${n(yTop(r0))}" />`;
+  // Corners in (x, rise) with the plate's underside on the stringer at base.
+  const corner = (s: number, t: number) => ({ x: x + ux * s - uy * t, rise: rise + uy * s + ux * t });
+  const pts = [corner(-half, 0), corner(half, 0), corner(half, thick), corner(-half, thick)];
+  return `<polygon class="plate" points="${pts.map((p) => `${n(p.x)},${n(yOf(p.rise, base))}`).join(" ")}" />`;
 }
 
 /** A band between two heights above the pitch line, following the rake. */

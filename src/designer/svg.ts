@@ -124,7 +124,7 @@ export function renderElevation(model: DrawingModel): string {
         if (!model.postless && bay.postAtStart) {
           postIndex += 1;
           const p = at(along);
-          metal.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg, treadRiseAt(section, x0, y0, p.x)));
+          metal.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
         }
         drawBay(ctx, metal, glass, section, bay, along, slope, x0, x1, y0, y1);
         along += bay.widthMm;
@@ -132,12 +132,12 @@ export function renderElevation(model: DrawingModel): string {
         if (!model.postless && bay.postAtEnd && endOfRun) {
           postIndex += 1;
           const p = at(along);
-          metal.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg, treadRiseAt(section, x0, y0, p.x)));
+          metal.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
         }
       });
       if (section.bays.length === 0 && !model.postless && sectionIndex === 0 && model.startPost !== false) {
         postIndex += 1;
-        metal.push(postShape(ctx, x0, y0, postIndex, section.pitchDeg, treadRiseAt(section, x0, y0, x0)));
+        metal.push(postShape(ctx, x0, y0, postIndex, section.pitchDeg));
       }
       metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
       const capStart = capExtend(section, model, "start", sectionIndex);
@@ -517,47 +517,48 @@ function endExtension(model: DrawingModel, section: SectionDrawing, index: numbe
   return { dx: 0, dy: 0 };
 }
 
-/** The level of the tread a post stands on, or undefined when the section has no steps. */
-function treadRiseAt(section: SectionDrawing, x0: number, y0: number, x: number): number | undefined {
-  const pts = stepPoints(section, x0, y0);
-  if (pts.length < 3) return undefined;
-  let best: number | undefined;
-  for (let i = 0; i + 1 < pts.length; i += 1) {
-    const a = pts[i]!;
-    const b = pts[i + 1]!;
-    if (Math.abs(a.rise - b.rise) > 0.01 || b.x - a.x < 0.5) continue;
-    if (x >= a.x - 0.5 && x <= b.x + 0.5) best = best == null ? a.rise : Math.max(best, a.rise);
-  }
-  return best;
-}
-
-function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: number, tread?: number): string {
+function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: number): string {
   const { model, yOf, postW, postTop, base, faceDown, font } = ctx;
   const postStart = faceDown > 0 ? -faceDown : base;
   const plated = model.fixing === "top" && (model.plateAlongMm ?? 0) > 0;
-  // On a stair the post stands on the flat of a tread, with a flat base plate.
-  const onTread = Math.abs(pitch) > 0.5 && tread != null && faceDown <= 0;
-  const seat = onTread ? tread! : rise;
-  const seatUp = onTread ? 0 : base;
-  const plate = plated ? plateShape(ctx, x, seat, seatUp) : "";
+  const plate = plated ? plateShape(ctx, x, rise, pitch) : "";
   const top = yOf(rise, postTop);
-  const bottom = onTread ? yOf(seat, plated ? Math.max(model.plateThickMm ?? 12, 8) : 0) : yOf(rise, postStart);
   const tagY = top - font * 1.15;
   const r = font * 0.62;
+  const tag = `<g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
+  if (plated && Math.abs(pitch) > 0.5) {
+    // Top fix on a raked stringer: the post foot is cut to the pitch and sits flush on the plate.
+    const seat = base + Math.max(model.plateThickMm ?? 12, 8);
+    const slope = Math.tan((pitch * Math.PI) / 180);
+    const half = postW / 2;
+    const yL = yOf(rise - slope * half, seat);
+    const yR = yOf(rise + slope * half, seat);
+    const body = `<polygon class="post-body" data-kind="raked-foot" points="${n(x - half)},${n(top)} ${n(x + half)},${n(top)} ${n(x + half)},${n(yR)} ${n(x - half)},${n(yL)}" />`;
+    return `${plate}${body}
+  ${line(x, yOf(rise, seat), x, top, "post")}
+  ${tag}`;
+  }
+  const bottom = yOf(rise, postStart);
   return `${plate}<rect class="post-body" x="${n(x - postW / 2)}" y="${n(top)}" width="${n(postW)}" height="${n(bottom - top)}" />
   ${line(x, bottom, x, top, "post")}
-  <g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
+  ${tag}`;
 }
 
-/** A flat base plate, always level, whether on a deck, a landing or a tread. */
-function plateShape(ctx: Ctx, x: number, rise: number, up: number): string {
-  const { model, yOf } = ctx;
+function plateShape(ctx: Ctx, x: number, rise: number, pitch: number): string {
+  const { model, yOf, base } = ctx;
   const along = model.plateAlongMm ?? 90;
   const thick = Math.max(model.plateThickMm ?? 12, 8);
+  const rad = (pitch * Math.PI) / 180;
+  const ux = Math.cos(rad);
+  const uy = Math.sin(rad);
   const half = along / 2;
-  const yTop = yOf(rise, up + thick);
-  const yBot = yOf(rise, up);
-  return `<polygon class="plate" points="${n(x - half)},${n(yBot)} ${n(x + half)},${n(yBot)} ${n(x + half)},${n(yTop)} ${n(x - half)},${n(yTop)}" />`;
+  const x0 = x - ux * half;
+  const r0 = rise - uy * half;
+  const x1 = x + ux * half;
+  const r1 = rise + uy * half;
+  const yTop = (r: number) => yOf(r, base + thick);
+  const yBot = (r: number) => yOf(r, base);
+  return `<polygon class="plate" points="${n(x0)},${n(yBot(r0))} ${n(x1)},${n(yBot(r1))} ${n(x1)},${n(yTop(r1))} ${n(x0)},${n(yTop(r0))}" />`;
 }
 
 /** A band between two heights above the pitch line, following the rake. */

@@ -3067,7 +3067,19 @@
         const cut = {};
         if (prev) cut.start = { low: jointX(prev, section, x0, capLow(prev), capLow(section)), high: x0 };
         if (next) cut.end = { low: jointX(section, next, x1, capLow(section), capLow(next)), high: x1 };
-        capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut));
+        const sin = Math.sin(section.pitchDeg * Math.PI / 180);
+        const endCaps = [];
+        if (raked && !prev && capStart > 0) {
+          cut.start = { high: c0.x, low: c0.x + ctx.capH * sin };
+          const e = pointAlong(x0, y0, x1, y1, slope, -capStart - 4);
+          endCaps.push(cutBand(ctx, e.x, e.rise, c0.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: e.x, low: e.x + ctx.capH * sin }, end: { high: c0.x, low: c0.x + ctx.capH * sin } }));
+        }
+        if (raked && !next && capEnd > 0) {
+          cut.end = { high: c1.x, low: c1.x + ctx.capH * sin };
+          const e = pointAlong(x0, y0, x1, y1, slope, slope + capEnd + 4);
+          endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: c1.x, low: c1.x + ctx.capH * sin }, end: { high: e.x, low: e.x + ctx.capH * sin } }));
+        }
+        capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
         bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
         const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
         dims.push(sectionDim(ctx, section, sectionIndex, x0, x1, dimRowTop - font * 1.9 + row));
@@ -3419,7 +3431,8 @@
     const plated = model.fixing === "top" && (model.plateAlongMm ?? 0) > 0;
     const plate = plated ? plateShape(ctx, x, rise, pitch) : "";
     const top = yOf(rise, postTop);
-    const tagY = top - font * 1.15;
+    const climb = Math.abs(Math.tan(pitch * Math.PI / 180)) * (postW / 2 + font * 0.62);
+    const tagY = Math.min(top, yOf(rise, ctx.capTop + climb)) - font * 1.15;
     const r = font * 0.62;
     const tag = `<g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
     if (plated && Math.abs(pitch) > 0.5) {
@@ -3428,7 +3441,8 @@
       const lift = Math.max(model.plateThickMm ?? 12, 8) / Math.cos(rad);
       const seatAt = (dx) => yOf(rise + slope * dx, base + lift);
       const half = postW / 2;
-      const body = `<polygon class="post-body" data-kind="raked-foot" points="${n(x - half)},${n(top)} ${n(x + half)},${n(top)} ${n(x + half)},${n(seatAt(half))} ${n(x - half)},${n(seatAt(-half))}" />`;
+      const topAt = (dx) => yOf(rise + slope * dx, postTop);
+      const body = `<polygon class="post-body" data-kind="raked-foot" points="${n(x - half)},${n(topAt(-half))} ${n(x + half)},${n(topAt(half))} ${n(x + half)},${n(seatAt(half))} ${n(x - half)},${n(seatAt(-half))}" />`;
       const screws = [-0.25, 0.25].map((f) => {
         const dx = postW * f;
         const yLow = yOf(rise + slope * dx, base);

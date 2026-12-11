@@ -1,6 +1,7 @@
 import { parseDesignForm } from "../src/http/calc";
 import { design } from "../src/designer/engine";
-import { renderElevation } from "../src/designer/svg";
+import { renderElevation, renderPlan } from "../src/designer/svg";
+import { parseSteps, stepsText } from "../src/designer/stairs";
 import type { BomLine, DesignResult, SystemDef } from "../src/designer/types";
 
 function fields(form: HTMLFormElement): Record<string, string> {
@@ -34,6 +35,7 @@ function bare(height: number): string {
 }
 
 let zoom = 1;
+let lastDrawing = "";
 let undo: Array<{ name: string; value: string }> | null = null;
 let editor: HTMLInputElement | null = null;
 
@@ -42,16 +44,23 @@ function formOf(): HTMLFormElement | null {
   return form instanceof HTMLFormElement ? form : null;
 }
 
-function named(form: HTMLFormElement, name: string): HTMLInputElement | HTMLSelectElement | null {
+function named(form: HTMLFormElement, name: string): HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null {
   const field = form.querySelector(`[name="${name}"]`);
-  if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) return field;
+  if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement) return field;
   return null;
 }
 
+/** Fit shows the whole elevation in the window, by width or by height. Zoom scales from there. */
 function applyZoom(): void {
   const svg = document.querySelector("#live-svg svg.elevation");
-  if (!(svg instanceof SVGElement)) return;
-  svg.style.width = `${zoom * 100}%`;
+  const viewport = document.getElementById("elev-viewport");
+  if (!(svg instanceof SVGSVGElement) || !viewport) return;
+  const box = svg.viewBox.baseVal;
+  const aspect = box && box.height > 0 ? box.width / box.height : 2;
+  const room = Math.max(240, viewport.clientHeight - 8);
+  const fit = Math.min(viewport.clientWidth - 2, room * aspect);
+  svg.style.width = `${Math.round(fit * zoom)}px`;
+  svg.style.margin = "0 auto";
 }
 
 function jumps(): void {
@@ -113,15 +122,24 @@ function draw(): void {
   if (parsed.error) {
     const height = Number(form.querySelector<HTMLInputElement>('[name="height"]')?.value);
     host.innerHTML = bare(height);
+    lastDrawing = "";
     if (cuts) cuts.innerHTML = "";
     return;
   }
   let result: DesignResult;
   try {
     result = design(system, parsed.input);
-    host.innerHTML = renderElevation(result.drawing);
+    // A change event repeats the last input. Keep the same nodes then, so a tap that blurred a field still lands on its chip.
+    const key = JSON.stringify(result.drawing);
+    if (key !== lastDrawing || !host.querySelector("svg")) {
+      lastDrawing = key;
+      host.innerHTML = renderElevation(result.drawing);
+      const planHost = document.getElementById("live-plan");
+      if (planHost) planHost.innerHTML = renderPlan(result.drawing);
+    }
   } catch {
     host.innerHTML = bare(parsed.input.heightMm);
+    lastDrawing = "";
     return;
   }
   applyZoom();
@@ -162,7 +180,26 @@ function commit(target: Element, value: number): void {
   else if (kind === "underspace") writeField(form, "underspace", String(value), previous);
   else if (kind === "clearance") writeField(form, "plate_clearance", String(value), previous);
   else if (kind === "setoff") writeField(form, "wall_setoff", String(value), previous);
-  else if (kind === "bay" && section != null) {
+  else if (kind === "steps" && section != null) writeField(form, `s${section}_steps`, String(Math.max(1, Math.round(value))), previous);
+  else if (kind === "riser" && section != null) writeField(form, `s${section}_riser`, String(value), previous);
+  else if (kind === "tread" && section != null) writeField(form, `s${section}_tread`, String(value), previous);
+  else if (kind === "total_rise" && section != null) writeField(form, `s${section}_total_rise`, String(value), previous);
+  else if (kind === "total_going" && section != null) writeField(form, `s${section}_total_going`, String(value), previous);
+  else if (kind === "rg_steps" && section != null) writeField(form, `s${section}_rg_steps`, String(Math.max(1, Math.round(value))), previous);
+  else if (kind === "corner" && section != null) writeField(form, `s${section}_corner_deg`, String(value), previous);
+  else if ((kind === "step_riser" || kind === "step_going") && section != null) {
+    const field = named(form, `s${section}_each`);
+    const step = Number(target.getAttribute("data-step"));
+    if (field && Number.isInteger(step) && value > 0) {
+      const steps = parseSteps(field.value);
+      const row = steps[step];
+      if (row) {
+        if (kind === "step_riser") row.riserMm = value;
+        else row.goingMm = value;
+        writeField(form, `s${section}_each`, stepsText(steps), previous);
+      }
+    }
+  } else if (kind === "bay" && section != null) {
     const widths = (target.getAttribute("data-widths") || "").split(",").map((part) => Number(part));
     const bay = Number(target.getAttribute("data-bay"));
     if (Number.isInteger(bay) && bay >= 0 && bay < widths.length) widths[bay] = value;
@@ -197,6 +234,7 @@ function openEditor(target: Element): void {
   const section = target.getAttribute("data-section") || "";
   const bay = target.getAttribute("data-bay") || "";
   const widths = target.getAttribute("data-widths") || "";
+  input.dataset.step = target.getAttribute("data-step") || "";
   input.dataset.edit = kind;
   input.dataset.section = section;
   input.dataset.bay = bay;
@@ -259,7 +297,8 @@ document.getElementById("elev-undo")?.addEventListener("click", () => {
     const field = named(formNow, pair.name);
     if (field) field.value = pair.value;
   }
-  draw();
+  window.addEventListener("resize", applyZoom);
+draw();
 });
 document.getElementById("elev-jumps")?.addEventListener("click", (event) => {
   const button = event.target instanceof Element ? event.target.closest("button") : null;
@@ -270,7 +309,8 @@ document.getElementById("elev-jumps")?.addEventListener("click", (event) => {
   const w = Number(button.dataset.w) || 1;
   const x = Number(button.dataset.x) || 0;
   const box = svg.viewBox.baseVal;
-  zoom = Math.min(6, Math.max(1, (box.width / w) * 0.72));
+  const full = viewport.clientWidth / Math.max(1, svg.getBoundingClientRect().width / zoom);
+  zoom = Math.min(6, Math.max(1, (box.width / w) * 0.72 * full));
   applyZoom();
   window.requestAnimationFrame(() => {
     const scale = svg.getBoundingClientRect().width / box.width;
@@ -297,4 +337,5 @@ viewport?.addEventListener("pointerleave", () => {
   drag = null;
 });
 
+window.addEventListener("resize", applyZoom);
 draw();

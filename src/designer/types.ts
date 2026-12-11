@@ -12,6 +12,28 @@ export type Completeness = "complete" | "partial" | "incomplete";
 export type RuleGroup = "cut" | "glass" | "hardware" | "milling" | "labour" | "edgework" | "note";
 export type LineCategory = "aluminium" | "hardware" | "glass" | "labour" | "other";
 
+/** One step as measured on site: the riser up to the next nosing and the going to it. */
+export interface StepMeasure {
+  riserMm: number;
+  goingMm: number;
+}
+
+/**
+ * The surface a stair section stands on, as measured. The balustrade rake is
+ * the straight line from the first nosing to the last, so the section's pitch
+ * and horizontal length are worked out from this.
+ * - "each_step": every riser and going, for a stair that is not even.
+ * - "rise_going": total rise and total going of the stringer or pitch line.
+ */
+export interface SurfaceInput {
+  mode: "each_step" | "rise_going";
+  steps?: StepMeasure[];
+  riseMm?: number;
+  goingMm?: number;
+  /** Optional with rise_going. Used to draw the steps and for the stair opening check. */
+  stepCount?: number;
+}
+
 export interface SectionInput {
   /**
    * Flat length, slope length, or horizontal going.
@@ -46,6 +68,10 @@ export interface SectionInput {
   jointPost?: boolean;
   /** Panels were chosen by the span rule. */
   autoSpan?: boolean;
+  /** Measured surface. When set, pitch and horizontal length come from it. */
+  surface?: SurfaceInput;
+  /** Plan turn at a corner after this section, degrees. Omitted is 90. Positive turns left. */
+  cornerDeg?: number;
 }
 
 export interface HoleSpec {
@@ -289,6 +315,12 @@ export interface SectionDrawing {
   riserMm?: number;
   treadMm?: number;
   stepCount?: number;
+  /** The measured steps, nosing to nosing, in walking order. */
+  steps?: StepMeasure[];
+  /** How the surface was measured, so the drawing offers the right dimensions to edit. */
+  surfaceMode?: "steps" | "each_step" | "rise_going" | "angle";
+  /** Plan turn after this section, degrees. */
+  cornerDeg?: number;
 }
 
 export interface DrawingModel {
@@ -327,6 +359,12 @@ export interface DrawingModel {
   plateThickMm?: number;
   plateClearanceMm?: number;
   colourName?: string;
+  /** Screen colour for the powder coat, #rrggbb. */
+  colourHex?: string;
+  capProfile?: string;
+  postProfile?: string;
+  /** Infill member width along the rail, mm (16 mm DTS3, 19 mm DTH, slat face). */
+  infillWidthMm?: number;
   systemName?: string;
   finishGroup?: string;
   startEnd?: EndKind;

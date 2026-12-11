@@ -1,7 +1,8 @@
 import { optimiseCuts } from "../cutting";
 import { getSystem } from "../designer/catalogue";
 import { design } from "../designer/engine";
-import type { DesignInput, DesignResult, SectionInput, SystemDef } from "../designer/types";
+import { parseSteps } from "../designer/stairs";
+import type { DesignInput, DesignResult, SectionInput, SurfaceInput, SystemDef } from "../designer/types";
 import { allocateBarCosts, priceBom, resolveDiscount, type MarkupSettings, type PricedQuote, type PriceLookup } from "../pricing";
 import { many, one } from "./db";
 
@@ -243,7 +244,9 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
     const kind = body[prefix + "kind"];
     const present = kind != null || body[prefix + "length"] != null || body[prefix + "steps"] != null || body[prefix + "pitch_entry"] != null;
     if (!present) continue;
-    const entry = kind === "flat" ? "angle" : body[prefix + "pitch_entry"] === "steps" ? "steps" : "angle";
+    const typedEntry = body[prefix + "pitch_entry"];
+    const surfaceMode = kind !== "flat" && (typedEntry === "each_step" || typedEntry === "rise_going") ? typedEntry : null;
+    const entry = kind === "flat" ? "angle" : typedEntry === "steps" ? "steps" : "angle";
     const section: SectionInput = {
       lengthMm: num(body[prefix + "length"]),
       lengthKind: kind === "flat" ? "horizontal" : body[prefix + "length_kind"] === "horizontal" ? "horizontal" : "slope",
@@ -257,6 +260,24 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
       cornerAfter: body[prefix + "corner"] === "1",
       measure: measureOf(body[prefix + "measure"]),
     };
+    if (entry === "angle" && !surfaceMode) {
+      section.stepCount = 0;
+      section.riserMm = 0;
+      section.treadMm = 0;
+    }
+    const cornerDeg = num(body[prefix + "corner_deg"]);
+    if (section.cornerAfter && cornerDeg > 0 && Math.abs(cornerDeg - 90) > 0.01) section.cornerDeg = cornerDeg;
+    if (surfaceMode === "each_step") {
+      section.surface = { mode: "each_step", steps: parseSteps(body[prefix + "each"] ?? "") };
+    } else if (surfaceMode === "rise_going") {
+      const count = num(body[prefix + "rg_steps"]);
+      section.surface = {
+        mode: "rise_going",
+        riseMm: num(body[prefix + "total_rise"]),
+        goingMm: num(body[prefix + "total_going"]),
+        ...(count > 0 ? { stepCount: count } : {}),
+      };
+    }
     const widths = (body[prefix + "widths"] ?? "")
       .split(",")
       .map((part) => Number(part.trim()))
@@ -264,7 +285,7 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
     if (widths.length) section.bayWidthsMm = widths;
     const bays = body[prefix + "bays"]?.trim();
     if (bays && !section.bayWidthsMm) section.bays = num(bays);
-    if (entry === "steps" ? (section.stepCount ?? 0) > 0 : section.lengthMm > 0) sections.push(section);
+    if (section.surface ? surfaceHasSize(section.surface) : entry === "steps" ? (section.stepCount ?? 0) > 0 : section.lengthMm > 0) sections.push(section);
   }
   if (sections.length === 0) {
     return { input: blankInput(), description: "", manualSell: null, error: "Add a length, or the number of steps with a riser and tread." };
@@ -311,6 +332,11 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
   const manualRaw = body.manual_sell?.trim();
   const manualSell = manualRaw ? num(manualRaw) : null;
   return { input, description: (body.description || "").trim(), manualSell };
+}
+
+function surfaceHasSize(surface: SurfaceInput): boolean {
+  if (surface.mode === "each_step") return (surface.steps ?? []).length > 0;
+  return (surface.riseMm ?? 0) > 0 && (surface.goingMm ?? 0) > 0;
 }
 
 function parseHoles(text: string): DesignInput["holes"] {

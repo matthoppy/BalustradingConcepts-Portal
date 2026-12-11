@@ -1,10 +1,50 @@
-import type { BayDrawing, DrawingModel, SectionDrawing } from "./types";
+import { capSize } from "./profiles";
+import type { BayDrawing, DrawingModel, SectionDrawing, StepMeasure } from "./types";
 
 /**
- * Shop-drawing elevation. X is horizontal, Y is up in the model and down in SVG.
- * A negative pitch descends, so a flat landing can sit at the top of a stair.
- * Each section is one straight run. Posts on a rake stop on that line.
+ * Elevation for quotes and the workshop. X is horizontal, Y is up in the model
+ * and down in SVG. A negative pitch descends, so a flat landing can sit at the
+ * top of a stair. Each section is one straight run on the surface it stands on.
+ *
+ * Aluminium is drawn at its profile size in the powder coat colour. Dimensions
+ * that change the run are drawn as blue chips; tapping one opens an editor.
  */
+type YOf = (rise: number, up: number) => number;
+
+let drawingCount = 0;
+
+/** Prefix every rule with the drawing's id, so two drawings on one page keep their own colours. */
+function scoped(id: string, css: string): string {
+  return css.replace(/(^|\n)(\s*)([^{}\n]+)\{/g, (_all, start: string, indent: string, selectors: string) => {
+    const scopedSelectors = selectors
+      .split(",")
+      .map((part) => `#${id} ${part.trim()}`)
+      .join(", ");
+    return `${start}${indent}${scopedSelectors} {`;
+  });
+}
+
+interface Ctx {
+  model: DrawingModel;
+  font: number;
+  yOf: YOf;
+  coat: string;
+  edge: string;
+  postW: number;
+  capH: number;
+  capTop: number;
+  postTop: number;
+  base: number;
+  underGap: number;
+  faceDown: number;
+  bottomRailH: number;
+  infillW: number;
+  structureDrop: number;
+}
+
+/** VRL3 lower rail height, NZBAL-A13.1 p. A19. */
+const BOTTOM_RAIL_MM = 28;
+
 export function renderElevation(model: DrawingModel): string {
   const postTop = model.postTopMm ?? model.heightMm;
   const capTop = model.capTopMm ?? postTop + (model.capAboveMm ?? 0);
@@ -12,6 +52,7 @@ export function renderElevation(model: DrawingModel): string {
   const underGap = model.bare ? 0 : (model.underspaceMm ?? 68);
   const faceDown = model.bare ? 0 : (model.faceDownMm ?? 0);
   const postW = model.postWidthMm ?? 50;
+  const cap = capSize(model.capProfile);
   let horizontal = 0;
   let cursor = 0;
   let minRise = 0;
@@ -23,27 +64,48 @@ export function renderElevation(model: DrawingModel): string {
     maxRise = Math.max(maxRise, cursor);
   }
   if (horizontal <= 0) horizontal = 1;
-  const font = Math.max(16, Math.round(horizontal / 52));
+  const font = Math.max(18, Math.round(Math.max(horizontal, 1800) / 46));
   const pitched = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
   const structureDrop = model.bare ? 0 : structureDepth(model, pitched, faceDown);
+  const stepRows = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5) ? 4.2 : 0;
   const worldTop = maxRise + (model.bare ? font : Math.max(capTop, postTop));
   const worldBottom = minRise - structureDrop;
-  const padTop = Math.max(font * 6.4, 110);
-  const padLeft = Math.max(font * 8.2, 150);
-  const padRight = Math.max(font * 2.2, 48);
-  const padBottom = Math.max(font * 9, 160);
+  const padTop = font * 5.2;
+  const padLeft = font * 6.5;
+  const padRight = font * 3;
+  const padBottom = font * (10 + stepRows);
   const width = horizontal + padLeft + padRight;
   const height = worldTop - worldBottom + padTop + padBottom;
-  const yOf = (riseAt: number, up: number) => padTop + (worldTop - (riseAt + up));
-  const heightLabel = model.heightDatum === "cap" ? `${Math.round(model.heightMm)} mm to top of cap` : `${Math.round(model.heightMm)} mm to top of post`;
-  const parts: string[] = [];
-  const rails: string[] = [];
+  const yOf: YOf = (riseAt, up) => padTop + (worldTop - (riseAt + up));
+  const coat = model.colourHex ?? "#2f3a42";
+  const ctx: Ctx = {
+    structureDrop,
+    model,
+    font,
+    yOf,
+    coat,
+    edge: shade(coat, -0.35),
+    postW,
+    capH: model.capAboveMm != null && model.capAboveMm > 0 ? Math.max(cap.heightMm, 16) : cap.heightMm,
+    capTop,
+    postTop,
+    base,
+    underGap,
+    faceDown,
+    bottomRailH: BOTTOM_RAIL_MM,
+    infillW: model.infillWidthMm ?? 16,
+  };
+  const ground: string[] = [];
+  const metal: string[] = [];
+  const glass: string[] = [];
+  const dims: string[] = [];
 
-  parts.push(structure(model, pitched, yOf, padLeft, font, postW));
+  ground.push(structure(ctx, pitched, padLeft));
 
   let x = padLeft;
   let yRise = 0;
   let postIndex = 0;
+  const dimRowTop = yOf(maxRise, capTop) - font * 1.6;
   model.sections.forEach((section, sectionIndex) => {
     const x0 = x;
     const x1 = x + section.horizontalMm;
@@ -52,103 +114,205 @@ export function renderElevation(model: DrawingModel): string {
     const raked = Math.abs(section.pitchDeg) > 0.5 ? " raked" : "";
     const slope = section.lengthMm || 1;
     const label = Math.abs(section.pitchDeg) < 0.05 ? "Landing" : "Stair";
-    parts.push(`<g data-section-band="${sectionIndex}" data-x="${n(x0)}" data-w="${n(Math.max(x1 - x0, 1))}" data-label="${xml(label)}">`);
-    parts.push(line(x0, yOf(y0, 0), x1, yOf(y1, 0), "pitch"));
+    ground.push(`<g data-section-band="${sectionIndex}" data-x="${n(x0)}" data-w="${n(Math.max(x1 - x0, 1))}" data-label="${xml(`${sectionIndex + 1} ${label}`)}">`);
+    ground.push(line(x0, yOf(y0, 0), x1, yOf(y1, 0), "pitch"));
+    ground.push(`</g>`);
     if (!model.bare) {
       let along = 0;
       section.bays.forEach((bay, bayIndex) => {
-        const tPost = (fraction: number) => ({ x: x0 + (x1 - x0) * fraction, rise: y0 + (y1 - y0) * fraction });
+        const at = (distance: number) => pointAlong(x0, y0, x1, y1, slope, distance);
         if (!model.postless && bay.postAtStart) {
-          const at = tPost(along / slope);
           postIndex += 1;
-          parts.push(postMark(model, at.x, at.rise, yOf, postTop, base, faceDown, font, postIndex, section.pitchDeg));
+          const p = at(along);
+          metal.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
         }
-        drawBay(parts, model, section, bay, along, slope, x0, x1, y0, y1, yOf, postTop, base, underGap);
+        drawBay(ctx, metal, glass, section, bay, along, slope, x0, x1, y0, y1);
         along += bay.widthMm;
         const endOfRun = sectionIndex === model.sections.length - 1 && bayIndex === section.bays.length - 1;
         if (!model.postless && bay.postAtEnd && endOfRun) {
-          const at = tPost(along / slope);
           postIndex += 1;
-          parts.push(postMark(model, at.x, at.rise, yOf, postTop, base, faceDown, font, postIndex, section.pitchDeg));
+          const p = at(along);
+          metal.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg));
         }
       });
       if (section.bays.length === 0 && !model.postless && sectionIndex === 0 && model.startPost !== false) {
         postIndex += 1;
-        parts.push(postMark(model, x0, y0, yOf, postTop, base, faceDown, font, postIndex, section.pitchDeg));
+        metal.push(postShape(ctx, x0, y0, postIndex, section.pitchDeg));
       }
-      rails.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
+      metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
       const capStart = capExtend(section, model, "start", sectionIndex);
       const capEnd = capExtend(section, model, "end", sectionIndex);
-      const cap0 = pointAlong(x0, y0, x1, y1, slope, -capStart);
-      const cap1 = pointAlong(x0, y0, x1, y1, slope, slope + capEnd);
-      rails.push(line(cap0.x, yOf(cap0.rise, capTop), cap1.x, yOf(cap1.rise, capTop), `cap${raked}`));
-      bottomRun(rails, section, x0, x1, y0, y1, slope, yOf, base + underGap, postW);
-      const above = yOf(maxRise, capTop);
-      const row = sectionIndex % 2 === 0 ? font * 4.3 : font * 2.5;
-      rails.push(sectionDim(section, sectionIndex, model, x0, x1, above - row, font));
-      if (Math.abs(section.pitchDeg) > 0.5) {
-        const ax = x0 + font * 0.4;
-        const ay = above - font * 1.15;
-        const down = section.pitchDeg < 0 ? " down" : "";
-        rails.push(
-          `<text class="dim edit" data-edit="pitch" data-section="${sectionIndex}" data-value="${Math.abs(section.pitchDeg)}" x="${n(ax)}" y="${n(ay)}" text-anchor="start">${xml(`${Math.abs(section.pitchDeg).toFixed(2)}°${down}`)}</text>`,
-        );
-      }
-      if (section.bays.length > 1) bayDims(rails, section, sectionIndex, x0, x1, y0, y1, yOf, font, structureDrop);
+      const c0 = pointAlong(x0, y0, x1, y1, slope, -capStart);
+      const c1 = pointAlong(x0, y0, x1, y1, slope, slope + capEnd);
+      metal.push(railBand(ctx, c0.x, c0.rise, c1.x, c1.rise, capTop - ctx.capH / Math.cos((section.pitchDeg * Math.PI) / 180), capTop, `cap${raked}`));
+      bottomRun(ctx, metal, section, x0, x1, y0, y1, slope);
+      const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
+      dims.push(sectionDim(ctx, section, sectionIndex, x0, x1, dimRowTop - font * 1.9 + row));
+      if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1));
+      dims.push(stairDims(ctx, section, sectionIndex, x0, y0));
+      if (section.bays.length > 1) bayDims(ctx, dims, section, sectionIndex, x0, x1, y0, y1, structureDrop);
     }
-    parts.push(`</g>`);
     x = x1;
     yRise = y1;
   });
 
   if (!model.bare) {
     const dimTop = model.heightDatum === "cap" ? capTop : postTop;
-    const dimX = font * 1.4;
-    const yHi = yOf(maxRise, dimTop);
-    const yLo = yOf(maxRise, 0);
-    parts.push(line(dimX, yLo, dimX, yHi, "dimline"));
-    parts.push(tick(dimX, yLo, font, true));
-    parts.push(tick(dimX, yHi, font, true));
+    const dimX = padLeft - font * 2.2;
+    const firstRise = 0;
+    const yHi = yOf(firstRise, dimTop);
+    const yLo = yOf(firstRise, 0);
+    dims.push(line(dimX, yLo, dimX, yHi, "dimline"));
+    dims.push(tick(dimX, yLo, font, true));
+    dims.push(tick(dimX, yHi, font, true));
+    dims.push(line(dimX - font * 0.3, yHi, padLeft - font * 0.4, yHi, "leader"));
     const midY = (yHi + yLo) / 2;
-    parts.push(
-      `<text class="dim edit" data-edit="height" data-value="${model.heightMm}" x="${n(dimX - font * 0.8)}" y="${n(midY)}" text-anchor="middle" transform="rotate(-90 ${n(dimX - font * 0.8)} ${n(midY)})">${xml(heightLabel)}</text>`,
-    );
-    parts.push(`<text class="dim" x="${n(font * 0.3)}" y="${n(yOf(maxRise, 0))}" text-anchor="start">${base > 0 ? "Pitch line" : "FFL"}</text>`);
+    const heightLabel = model.heightDatum === "cap" ? `${Math.round(model.heightMm)} mm to top of cap` : `${Math.round(model.heightMm)} mm to top of post`;
+    dims.push(chip(ctx, dimX - font * 0.9, midY, heightLabel, { "data-edit": "height", "data-value": String(model.heightMm) }, "middle", -90));
+    dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * 0.35)}" text-anchor="end">${base > 0 ? "Pitch line" : "FFL"}</text>`);
   }
 
-  const legendY = height - font * 3.3;
-  parts.push(legend(model, font, legendY, padLeft, underGap, base));
+  const blockY = height - font * 5;
+  dims.push(titleBlock(ctx, blockY, padLeft, width - padRight));
   const boxW = Math.ceil(width);
   const boxH = Math.ceil(height);
+  drawingCount += 1;
+  const id = `elev${drawingCount}`;
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" class="elevation" viewBox="0 0 ${boxW} ${boxH}" width="100%" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:${boxW} / ${boxH}" role="img" aria-label="Balustrade elevation">
-  <style>
-    .pitch { stroke: #8a8175; stroke-width: ${Math.max(1, font / 18)}; stroke-dasharray: ${font * 0.35} ${font * 0.22}; fill: none; }
-    .rail, .cap, .rail-bottom { stroke: #1e3a4c; fill: none; }
-    .rail { stroke-width: ${Math.max(2, font / 14)}; }
-    .cap { stroke-width: ${Math.max(4, font / 8)}; }
-    .rail-bottom { stroke-width: ${Math.max(2, font / 16)}; }
-    .post { stroke: #1e3a4c; stroke-width: ${Math.max(3, font / 10)}; }
-    .plate { fill: #4a5560; stroke: #1e3a4c; stroke-width: 1; }
-    .infill { stroke: #a24b2a; stroke-width: ${Math.max(1.5, font / 18)}; }
-    .glass { fill: #d5e4ea; stroke: #3d6d82; stroke-width: 1; opacity: 0.85; }
-    .structure { fill: #d9d0c3; stroke: #8a8175; stroke-width: ${Math.max(1, font / 20)}; }
-    .structure-line { fill: none; stroke: #8a8175; stroke-width: ${Math.max(1, font / 22)}; }
-    .hatch { fill: url(#hatch); stroke: #8a8175; stroke-width: 1; }
-    .dim, .dimline { stroke: #8a8175; fill: #3f3a34; font: ${font}px sans-serif; }
-    .dimline { fill: none; stroke-width: 1; }
-    .edit { cursor: pointer; text-decoration: underline; }
-    .note { fill: #5c564e; font: ${Math.max(13, Math.round(font * 0.72))}px sans-serif; }
+<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="elevation" viewBox="0 0 ${boxW} ${boxH}" width="100%" preserveAspectRatio="xMidYMid meet" style="aspect-ratio:${boxW} / ${boxH}" role="img" aria-label="Balustrade elevation">
+  <style>${scoped(id, `
+    .pitch { stroke: #9a9183; stroke-width: ${n(Math.max(1.2, font / 16))}; stroke-dasharray: ${n(font * 0.5)} ${n(font * 0.25)}; fill: none; }
+    .rail { stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1.5, font / 18))}; fill: none; }
+    .post { stroke: ${ctx.edge}; stroke-opacity: .55; stroke-width: ${n(Math.max(1, font / 40))}; stroke-dasharray: ${n(font * 0.6)} ${n(font * 0.2)} ${n(font * 0.1)} ${n(font * 0.2)}; }
+    .cap, .rail-bottom, .post-body, .infill, .plate { fill: ${coat}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; stroke-linejoin: round; }
+    .glass { fill: url(#${id}-glassfill); stroke: #6f97a8; stroke-width: ${n(Math.max(1, font / 30))}; }
+    .glint { stroke: #ffffff; stroke-opacity: .65; stroke-width: ${n(Math.max(2, font / 10))}; }
+    .structure { fill: #e6ddd0; stroke: #a69a88; stroke-width: ${n(Math.max(1, font / 24))}; stroke-linejoin: round; }
+    .timber, .structure[data-kind="stringer"] { fill: url(#${id}-grain); stroke: #a08a6c; stroke-width: ${n(Math.max(1, font / 24))}; }
+    .structure-line { fill: none; stroke: #a69a88; stroke-width: ${n(Math.max(1, font / 26))}; }
+    .step { fill: #efe8dd; stroke: #8f8370; stroke-width: ${n(Math.max(1.2, font / 20))}; stroke-linejoin: round; }
+    .hatch { fill: url(#${id}-hatch); stroke: #a69a88; stroke-width: 1; }
+    .dimline, .leader { stroke: #8d949b; stroke-width: ${n(Math.max(1, font / 34))}; fill: none; }
+    .leader { stroke-dasharray: ${n(font * 0.2)} ${n(font * 0.15)}; }
+    .dim { fill: #4b535b; font: ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .datum { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .tag { fill: #ffffff; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; }
+    .tagtext { fill: #2b3238; font: 600 ${n(font * 0.62)}px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .chip rect { fill: #e8f1fd; stroke: #2f6fd6; stroke-width: ${n(Math.max(1, font / 28))}; }
+    .chip text { fill: #1452b8; font: 600 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .chip.quiet rect { fill: #ffffff; stroke: #b9c2cc; }
+    .chip.quiet text { fill: #4b535b; font-weight: 500; }
+    .edit { cursor: pointer; }
+    .edit:hover rect { fill: #d4e5fc; }
+    .note { fill: #5c6670; font: ${n(Math.max(13, font * 0.72))}px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .title { fill: #1f2933; font: 700 ${n(font * 1.05)}px system-ui, -apple-system, "Segoe UI", sans-serif; }`)}
   </style>
   <defs>
-    <pattern id="hatch" width="${Math.max(8, font / 4)}" height="${Math.max(8, font / 4)}" patternUnits="userSpaceOnUse">
-      <path d="M0,${Math.max(8, font / 4)} l${Math.max(8, font / 4)},-${Math.max(8, font / 4)}" stroke="#b7ad9f" stroke-width="1" />
+    <pattern id="${id}-hatch" width="${n(font / 2.5)}" height="${n(font / 2.5)}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="${n(font / 2.5)}" height="${n(font / 2.5)}" fill="#ece6dc" />
+      <line x1="0" y1="0" x2="0" y2="${n(font / 2.5)}" stroke="#c4b9a8" stroke-width="${n(Math.max(1, font / 22))}" />
     </pattern>
+    <pattern id="${id}-grain" width="${n(font * 3)}" height="${n(font * 0.6)}" patternUnits="userSpaceOnUse">
+      <rect width="${n(font * 3)}" height="${n(font * 0.6)}" fill="#e9dcc6" />
+      <path d="M0 ${n(font * 0.3)} q ${n(font * 0.75)} ${n(-font * 0.12)} ${n(font * 1.5)} 0 t ${n(font * 1.5)} 0" fill="none" stroke="#d6c3a3" stroke-width="${n(Math.max(1, font / 26))}" />
+    </pattern>
+    <linearGradient id="${id}-glassfill" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d9eef3" stop-opacity=".85" />
+      <stop offset="1" stop-color="#b9dbe4" stop-opacity=".7" />
+    </linearGradient>
   </defs>
-  <rect width="100%" height="100%" fill="#f7f4ee" />
-  ${parts.join("\n  ")}
-  ${rails.join("\n  ")}
+  <rect width="100%" height="100%" fill="#fbfaf7" />
+  ${ground.join("\n  ")}
+  ${glass.join("\n  ")}
+  ${metal.join("\n  ")}
+  ${dims.join("\n  ")}
 </svg>`;
+}
+
+/**
+ * Plan of the run, drawn when it turns a corner. Lengths are horizontal.
+ * Each corner shows how far the run turns, and that angle can be edited.
+ */
+export function renderPlan(model: DrawingModel): string {
+  if (model.bare || !model.sections.some((section) => section.cornerAfter)) return "";
+  const pts: Array<{ x: number; y: number }> = [{ x: 0, y: 0 }];
+  let heading = 0;
+  model.sections.forEach((section) => {
+    const last = pts[pts.length - 1]!;
+    pts.push({ x: last.x + Math.cos(heading) * section.horizontalMm, y: last.y + Math.sin(heading) * section.horizontalMm });
+    if (section.cornerAfter) heading -= ((section.cornerDeg ?? 90) * Math.PI) / 180;
+  });
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const spanX = Math.max(...xs) - Math.min(...xs);
+  const spanY = Math.max(...ys) - Math.min(...ys);
+  const size = Math.max(spanX, spanY, 1000);
+  const font = Math.max(18, Math.round(size / 13));
+  const pad = font * 4;
+  const minX = Math.min(...xs) - pad;
+  const minY = Math.min(...ys) - pad;
+  const w = spanX + pad * 2;
+  const h = spanY + pad * 2;
+  const X = (p: { x: number }) => p.x - minX;
+  const Y = (p: { y: number }) => h - (p.y - minY);
+  const coat = model.colourHex ?? "#2f3a42";
+  const ctxFont = font;
+  const out: string[] = [];
+  const thick = Math.max(font * 0.55, 40);
+  out.push(`<polyline points="${pts.map((p) => `${n(X(p))},${n(Y(p))}`).join(" ")}" fill="none" stroke="${coat}" stroke-width="${n(thick)}" stroke-linejoin="round" stroke-linecap="butt" />`);
+  heading = 0;
+  model.sections.forEach((section, index) => {
+    const a = pts[index]!;
+    const b = pts[index + 1]!;
+    const mx = (X(a) + X(b)) / 2;
+    const my = (Y(a) + Y(b)) / 2;
+    const dx = X(b) - X(a);
+    const dy = Y(b) - Y(a);
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = dy / len;
+    const ny = -dx / len;
+    const off = font * 1.6;
+    const editable = section.surfaceMode === "angle" && Math.abs(section.pitchDeg) < 0.05;
+    const attrs: Record<string, string> = editable
+      ? { "data-edit": "length", "data-section": String(index), "data-value": String(Math.round(section.typedLengthMm ?? section.lengthMm)) }
+      : {};
+    out.push(planChip(ctxFont, mx + nx * off, my + ny * off, `${Math.round(section.horizontalMm)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`, attrs));
+    if (section.cornerAfter) {
+      const deg = section.cornerDeg ?? 90;
+      out.push(
+        planChip(ctxFont, X(b) - nx * font * 1.8, Y(b) - ny * font * 1.8, `${round1(deg)}° turn`, {
+          "data-edit": "corner",
+          "data-section": String(index),
+          "data-value": String(deg),
+        }),
+      );
+    }
+  });
+  drawingCount += 1;
+  const id = `plan${drawingCount}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan" viewBox="0 0 ${Math.ceil(w)} ${Math.ceil(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Plan of the run">
+  <style>${scoped(id, `
+    .chip rect { fill: #e8f1fd; stroke: #2f6fd6; stroke-width: ${n(font / 28)}; }
+    .chip text { fill: #1452b8; font: 600 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .chip.quiet rect { fill: #ffffff; stroke: #b9c2cc; }
+    .chip.quiet text { fill: #4b535b; font-weight: 500; }
+    .edit { cursor: pointer; }
+    .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
+  </style>
+  <rect width="100%" height="100%" fill="#fbfaf7" />
+  <text class="label" x="${n(font * 0.6)}" y="${n(font * 1.2)}">Plan</text>
+  ${out.join("\n  ")}
+</svg>`;
+}
+
+function planChip(font: number, x: number, y: number, text: string, attrs: Record<string, string>): string {
+  const editable = !!attrs["data-edit"];
+  const w = textWidth(text, font) + font * 0.9;
+  const h = font * 1.45;
+  const extra = Object.entries(attrs)
+    .map(([key, value]) => ` ${key}="${xml(value)}"`)
+    .join("");
+  return `<g class="chip${editable ? " edit" : " quiet"}"${extra}><rect x="${n(x - w / 2)}" y="${n(y - h / 2)}" width="${n(w)}" height="${n(h)}" rx="${n(h / 2)}" /><text x="${n(x)}" y="${n(y + font * 0.35)}" text-anchor="middle">${xml(text)}</text></g>`;
 }
 
 function structureDepth(model: DrawingModel, pitched: boolean, faceDown: number): number {
@@ -156,23 +320,16 @@ function structureDepth(model: DrawingModel, pitched: boolean, faceDown: number)
     const base = model.baseAboveMm ?? 0;
     let belowPitch = Math.max(0, 220 - base);
     for (const section of model.sections) {
-      const count = stepCount(section);
-      if (count <= 0) continue;
-      belowPitch = Math.max(belowPitch, Math.abs(section.riseMm) / count + 40);
+      const steps = stepsOf(section);
+      for (const step of steps) belowPitch = Math.max(belowPitch, step.riserMm + 40);
     }
     return Math.max(faceDown, belowPitch, 200);
   }
   return Math.max(faceDown, (model.deckingMm ?? 20) + (model.joistMm ?? 190), 80);
 }
 
-function structure(
-  model: DrawingModel,
-  pitched: boolean,
-  yOf: (rise: number, up: number) => number,
-  origin: number,
-  font: number,
-  postW: number,
-): string {
+function structure(ctx: Ctx, pitched: boolean, origin: number): string {
+  const { model, yOf, font } = ctx;
   if (model.bare) return "";
   const sub = model.substrate ?? "";
   const slab = sub === "concrete" || sub === "masonry" || sub === "steel";
@@ -192,29 +349,29 @@ function structure(
     const yEnd = y1 + extend.dy;
     if (raked && slab) {
       out.push(band(x0, y0, xEnd, yEnd, base, base - depth, yOf, "hatch"));
+      out.push(stepsShape(section, x0, y0, yOf, "step"));
     } else if (raked) {
       const housed = stringerDepth(section, base);
-      out.push(band(x0, y0, xEnd, yEnd, base, base - housed, yOf, "structure"));
-      out.push(steps(section, x0, y0, x1, y1, yOf));
+      out.push(band(x0, y0, xEnd, yEnd, base, base - housed, yOf, "structure").replace(" />", ' data-kind="stringer" />'));
+      out.push(stepsShape(section, x0, y0, yOf, "step"));
     } else if (slab) {
       out.push(band(x0, y0, x1, y1, base, base - 160, yOf, "hatch"));
     } else if ((model.faceDownMm ?? 0) > 0 && !pitched) {
-      out.push(deck(model, x0, x1, y0, yOf));
+      out.push(deck(ctx, x0, x1, y0));
     } else {
       const board = model.deckingMm ?? 32;
-      out.push(band(x0, y0, x1, y1, base, base - board, yOf, "structure"));
+      out.push(band(x0, y0, x1, y1, base, base - board, yOf, "timber"));
     }
-    if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(model, x0 - font * 1.1, y0, yOf, font));
-    if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(model, x1, y1, yOf, font));
+    if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(ctx, x0 - font * 1.1, y0));
+    if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(ctx, x1, y1));
     x = x1;
     rise = y1;
   });
-  void postW;
-  void font;
   return out.join("\n  ");
 }
 
-function deck(model: DrawingModel, x0: number, x1: number, rise: number, yOf: (rise: number, up: number) => number): string {
+function deck(ctx: Ctx, x0: number, x1: number, rise: number): string {
+  const { model, yOf } = ctx;
   const decking = model.deckingMm ?? 20;
   const joist = model.joistMm ?? 190;
   const yTop = yOf(rise, 0);
@@ -227,66 +384,122 @@ function deck(model: DrawingModel, x0: number, x1: number, rise: number, yOf: (r
     const bx = x0 + (span * i) / count;
     boards.push(line(bx, yTop, bx, yBoard, "structure-line"));
   }
-  return `<rect class="structure" x="${n(x0)}" y="${n(yBoard)}" width="${n(span)}" height="${n(yJoist - yBoard)}" />
+  return `<rect class="timber" x="${n(x0)}" y="${n(yBoard)}" width="${n(span)}" height="${n(yJoist - yBoard)}" />
   <rect class="structure" x="${n(x0)}" y="${n(yTop)}" width="${n(span)}" height="${n(Math.max(yBoard - yTop, 1))}" />
   ${boards.join("\n  ")}`;
 }
 
-function band(
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-  upTop: number,
-  upBottom: number,
-  yOf: (rise: number, up: number) => number,
-  cls: string,
-): string {
+function band(x0: number, y0: number, x1: number, y1: number, upTop: number, upBottom: number, yOf: YOf, cls: string): string {
   return `<polygon class="${cls}" points="${n(x0)},${n(yOf(y0, upTop))} ${n(x1)},${n(yOf(y1, upTop))} ${n(x1)},${n(yOf(y1, upBottom))} ${n(x0)},${n(yOf(y0, upBottom))}" />`;
 }
 
-function stepCount(section: SectionDrawing): number {
-  if (Math.abs(section.pitchDeg) <= 0.5 || section.horizontalMm < 40) return 0;
-  return section.stepCount && section.stepCount > 0 ? section.stepCount : Math.max(1, Math.round(section.horizontalMm / 250));
+/** The measured steps, or an even split when only the pitch is known. */
+function stepsOf(section: SectionDrawing): StepMeasure[] {
+  if (Math.abs(section.pitchDeg) <= 0.5 || section.horizontalMm < 40) return [];
+  if (section.steps && section.steps.length > 0) return section.steps;
+  const count = section.stepCount && section.stepCount > 0 ? section.stepCount : Math.max(1, Math.round(section.horizontalMm / 250));
+  return Array.from({ length: count }, () => ({ riserMm: Math.abs(section.riseMm) / count, goingMm: section.horizontalMm / count }));
 }
 
 function stringerDepth(section: SectionDrawing, base: number): number {
-  const count = stepCount(section);
-  const riser = count > 0 ? Math.abs(section.riseMm) / count : 0;
+  const steps = stepsOf(section);
+  const riser = steps.reduce((most, step) => Math.max(most, step.riserMm), 0);
   return Math.max(220, base + riser + 40);
 }
 
-function wallMark(
-  model: DrawingModel,
-  x: number,
-  rise: number,
-  yOf: (rise: number, up: number) => number,
-  font: number,
-): string {
+function wallMark(ctx: Ctx, x: number, rise: number): string {
+  const { model, yOf, font } = ctx;
   const top = (model.capTopMm ?? model.heightMm) + font;
   return `<rect class="hatch" x="${n(x)}" y="${n(yOf(rise, top))}" width="${n(font * 1.1)}" height="${n(font * 8)}" />`;
 }
 
-function steps(section: SectionDrawing, x0: number, y0: number, x1: number, y1: number, yOf: (rise: number, up: number) => number): string {
-  const count = stepCount(section);
-  if (!(count > 0)) return "";
-  void x1;
-  void y1;
-  const going = section.horizontalMm / count;
-  const riser = section.riseMm / count;
-  const downhill = section.riseMm < 0;
-  const pts: string[] = [];
-  for (let i = 0; i < count; i += 1) {
-    const nose = downhill ? i + 1 : i;
-    const back = downhill ? i : i + 1;
-    const xNose = x0 + going * nose;
-    const riseNose = y0 + riser * nose;
-    const xBack = x0 + going * back;
-    const riseBack = y0 + riser * back;
-    pts.push(line(xBack, yOf(riseNose, 0), xNose, yOf(riseNose, 0), "structure-line"));
-    pts.push(line(xBack, yOf(riseNose, 0), xBack, yOf(riseBack, 0), "structure-line"));
+/** Corner points of the step profile, nosing to nosing, in walking order. */
+function stepPoints(section: SectionDrawing, x0: number, y0: number): Array<{ x: number; rise: number }> {
+  const steps = stepsOf(section);
+  const down = section.riseMm < 0;
+  const pts = [{ x: x0, rise: y0 }];
+  let x = x0;
+  let rise = y0;
+  for (const step of steps) {
+    if (down) {
+      rise -= step.riserMm;
+      pts.push({ x, rise });
+      x += step.goingMm;
+      pts.push({ x, rise });
+    } else {
+      x += step.goingMm;
+      pts.push({ x, rise });
+      rise += step.riserMm;
+      pts.push({ x, rise });
+    }
   }
-  return pts.join("\n  ");
+  return pts;
+}
+
+function stepsShape(section: SectionDrawing, x0: number, y0: number, yOf: YOf, cls: string): string {
+  const pts = stepPoints(section, x0, y0);
+  if (pts.length < 3) return "";
+  const first = pts[0]!;
+  const last = pts[pts.length - 1]!;
+  const deepest = stepsOf(section).reduce((most, step) => Math.max(most, step.riserMm), 0) + 40;
+  const outline = [...pts, { x: last.x, rise: last.rise - deepest }, { x: first.x, rise: first.rise - deepest }];
+  return `<polygon class="${cls}" points="${outline.map((p) => `${n(p.x)},${n(yOf(p.rise, 0))}`).join(" ")}" />`;
+}
+
+/** Riser and going chips for a measured stair. Which ones edit depends on how it was measured. */
+function stairDims(ctx: Ctx, section: SectionDrawing, sectionIndex: number, x0: number, y0: number): string {
+  if (Math.abs(section.pitchDeg) <= 0.5) return "";
+  const { yOf, font } = ctx;
+  const mode = section.surfaceMode ?? "angle";
+  const steps = stepsOf(section);
+  if (!steps.length) return "";
+  const out: string[] = [];
+  const s = String(sectionIndex);
+  const down = section.riseMm < 0;
+  const going = steps.reduce((sum, step) => sum + step.goingMm, 0);
+  const rise = steps.reduce((sum, step) => sum + step.riserMm, 0);
+  const drop = ctx.structureDrop;
+  if (mode === "each_step") {
+    const pts = stepPoints(section, x0, y0);
+    steps.forEach((step, index) => {
+      const a = pts[index * 2]!;
+      const b = pts[index * 2 + 1]!;
+      const c = pts[index * 2 + 2]!;
+      const riserX = down ? a.x : b.x;
+      const riserMid = down ? (a.rise + b.rise) / 2 : (b.rise + c.rise) / 2;
+      const treadMidX = down ? (b.x + c.x) / 2 : (a.x + b.x) / 2;
+      const treadRise = down ? b.rise : a.rise;
+      out.push(chip(ctx, riserX + (down ? -1 : 1) * font * 0.3, yOf(riserMid, 0), String(Math.round(step.riserMm)), { "data-edit": "step_riser", "data-section": s, "data-step": String(index), "data-value": String(step.riserMm) }, down ? "end" : "start", 0, true));
+      out.push(chip(ctx, treadMidX, yOf(treadRise, 0) - font * 0.9, String(Math.round(step.goingMm)), { "data-edit": "step_going", "data-section": s, "data-step": String(index), "data-value": String(step.goingMm) }, "middle", 0, true));
+    });
+    return out.join("");
+  }
+  const lowRise = Math.min(y0, y0 + section.riseMm);
+  const xRight = x0 + going;
+  const yBottom = yOf(lowRise, -drop) + font * 3.6;
+  out.push(line(x0, yBottom, xRight, yBottom, "dimline"), tick(x0, yBottom, font, false), tick(xRight, yBottom, font, false));
+  const riseX = down ? x0 - font * 0.8 : xRight + font * 0.8;
+  const yA = yOf(y0, 0);
+  const yB = yOf(y0 + (down ? -rise : rise), 0);
+  out.push(line(riseX, yA, riseX, yB, "dimline"), tick(riseX, yA, font, true), tick(riseX, yB, font, true));
+  if (mode === "rise_going") {
+    out.push(chip(ctx, (x0 + xRight) / 2, yBottom, `${Math.round(going)} going`, { "data-edit": "total_going", "data-section": s, "data-value": String(round1(going)) }, "middle"));
+    out.push(chip(ctx, riseX, (yA + yB) / 2, `${Math.round(rise)} rise`, { "data-edit": "total_rise", "data-section": s, "data-value": String(round1(rise)) }, "middle", -90));
+    out.push(chip(ctx, (x0 + xRight) / 2, yBottom + font * 2, `${steps.length} steps`, { "data-edit": "rg_steps", "data-section": s, "data-value": String(steps.length) }, "middle", 0, true));
+  } else if (mode === "steps") {
+    const step = steps[0]!;
+    out.push(chip(ctx, (x0 + xRight) / 2, yBottom, `${Math.round(going)} going`, {}, "middle"));
+    out.push(chip(ctx, riseX, (yA + yB) / 2, `${Math.round(rise)} rise`, {}, "middle", -90));
+    const label = (text: string, edit: string, value: number, dx: number) =>
+      chip(ctx, (x0 + xRight) / 2 + dx, yBottom + font * 2, text, { "data-edit": edit, "data-section": s, "data-value": String(value) }, "middle", 0, true);
+    out.push(label(`${steps.length} steps`, "steps", steps.length, -font * 5.4));
+    out.push(label(`${Math.round(step.riserMm)} riser`, "riser", step.riserMm, 0));
+    out.push(label(`${Math.round(step.goingMm)} going`, "tread", step.goingMm, font * 5.4));
+  } else {
+    out.push(chip(ctx, (x0 + xRight) / 2, yBottom, `${Math.round(going)} going`, {}, "middle"));
+    out.push(chip(ctx, riseX, (yA + yB) / 2, `${Math.round(rise)} rise`, {}, "middle", -90));
+  }
+  return out.join("");
 }
 
 function endExtension(model: DrawingModel, section: SectionDrawing, index: number): { dx: number; dy: number } {
@@ -304,24 +517,21 @@ function endExtension(model: DrawingModel, section: SectionDrawing, index: numbe
   return { dx: 0, dy: 0 };
 }
 
-function postMark(
-  model: DrawingModel,
-  x: number,
-  rise: number,
-  yOf: (rise: number, up: number) => number,
-  postTop: number,
-  base: number,
-  faceDown: number,
-  font: number,
-  index: number,
-  pitch: number,
-): string {
+function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: number): string {
+  const { model, yOf, postW, postTop, base, faceDown, font } = ctx;
   const postStart = faceDown > 0 ? -faceDown : base;
-  const plate = model.fixing === "top" && (model.plateAlongMm ?? 0) > 0 ? plateMark(model, x, rise, yOf, base, pitch) : "";
-  return `${plate}${line(x, yOf(rise, postStart), x, yOf(rise, postTop), "post")}<text class="dim" x="${n(x + 4)}" y="${n(yOf(rise, postTop) - font * 0.25)}">P${index}</text>`;
+  const plate = model.fixing === "top" && (model.plateAlongMm ?? 0) > 0 ? plateShape(ctx, x, rise, pitch) : "";
+  const top = yOf(rise, postTop);
+  const bottom = yOf(rise, postStart);
+  const tagY = top - font * 1.15;
+  const r = font * 0.62;
+  return `${plate}<rect class="post-body" x="${n(x - postW / 2)}" y="${n(top)}" width="${n(postW)}" height="${n(bottom - top)}" />
+  ${line(x, bottom, x, top, "post")}
+  <g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
 }
 
-function plateMark(model: DrawingModel, x: number, rise: number, yOf: (rise: number, up: number) => number, base: number, pitch: number): string {
+function plateShape(ctx: Ctx, x: number, rise: number, pitch: number): string {
+  const { model, yOf, base } = ctx;
   const along = model.plateAlongMm ?? 90;
   const thick = Math.max(model.plateThickMm ?? 12, 8);
   const rad = (pitch * Math.PI) / 180;
@@ -337,9 +547,16 @@ function plateMark(model: DrawingModel, x: number, rise: number, yOf: (rise: num
   return `<polygon class="plate" points="${n(x0)},${n(yBot(r0))} ${n(x1)},${n(yBot(r1))} ${n(x1)},${n(yTop(r1))} ${n(x0)},${n(yTop(r0))}" />`;
 }
 
+/** A band between two heights above the pitch line, following the rake. */
+function railBand(ctx: Ctx, xa: number, ra: number, xb: number, rb: number, upLow: number, upHigh: number, cls: string): string {
+  const { yOf } = ctx;
+  return `<polygon class="${cls}" points="${n(xa)},${n(yOf(ra, upHigh))} ${n(xb)},${n(yOf(rb, upHigh))} ${n(xb)},${n(yOf(rb, upLow))} ${n(xa)},${n(yOf(ra, upLow))}" />`;
+}
+
 function drawBay(
-  parts: string[],
-  model: DrawingModel,
+  ctx: Ctx,
+  metal: string[],
+  glass: string[],
   section: SectionDrawing,
   bay: BayDrawing,
   along: number,
@@ -348,62 +565,56 @@ function drawBay(
   x1: number,
   y0: number,
   y1: number,
-  yOf: (rise: number, up: number) => number,
-  postTop: number,
-  base: number,
-  underGap: number,
 ): void {
+  const { yOf, base, underGap, postTop, infillW, font } = ctx;
   const railUp = base + (section.underspaceMm ?? underGap);
+  const at = (distance: number) => pointAlong(x0, y0, x1, y1, slope, distance);
   if (bay.glass) {
-    const g0 = (along + bay.glass.xMm) / slope;
-    const g1 = (along + bay.glass.xMm + bay.glass.widthMm) / slope;
-    const gx0 = x0 + (x1 - x0) * g0;
-    const gy0 = y0 + (y1 - y0) * g0;
-    const gx1 = x0 + (x1 - x0) * g1;
-    const gy1 = y0 + (y1 - y0) * g1;
-    parts.push(
-      `<polygon class="glass" points="${n(gx0)},${n(yOf(gy0, railUp))} ${n(gx1)},${n(yOf(gy1, railUp))} ${n(gx1)},${n(yOf(gy1, railUp + bay.glass.heightMm))} ${n(gx0)},${n(yOf(gy0, railUp + bay.glass.heightMm))}" />`,
+    const a = at(along + bay.glass.xMm);
+    const b = at(along + bay.glass.xMm + bay.glass.widthMm);
+    const top = railUp + bay.glass.heightMm;
+    glass.push(
+      `<polygon class="glass" points="${n(a.x)},${n(yOf(a.rise, railUp))} ${n(b.x)},${n(yOf(b.rise, railUp))} ${n(b.x)},${n(yOf(b.rise, top))} ${n(a.x)},${n(yOf(a.rise, top))}" />`,
     );
+    const w = b.x - a.x;
+    const gx = a.x + w * 0.18;
+    const gy = yOf(a.rise + (b.rise - a.rise) * 0.18, top - bay.glass.heightMm * 0.2);
+    glass.push(line(gx, gy, gx + Math.min(w * 0.18, font * 3), gy - Math.min(w * 0.18, font * 3), "glint"));
   }
+  const rail = ctx.bottomRailH;
   for (const infill of bay.infill) {
     if (infill.axis === "across") {
-      const u0 = along / slope;
-      const u1 = (along + bay.widthMm) / slope;
-      parts.push(line(x0 + (x1 - x0) * u0, yOf(y0 + (y1 - y0) * u0, infill.yMm ?? railUp), x0 + (x1 - x0) * u1, yOf(y0 + (y1 - y0) * u1, infill.yMm ?? railUp), "infill"));
+      const a = at(along + ctx.postW / 2);
+      const b = at(along + bay.widthMm - ctx.postW / 2);
+      const centre = infill.yMm ?? railUp;
+      const half = (infill.widthMm || infillW) / 2;
+      metal.push(railBand(ctx, a.x, a.rise, b.x, b.rise, centre - half, centre + half, "infill"));
     } else {
-      const u = (along + infill.xMm) / slope;
-      const ix = x0 + (x1 - x0) * u;
-      const iy = y0 + (y1 - y0) * u;
-      parts.push(line(ix, yOf(iy, railUp), ix, yOf(iy, postTop - 8), "infill"));
+      const p = at(along + infill.xMm);
+      const w = infill.widthMm > 0 && infill.widthMm < 120 ? infill.widthMm : infillW;
+      const low = yOf(p.rise, railUp + rail);
+      const high = yOf(p.rise, postTop - 6);
+      metal.push(`<rect class="infill" x="${n(p.x - w / 2)}" y="${n(high)}" width="${n(w)}" height="${n(Math.max(low - high, 1))}" />`);
     }
   }
-  void model;
 }
 
-function bottomRun(
-  rails: string[],
-  section: SectionDrawing,
-  x0: number,
-  x1: number,
-  y0: number,
-  y1: number,
-  slope: number,
-  yOf: (rise: number, up: number) => number,
-  up: number,
-  postW: number,
-): void {
+function bottomRun(ctx: Ctx, metal: string[], section: SectionDrawing, x0: number, x1: number, y0: number, y1: number, slope: number): void {
+  const { base, underGap, postW } = ctx;
   const raked = Math.abs(section.pitchDeg) > 0.5 ? " raked" : "";
-  let along = 0;
+  const up = base + (section.underspaceMm ?? underGap);
+  const h = ctx.bottomRailH;
   if (section.bays.length === 0) {
-    rails.push(line(x0, yOf(y0, up), x1, yOf(y1, up), `rail-bottom${raked}`));
+    metal.push(railBand(ctx, x0, y0, x1, y1, up, up + h, `rail-bottom${raked}`));
     return;
   }
+  let along = 0;
   for (const bay of section.bays) {
     const inset0 = bay.postAtStart ? postW / 2 : 0;
     const inset1 = bay.postAtEnd ? postW / 2 : 0;
     const a = pointAlong(x0, y0, x1, y1, slope, along + inset0);
     const b = pointAlong(x0, y0, x1, y1, slope, along + bay.widthMm - inset1);
-    rails.push(line(a.x, yOf(a.rise, up), b.x, yOf(b.rise, up), `rail-bottom${raked}`));
+    metal.push(railBand(ctx, a.x, a.rise, b.x, b.rise, up, up + h, `rail-bottom${raked}`));
     along += bay.widthMm;
   }
 }
@@ -419,7 +630,7 @@ function capExtend(section: SectionDrawing, model: DrawingModel, side: "start" |
   const last = index === model.sections.length - 1;
   const first = index === 0;
   if (side === "start") {
-    if (!first) return section.transitionAfter === "mitre" ? 0 : 0;
+    if (!first) return 0;
     if (model.startEnd === "wall" || model.startEnd === "existing" || model.startEnd === "corner") return 0;
     if (model.startPost === false) return 0;
     return postW / 2 + overhang;
@@ -430,37 +641,34 @@ function capExtend(section: SectionDrawing, model: DrawingModel, side: "start" |
   return postW / 2 + overhang;
 }
 
-function sectionDim(
-  section: SectionDrawing,
-  index: number,
-  model: DrawingModel,
-  x0: number,
-  x1: number,
-  dimY: number,
-  font: number,
-): string {
+function sectionDim(ctx: Ctx, section: SectionDrawing, index: number, x0: number, x1: number, dimY: number): string {
+  const { model, font } = ctx;
   const typed = Math.round(section.typedLengthMm ?? section.lengthMm);
   const edgeHere = (index === model.sections.length - 1 && model.finishEnd === "edge") || (index === 0 && model.startEnd === "edge" && model.sections.length === 1);
   const edgeNote = edgeHere ? "to stringer end" : (section.measureNote ?? "");
   const label = `${typed} ${edgeNote}`.trim();
   const mid = (x0 + x1) / 2;
-  return `${line(x0, dimY, x1, dimY, "dimline")}${tick(x0, dimY, font, false)}${tick(x1, dimY, font, false)}<text class="dim edit" data-edit="length" data-section="${index}" data-value="${typed}" x="${n(mid)}" y="${n(dimY - font * 0.35)}" text-anchor="middle">${xml(label)}</text>`;
+  const fromSurface = section.surfaceMode === "steps" || section.surfaceMode === "each_step" || section.surfaceMode === "rise_going";
+  const attrs: Record<string, string> = fromSurface ? {} : { "data-edit": "length", "data-section": String(index), "data-value": String(typed) };
+  return `${line(x0, dimY, x1, dimY, "dimline")}${tick(x0, dimY, font, false)}${tick(x1, dimY, font, false)}${chip(ctx, mid, dimY, label, attrs, "middle")}`;
 }
 
-function bayDims(
-  rails: string[],
-  section: SectionDrawing,
-  sectionIndex: number,
-  x0: number,
-  x1: number,
-  y0: number,
-  y1: number,
-  yOf: (rise: number, up: number) => number,
-  font: number,
-  structureDrop: number,
-): void {
+function pitchChip(ctx: Ctx, section: SectionDrawing, index: number, x0: number, y0: number, x1: number, y1: number): string {
+  const { yOf, font, capTop } = ctx;
+  const deg = Math.abs(section.pitchDeg);
+  const down = section.pitchDeg < 0 ? " down" : "";
+  const editable = (section.surfaceMode ?? "angle") === "angle";
+  const mx = x0 + (x1 - x0) * 0.3;
+  const my = yOf(y0 + (y1 - y0) * 0.3, capTop) - font * 1.6;
+  const attrs: Record<string, string> = editable ? { "data-edit": "pitch", "data-section": String(index), "data-value": String(deg) } : {};
+  return chip(ctx, mx, my, `${deg.toFixed(2)}°${down}`, attrs, "middle", 0, !editable);
+}
+
+function bayDims(ctx: Ctx, dims: string[], section: SectionDrawing, sectionIndex: number, x0: number, x1: number, y0: number, y1: number, structureDrop: number): void {
+  const { yOf, font } = ctx;
   const widths = section.bays.map((bay) => bay.widthMm);
-  const y = yOf(Math.min(y0, y1), -structureDrop) + font * 1.15;
+  const stair = Math.abs(section.pitchDeg) > 0.5;
+  const y = yOf(Math.min(y0, y1), -structureDrop) + font * (stair ? 1.2 : 1.6);
   let along = 0;
   const slope = section.lengthMm || 1;
   section.bays.forEach((bay, bayIndex) => {
@@ -468,31 +676,51 @@ function bayDims(
     const b = pointAlong(x0, y0, x1, y1, slope, along + bay.widthMm);
     const mid = (a.x + b.x) / 2;
     const value = Math.round(bay.widthMm * 100) / 100;
-    rails.push(
-      `${line(a.x, y, b.x, y, "dimline")}${tick(a.x, y, font, false)}${tick(b.x, y, font, false)}<text class="dim edit" data-edit="bay" data-section="${sectionIndex}" data-bay="${bayIndex}" data-value="${value}" data-widths="${widths.join(",")}" data-auto="${bay.auto ? "1" : "0"}" x="${n(mid)}" y="${n(y + font)}" text-anchor="middle">${xml(String(Math.round(value)))}</text>`,
+    dims.push(
+      `${line(a.x, y, b.x, y, "dimline")}${tick(a.x, y, font, false)}${tick(b.x, y, font, false)}${chip(ctx, mid, y, String(Math.round(value)), {
+        "data-edit": "bay",
+        "data-section": String(sectionIndex),
+        "data-bay": String(bayIndex),
+        "data-value": String(value),
+        "data-widths": widths.join(","),
+        "data-auto": bay.auto ? "1" : "0",
+      }, "middle", 0, true)}`,
     );
     along += bay.widthMm;
   });
 }
 
-function legend(model: DrawingModel, font: number, y: number, x: number, underGap: number, base: number): string {
+function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
+  const { model, font, underGap, base, coat } = ctx;
   const fixing = model.fixing === "face" ? "Face fix" : model.fixing === "top" ? "Top fix" : "";
-  const plate = model.plateCode && model.plateCode !== "NONE" ? `${model.plateCode} ${model.plateAlongMm ?? ""}×${model.plateAcrossMm ?? ""}` : "";
+  const plate = model.plateCode && model.plateCode !== "NONE" ? `${model.plateCode} plate` : "";
   const ends = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
-  const title = [model.systemName, model.finishGroup, model.colourName, fixing, substrateLabel(model.substrate), plate, ends].filter(Boolean).join(" · ");
+  const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
+  const title = [model.systemName, finish].filter(Boolean).join(" · ");
+  const parts = [model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends]
+    .filter(Boolean)
+    .join(" · ");
+  const sw = font * 1.9;
   const gap = Math.round(underGap);
-  const gapText = `<text class="dim edit" data-edit="underspace" data-value="${gap}" x="${n(x)}" y="${n(y + font)}" text-anchor="start">${gap} mm to bottom rail</text>`;
-  const stringer = base > 0 ? `<text class="dim edit" data-edit="base" data-value="${base}" x="${n(x + font * 16)}" y="${n(y + font)}" text-anchor="start">${Math.round(base)} mm stringer</text>` : "";
-  const pitched = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
-  const note = pitched ? "Rake is one straight line. Underlined dimensions edit the run." : "Underlined dimensions edit the run.";
-  return `<rect class="structure" x="${n(x)}" y="${n(y - font * 0.8)}" width="${n(font)}" height="${n(font * 0.55)}" />
-  <text class="note" x="${n(x + font * 1.3)}" y="${n(y)}" text-anchor="start">Structure</text>
-  <rect x="${n(x + font * 7)}" y="${n(y - font * 0.8)}" width="${n(font)}" height="${n(font * 0.55)}" fill="#1e3a4c" />
-  <text class="note" x="${n(x + font * 8.4)}" y="${n(y)}" text-anchor="start">Balustrade</text>
-  <text class="note" x="${n(x + font * 16)}" y="${n(y)}" text-anchor="start">${xml(title)}</text>
-  ${gapText}
-  ${stringer}
-  <text class="note" x="${n(x)}" y="${n(y + font * 2)}" text-anchor="start">${xml(note)}</text>`;
+  const chips: string[] = [];
+  const chipY = y + font * 2.9;
+  chips.push(chip(ctx, x, chipY, `${gap} mm under bottom rail`, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
+  if (base > 0) chips.push(chip(ctx, x + textWidth(`${gap} mm under bottom rail`, font) + font * 2, chipY, `${Math.round(base)} mm stringer above pitch line`, { "data-edit": "base", "data-value": String(base) }, "start"));
+  void right;
+  return `<line class="dimline" x1="${n(x)}" y1="${n(y - font * 1.3)}" x2="${n(right)}" y2="${n(y - font * 1.3)}" />
+  <rect x="${n(x)}" y="${n(y - font * 0.95)}" width="${n(sw)}" height="${n(sw)}" rx="${n(font * 0.3)}" fill="${coat}" stroke="${ctx.edge}" stroke-width="${n(Math.max(1, font / 30))}" />
+  <text class="title" x="${n(x + sw + font * 0.6)}" y="${n(y)}">${xml(title || "Balustrade")}</text>
+  <text class="note" x="${n(x + sw + font * 0.6)}" y="${n(y + font * 0.95)}">${xml(parts)}</text>
+  ${chips.join("\n  ")}
+  <text class="note" x="${n(x)}" y="${n(y + font * 4.6)}">${xml(model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5) ? "The rake is one straight line, first nosing to last. " : "")}Blue figures change the run. Colour on screen is a guide only.</text>`;
+}
+
+function finishLabel(group: string | undefined): string {
+  if (!group) return "";
+  if (group.startsWith("MILL")) return "Mill finish";
+  if (group.startsWith("ANO")) return "Anodised";
+  if (group.startsWith("PC")) return "Powder coat";
+  return group;
 }
 
 function substrateLabel(substrate: string | undefined): string {
@@ -516,13 +744,57 @@ function substrateLabel(substrate: string | undefined): string {
   }
 }
 
+/**
+ * A dimension label. With data-edit it is a blue chip that opens an editor.
+ * Without, it is a quiet white chip. "small" uses a smaller type for crowded rows.
+ */
+function chip(ctx: Ctx, x: number, y: number, text: string, attrs: Record<string, string>, anchor: "start" | "middle" | "end", rotate = 0, small = false): string {
+  const font = small ? ctx.font * 0.78 : ctx.font;
+  const editable = !!attrs["data-edit"];
+  const w = textWidth(text, font) + font * 0.9;
+  const h = font * 1.45;
+  const left = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
+  const extra = Object.entries(attrs)
+    .map(([key, value]) => ` ${key}="${xml(value)}"`)
+    .join("");
+  const transform = rotate ? ` transform="rotate(${rotate} ${n(x)} ${n(y)})"` : "";
+  const style = small ? ` style="font-size:${n(font)}px"` : "";
+  return `<g class="chip${editable ? " edit dim" : " quiet"}"${extra}${transform}><rect x="${n(left)}" y="${n(y - h / 2)}" width="${n(w)}" height="${n(h)}" rx="${n(h / 2)}" /><text x="${n(left + w / 2)}" y="${n(y + font * 0.36)}" text-anchor="middle"${style}>${xml(text)}</text></g>`;
+}
+
+function textWidth(text: string, font: number): number {
+  let w = 0;
+  for (const ch of text) w += /[0-9]/.test(ch) ? 0.58 : /[ .,·]/.test(ch) ? 0.3 : /[A-Z]/.test(ch) ? 0.68 : 0.55;
+  return w * font;
+}
+
+/** Lighten (positive) or darken (negative) a #rrggbb colour. */
+function shade(hex: string, amount: number): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return "#1e2a33";
+  const value = parseInt(m[1]!, 16);
+  const channel = (shift: number) => {
+    const c = (value >> shift) & 255;
+    const next = amount < 0 ? c * (1 + amount) : c + (255 - c) * amount;
+    return Math.max(0, Math.min(255, Math.round(next)));
+  };
+  const light = ((value >> 16) & 255) * 0.3 + ((value >> 8) & 255) * 0.59 + (value & 255) * 0.11;
+  const adjust = light < 60 && amount < 0 ? -amount * 0.9 : amount;
+  if (adjust !== amount) return shade(hex, adjust);
+  return `#${[channel(16), channel(8), channel(0)].map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+}
+
 function tick(x: number, y: number, font: number, vertical: boolean): string {
-  const t = Math.max(7, font * 0.28);
+  const t = Math.max(7, font * 0.3);
   return vertical ? line(x - t, y, x + t, y, "dimline") : line(x, y - t, x, y + t, "dimline");
 }
 
 function line(x1: number, y1: number, x2: number, y2: number, cls: string): string {
   return `<line class="${cls}" x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" />`;
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
 }
 
 function n(value: number): string {
@@ -531,5 +803,5 @@ function n(value: number): string {
 }
 
 function xml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }

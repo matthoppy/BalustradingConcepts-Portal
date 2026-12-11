@@ -317,8 +317,15 @@ svg.elevation, .sketch svg { width:100%; height:auto; background:#fff; border:1p
 .design-form h2 { margin:.1rem 0 .6rem; font-size:1.05rem; }
 .help { color:var(--muted); font-size:.82rem; margin:.25rem 0 0; }
 .design-form details summary { cursor:pointer; font-weight:650; padding:.2rem 0; }
-.design-form [data-pitch="steps"] .pitch-angle, .design-form [data-pitch="steps"] .when-angle { display:none; }
-.design-form [data-pitch="angle"] .pitch-steps { display:none; }
+.design-form [data-section] .pg { display:none; }
+.design-form [data-pitch="steps"] .pg[data-for="steps"], .design-form [data-pitch="each_step"] .pg[data-for="each_step"], .design-form [data-pitch="rise_going"] .pg[data-for="rise_going"], .design-form [data-pitch="angle"] .pg[data-for="angle"] { display:grid; }
+.design-form .pg[data-for="each_step"] textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+.colour-field .row { align-items:center; gap:.5rem; flex-wrap:nowrap; }
+.colour-field .swatches { display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.45rem; }
+.swatch { width:26px; height:26px; min-height:26px; padding:0; border-radius:6px; border:1px solid rgba(0,0,0,.18); box-shadow:inset 0 0 0 1px rgba(255,255,255,.25); cursor:pointer; }
+.swatch.big { width:40px; height:40px; flex:none; display:inline-block; }
+#live-plan:empty { display:none; }
+#live-plan svg { width:100%; height:auto; display:block; border-top:1px solid var(--line); max-height:380px; }
 .design-form [hidden] { display:none !important; }
 .missing { color:#9a3412; font-weight:700; }
 .bom-note summary { cursor:pointer; color:var(--muted); font-size:.82rem; }

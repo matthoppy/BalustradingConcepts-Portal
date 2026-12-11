@@ -1522,7 +1522,6 @@
     if (sub === "concrete" || sub === "steel" || sub === "masonry") {
       return { inline: "BSLR", corner: "BSLR" };
     }
-    if (pitched && (sub === "timber" || sub === "single_joist")) return { inline: "BSMB", corner: "BSMB" };
     if (sub === "double_joist") return { inline: "BSMB", corner: "BSQB" };
     if (sub === "timber" || sub === "single_joist") return { inline: "BSQB", corner: "BSQB" };
     if (sub === "triple_joist") return { inline: "BSRB", corner: "BSRB" };
@@ -3457,9 +3456,10 @@
   ${line(x, bottom, x, top, "post")}
   ${tag}`;
   }
+  var STAIR_PLATE_ALONG_MM = 115;
   function plateShape(ctx, x, rise, pitch) {
     const { model, yOf, base } = ctx;
-    const along = model.plateAlongMm ?? 90;
+    const along = Math.abs(pitch) > 0.5 ? Math.max(model.plateAlongMm ?? 90, STAIR_PLATE_ALONG_MM) : model.plateAlongMm ?? 90;
     const thick = Math.max(model.plateThickMm ?? 12, 8);
     const rad = pitch * Math.PI / 180;
     const ux = Math.cos(rad);

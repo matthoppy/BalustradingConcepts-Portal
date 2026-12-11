@@ -991,7 +991,7 @@ describe("flat landing then a raked flight", () => {
     expect(suntory.drawing.sections[0]?.pitchDeg).toBeCloseTo(0, 2);
     expect(suntory.drawing.sections[0]?.riseMm).toBe(0);
     expect(suntory.drawing.sections[1]?.pitchDeg).toBeCloseTo(-37.5, 2);
-    expect(suntory.drawing.sections[1]?.lengthMm).toBeCloseTo(4535 - 57.5, 0);
+    expect(suntory.drawing.sections[1]?.lengthMm).toBeCloseTo(4535 - 45, 0);
     expect(suntory.drawing.sections[1]!.riseMm).toBeLessThan(0);
     expect(suntory.meta.posts).toBe(5);
     expect(qty(suntory, "VPH2", 842)).toBe(5);
@@ -1001,7 +1001,7 @@ describe("flat landing then a raked flight", () => {
     expect(raked?.qty).toBe(4);
     expect(raked?.endAngle2Deg).toBeCloseTo(37.5, 1);
     expect(qty(suntory, "VRE", 325)).toBe(1);
-    expect(qty(suntory, "VRE", 4528)).toBe(1);
+    expect(qty(suntory, "VRE", 4540)).toBe(1);
     expect(suntory.lines.filter((item) => item.code === "VRE")).toHaveLength(2);
     expect(qty(suntory, "DTS3", 739)).toBeGreaterThan(0);
     expect(suntory.warnings.some((warning) => warning.code === "height-datum" && warning.message.includes("vertical"))).toBe(true);

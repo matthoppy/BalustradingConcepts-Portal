@@ -121,3 +121,21 @@ describe("3D view", () => {
     expect(render3d(design(siena, { ...base, posts: 3, sections: [{ lengthMm: 2000, pitchDeg: 0, bays: 2 }] }).drawing)).toBe("");
   });
 });
+
+describe("deck edge, face fix", () => {
+  it("splits each corner into two posts 50 mm in from the corner, and sets the house post 50 mm off", () => {
+    const siena = getSystem("siena")!;
+    const input: any = { ...siena.defaults, wallEnds: 0, plaMm: 0, glassLaminated: false, glassInterlayer: "none", occupancy: "housing", childrenPresent: true, edgework: "flat polish",
+      heightMm: 1000, fixing: "face", substrate: "timber", colourName: "Appliance White", startEnd: "building", finishEnd: "post", posts: 11,
+      sections: [{ lengthMm: 1000, pitchDeg: 0, cornerAfter: true, bays: 1, measure: "deck_edge" }, { lengthMm: 3600, pitchDeg: 0, cornerAfter: true, bays: 4, measure: "deck_edge" }, { lengthMm: 2500, pitchDeg: 0, bays: 3, measure: "deck_edge" }] };
+    const result = design(siena, input);
+    const [a, b, c] = result.drawing.sections;
+    expect(a!.insetStartMm).toBe(75);
+    expect(a!.insetEndMm).toBe(75);
+    expect(a!.horizontalMm).toBeCloseTo(850, 0);
+    expect(b!.horizontalMm).toBeCloseTo(3450, 0);
+    expect(c!.horizontalMm).toBeCloseTo(2350, 0);
+    const svg = renderElevation(result.drawing);
+    expect((svg.match(/class="post-tag"/g) ?? []).length).toBe(11);
+  });
+});

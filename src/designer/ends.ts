@@ -94,6 +94,8 @@ export function measureLabel(measure: MeasureRef | undefined): string {
       return "to wall face";
     case "wall_to_wall":
       return "wall to wall";
+    case "deck_edge":
+      return "deck edge";
     default:
       return "to post centres";
   }
@@ -131,6 +133,7 @@ export function prepareMeasuredInput(system: SystemDef, input: DesignInput): Des
   const plate = plateAlongMm(system);
   const wall = wallPlateMm(system);
   const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+  const cornerSetback = system.parameters.cornerSetbackMm ?? 50;
   const start = input.startEnd ?? "post";
   const finish = input.finishEnd ?? "post";
   const footprint = plateFootprintMm(resolvePlates(system.code, input).inline);
@@ -138,7 +141,9 @@ export function prepareMeasuredInput(system: SystemDef, input: DesignInput): Des
   const clearance = input.plateClearanceMm ?? 0;
   const last = input.sections.length - 1;
   const sections = input.sections.map((section, index) =>
-    adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff, edgeAlong, clearance),
+    section.measure === "deck_edge"
+      ? deckEdgeSection(section, index === 0, index === last, index > 0 && !!input.sections[index - 1]?.cornerAfter, start, finish, postAlong, cornerSetback, cornerSetback)
+      : adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff, edgeAlong, clearance),
   );
   const next: DesignInput = { ...input, sections };
   const limit = spanLimitMm(system, input);
@@ -158,6 +163,34 @@ function alongLoss(section: SectionInput, setback: number): number {
   const pitch = Math.abs(section.pitchDeg ?? 0);
   if (section.lengthKind === "horizontal" && pitch > 0.5) return setback * Math.cos((pitch * Math.PI) / 180);
   return setback;
+}
+
+/**
+ * A length along the deck edge, corner to corner or house to corner. A corner is two posts, each
+ * set back from the corner to its near edge; a house end is set off the wall the same way
+ * (Matt, Dec 2026: 50 mm for face fix).
+ */
+function deckEdgeSection(
+  section: SectionInput,
+  isFirst: boolean,
+  isLast: boolean,
+  cornerBefore: boolean,
+  start: EndKind,
+  finish: EndKind,
+  postAlong: number,
+  wallSetoff: number,
+  cornerSetback: number,
+): SectionInput {
+  const typed = typedLengthOf(section) > 0 ? typedLengthOf(section) : section.lengthMm;
+  const half = postAlong / 2;
+  const atEnd = (kind: EndKind): number => {
+    if (kind === "building") return wallSetoff + half;
+    if (kind === "post" || kind === "edge") return cornerSetback + half;
+    return 0;
+  };
+  const insetStartMm = isFirst ? atEnd(start) : cornerBefore ? cornerSetback + half : 0;
+  const insetEndMm = isLast ? atEnd(finish) : section.cornerAfter ? cornerSetback + half : 0;
+  return { ...section, typedLengthMm: typed, lengthMm: Math.max(1, section.lengthMm - insetStartMm - insetEndMm), insetStartMm, insetEndMm };
 }
 
 function adjustSection(

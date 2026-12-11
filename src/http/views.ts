@@ -192,6 +192,7 @@ function measureSelect(index: number | string, current: string | undefined, lock
     ["plate_edge", "Edge of the base plate"],
     ["wall_face", "Wall face"],
     ["wall_to_wall", "Wall to wall"],
+    ["deck_edge", "Deck edge, corner to corner or to the house"],
   ];
   const value = current || "centres";
   return box("Length is measured to", `<select name="s${index}_measure" ${lock}>${pairs.map(([code, label]) => option(code, label, code === value)).join("")}</select>`);

@@ -360,7 +360,7 @@ function parseCutouts(text: string): DesignInput["cutouts"] {
 }
 
 function measureOf(value: string | undefined): DesignInput["sections"][number]["measure"] {
-  if (value === "post_face" || value === "plate_edge" || value === "wall_face" || value === "wall_to_wall" || value === "centres") return value;
+  if (value === "post_face" || value === "plate_edge" || value === "wall_face" || value === "wall_to_wall" || value === "deck_edge" || value === "centres") return value;
   return undefined;
 }
 

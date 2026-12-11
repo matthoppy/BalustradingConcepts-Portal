@@ -429,7 +429,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   });
 
   const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
-  const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+  const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
+  const setoff = deckEdge ? (system.parameters.cornerSetbackMm ?? 50) : (input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55);
   if (input.startEnd === "building" || input.finishEnd === "building") {
     warnings.push({
       severity: "info",
@@ -557,7 +558,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     warnings.push({
       severity: "info",
       code: "corner-posts",
-      message: "Corner: V6 splits the shared post into two posts 90 mm apart. Include both posts in the post count.",
+      message: input.sections.some((section) => section.measure === "deck_edge")
+        ? `Corner: two posts, each ${system.parameters.cornerSetbackMm ?? 50} mm in from the corner to the edge of the post. Include both posts in the post count.`
+        : "Corner: V6 splits the shared post into two posts 90 mm apart. Include both posts in the post count.",
     });
   }
   rakes.forEach((rake) => {
@@ -1125,6 +1128,8 @@ function toDrawing(
     transitionAfter: section.transitionAfter,
     cornerAfter: section.cornerAfter,
     measureNote: measureLabel(section.source.measure),
+    insetStartMm: section.source.insetStartMm,
+    insetEndMm: section.source.insetEndMm,
     underspaceMm: input.underspaceMm ?? system.parameters.underspace ?? 68,
     typedLengthMm: section.source.typedLengthMm ?? section.slopeMm,
     riserMm: section.riserMm,

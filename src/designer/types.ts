@@ -2,7 +2,7 @@ export type Fixing = "face" | "top";
 /** Deck default is the top of the post. A stair can be measured to the top of the cap. */
 export type HeightDatum = "post" | "cap";
 /** Where the typed length was taken. Centres need no extra inset. */
-export type MeasureRef = "centres" | "post_face" | "plate_edge" | "wall_face" | "wall_to_wall";
+export type MeasureRef = "centres" | "post_face" | "plate_edge" | "wall_face" | "wall_to_wall" | "deck_edge";
 /** What the run terminates into. Default is an end post. "building" is a post set off the wall. "edge" keeps the whole base plate on the stringer or deck. */
 export type EndKind = "post" | "wall" | "corner" | "existing" | "open" | "building" | "edge";
 export type Occupancy = "housing" | "other" | "pool";
@@ -78,6 +78,9 @@ export interface SectionInput {
    * landing going times the rake, and the landing balusters lengthen to suit.
    */
   topRake?: boolean;
+  /** Set on the calculated copy for a deck-edge length: deck edge to the first post centre, and last post centre to the edge. */
+  insetStartMm?: number;
+  insetEndMm?: number;
 }
 
 export interface HoleSpec {
@@ -306,6 +309,9 @@ export interface BayDrawing {
 
 export interface SectionDrawing {
   lengthMm: number;
+  /** Deck edge (corner or house) to the first post centre, and the last post centre to the edge. */
+  insetStartMm?: number;
+  insetEndMm?: number;
   horizontalMm: number;
   riseMm: number;
   pitchDeg: number;

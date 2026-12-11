@@ -66,6 +66,12 @@ export function renderElevation(model: DrawingModel): string {
     minRise = Math.min(minRise, cursor);
     maxRise = Math.max(maxRise, cursor);
   }
+  // Split posts at a deck-edge corner: the elevation opens a gap for the corner between them.
+  const firstInset = model.sections[0]?.insetStartMm ?? 0;
+  model.sections.forEach((section, index) => {
+    horizontal += cornerGap(model, index);
+  });
+  horizontal += firstInset + (model.sections[model.sections.length - 1]?.insetEndMm ?? 0);
   if (horizontal <= 0) horizontal = 1;
   const font = Math.max(18, Math.round(Math.max(horizontal, 1800) / 46));
   const pitched = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
@@ -108,14 +114,23 @@ export function renderElevation(model: DrawingModel): string {
   // Drawn last so no dimension line crosses them.
   const topChips: string[] = [];
 
-  ground.push(structure(ctx, pitched, padLeft));
+  ground.push(structure(ctx, pitched, padLeft + firstInset));
 
-  let x = padLeft;
+  let x = padLeft + firstInset;
   let yRise = 0;
   let postIndex = 0;
   // Clear of the post tags, which sit just above the cap.
   const dimRowTop = yOf(maxRise, capTop) - font * 2.4;
   model.sections.forEach((section, sectionIndex) => {
+    const gap = cornerGap(model, sectionIndex);
+    if (gap > 0 && !model.bare) {
+      // The previous face's own corner post, then the corner itself.
+      if (!model.postless) {
+        postIndex += 1;
+        postLayer.push(postShape(ctx, x, yRise, postIndex, model.sections[sectionIndex - 1]!.pitchDeg));
+      }
+      x += gap;
+    }
     const x0 = x;
     const x1 = x + section.horizontalMm;
     const y0 = yRise;
@@ -202,7 +217,7 @@ export function renderElevation(model: DrawingModel): string {
           : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, "Level top", attrs, "middle", 0, true));
       }
       const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
-      dims.push(sectionDim(ctx, section, sectionIndex, x0, x1, dimRowTop - font * 1.9 + row));
+      dims.push(sectionDim(ctx, section, sectionIndex, x0 - (section.insetStartMm ?? 0), x1 + (section.insetEndMm ?? 0), dimRowTop - font * 1.9 + row));
       if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1, structureDrop));
       dims.push(stairDims(ctx, section, sectionIndex, x0, y0));
       if (section.bays.length > 1) bayDims(ctx, dims, section, sectionIndex, x0, x1, y0, y1, structureDrop);
@@ -309,7 +324,8 @@ export function renderPlan(model: DrawingModel): string {
   let heading = 0;
   model.sections.forEach((section) => {
     const last = pts[pts.length - 1]!;
-    pts.push({ x: last.x + Math.cos(heading) * section.horizontalMm, y: last.y + Math.sin(heading) * section.horizontalMm });
+    const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+    pts.push({ x: last.x + Math.cos(heading) * edge, y: last.y + Math.sin(heading) * edge });
     if (section.cornerAfter) heading -= ((section.cornerDeg ?? 90) * Math.PI) / 180;
   });
   const xs = pts.map((p) => p.x);
@@ -346,7 +362,8 @@ export function renderPlan(model: DrawingModel): string {
     const attrs: Record<string, string> = editable
       ? { "data-edit": "length", "data-section": String(index), "data-value": String(Math.round(section.typedLengthMm ?? section.lengthMm)) }
       : {};
-    out.push(planChip(ctxFont, mx + nx * off, my + ny * off, `${Math.round(section.horizontalMm)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`, attrs));
+    const shown = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+    out.push(planChip(ctxFont, mx + nx * off, my + ny * off, `${Math.round(shown)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`, attrs));
     if (section.cornerAfter) {
       const deg = section.cornerDeg ?? 90;
       out.push(
@@ -409,12 +426,16 @@ function structure(ctx: Ctx, pitched: boolean, origin: number): string {
   const base = model.baseAboveMm ?? 0;
   const depth = 220;
   model.sections.forEach((section, index) => {
+    x += cornerGap(model, index);
     const x0 = x;
     const x1 = x + section.horizontalMm;
     const y0 = rise;
     const y1 = rise + section.riseMm;
     const raked = Math.abs(section.pitchDeg) > 0.5;
     const extend = endExtension(model, section, index);
+    // A deck-edge length: the deck runs on past the posts to the corner or the house.
+    const d0 = x0 - (section.insetStartMm ?? 0);
+    const d1 = x1 + (section.insetEndMm ?? 0);
     const xEnd = x1 + extend.dx;
     const yEnd = y1 + extend.dy;
     if (raked && slab) {
@@ -427,17 +448,25 @@ function structure(ctx: Ctx, pitched: boolean, origin: number): string {
     } else if (slab) {
       out.push(band(x0, y0, x1, y1, base, base - 160, yOf, "hatch"));
     } else if ((model.faceDownMm ?? 0) > 0 && !pitched) {
-      out.push(deck(ctx, x0, x1, y0));
+      out.push(deck(ctx, d0, d1, y0));
     } else {
       const board = model.deckingMm ?? 32;
       out.push(band(x0, y0, x1, y1, base, base - board, yOf, "timber"));
     }
-    if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(ctx, x0 - font * 1.1, y0));
-    if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(ctx, x1, y1));
+    if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(ctx, d0 - font * 1.1, y0));
+    if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(ctx, d1, y1));
     x = x1;
     rise = y1;
   });
   return out.join("\n  ");
+}
+
+/** The run opened up at a split-post corner: the previous face's set-back plus this face's. */
+function cornerGap(model: DrawingModel, index: number): number {
+  if (index === 0) return 0;
+  const prev = model.sections[index - 1]!;
+  if (!prev.cornerAfter) return 0;
+  return (prev.insetEndMm ?? 0) + (model.sections[index]!.insetStartMm ?? 0);
 }
 
 function deck(ctx: Ctx, x0: number, x1: number, rise: number): string {
@@ -1028,7 +1057,8 @@ export function render3d(model: DrawingModel): string {
   for (const section of model.sections) {
     const ux = Math.cos(heading);
     const uy = Math.sin(heading);
-    const b = { x: at.x + ux * section.horizontalMm, y: at.y + uy * section.horizontalMm, z: at.z + section.riseMm };
+    const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+    const b = { x: at.x + ux * edge, y: at.y + uy * edge, z: at.z + section.riseMm };
     runs.push({ a: at, b, ux, uy, section });
     at = b;
     if (section.cornerAfter) heading -= ((section.cornerDeg ?? 90) * Math.PI) / 180;
@@ -1114,7 +1144,12 @@ export function render3d(model: DrawingModel): string {
     if (model.bare) continue;
     let along = 0;
     const slopeLen = section.lengthMm || len;
-    const toPlan = (d: number) => lerp(a, b, Math.max(0, Math.min(1, d / slopeLen)));
+    const inset0 = section.insetStartMm ?? 0;
+    // Along the rail to a point on the deck edge, past the set-back at the start.
+    // Face-fixed posts stand off the fascia, so the whole balustrade line sits just outside the deck edge.
+    const shift = model.fixing === "face" ? postW / 2 + 6 : 0;
+    const edgeAt = (d: number) => lerp(a, b, (inset0 + (d / slopeLen) * section.horizontalMm) / len);
+    const toPlan = (d: number) => off(edgeAt(d), nx, ny, -shift);
     section.bays.forEach((bay) => {
       const p0 = toPlan(along);
       const p1 = toPlan(along + bay.widthMm);
@@ -1152,10 +1187,14 @@ export function render3d(model: DrawingModel): string {
       const c = toPlan(at);
       const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
       const p1 = { x: c.x + dirx * postW / 2, y: c.y + diry * postW / 2, z: c.z };
-      const shift = model.fixing === "face" ? postW / 2 + 6 : 0;
-      box(off(p0, nx, ny, -shift), off(p1, nx, ny, -shift), postW, facing ? -down : 0, base + postTop, "post3d", 4);
+      box(p0, p1, postW, facing ? -down : 0, base + postTop, "post3d", 4);
     }
-    box(off(a, -r.ux, -r.uy, 0), off(b, r.ux, r.uy, 0), capW, base + capTop - capH, base + capTop, "cap3d", 5);
+    // The cap meets the next face at a corner, and overhangs the end posts elsewhere.
+    const index = runs.indexOf(r);
+    const cornerBefore = index > 0 && runs[index - 1]!.section.cornerAfter;
+    const capA = cornerBefore ? off(off(a, nx, ny, -shift), dirx, diry, -shift) : toPlan(-postW / 2);
+    const capB = section.cornerAfter ? off(off(b, nx, ny, -shift), dirx, diry, shift) : toPlan(slopeLen + postW / 2);
+    box(capA, capB, capW, base + capTop - capH, base + capTop, "cap3d", 5);
   }
   faces.sort((p, q) => p.depth - q.depth);
   const all = runs.flatMap((r) => [r.a, r.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]);

@@ -565,6 +565,13 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     });
   });
   const panes = buildPanes(lines, input);
+  // Both sides of a stair: the other side is the mirror image, with the same cuts, so every quantity doubles.
+  const sides = input.sides === 2 ? 2 : 1;
+  if (sides > 1) {
+    for (const line of lines) line.qty *= sides;
+    for (const pane of panes) pane.qty *= sides;
+    drawing.sides = sides;
+  }
   return {
     lines,
     warnings,
@@ -580,6 +587,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       cornerPlate: plates.corner,
       panelCount: bays.length,
       infillCount,
+      sides,
     },
   };
 }

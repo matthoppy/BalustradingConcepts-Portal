@@ -73,3 +73,17 @@ describe("landing top follows the stair rake", () => {
     expect(level).toContain("Level top");
   });
 });
+
+describe("both sides of the stair", () => {
+  it("doubles every quantity and says so on the drawing", () => {
+    const base: any = { wallEnds: 0, gapMm: 115, plaMm: 200, glassLaminated: false, glassInterlayer: "none", finishGroup: "PC1", occupancy: "housing", childrenPresent: true, edgework: "flat polish", posts: 3, glassCode: "", glassThicknessMm: 0,
+      heightMm: 985, heightDatum: "cap", baseAbovePitchMm: 70, fixing: "top", substrate: "timber", capProfile: "VRE", postProfile: "VPH2", colourName: "Black", startEnd: "post", finishEnd: "edge", plateClearanceMm: 0,
+      sections: [{ lengthMm: 4535, lengthKind: "slope", pitchDeg: -37.5, measure: "centres" }] };
+    const one = design(getSystem("ascot")!, base);
+    const two = design(getSystem("ascot")!, { ...base, sides: 2 });
+    expect(two.lines.map((l) => l.qty)).toEqual(one.lines.map((l) => l.qty * 2));
+    expect(two.meta.sides).toBe(2);
+    expect(renderElevation(two.drawing)).toContain("x 2, one each side of the stair");
+    expect(renderElevation(one.drawing)).toContain("One side");
+  });
+});

@@ -47,3 +47,28 @@ const END_CAPS: Record<string, string> = {
 export function endCapFor(capProfile: string): string {
   return END_CAPS[capProfile] ?? "PRCT";
 }
+
+/**
+ * Plan size of a top-fix plate. BSQB is 90 × 90. The 115 mm figure is the
+ * narrow BSM / BSMB plate, and it is the wrong setback for a BSQB stringer.
+ * Thickness is separate: 12 mm on timber, 16 mm on a pitched concrete stair.
+ */
+export function plateFootprintMm(code: string): { along: number; across: number } | null {
+  switch (code) {
+    case "BSQB":
+      return { along: 90, across: 90 };
+    case "BSMB":
+    case "BEMF":
+    case "BMMB":
+    case "BSORG":
+    case "BEORG":
+      return { along: 115, across: 90 };
+    case "BSLR":
+    case "BSRR":
+      return { along: 115, across: 105 };
+    case "BSRB":
+      return { along: 115, across: 115 };
+    default:
+      return null;
+  }
+}

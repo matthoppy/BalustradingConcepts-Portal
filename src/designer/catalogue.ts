@@ -1,9 +1,9 @@
 import type { Rule, SystemDef } from "./types";
+import { UNEX_BUILD } from "./unex";
 
-const POST_LEN =
-  '(postProfile == "APS" || postProfile == "APE" || postProfile == "APQ2") ? H + pla : (fixing == "top" ? (postProfile == "VPE" ? H - postTopDropVpe : H - postTopDropVph) : H + pla - postFaceDeduct)';
+const POST_LEN = "postLength";
 
-const CAP_LEN = "sectionLength - (isFirstSection ? capDeduct / 2 : 0) - (isLastSection ? capDeduct / 2 : 0)";
+const CAP_LEN = "sectionLength - (isFirstSection ? capEndStart : 0) - (isLastSection ? capEndFinish : 0)";
 
 function ends(param: string): string {
   return `sectionLength - (isFirstSection ? ${param} / 2 : 0) - (isLastSection ? ${param} / 2 : 0)`;
@@ -15,6 +15,23 @@ const POST_PARAMS = {
   postTopDropVpe: 38,
   postFaceDeduct: 25,
   underspace: 68,
+  /** Building face to the outside face of a post set off the wall. */
+  wallSetoffMm: 55,
+  /** Taken off the post so the cap can sit on it. Quote 13158 uses 26 mm. */
+  postCapDeductMm: 26,
+  /** Top-fix base plate. Concrete or masonry stairs use the stair plate. */
+  basePlateMm: 12,
+  stairPlateMm: 16,
+  /** Face fix, measured down from FFL. 20 mm decking plus a 190 mm joist. */
+  deckingMm: 20,
+  joistMm: 190,
+  /** Cap stops this far short of a building. */
+  buildingEndClearanceMm: 20,
+  /** Top rail stops this much closer to the wall than the cap. Quote 13158 is 1 mm. */
+  railClearanceTightMm: 1,
+  faceScrewTopMm: 30,
+  faceScrewPitchMm: 40,
+  faceScrewPastMm: 40,
   /** 1 = posts on a raked segment get an angled top cut. 0 = square tops. */
   stairPostTopFollowsPitch: 1,
 };
@@ -26,6 +43,7 @@ const S_MAX_ASCOT: SystemDef["sMaxMm"] = {
 };
 
 const S_MAX_WINDSOR: SystemDef["sMaxMm"] = {
+  VPM2: [[1000, 990], [1100, 900], [1200, 740]],
   VPH2: [[1000, 1250], [1100, 1130], [1200, 930]],
   VPE: [[1000, 1410], [1100, 1360], [1200, 1110]],
 };
@@ -47,22 +65,51 @@ const ascot: SystemDef = {
   postless: false,
   usesGlass: false,
   summary: "Square balusters in a punched rail between posts. 115 mm centres, pattern centred so both end gaps match.",
-  decisionNotes: "Bottom-rail deduction defaults to bay − 130 (the worked example). Fleet jobs vary from about 130 to 210. Inner rail DRI2 defaults to bay − 42; some V6 jobs are bay − 22. Both are overridable per run. Stair infill length stays the vertical deduction; ends are cut at the pitch.",
+  decisionNotes: "Quote 13158 v2 is the workshop check. Bottom rail and the AIR clip are the clear gap between posts. The cap is one length, 20 mm off each building. The top rail is 19 mm off each building. The post is the FFL height, minus 26 mm for the cap, plus 210 mm below FFL on a face fix. Baluster length is height minus 68 mm, minus 24 mm, minus 23 mm. The 23 mm is the remainder on that sheet, not a labeled profile size.",
   sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
   defaults: { heightMm: 1000, gapMm: 115, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
-  parameters: { ...POST_PARAMS, bottomDeduct: 130, innerDeduct: 42, balusterDrop: 117, punchedPitch: 115, balusterWidth: 16, maxClearGap: 100, endGapMin: 55, endGapMax: 100, postWidthForCount: 50 },
+  parameters: {
+    ...POST_PARAMS,
+    bottomDeduct: 130,
+    innerDeduct: 42,
+    balusterDrop: 117,
+    punchedPitch: 115,
+    balusterWidth: 16,
+    maxClearGap: 100,
+    endGapMin: 55,
+    endGapMax: 100,
+    postWidthForCount: 50,
+    /** Past the outside face of an end post. The top rail passes the post centre by half the post plus this. */
+    railEndOverhangMm: 25,
+    /** Each top rail stops this far short of a joining-post centre. Two rails leave twice this, centred on the post. */
+    railJointGapMm: 3,
+    /** Unex DRI2. Overall width, inner width, screw-pipe centres, overall height. */
+    dri2WidthMm: 54,
+    dri2InnerMm: 40,
+    dri2ScrewpipeCentresMm: 24,
+    dri2HeightMm: 7,
+    /** Recess the baluster sits in. Depth is also the distance to the screw-pipe centre. */
+    dri2RecessWidthMm: 16,
+    dri2RecessDepthMm: 4,
+    /** 1 = bottom rail is the centre-to-centre bay. 0 = the clear gap between the posts. Quote 13158 is the clear gap. */
+    bottomRailCentres: 0,
+    /** Matt's 24 mm on the 885 mm baluster. A figure on the VRL3 sketch, not a confirmed overall height. */
+    vrl3AboveGapMm: 24,
+    /** Remainder of 1000 − 68 − 24 − 885. Not a labeled extrusion dimension. */
+    balusterHeadroomMm: 23,
+  },
   sMaxMm: S_MAX_ASCOT,
   rules: [
-    { id: "ascot-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
-    { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Inner top rail, punched 115 mm", qty: "1", length: "bay - innerDeduct", unit: "mm", role: "topInner", notes: "Fleet default bay − 42. Override inner deduction for the bay − 22 jobs." },
-    { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Bottom rail, punched 115 mm", qty: "1", length: "bay - bottomDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "Worked-example default bay − 130. Not stable across the fleet." },
-    { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Bottom infill clip", qty: "1", length: "bay - bottomDeduct", unit: "mm" },
-    { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - balusterDrop", unit: "mm", role: "infill", draw: "punched" },
-    { id: "ascot-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
+    { id: "ascot-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Rail Elliptical Top Outer", qty: "1", length: "capLength", unit: "mm", role: "cap", notes: "One length over a straight section. Split only when it is longer than the bar. A building end stops 20 mm off the wall." },
+    { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Rail Inner Top Punched 115mm Centres", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "A building end stops 19 mm off the wall. A free end still overhangs the post by 25 mm, and that is waiting on Matt. A joining post stops short by the joint gap." },
+    { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Rail Lower Punched 115mm Centres", qty: "1", length: "bottomRailCentres ? bay : bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "The clear gap between the posts. A mitre end has no post, so that end is not deducted. Joined by spigots. Set bottomRailCentres to 1 for a centre-to-centre bay. The old bay minus 130 figure was not stable across the fleet." },
+    { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Infill Clip Concealed", qty: "1", length: "bottomRail", unit: "mm" },
+    { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster Standard", qty: "punchedCount(bottomRail, punchedPitch, balusterWidth, maxClearGap)", length: "H - underspace - vrl3AboveGapMm - balusterHeadroomMm", unit: "mm", role: "infill", draw: "punched", notes: "885 mm on quote 13158 is 1000 minus 68 minus 24 minus 23. H is the top of the post above the fixing surface. The 23 mm is not a labeled profile size." },
+    { id: "ascot-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post", notes: "Face fix is the FFL height, minus 26 mm for the cap, plus decking and joist. Top fix subtracts the base plate instead of adding the drop." },
     ...plates(),
     { id: "ascot-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", unit: "each", notes: "The top-fix worked example still carries coach screws. Confirm before switching concrete top-fix to rod." },
     { id: "ascot-washer", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", unit: "each" },
-    { id: "ascot-cap-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "2", unit: "each" },
+    { id: "ascot-cap-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
     { id: "ascot-grub", scope: "run", group: "hardware", code: "ANGG", description: "Grub screw", qty: "2 * panelCount", unit: "each" },
     { id: "ascot-screw", scope: "run", pass: 2, group: "hardware", code: "SCREW-6G-CSK", description: "Baluster screw", qty: "2 * infillCount", unit: "each" },
     { id: "ascot-drill", scope: "run", pass: 2, group: "milling", code: "DRILL-HOLE-BAL", description: "Drill baluster hole", qty: "2 * infillCount", unit: "each" },
@@ -99,7 +146,7 @@ const avon: SystemDef = {
     { id: "avon-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
     { id: "avon-washer8", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
     { id: "avon-grub", scope: "run", group: "hardware", code: "ANGG", description: "Grub screw", qty: "2 * panelCount", unit: "each" },
-    { id: "avon-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "2", unit: "each" },
+    { id: "avon-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
     { id: "avon-wedge", scope: "run", group: "hardware", code: "SWL6", description: "Wedge, 6 mm glass", qty: "sumBottomRail / 1000", unit: "m" },
     { id: "avon-seal", scope: "run", group: "hardware", code: "SRG40", description: "Retained back seal", qty: "sumBottomRail / 1000", unit: "m" },
     { id: "avon-srd", scope: "run", group: "hardware", code: "SRD", description: "Retained double seal", qty: "2 * sumTopInner / 1000", unit: "m", notes: "V6 was about 4% under 2 × the PZT length on the worked example." },
@@ -168,7 +215,7 @@ const siena: SystemDef = {
     { id: "siena-srg", scope: "run", group: "hardware", code: "SRG40", description: "Back seal at the posts", qty: "posts * H / 1000", unit: "m", notes: "Per metre of post recess. Confirm the both-sides count." },
     { id: "siena-wedge", scope: "run", group: "hardware", code: "SWL8", description: "Wedge, 8 mm glass", qty: "posts * H / 1000", unit: "m" },
     ...plates(),
-    { id: "siena-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "2", unit: "each" },
+    { id: "siena-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
     { id: "siena-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "10 * panelCount", unit: "min", notes: "Placeholder, same minutes as Avon. Not a V6 fit for Siena." },
   ],
 };
@@ -193,7 +240,7 @@ const spectra: SystemDef = {
     { id: "spectra-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, gap under the top rail", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
     { id: "spectra-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
     ...plates(),
-    { id: "spectra-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "2", unit: "each" },
+    { id: "spectra-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
     { id: "spectra-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "20 * panelCount", unit: "min" },
   ],
 };
@@ -210,7 +257,24 @@ const windsor: SystemDef = {
   decisionNotes: "Baluster length uses the Ascot H − 117 figure and is marked partial. The three V6 Windsor checks did not match the punched-hole count (end gap 102 mm).",
   sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
   defaults: { heightMm: 1100, gapMm: 115, fixing: "top", posts: 5, wallEnds: 0, plaMm: 0, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
-  parameters: { ...POST_PARAMS, bottomDeduct: 90, innerDeduct: 42, innerEndAdd: 18, balusterDrop: 117, punchedPitch: 115, balusterWidth: 16, maxClearGap: 100 },
+  parameters: {
+    ...POST_PARAMS,
+    bottomDeduct: 90,
+    innerDeduct: 42,
+    innerEndAdd: 18,
+    balusterDrop: 117,
+    punchedPitch: 115,
+    balusterWidth: 16,
+    maxClearGap: 100,
+    /** Unex DRH, stored for reference. Not used in the Windsor length yet. */
+    drhWidthMm: 54,
+    drhInnerMm: 40,
+    drhScrewpipeCentresMm: 24,
+    drhHeightMm: 7,
+    drhRecessWidthMm: 19,
+    drhRecessDepthMm: 1,
+    drhScrewpipeFromRecessTopMm: 4,
+  },
   sMaxMm: S_MAX_WINDSOR,
   rules: [
     { id: "wind-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
@@ -309,9 +373,9 @@ const panorama: SystemDef = {
 };
 
 const SAFA_SPAN_SAF: Array<[number, number]> = [
-  [1000, 1200],
-  [1100, 1050],
-  [1200, 900],
+  [1000, 1280],
+  [1100, 1150],
+  [1200, 1040],
 ];
 const SAFA_SPAN_STH: Array<[number, number]> = [
   [1000, 1600],
@@ -329,7 +393,7 @@ const safa: SystemDef = {
   usesGlass: false,
   summary: "Horizontal or vertical aluminium slats. SAF is 50 × 16 mm. Structa-Slat (STH) is 70 × 19 mm for longer bays.",
   decisionNotes:
-    "Slats fix to an infill that slides into the post. AIAP is the predrilled infill for a 13 mm gap; any other gap is milled. Unex publishes slat sizes, a 14 mm F4 brochure limit, a first-slat gap under 100 mm, top or face fixing, and producer statements up to 1200 mm. The post-centre table is not in the public documents, so the span bands below are a placeholder to edit under Systems. V6 kept Safa posts in the component family SAFA SLAT POSTS and punched them on a hole pitch; this quote uses the VPH2 post plus a milling line until that component code is in the price book. Saw kerf is the company 3.5 mm setting, applied between pieces on the bar.",
+    "Slats sit on an AIA insert. The sheet allows up to 15 mm between slats. Low-wind residential centres are 1280, 1150 and 1040 mm at 1000, 1100 and 1200 mm on APS2. A higher wind speed shortens that, and the designer does not ask for wind speed yet. The quote still offers VPH2. Saw kerf is the company 3.5 mm setting, applied between pieces on the bar.",
   sharedBlocks: ["posted-cap-40", "post-family", "safa-slats", "auto-posts", "base-plate-matrix"],
   defaults: {
     heightMm: 1000,
@@ -403,7 +467,7 @@ const safa: SystemDef = {
     { id: "safa-washer10", scope: "run", group: "hardware", code: "WASHER-M10", description: "M10 washer", qty: "2 * posts", when: 'fixing == "top"', unit: "each" },
     { id: "safa-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 coach screw", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
     { id: "safa-washer8", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
-    { id: "safa-cap-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "2", unit: "each" },
+    { id: "safa-cap-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
     { id: "safa-screw", scope: "run", pass: 2, group: "hardware", code: "SSTHG12050T17", description: "Slat screw, 12G x 50", qty: "screwsPerSlat * infillCount", unit: "each" },
     {
       id: "safa-holes",
@@ -461,7 +525,10 @@ export const SYSTEMS: SystemDef[] = [
   shell("surreal", "Surreal", "other", false, "Supplier range, not quoted by BCL in 2026."),
   shell("arena-points", "Arena-Points", "other", false, "Supplier range, not quoted by BCL in 2026."),
   shell("glasstrut", "GlasStrut", "other", false, "Supplier range, not quoted by BCL in 2026."),
-];
+].map((system) => {
+  const build = UNEX_BUILD[system.code];
+  return build ? { ...system, build } : system;
+});
 
 export function getSystem(code: string): SystemDef | undefined {
   return SYSTEMS.find((system) => system.code === code);

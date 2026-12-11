@@ -1,10 +1,38 @@
 export type Fixing = "face" | "top";
+/** Deck default is the top of the post. A stair can be measured to the top of the cap. */
+export type HeightDatum = "post" | "cap";
+/** Where the typed length was taken. Centres need no extra inset. */
+export type MeasureRef = "centres" | "post_face" | "plate_edge" | "wall_face" | "wall_to_wall";
+/** What the run terminates into. Default is an end post. "building" is a post set off the wall. "edge" keeps the whole base plate on the stringer or deck. */
+export type EndKind = "post" | "wall" | "corner" | "existing" | "open" | "building" | "edge";
 export type Occupancy = "housing" | "other" | "pool";
 /** housing = Residential F4, other = Commercial F4, pool = F9, none = no barrier checks. */
 export type BarrierRule = "housing" | "other" | "pool" | "none";
 export type Completeness = "complete" | "partial" | "incomplete";
 export type RuleGroup = "cut" | "glass" | "hardware" | "milling" | "labour" | "edgework" | "note";
 export type LineCategory = "aluminium" | "hardware" | "glass" | "labour" | "other";
+
+/** One step as measured on site: the riser up to the next nosing and the going to it. */
+export interface StepMeasure {
+  riserMm: number;
+  goingMm: number;
+}
+
+/**
+ * The surface a stair section stands on, as measured. The balustrade rake is
+ * the straight line from the first nosing to the last, so the section's pitch
+ * and horizontal length are worked out from this.
+ * - "each_step": every riser and going, for a stair that is not even.
+ * - "rise_going": total rise and total going of the stringer or pitch line.
+ */
+export interface SurfaceInput {
+  mode: "each_step" | "rise_going";
+  steps?: StepMeasure[];
+  riseMm?: number;
+  goingMm?: number;
+  /** Optional with rise_going. Used to draw the steps and for the stair opening check. */
+  stepCount?: number;
+}
 
 export interface SectionInput {
   /**
@@ -30,6 +58,20 @@ export interface SectionInput {
    * "mitre" cuts each rail at half the pitch change and does not rely on a post.
    */
   transitionAfter?: "post" | "mitre";
+  /** How this section's length was measured. Omitted means post centres. */
+  measure?: MeasureRef;
+  /** Stair goes down from the start of this section. The pitch is stored negative as well. */
+  descends?: boolean;
+  /** Length before an end inset. Set on the calculated copy so the drawing can show the typed figure. */
+  typedLengthMm?: number;
+  /** A mitre after this section lands on a post. Otherwise the bend is a kink with no post. */
+  jointPost?: boolean;
+  /** Panels were chosen by the span rule. */
+  autoSpan?: boolean;
+  /** Measured surface. When set, pitch and horizontal length come from it. */
+  surface?: SurfaceInput;
+  /** Plan turn at a corner after this section, degrees. Omitted is 90. Positive turns left. */
+  cornerDeg?: number;
 }
 
 export interface HoleSpec {
@@ -47,6 +89,13 @@ export interface CutoutSpec {
 
 export interface DesignInput {
   heightMm: number;
+  /** Omitted means the top of the post, which is the deck default. */
+  heightDatum?: HeightDatum;
+  /**
+   * Vertical millimetres from the pitch line, or from FFL, up to the surface
+   * the posts fix to. Omitted means that surface is the pitch line or FFL.
+   */
+  baseAbovePitchMm?: number;
   fixing: Fixing;
   substrate: string;
   posts: number;
@@ -80,6 +129,28 @@ export interface DesignInput {
   holes?: HoleSpec[];
   cutouts?: CutoutSpec[];
   sections: SectionInput[];
+  /** What the start of the run terminates into. Omitted means an end post. */
+  startEnd?: EndKind;
+  /** What the finish of the run terminates into. Omitted means an end post. */
+  finishEnd?: EndKind;
+  /**
+   * Building face to the outside face of a post that is set off the wall.
+   * Omitted uses the style default, 55 mm.
+   */
+  wallSetoffMm?: number;
+  /** Cap clearance off a building. Omitted uses the style default, 20 mm. */
+  buildingEndClearanceMm?: number;
+  /** Face-fix decking thickness. Omitted uses 20 mm. */
+  deckingMm?: number;
+  /** Face-fix joist depth. Omitted uses 190 mm. */
+  joistMm?: number;
+  /**
+   * Extra millimetres past the base plate before the stringer or deck edge.
+   * Omitted is 0: the plate edge is flush with the end and does not oversail.
+   */
+  plateClearanceMm?: number;
+  /** Bottom rail above the fixing surface. Omitted uses the style default, 68 mm. */
+  underspaceMm?: number;
 }
 
 export interface Rule {
@@ -103,6 +174,36 @@ export interface Rule {
   notes?: string;
   /** Copies this rule's cut length into the formula context, and into sum<Name>. */
   exportAs?: string;
+}
+
+export interface CapProfile {
+  code: string;
+  label: string;
+  /** Bar length in the price book, millimetres. */
+  stockMm: number;
+  /** Inner rails this cap clips onto. */
+  inserts: string[];
+}
+
+export interface SystemBuild {
+  /** Manual the figures were read from. Wilton is not included. */
+  manual: string;
+  /** Inner rail the cap clips onto. Empty when the style has no top rail. */
+  insert: string;
+  /** Other insert used with a particular cap, such as VRT on DZT3. */
+  insertByCap?: Record<string, string>;
+  caps: CapProfile[];
+  /** insert = each cap piece matches the insert cut. run = one cap over a straight section, split on the bar length. section = one cap per section. none = no top rail. */
+  capCut: "insert" | "run" | "section" | "none";
+  bottom?: string;
+  mid?: string;
+  posts: string[];
+  infill: string;
+  /** Residential barrier post centres, mm, at 1000 / 1100 / 1200 for the usual post. */
+  residentialSpanMm?: Record<string, [number, number, number]>;
+  fixings: string[];
+  /** What the public sheets do not settle. */
+  unknown: string[];
 }
 
 export interface SystemDef {
@@ -133,6 +234,11 @@ export interface SystemDef {
   };
   parameters: Record<string, number>;
   glassHeightByCap?: Record<string, number>;
+  /**
+   * How the public Unex sheets build this style. Numbers are the residential
+   * barrier spans. Wind, fixing details, and crowd loadings can be tighter.
+   */
+  build?: SystemBuild;
   /** Post profile → [barrier height mm, max bay mm] bands. */
   sMaxMm?: Record<string, Array<[number, number]>>;
   /** [barrier height mm, max fin centres mm]. */
@@ -153,6 +259,16 @@ export interface BomLine {
   endAngleDeg?: number;
   /** Saw angle from square at the other end, when it differs. */
   endAngle2Deg?: number;
+  /** Along the rail, from the start of the piece to the centre of the first baluster hole. */
+  firstCutMm?: number;
+  /** From the other end of the piece to the centre of its first baluster hole. */
+  firstCutEndMm?: number;
+  /** Centre to centre of the baluster holes, along the rail. */
+  holeSpacingMm?: number;
+  /** Balusters in this bay. The same holes are used on the top and bottom rails. */
+  balusterQty?: number;
+  /** Top-rail length still uses the wall-bracket deduction. */
+  wallEndCut?: boolean;
   category: LineCategory;
   role?: string;
   notes?: string;
@@ -174,6 +290,10 @@ export interface BayDrawing {
   infill: InfillMark[];
   glass?: { xMm: number; widthMm: number; heightMm: number };
   bottomRailMm?: number;
+  postAtStart?: boolean;
+  postAtEnd?: boolean;
+  /** True when the bay width came from equal span, so editing it becomes a manual override. */
+  auto?: boolean;
 }
 
 export interface SectionDrawing {
@@ -186,12 +306,69 @@ export interface SectionDrawing {
   transitionAfter: "post" | "mitre" | "none";
   cornerAfter: boolean;
   bays: BayDrawing[];
+  /** How the typed length was measured, for the elevation label. */
+  measureNote?: string;
+  /** Bottom rail above the fixing surface, vertical millimetres. */
+  underspaceMm?: number;
+  /** Typed length before an end was pulled back to the post centre. */
+  typedLengthMm?: number;
+  riserMm?: number;
+  treadMm?: number;
+  stepCount?: number;
+  /** The measured steps, nosing to nosing, in walking order. */
+  steps?: StepMeasure[];
+  /** How the surface was measured, so the drawing offers the right dimensions to edit. */
+  surfaceMode?: "steps" | "each_step" | "rise_going" | "angle";
+  /** Plan turn after this section, degrees. */
+  cornerDeg?: number;
 }
 
 export interface DrawingModel {
   heightMm: number;
   postless: boolean;
   sections: SectionDrawing[];
+  /** Bottom rail above FFL, vertical. */
+  underspaceMm?: number;
+  /** Post continuing below FFL on a face fix. */
+  faceDownMm?: number;
+  /** Cap allowance drawn above the post. This is the 26 mm cut allowance, not a measured profile. */
+  capAboveMm?: number;
+  /** Top of the post above the pitch line. Omitted uses heightMm. */
+  postTopMm?: number;
+  /** Top of the cap above the pitch line. Omitted draws the cap allowance above the post. */
+  capTopMm?: number;
+  /** Fixing surface above the pitch line. Omitted means the posts start at the pitch line. */
+  baseAboveMm?: number;
+  /** What the typed height was measured to. */
+  heightDatum?: HeightDatum;
+  /** Pitch line only, before a length is typed. */
+  bare?: boolean;
+  startLabel?: string;
+  finishLabel?: string;
+  /** False omits the post at that end (wall, open, shared or existing). */
+  startPost?: boolean;
+  finishPost?: boolean;
+  fixing?: Fixing;
+  substrate?: string;
+  deckingMm?: number;
+  joistMm?: number;
+  postWidthMm?: number;
+  plateCode?: string;
+  plateAlongMm?: number;
+  plateAcrossMm?: number;
+  plateThickMm?: number;
+  plateClearanceMm?: number;
+  colourName?: string;
+  /** Screen colour for the powder coat, #rrggbb. */
+  colourHex?: string;
+  capProfile?: string;
+  postProfile?: string;
+  /** Infill member width along the rail, mm (16 mm DTS3, 19 mm DTH, slat face). */
+  infillWidthMm?: number;
+  systemName?: string;
+  finishGroup?: string;
+  startEnd?: EndKind;
+  finishEnd?: EndKind;
 }
 
 export interface GlassPane {

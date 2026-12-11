@@ -8,6 +8,8 @@ export interface SessionUser {
   name: string;
   role: string;
   admin: boolean;
+  /** True only for the Installer role. Office and Admin are never installers. */
+  installer?: boolean;
   permissions: PermissionMap;
 }
 

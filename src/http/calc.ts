@@ -1,7 +1,8 @@
 import { optimiseCuts } from "../cutting";
 import { getSystem } from "../designer/catalogue";
 import { design } from "../designer/engine";
-import type { DesignInput, DesignResult, SectionInput, SystemDef } from "../designer/types";
+import { parseSteps } from "../designer/stairs";
+import type { DesignInput, DesignResult, SectionInput, SurfaceInput, SystemDef } from "../designer/types";
 import { allocateBarCosts, priceBom, resolveDiscount, type MarkupSettings, type PricedQuote, type PriceLookup } from "../pricing";
 import { many, one } from "./db";
 
@@ -43,16 +44,38 @@ export async function loadSettings(db: D1Database): Promise<SettingsRow> {
   return row;
 }
 
+/**
+ * Saved rows keep parameter edits. The rules come from the catalogue, so a
+ * style saved before a formula change still calculates with the current rules.
+ */
+export function mergeStoredSystem(stored: SystemDef, known: SystemDef): SystemDef {
+  const merged: SystemDef = {
+    ...known,
+    active: stored.active,
+    completeness: stored.completeness || known.completeness,
+    parameters: { ...known.parameters },
+    glassHeightByCap: known.glassHeightByCap ? { ...known.glassHeightByCap } : undefined,
+  };
+  for (const [key, value] of Object.entries(stored.parameters ?? {})) {
+    if (key in merged.parameters && typeof value === "number" && Number.isFinite(value)) merged.parameters[key] = value;
+  }
+  if (merged.glassHeightByCap && stored.glassHeightByCap) {
+    for (const [key, value] of Object.entries(stored.glassHeightByCap)) {
+      if (key in merged.glassHeightByCap && typeof value === "number" && Number.isFinite(value)) merged.glassHeightByCap[key] = value;
+    }
+  }
+  return merged;
+}
+
 export async function loadSystem(db: D1Database, code: string): Promise<SystemDef> {
   const row = await one<SystemRow>(db, "SELECT definition_json FROM systems WHERE code = ?", code);
+  const known = getSystem(code);
   if (row?.definition_json) {
     const parsed = JSON.parse(row.definition_json) as SystemDef;
-    const known = getSystem(code);
-    // The seeded Safa-Slat row is an empty shell. Use the catalogue until someone saves real rules.
-    if (known && known.rules.length > 0 && (!parsed.rules || parsed.rules.length === 0)) return known;
+    if (known && (!parsed.rules || parsed.rules.length === 0)) return known;
+    if (known) return mergeStoredSystem(parsed, known);
     return parsed;
   }
-  const known = getSystem(code);
   if (known) return known;
   return {
     code,
@@ -216,29 +239,61 @@ async function barCostByCode(
 
 export function parseDesignForm(body: Record<string, string>): { input: DesignInput; description: string; manualSell: number | null; error?: string } {
   const sections: SectionInput[] = [];
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < 16; i += 1) {
     const prefix = `s${i}_`;
-    const entry = body[prefix + "pitch_entry"] === "steps" ? "steps" : "angle";
+    const kind = body[prefix + "kind"];
+    const present = kind != null || body[prefix + "length"] != null || body[prefix + "steps"] != null || body[prefix + "pitch_entry"] != null;
+    if (!present) continue;
+    const typedEntry = body[prefix + "pitch_entry"];
+    const surfaceMode = kind !== "flat" && (typedEntry === "each_step" || typedEntry === "rise_going") ? typedEntry : null;
+    const entry = kind === "flat" ? "angle" : typedEntry === "steps" ? "steps" : "angle";
     const section: SectionInput = {
       lengthMm: num(body[prefix + "length"]),
-      lengthKind: body[prefix + "length_kind"] === "horizontal" ? "horizontal" : "slope",
+      lengthKind: kind === "flat" ? "horizontal" : body[prefix + "length_kind"] === "horizontal" ? "horizontal" : "slope",
       pitchEntry: entry,
-      pitchDeg: num(body[prefix + "pitch"]),
-      stepCount: num(body[prefix + "steps"]),
-      riserMm: num(body[prefix + "riser"]),
-      treadMm: num(body[prefix + "tread"]),
+      pitchDeg: kind === "flat" ? 0 : signedPitch(body[prefix + "pitch"], body[prefix + "down"]),
+      descends: kind !== "flat" && descends(body[prefix + "pitch"], body[prefix + "down"]),
+      stepCount: kind === "flat" ? 0 : num(body[prefix + "steps"]),
+      riserMm: kind === "flat" ? 0 : num(body[prefix + "riser"]),
+      treadMm: kind === "flat" ? 0 : num(body[prefix + "tread"]),
       transitionAfter: body[prefix + "transition"] === "mitre" ? "mitre" : "post",
       cornerAfter: body[prefix + "corner"] === "1",
+      measure: measureOf(body[prefix + "measure"]),
     };
+    if (entry === "angle" && !surfaceMode) {
+      section.stepCount = 0;
+      section.riserMm = 0;
+      section.treadMm = 0;
+    }
+    const cornerDeg = num(body[prefix + "corner_deg"]);
+    if (section.cornerAfter && cornerDeg > 0 && Math.abs(cornerDeg - 90) > 0.01) section.cornerDeg = cornerDeg;
+    if (surfaceMode === "each_step") {
+      section.surface = { mode: "each_step", steps: parseSteps(body[prefix + "each"] ?? "") };
+    } else if (surfaceMode === "rise_going") {
+      const count = num(body[prefix + "rg_steps"]);
+      section.surface = {
+        mode: "rise_going",
+        riseMm: num(body[prefix + "total_rise"]),
+        goingMm: num(body[prefix + "total_going"]),
+        ...(count > 0 ? { stepCount: count } : {}),
+      };
+    }
+    const widths = (body[prefix + "widths"] ?? "")
+      .split(",")
+      .map((part) => Number(part.trim()))
+      .filter((value) => value > 0);
+    if (widths.length) section.bayWidthsMm = widths;
     const bays = body[prefix + "bays"]?.trim();
-    if (bays) section.bays = num(bays);
-    if (entry === "steps" ? (section.stepCount ?? 0) > 0 : section.lengthMm > 0) sections.push(section);
+    if (bays && !section.bayWidthsMm) section.bays = num(bays);
+    if (section.surface ? surfaceHasSize(section.surface) : entry === "steps" ? (section.stepCount ?? 0) > 0 : section.lengthMm > 0) sections.push(section);
   }
   if (sections.length === 0) {
-    return { input: blankInput(), description: "", manualSell: null, error: "Enter at least one segment length, or a step count with riser and tread." };
+    return { input: blankInput(), description: "", manualSell: null, error: "Add a length, or the number of steps with a riser and tread." };
   }
   const input: DesignInput = {
     heightMm: num(body.height) || 1000,
+    heightDatum: body.height_to === "cap" ? "cap" : "post",
+    baseAbovePitchMm: (body.base_above ?? "").trim() ? num(body.base_above) : 0,
     fixing: body.fixing === "top" ? "top" : "face",
     substrate: body.substrate || "concrete",
     posts: Math.max(0, num(body.posts)),
@@ -262,13 +317,26 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
     sections,
     holes: parseHoles(body.holes || ""),
     cutouts: parseCutouts(body.cutouts || ""),
+    startEnd: endOf(body.start_end),
+    finishEnd: endOf(body.finish_end),
   };
+  if ((body.wall_setoff ?? "").trim()) input.wallSetoffMm = num(body.wall_setoff);
+  if ((body.building_clearance ?? "").trim()) input.buildingEndClearanceMm = num(body.building_clearance);
+  if ((body.decking ?? "").trim()) input.deckingMm = num(body.decking);
+  if ((body.joist ?? "").trim()) input.joistMm = num(body.joist);
+  if ((body.plate_clearance ?? "").trim()) input.plateClearanceMm = num(body.plate_clearance);
+  if ((body.underspace ?? "").trim()) input.underspaceMm = num(body.underspace);
   if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num(body.bottom_deduct);
   if ((body.inner_deduct ?? "").trim()) input.innerDeductMm = num(body.inner_deduct);
   if ((body.plate ?? "").trim()) input.basePlateOverride = body.plate.trim();
   const manualRaw = body.manual_sell?.trim();
   const manualSell = manualRaw ? num(manualRaw) : null;
   return { input, description: (body.description || "").trim(), manualSell };
+}
+
+function surfaceHasSize(surface: SurfaceInput): boolean {
+  if (surface.mode === "each_step") return (surface.steps ?? []).length > 0;
+  return (surface.riseMm ?? 0) > 0 && (surface.goingMm ?? 0) > 0;
 }
 
 function parseHoles(text: string): DesignInput["holes"] {
@@ -287,6 +355,27 @@ function parseCutouts(text: string): DesignInput["cutouts"] {
     if ([x, y, w, h].every((n) => Number.isFinite(n) && n !== 0)) cutouts.push({ xMm: x!, yMm: y!, widthMm: w!, heightMm: h! });
   }
   return cutouts;
+}
+
+function measureOf(value: string | undefined): DesignInput["sections"][number]["measure"] {
+  if (value === "post_face" || value === "plate_edge" || value === "wall_face" || value === "wall_to_wall" || value === "centres") return value;
+  return undefined;
+}
+
+function endOf(value: string | undefined): DesignInput["startEnd"] {
+  if (value === "post" || value === "wall" || value === "building" || value === "corner" || value === "existing" || value === "open" || value === "edge") return value;
+  return undefined;
+}
+
+function descends(pitch: string | undefined, down: string | undefined): boolean {
+  if (down === "1") return true;
+  if (down === "0") return false;
+  return num(pitch) < 0;
+}
+
+function signedPitch(pitch: string | undefined, down: string | undefined): number {
+  const magnitude = Math.abs(num(pitch));
+  return descends(pitch, down) ? -magnitude : magnitude;
 }
 
 function num(value: string | undefined): number {

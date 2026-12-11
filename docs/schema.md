@@ -16,9 +16,9 @@ A person who can log in. Passwords are chosen by that person. Do not import pass
 
 What a staff user is allowed to do. `permissions` is JSON with keys `invoicing`, `financials`, `costs`, `pricing_rules`, `settings`, `staff`, each 0 or 1.
 
-`id` integer primary key. `name` text unique. `built_in` text, `admin` or null. `permissions` text.
+`id` integer primary key. `name` text unique. `built_in` text: `admin`, `installer`, or null. `permissions` text.
 
-Seeded rows: Admin (`built_in` `admin`, every permission on) and Office (invoicing and financials on, the other four off).
+Seeded rows: Admin (`built_in` `admin`, every permission on), Office (invoicing and financials on, the other four off), and Installer (`built_in` `installer`, every permission off, added by `0009_field.sql`). An installer sees assigned jobs and the schedule only. They never see sell prices, costs, or margins. Admin and Office rows are not changed by that migration.
 
 ## staff_invites
 
@@ -186,7 +186,7 @@ One row, `id` 1, for the Xero connection. Leave it empty until Xero is connected
 
 A measure, install, delivery, or workshop booking on one job. Added by `0008_schedule.sql`. Saving a booking writes that job's matching date (`measure_date`, `install_date`, `delivery_date`, or `workshop_date`) and may move the stage forward. It does not rewrite other jobs.
 
-`id` integer primary key. `job_id` integer. `kind` text (`measure`, `install`, `delivery`, `workshop`). `title` text. `starts_at` text (`YYYY-MM-DD HH:MM`). `ends_at` text. `address` text. `notes` text. `created_by` integer. `created_at` text. `updated_at` text.
+`id` integer primary key. `job_id` integer. `kind` text (`measure`, `install`, `delivery`, `workshop`, `followup`). `title` text. `starts_at` text (`YYYY-MM-DD HH:MM`). `ends_at` text. `address` text. `notes` text. `created_by` integer. `created_at` text. `updated_at` text. `completed_at` text, `completed_by` integer, and `completion_note` text are added by `0009_field.sql` when a visit is marked done.
 
 ## schedule_assignees
 
@@ -197,3 +197,13 @@ Who is on a booking. One row per person. Primary key `(booking_id, staff_id)`.
 A draft invoice created from a quote version.
 
 `id` integer primary key. `job_id` integer. `quote_version_id` integer. `xero_invoice_id` text. `kind` text. `created_at` text.
+
+## job_snags
+
+A problem logged from site. Added by `0009_field.sql`. Resolving it needs a resolution note. A return visit is a later install booking pointed at by `return_booking_id`.
+
+`id` integer primary key. `job_id` integer. `booking_id` integer. `category` text. `severity` text (`low`, `normal`, `high`). `description` text. `status` text (`open` or `resolved`). `reported_by` integer. `reported_name` text. `created_at` text. `assigned_to` integer. `assigned_name` text. `resolved_by` integer. `resolved_name` text. `resolved_at` text. `resolution_note` text. `return_booking_id` integer.
+
+## job_files extras
+
+`0009_field.sql` adds `kind` text (`completion` or `snag`), `snag_id` integer, and `booking_id` integer. Older file rows leave those null.

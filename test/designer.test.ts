@@ -213,6 +213,9 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
     expect(schedule).toContain("First cut 57");
     expect(schedule).toContain(">2060<");
     expect(schedule).toContain(">1184<");
+    const walls = [...renderElevation(result.drawing).matchAll(/<rect class="hatch" x="([\d.]+)"/g)].map((wall) => Number(wall[1]));
+    expect(walls).toHaveLength(2);
+    expect(Math.max(...walls) - Math.min(...walls)).toBeGreaterThan(1500);
 
     const raked = design(getSystem("ascot")!, {
       ...base,
@@ -1009,6 +1012,29 @@ describe("flat landing then a raked flight", () => {
     expect(svg).toContain("950 mm to top of cap");
     expect(svg).toContain("70 mm stringer");
     expect(svg).toContain("4535 to stringer end");
+    const pitchLines = [...svg.matchAll(/<line class="pitch" x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)"/g)];
+    const rakePitch = pitchLines.find((line) => Math.abs(Number(line[2]) - Number(line[4])) > 1);
+    expect(rakePitch).toBeTruthy();
+    const pitchAt = (x: number) => {
+      const x1 = Number(rakePitch?.[1]);
+      const y1 = Number(rakePitch?.[2]);
+      const x2 = Number(rakePitch?.[3]);
+      const y2 = Number(rakePitch?.[4]);
+      return y1 + ((y2 - y1) * (x - x1)) / (x2 - x1);
+    };
+    const flight = [...svg.matchAll(/<polygon class="structure" points="([^"]+)"/g)]
+      .map((poly) => poly[1].split(" ").map((pair) => pair.split(",").map(Number)))
+      .find((points) => Math.abs(points[0][0] - points[1][0]) > 1000);
+    expect(flight?.[0][1]).toBeCloseTo(pitchAt(flight?.[0][0] ?? 0) - 70, 0);
+    expect(flight?.[1][1]).toBeCloseTo(pitchAt(flight?.[1][0] ?? 0) - 70, 0);
+    const housed = [...svg.matchAll(/<line class="structure-line" x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)"/g)];
+    expect(housed.length).toBeGreaterThan(4);
+    for (const step of housed) {
+      for (const [x, y] of [[Number(step[1]), Number(step[2])], [Number(step[3]), Number(step[4])]] as const) {
+        if (x < Number(rakePitch?.[1]) - 1 || x > Number(rakePitch?.[3]) + 1) continue;
+        expect(y).toBeGreaterThanOrEqual(pitchAt(x) - 0.6);
+      }
+    }
     expect(svg).toContain("one straight line");
     const rails = [...svg.matchAll(/<line class="rail( raked)?" x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)"/g)];
     expect(rails).toHaveLength(2);

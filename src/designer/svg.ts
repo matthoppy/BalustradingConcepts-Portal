@@ -152,7 +152,16 @@ export function renderElevation(model: DrawingModel): string {
 }
 
 function structureDepth(model: DrawingModel, pitched: boolean, faceDown: number): number {
-  if (pitched) return Math.max(faceDown, 260, (model.baseAboveMm ?? 0) + 200);
+  if (pitched) {
+    const base = model.baseAboveMm ?? 0;
+    let belowPitch = Math.max(0, 220 - base);
+    for (const section of model.sections) {
+      const count = stepCount(section);
+      if (count <= 0) continue;
+      belowPitch = Math.max(belowPitch, Math.abs(section.riseMm) / count + 40);
+    }
+    return Math.max(faceDown, belowPitch, 200);
+  }
   return Math.max(faceDown, (model.deckingMm ?? 20) + (model.joistMm ?? 190), 80);
 }
 
@@ -184,7 +193,8 @@ function structure(
     if (raked && slab) {
       out.push(band(x0, y0, xEnd, yEnd, base, base - depth, yOf, "hatch"));
     } else if (raked) {
-      out.push(band(x0, y0, xEnd, yEnd, base, base - depth, yOf, "structure"));
+      const housed = stringerDepth(section, base);
+      out.push(band(x0, y0, xEnd, yEnd, base, base - housed, yOf, "structure"));
       out.push(steps(section, x0, y0, x1, y1, yOf));
     } else if (slab) {
       out.push(band(x0, y0, x1, y1, base, base - 160, yOf, "hatch"));
@@ -194,11 +204,8 @@ function structure(
       const board = model.deckingMm ?? 32;
       out.push(band(x0, y0, x1, y1, base, base - board, yOf, "structure"));
     }
-    if ((index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) || (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall"))) {
-      const atStart = index === 0 && (model.startEnd === "building" || model.startEnd === "wall");
-      const wx = atStart ? x0 - font * 1.1 : x1;
-      out.push(`<rect class="hatch" x="${n(wx)}" y="${n(yOf(atStart ? y0 : y1, (model.capTopMm ?? model.heightMm) + font))}" width="${n(font * 1.1)}" height="${n(font * 8)}" />`);
-    }
+    if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(model, x0 - font * 1.1, y0, yOf, font));
+    if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(model, x1, y1, yOf, font));
     x = x1;
     rise = y1;
   });
@@ -238,19 +245,46 @@ function band(
   return `<polygon class="${cls}" points="${n(x0)},${n(yOf(y0, upTop))} ${n(x1)},${n(yOf(y1, upTop))} ${n(x1)},${n(yOf(y1, upBottom))} ${n(x0)},${n(yOf(y0, upBottom))}" />`;
 }
 
+function stepCount(section: SectionDrawing): number {
+  if (Math.abs(section.pitchDeg) <= 0.5 || section.horizontalMm < 40) return 0;
+  return section.stepCount && section.stepCount > 0 ? section.stepCount : Math.max(1, Math.round(section.horizontalMm / 250));
+}
+
+function stringerDepth(section: SectionDrawing, base: number): number {
+  const count = stepCount(section);
+  const riser = count > 0 ? Math.abs(section.riseMm) / count : 0;
+  return Math.max(220, base + riser + 40);
+}
+
+function wallMark(
+  model: DrawingModel,
+  x: number,
+  rise: number,
+  yOf: (rise: number, up: number) => number,
+  font: number,
+): string {
+  const top = (model.capTopMm ?? model.heightMm) + font;
+  return `<rect class="hatch" x="${n(x)}" y="${n(yOf(rise, top))}" width="${n(font * 1.1)}" height="${n(font * 8)}" />`;
+}
+
 function steps(section: SectionDrawing, x0: number, y0: number, x1: number, y1: number, yOf: (rise: number, up: number) => number): string {
-  const count = section.stepCount && section.stepCount > 0 ? section.stepCount : Math.max(1, Math.round(section.horizontalMm / 250));
-  if (!(count > 0) || section.horizontalMm < 40) return "";
+  const count = stepCount(section);
+  if (!(count > 0)) return "";
+  void x1;
+  void y1;
   const going = section.horizontalMm / count;
   const riser = section.riseMm / count;
+  const downhill = section.riseMm < 0;
   const pts: string[] = [];
   for (let i = 0; i < count; i += 1) {
-    const xA = x0 + going * i;
-    const riseA = y0 + riser * i;
-    const xB = x0 + going * (i + 1);
-    const riseB = y0 + riser * (i + 1);
-    pts.push(line(xA, yOf(riseA, 0), xB, yOf(riseA, 0), "structure-line"));
-    pts.push(line(xB, yOf(riseA, 0), xB, yOf(riseB, 0), "structure-line"));
+    const nose = downhill ? i + 1 : i;
+    const back = downhill ? i : i + 1;
+    const xNose = x0 + going * nose;
+    const riseNose = y0 + riser * nose;
+    const xBack = x0 + going * back;
+    const riseBack = y0 + riser * back;
+    pts.push(line(xBack, yOf(riseNose, 0), xNose, yOf(riseNose, 0), "structure-line"));
+    pts.push(line(xBack, yOf(riseNose, 0), xBack, yOf(riseBack, 0), "structure-line"));
   }
   return pts.join("\n  ");
 }

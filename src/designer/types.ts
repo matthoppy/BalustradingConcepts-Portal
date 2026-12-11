@@ -339,6 +339,8 @@ export interface SectionDrawing {
 
 export interface DrawingModel {
   heightMm: number;
+  /** False for a style with no bottom rail (glass held in the posts, such as Siena). */
+  bottomRail?: boolean;
   /** 2 when the run is built on both sides of the stair. */
   sides?: number;
   postless: boolean;

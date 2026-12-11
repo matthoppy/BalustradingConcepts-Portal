@@ -113,7 +113,8 @@ export function renderElevation(model: DrawingModel): string {
   let x = padLeft;
   let yRise = 0;
   let postIndex = 0;
-  const dimRowTop = yOf(maxRise, capTop) - font * 1.6;
+  // Clear of the post tags, which sit just above the cap.
+  const dimRowTop = yOf(maxRise, capTop) - font * 2.4;
   model.sections.forEach((section, sectionIndex) => {
     const x0 = x;
     const x1 = x + section.horizontalMm;
@@ -182,7 +183,7 @@ export function renderElevation(model: DrawingModel): string {
         endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: c1.x - ctx.capH * sin, low: c1.x }, end: { high: e.x - ctx.capH * sin, low: e.x } }));
       }
       if (!top) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
-      bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
+      if (model.bottomRail !== false) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
       if (section.topRakeOption && !model.bare) {
         // Tap the top over a landing to switch it between level and following the stair.
         const on = !!top;
@@ -888,8 +889,9 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const gap = Math.round(underGap);
   const chips: string[] = [];
   const chipY = y + font * 2.9;
-  chips.push(chip(ctx, x, chipY, `${gap} mm under bottom rail`, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
-  let chipX = x + textWidth(`${gap} mm under bottom rail`, font) + font * 2;
+  const gapText = `${gap} mm under ${model.bottomRail === false ? "the glass" : "bottom rail"}`;
+  chips.push(chip(ctx, x, chipY, gapText, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
+  let chipX = x + textWidth(gapText, font) + font * 2;
   if (base > 0) {
     const text = `${Math.round(base)} mm stringer above pitch line`;
     chips.push(chip(ctx, chipX, chipY, text, { "data-edit": "base", "data-value": String(base) }, "start"));

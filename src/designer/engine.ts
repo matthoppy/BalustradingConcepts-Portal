@@ -1142,6 +1142,7 @@ function toDrawing(
   const gap = input.underspaceMm ?? system.parameters.underspace ?? 68;
   return {
     heightMm: input.heightMm,
+    bottomRail: system.rules.some((rule) => rule.role === "bottomRail"),
     postless,
     sections: drawn,
     underspaceMm: gap,

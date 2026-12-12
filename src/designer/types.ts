@@ -96,8 +96,14 @@ export interface CutoutSpec {
   heightMm: number;
 }
 
+export type LoadingClass = "N07" | "N03R" | "NPF";
+
 export interface DesignInput {
   heightMm: number;
+  /** Unex loading class for the post-centre check: N07 (N07C/N07R), N03R, or NPF (not preventing falls). Omitted skips it. */
+  loadingClass?: LoadingClass;
+  /** Design wind speed in m/s for the post-centre check. */
+  windSpeedMs?: number;
   /** 2 builds this run on both sides of a stair, as a mirror image: every quantity is doubled. Omitted is 1. */
   sides?: number;
   /** Omitted means the top of the post, which is the deck default. */

@@ -1061,6 +1061,96 @@
     return truthy(evalFormula(source, ctx, label));
   }
 
+  // src/designer/spans.ts
+  var N07_SPEEDS = [50, 52, 54, 56, 58, 60, 62, 64];
+  var NPF_SPEEDS = [38, 40, 42, 44, 46, 48, 50, 52, 54, 56];
+  var r = (h, post, n07, n03r, npf, glass) => ({
+    h,
+    post,
+    glass,
+    n07: n07.split(" ").map(Number),
+    n03r,
+    npf: npf.split(" ").map(Number)
+  });
+  var AVON = [
+    r(1, "VPM2", "1.10 1.10 1.10 1.10 1.02 0.96 0.89 0.84", 1.57, "1.57 1.57 1.57 1.57 1.57 1.50 1.38 1.27 1.18 1.10"),
+    r(1, "VPH2", "1.38 1.38 1.38 1.37 1.28 1.20 1.12 1.05", 1.57, "1.57 1.57 1.57 1.57 1.57 1.57 1.57 1.57 1.48 1.37"),
+    r(1, "VPE", "1.55 1.55 1.55 1.54 1.44 1.34 1.26 1.18", 1.57, "1.57 1.57 1.57 1.57 1.57 1.57 1.57 1.57 1.57 1.54"),
+    r(1.1, "VPM2", "1.00 1.00 0.98 0.91 0.84 0.79 0.74 0.69", 1.57, "1.57 1.57 1.52 1.41 1.31 1.21 1.13 1.05 0.98 0.91"),
+    r(1.1, "VPH2", "1.25 1.25 1.19 1.11 1.04 0.98 0.92 0.87", 1.57, "1.57 1.57 1.57 1.57 1.55 1.45 1.36 1.27 1.19 1.11"),
+    r(1.1, "VPE", "1.41 1.41 1.37 1.27 1.19 1.11 1.04 0.97", 1.57, "1.57 1.57 1.57 1.57 1.57 1.57 1.55 1.46 1.37 1.27"),
+    r(1.2, "VPM2", "0.81 0.75 0.70 0.65 0.61 0.57 0.53 0.50", 1.57, "1.36 1.24 1.13 1.04 0.95 0.88 0.81 0.75 0.70 0.65"),
+    r(1.2, "VPH2", "1.00 0.93 0.87 0.81 0.75 0.70 0.66 0.62", 1.57, "1.57 1.49 1.38 1.27 1.17 1.08 1.00 0.93 0.87 0.81"),
+    r(1.2, "VPE", "1.18 1.10 1.02 0.96 0.90 0.84 0.79 0.74", 1.57, "1.57 1.57 1.57 1.47 1.36 1.27 1.18 1.10 1.02 0.96")
+  ];
+  var S6 = "1.28 1.23 1.19 1.15 1.12 1.09 1.06 1.03 1.01 0.99";
+  var Z = "0 0 0 0 0 0 0 0";
+  var SPECTRA = [
+    ...["APR2", "APS"].flatMap((post) => [
+      r(1, post, Z, 1.43, S6, 6),
+      r(1, post, "1.15 1.15 1.15 1.15 1.15 1.15 1.13 1.06", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.41 1.37 1.34 1.31", 8),
+      r(1, post, "1.39 1.39 1.39 1.38 1.29 1.20 1.13 1.06", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.38", 10),
+      r(1.1, post, Z, 1.43, S6, 6),
+      r(1.1, post, "1.15 1.15 1.15 1.14 1.06 0.99 0.93 0.87", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.39 1.30 1.22 1.14", 8),
+      r(1.1, post, "1.26 1.26 1.22 1.14 1.06 0.99 0.93 0.87", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.39 1.30 1.22 1.14", 10),
+      r(1.2, post, Z, 1.43, "1.28 1.23 1.19 1.15 1.12 1.09 1.03 0.96 0.89 0.83", 6),
+      r(1.2, post, "1.03 0.96 0.89 0.83 0.78 0.73 0.68 0.64", 1.45, "1.45 1.45 1.41 1.30 1.20 1.11 1.03 0.96 0.89 0.83", 8),
+      r(1.2, post, "1.03 0.96 0.89 0.83 0.78 0.73 0.68 0.64", 1.45, "1.45 1.45 1.41 1.30 1.20 1.11 1.03 0.96 0.89 0.83", 10)
+    ]),
+    ...[10, 12].flatMap((glass) => [
+      r(1, "APE", "1.41 1.41 1.41 1.41 1.41 1.41 1.41 1.35", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45", glass),
+      r(1.1, "APE", "1.41 1.41 1.41 1.41 1.36 1.27 1.19 1.11", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45", glass),
+      r(1.2, "APE", "1.37 1.28 1.20 1.12 1.06 0.99 0.93 0.88", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.37 1.28 1.20 1.12", glass)
+    ])
+  ];
+  var SPAN_TABLES = {
+    avon: { spec: "SS.25.06T", rows: AVON, usesGlass: false },
+    spectra: { spec: "SS.40.06T", rows: SPECTRA, usesGlass: true }
+  };
+  function column(speeds, speed) {
+    const i = speeds.findIndex((s) => speed <= s + 1e-9);
+    return i;
+  }
+  function valueAt(row, cls, speed) {
+    if (cls === "N03R") return row.n03r;
+    const speeds = cls === "N07" ? N07_SPEEDS : NPF_SPEEDS;
+    const values = cls === "N07" ? row.n07 : row.npf;
+    const i = column(speeds, Math.max(speed, speeds[0]));
+    return i < 0 ? null : values[i];
+  }
+  function spanMax(code, input) {
+    const table = SPAN_TABLES[code];
+    const cls = input.loadingClass;
+    if (!table || !cls) return { ok: false, reason: "no table" };
+    const speed = input.windSpeedMs ?? 0;
+    if (cls !== "N03R" && !(speed > 0)) return { ok: false, reason: "Add the design wind speed to check the post centres.", spec: table.spec };
+    const post = input.postProfile === "APS2" ? "APS" : input.postProfile === "APE2" ? "APE" : input.postProfile;
+    let rows = table.rows.filter((row) => row.post === post);
+    if (rows.length === 0) return { ok: false, reason: `Unex ${table.spec} has no post centres for ${input.postProfile} posts.`, spec: table.spec };
+    if (table.usesGlass) {
+      const t = input.glassThicknessMm;
+      const glass = rows.map((row) => row.glass).filter((g) => g <= t + 0.6).sort((a, b) => b - a)[0];
+      if (glass === void 0) return { ok: false, reason: `Unex ${table.spec} has no ${input.postProfile} row for ${t} mm glass.`, spec: table.spec };
+      rows = rows.filter((row) => row.glass === glass);
+    }
+    const h = input.heightMm / 1e3;
+    const heights = [...new Set(rows.map((row) => row.h))].sort((a, b) => a - b);
+    if (h > heights[heights.length - 1] + 1e-6) return { ok: false, reason: `Unex ${table.spec} stops at ${heights[heights.length - 1]} m high.`, spec: table.spec };
+    const at = (hh) => valueAt(rows.find((row) => row.h === hh), cls, speed);
+    let max;
+    if (h <= heights[0]) max = at(heights[0]);
+    else {
+      const hi = heights.find((x) => x >= h - 1e-9);
+      const lo = heights[heights.indexOf(hi) - 1] ?? hi;
+      const a = at(lo);
+      const b = at(hi);
+      max = a === null || b === null ? null : hi === lo ? b : a + (b - a) * (h - lo) / (hi - lo);
+    }
+    if (max === null) return { ok: false, reason: `${speed} m/s is past the top of the Unex ${table.spec} table.`, spec: table.spec };
+    const label = cls === "NPF" ? "not preventing falls" : cls;
+    return { ok: true, maxMm: Math.round(max * 1e3), spec: table.spec, note: `${input.postProfile}, ${label}${cls === "N03R" ? "" : ` at ${speed} m/s`}, ${input.heightMm} high` };
+  }
+
   // src/designer/stairs.ts
   var DEG = Math.PI / 180;
   function roundAngle(deg) {
@@ -1511,6 +1601,19 @@
         code: "inactive-style",
         message: `${system.name} is inactive in the catalogue (not quoted by BCL in 2026, pending Matt). It can still be calculated.`
       });
+    }
+    if (input.loadingClass) {
+      const span = spanMax(system.code, input);
+      if (span.ok) {
+        const widest = Math.max(0, ...bays.map((bay) => bay.widthMm * Math.cos(bay.pitchDeg * Math.PI / 180)));
+        if (widest > span.maxMm + 0.5) {
+          warnings.push({ severity: "warning", code: "post-centres", message: `Post centres up to ${Math.round(widest)} mm exceed the Unex ${span.spec} maximum of ${span.maxMm} mm (${span.note}). Add posts, or check the fixing specification. Warning only.` });
+        } else {
+          warnings.push({ severity: "info", code: "post-centres", message: `Post centres are within the Unex ${span.spec} maximum of ${span.maxMm} mm (${span.note}). Also check the fixing specification.` });
+        }
+      } else if (span.reason !== "no table") {
+        warnings.push({ severity: "info", code: "post-centres", message: span.reason });
+      }
     }
     return warnings;
   }
@@ -1971,9 +2074,9 @@
   function roundQty(unit, n2) {
     if (unit === "m" || unit === "m2") return roundDp(n2, 2);
     if (unit === "min") return roundDp(n2, 1);
-    const r = roundDp(n2, 3);
-    if (Math.abs(r - Math.round(r)) < 1e-6) return Math.round(r);
-    return r;
+    const r2 = roundDp(n2, 3);
+    if (Math.abs(r2 - Math.round(r2)) < 1e-6) return Math.round(r2);
+    return r2;
   }
   function categoryOf(rule) {
     if (rule.category) return rule.category;
@@ -2262,7 +2365,7 @@
     const evaluateScope = (pass) => {
       const rules = system.rules.filter((rule) => (rule.pass ?? 1) === pass);
       for (const scope of ["bay", "section", "run"]) {
-        for (const rule of rules.filter((r) => r.scope === scope)) {
+        for (const rule of rules.filter((r2) => r2.scope === scope)) {
           if (scope === "bay") {
             bays.forEach((bay, i) => {
               const ctx = bayContexts[i];
@@ -2620,7 +2723,7 @@
         continue;
       }
       if (tag && sectionIndex != null) {
-        const fed = rakes.findIndex((r, i) => r != null && otherOf(i) === sectionIndex);
+        const fed = rakes.findIndex((r2, i) => r2 != null && otherOf(i) === sectionIndex);
         if (fed >= 0) {
           const landing = rakes[fed];
           const fromLandingStart = landing.kinkAtEnd;
@@ -3191,6 +3294,8 @@
     const input = {
       heightMm: num2(body.height) || 1e3,
       sides: body.sides === "2" ? 2 : 1,
+      loadingClass: body.loading_class === "N07" || body.loading_class === "N03R" || body.loading_class === "NPF" ? body.loading_class : void 0,
+      windSpeedMs: num2(body.wind_speed) || void 0,
       heightDatum: body.height_to === "cap" ? "cap" : "post",
       baseAbovePitchMm: (body.base_above ?? "").trim() ? num2(body.base_above) : 0,
       fixing: body.fixing === "top" ? "top" : "face",
@@ -3833,8 +3938,8 @@
     const top = yOf(rise + lift, postTop);
     const climb = Math.abs(Math.tan(pitch * Math.PI / 180)) * (postW / 2 + font * 0.62);
     const tagY = Math.min(top, yOf(rise + lift, ctx.capTop + climb + (topLine ? Math.abs(topLine.k) * (postW / 2 + font * 0.62) : 0))) - font * 1.15;
-    const r = font * 0.62;
-    const tag = `<g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
+    const r2 = font * 0.62;
+    const tag = `<g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r2)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
     if (plated && Math.abs(pitch) > 0.5) {
       const rad = pitch * Math.PI / 180;
       const slope = Math.tan(rad);
@@ -3912,12 +4017,12 @@
         const w = infill.widthMm > 0 && infill.widthMm < 120 ? infill.widthMm : infillW;
         const k = x1 - x0 > 0.5 ? (y1 - y0) / (x1 - x0) : 0;
         const l = p.rise - k * w / 2;
-        const r = p.rise + k * w / 2;
+        const r2 = p.rise + k * w / 2;
         const lo = railUp + rail;
         const hi = postTop - 6;
         const tl = topLine ? p.rise + topLine.lift(p.x) - topLine.k * w / 2 : l;
-        const tr = topLine ? p.rise + topLine.lift(p.x) + topLine.k * w / 2 : r;
-        metal.push(`<polygon class="infill" points="${n(p.x - w / 2)},${n(yOf(tl, hi))} ${n(p.x + w / 2)},${n(yOf(tr, hi))} ${n(p.x + w / 2)},${n(yOf(r, lo))} ${n(p.x - w / 2)},${n(yOf(l, lo))}" />`);
+        const tr = topLine ? p.rise + topLine.lift(p.x) + topLine.k * w / 2 : r2;
+        metal.push(`<polygon class="infill" points="${n(p.x - w / 2)},${n(yOf(tl, hi))} ${n(p.x + w / 2)},${n(yOf(tr, hi))} ${n(p.x + w / 2)},${n(yOf(r2, lo))} ${n(p.x - w / 2)},${n(yOf(l, lo))}" />`);
       }
     }
   }
@@ -4175,9 +4280,9 @@
     }
     let sumNx = 0;
     let sumNy = 0;
-    for (const r of runs) {
-      sumNx += -r.uy * r.section.horizontalMm;
-      sumNy += r.ux * r.section.horizontalMm;
+    for (const r2 of runs) {
+      sumNx += -r2.uy * r2.section.horizontalMm;
+      sumNy += r2.ux * r2.section.horizontalMm;
     }
     const view = Math.atan2(sumNy, sumNx) + Math.PI;
     const turn = -view - Math.PI / 4;
@@ -4222,19 +4327,19 @@
       }
       poly(hi, `${cls} top`, bias + 0.5);
     };
-    const ends2 = runs.flatMap((r) => [r.a, r.b]);
+    const ends2 = runs.flatMap((r2) => [r2.a, r2.b]);
     const mid = { x: ends2.reduce((s, p) => s + p.x, 0) / ends2.length, y: ends2.reduce((s, p) => s + p.y, 0) / ends2.length };
-    const flat = runs.every((r) => Math.abs(r.section.riseMm) < 1);
+    const flat = runs.every((r2) => Math.abs(r2.section.riseMm) < 1);
     if (flat && runs.length > 1) {
-      const ring = [runs[0].a, ...runs.map((r) => r.b)];
+      const ring = [runs[0].a, ...runs.map((r2) => r2.b)];
       poly(ring, "deck", -1e9);
     }
     const capRuns = [];
-    for (const r of runs) {
-      const { a, b, section } = r;
+    for (const r2 of runs) {
+      const { a, b, section } = r2;
       const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      let nx = -r.uy;
-      let ny = r.ux;
+      let nx = -r2.uy;
+      let ny = r2.ux;
       const m = lerp(a, b, 0.5);
       if ((mid.x - m.x) * nx + (mid.y - m.y) * ny < 0) {
         nx = -nx;
@@ -4294,7 +4399,7 @@
           box(p0, p1, postW, 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
         }
       }
-      capRuns.push({ index: runs.indexOf(r), nx, ny, dirx, diry, shift, start: toPlan(-postW / 2 - 25), end: toPlan(slopeLen + postW / 2 + 25) });
+      capRuns.push({ index: runs.indexOf(r2), nx, ny, dirx, diry, shift, start: toPlan(-postW / 2 - 25), end: toPlan(slopeLen + postW / 2 + 25) });
     }
     const meet = (p, d, q, e) => {
       const cross = d.x * e.y - d.y * e.x;
@@ -4361,7 +4466,7 @@
       }
     });
     faces.sort((p, q) => p.depth - q.depth);
-    const all = runs.flatMap((r) => [r.a, r.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]);
+    const all = runs.flatMap((r2) => [r2.a, r2.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]);
     const xs = all.map((p) => p.sx);
     const ys = all.map((p) => p.sy);
     const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1e3);

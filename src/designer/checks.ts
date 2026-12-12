@@ -1,4 +1,5 @@
 import { evenSlatCount, evenSlatGap, punchedCount, punchedEndGap } from "./formula";
+import { spanMax } from "./spans";
 import { stairOpening, type ResolvedSegment } from "./stairs";
 import type { BarrierRule, BayDrawing, DesignInput, DesignWarning, SystemDef } from "./types";
 
@@ -302,5 +303,19 @@ export function complianceWarnings(
     });
   }
 
+  // Unex maximum post centres (S max) for the loading class and design wind speed.
+  if (input.loadingClass) {
+    const span = spanMax(system.code, input);
+    if (span.ok) {
+      const widest = Math.max(0, ...bays.map((bay) => bay.widthMm * Math.cos((bay.pitchDeg * Math.PI) / 180)));
+      if (widest > span.maxMm + 0.5) {
+        warnings.push({ severity: "warning", code: "post-centres", message: `Post centres up to ${Math.round(widest)} mm exceed the Unex ${span.spec} maximum of ${span.maxMm} mm (${span.note}). Add posts, or check the fixing specification. Warning only.` });
+      } else {
+        warnings.push({ severity: "info", code: "post-centres", message: `Post centres are within the Unex ${span.spec} maximum of ${span.maxMm} mm (${span.note}). Also check the fixing specification.` });
+      }
+    } else if (span.reason !== "no table") {
+      warnings.push({ severity: "info", code: "post-centres", message: span.reason });
+    }
+  }
   return warnings;
 }

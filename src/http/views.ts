@@ -97,6 +97,8 @@ export function designerView(opts: {
           ${shape.post ? box("Post", `<select name="post" ${lock}>${codeChoices(POSTS, input.postProfile)}</select>`) : hidden("post", input.postProfile)}
           ${shape.glass ? glassFields(opts.fills, input, shape, lock) : hiddenGlass(input)}
           ${box("Finish", `<select name="finish" ${lock}>${choices(FINISHES, input.finishGroup)}</select>`)}
+          ${box("Loading class", `<select name="loading_class" ${lock}>${option("", "Don't check post centres", !input.loadingClass)}${option("N07", "N07C / N07R", input.loadingClass === "N07")}${option("N03R", "N03R", input.loadingClass === "N03R")}${option("NPF", "Not preventing falls", input.loadingClass === "NPF")}</select>`, "Checks the bay widths against the Unex maximum post centres (S max) where the style has a table.")}
+          ${box("Design wind speed (m/s)", `<input name="wind_speed" value="${input.windSpeedMs ?? ""}" inputmode="decimal" ${lock}>`, "From the wind zone, manual pp63-64. Not needed for N03R.")}
           ${colourField(input, lock)}
         </div>
       </section>

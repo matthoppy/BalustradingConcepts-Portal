@@ -643,19 +643,18 @@ export function jobFormHtml(opts: {
         ${field("Status", `<select name="status">${JOB_STATUSES.map((code) => `<option value="${code}" ${code === (job?.status || "lead") ? "selected" : ""}>${esc(statusLabel(code))}</option>`).join("")}</select>`)}
         ${field("Lead source", `<select name="lead_source">${options(LEAD_SOURCES.map(([code, label]) => [code, label || "—"]), job?.lead_source || "")}</select>`)}
         ${field("Salesperson", `<select name="assignee_id">${options(staffPairs, job?.assignee_id ? String(job.assignee_id) : "")}</select>`)}
-        ${field("Priority", `<select name="priority">${options([["low", "Low"], ["normal", "Normal"], ["high", "High"]], job?.priority || "normal")}</select>`)}
         ${field("Tags", text("tags", job?.tags ?? ""))}
-        ${field("Customer order number", text("customer_ref", job?.customer_ref ?? ""))}
+        ${field("Customer's own PO number", text("customer_ref", job?.customer_ref ?? "", 'placeholder="Optional, only if the customer gives you one"'))}
         ${field("Variation", text("variation_code", job?.variation_code ?? ""))}
         ${field("Region", text("region", region, 'placeholder="Leave blank to take it from the site"'))}
       </div>
       ${region && derived && region !== derived ? `<p class="muted">From the address: ${esc(derived)}</p>` : ""}
-      ${job ? `<p class="muted">Job number ${esc(job.number)}</p>` : `<p class="muted">A job number is assigned when you save.</p>`}
+      ${job ? `<p class="muted">Job number ${esc(job.number)}</p>` : `<p class="muted">The job number (BC-00001 style) and customer code are given automatically when you save. Quote and purchase order numbers are given automatically too.</p>`}
     </fieldset>
     <fieldset>
       <legend>Customer</legend>
       <div class="grid">
-        ${field("Customer code", text("customer_code", customer?.code ?? "", 'placeholder="Blank assigns C00001 style"'))}
+        ${field("Customer code", text("customer_code", customer?.code ?? "", 'readonly class="readonly" placeholder="Assigned automatically" title="Given automatically when the customer is saved"'))}
         ${field("Company or person", `<select name="kind">${options([["person", "Person"], ["company", "Company"]], customer?.kind === "company" ? "company" : "person")}</select>`)}
         ${field("Class", `<select name="class_code">${options(CLASS_OPTIONS.map(([code, label]) => [code, label]), customer?.class_code || "retail")}</select>`)}
         ${field("Main contact", text("main_contact", customer?.main_contact ?? ""))}
@@ -935,7 +934,7 @@ export function customerFormHtml(action: string, customer: CustomerRecord | null
   const staffPairs: Array<[string, string]> = [["", "—"], ...staff.map((person) => [String(person.id), person.name] as [string, string])];
   return `<form method="post" action="${esc(action)}" class="card grid">
     ${field("Name", text("name", customer?.name ?? "", "required"))}
-    ${field("Customer code", text("customer_code", customer?.code ?? ""))}
+    ${field("Customer code", text("customer_code", customer?.code ?? "", 'readonly class="readonly" placeholder="Assigned automatically"'))}
     ${field("Company or person", `<select name="kind">${options([["person", "Person"], ["company", "Company"]], customer?.kind === "company" ? "company" : "person")}</select>`)}
     ${field("Class", `<select name="class_code">${options(CLASS_OPTIONS.map(([code, label]) => [code, label]), customer?.class_code || "retail")}</select>`)}
     ${field("Main contact", text("main_contact", customer?.main_contact ?? ""))}

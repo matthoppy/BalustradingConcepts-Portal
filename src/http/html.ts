@@ -240,6 +240,7 @@ h2 { font-size:1rem; margin:0 0 .6rem; }
 .ta-item:hover, .ta-item.active { background:var(--brand-soft); }
 .ta-empty { padding:.45rem .6rem; }
 .ta-state { margin:.25rem 0 0; font-size:.8rem; }
+input.readonly, input[readonly] { background:#f3f5f8; color:var(--muted); }
 .orbit3d { margin:0 0 .9rem; padding:.6rem; }
 .orbit3d figcaption { display:flex; justify-content:space-between; align-items:center; font-weight:600; margin-bottom:.4rem; }
 .orbit-canvas { touch-action:none; cursor:grab; user-select:none; border-radius:10px; overflow:hidden; }

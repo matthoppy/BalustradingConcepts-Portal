@@ -1,0 +1,28 @@
+# Designer rules (from Matt's render reviews, Dec 2026)
+
+These are the business's rules for how the designer measures, sets out, cuts and draws. Code and tests should follow them. Change them only with Matt's OK.
+
+## Stairs (Ascot / Windsor raked)
+- Measure stairs on the surface: by steps, each step, or stringer rise + going. Heights are from FFL, not the pitch line.
+- Stair fixing varies by job (stringer top fix, tread, etc). A stringer top-fix plate is flat 12 mm, 115 x 90, parallel to the stringer; only the screw holes are angled. Post feet and tops are cut to the pitch.
+- The VRL3 bottom rail butts the post face, cut plumb. It never runs behind or through a post. Balusters are cut to the pitch at both ends.
+- Baluster gaps are measured horizontally (level), not along the rail, and must be under 100: post face to first baluster, and between balusters. Use the fewest balusters that pass.
+- A top landing can follow the rake; only the bottom rail doglegs. On that landing use unpunched VRL3, drilled at the stair's level spacing.
+- Keep the set-out roughly even each side of P2 (about 10 mm difference is fine) while making the P1 gap smaller.
+- "Both sides of the stair" (x 2) doubles every quantity.
+- Rails stop at post faces.
+
+## Top cap
+- The cap always overhangs the end posts by default: 25 mm past the post face. This replaces the V6 rule (20 mm short of the post centre).
+- Free ends are cut square, also on a rake, and take end caps.
+- At a building end the cap overhangs but keeps the wall clearance.
+- At deck corners the cap is mitred 45°, with its length to the long point. The inner top rail turns the corner on corner pieces made up and cut to size on site.
+
+## Face-fix decks
+- Measure along the deck edge, corner to corner or to the house.
+- Corners are split posts: two posts, each 50 mm in from the corner to the edge of the post. The post at the house is 50 mm off the wall to its edge.
+- Siena has no bottom rail; its gap chip reads "under the glass".
+
+## Drawings
+- Show renders to Matt and get his OK before anything goes live. Drawings show the powder coat colour.
+- A run with corners gets a 3D view: the cap is mitred and sits over the posts, and face-fix posts run down the fascia on every face.

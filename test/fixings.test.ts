@@ -46,3 +46,24 @@ describe("Unex fixing specification S max", () => {
     expect(msg?.message).toContain("890");
   });
 });
+
+describe("side fixed post blanks (Unex NZBAL-B12.0)", () => {
+  const qty = (r: any, code: string) => r.lines.filter((l: any) => l.code === code).reduce((a: number, l: any) => a + l.qty, 0);
+  it("Avon face fix on VPH2 gets a VAP blank and 2 screws per post", () => {
+    const avon = getSystem("avon")!;
+    const r = design(avon, { ...avon.defaults, wallEnds: 0, plaMm: 0, sections: [{ lengthMm: 2600 }], posts: 3, fixing: "face", substrate: "timber" } as any);
+    expect(qty(r, "VAP")).toBe(3);
+    expect(qty(r, "AAPS")).toBe(0);
+  });
+  it("Spectra face fix on APS gets an AAPS blank with 4 x FV10-45.T1", () => {
+    const sp = getSystem("spectra")!;
+    const r = design(sp, { ...sp.defaults, wallEnds: 0, plaMm: 0, sections: [{ lengthMm: 2600 }], posts: 3, fixing: "face", substrate: "timber" } as any);
+    expect(qty(r, "AAPS")).toBe(3);
+    expect(qty(r, "FV10-45.T1")).toBe(12);
+  });
+  it("top fix gets no blank", () => {
+    const sp = getSystem("spectra")!;
+    const r = design(sp, { ...sp.defaults, wallEnds: 0, plaMm: 0, sections: [{ lengthMm: 2600 }], posts: 3 } as any);
+    expect(qty(r, "AAPS")).toBe(0);
+  });
+});

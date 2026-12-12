@@ -71,6 +71,12 @@ function plates(): Rule[] {
     { id: "plate-same", scope: "run", group: "hardware", productFrom: "inlinePlate", description: "Base plate", qty: "posts", when: 'inlinePlate != "NONE" && inlinePlate == cornerPlate', unit: "each" },
     { id: "plate-inline", scope: "run", group: "hardware", productFrom: "inlinePlate", description: "Base plate", qty: "posts - corners", when: 'inlinePlate != "NONE" && inlinePlate != cornerPlate && (posts - corners) > 0', unit: "each" },
     { id: "plate-corner", scope: "run", group: "hardware", productFrom: "cornerPlate", description: "Corner base plate", qty: "corners", when: 'cornerPlate != "NONE" && cornerPlate != inlinePlate && corners > 0', unit: "each" },
+    // Unex NZBAL-B12.0 side fixed post connections: the post foot is closed with a blank (5 mm drain hole).
+    { id: "blank-vam", scope: "run", group: "hardware", code: "VAM", description: "Post blank (side fixed, 5 mm drain hole)", qty: "posts", when: 'fixing == "face" && inlinePlate == "NONE" && postProfile == "VPM2"', unit: "each", notes: "Unex side fixed post connections: VAM blank, 2 x FV10-19.T1." },
+    { id: "blank-vap", scope: "run", group: "hardware", code: "VAP", description: "Post blank (side fixed, 5 mm drain hole)", qty: "posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "VPH2" || postProfile == "VPE")', unit: "each", notes: "Unex side fixed post connections and DKF page: VAP blank for VPH2 and VPE, 2 x FV10-19.T1." },
+    { id: "blank-vap-screw", scope: "run", group: "hardware", code: "FV10-19.T1", description: "Screw, post blank", qty: "2 * posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "VPM2" || postProfile == "VPH2" || postProfile == "VPE")', unit: "each" },
+    { id: "blank-aaps", scope: "run", group: "hardware", code: "AAPS", description: "Post blank (side mounted recess post, carries the AIA insert)", qty: "posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "APS" || postProfile == "APS2")', unit: "each", notes: "Unex p165: AAPS must be fixed with 4 screws. Mill two 5 x 5 drain slots in the post webbing at blank level." },
+    { id: "blank-aaps-screw", scope: "run", group: "hardware", code: "FV10-45.T1", description: "Screw, AAPS post blank (4 per blank)", qty: "4 * posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "APS" || postProfile == "APS2")', unit: "each" },
   ];
 }
 

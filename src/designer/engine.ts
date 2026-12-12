@@ -210,6 +210,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     pla: input.plaMm || 0,
     postLength: postCutMm(input, system),
     fixing: input.fixing,
+    substrate: input.substrate || "",
     postProfile: input.postProfile,
     capProfile: input.capProfile,
     glassCode: input.glassCode,

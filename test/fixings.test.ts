@@ -73,12 +73,12 @@ describe("chemset on concrete top fix", () => {
   it("Spectra top fix on concrete gets 1 cartridge and 2 nozzles", () => {
     const sp = getSystem("spectra")!;
     const r = design(sp, { ...sp.defaults, wallEnds: 0, plaMm: 0, sections: [{ lengthMm: 2600 }], posts: 3, fixing: "top", substrate: "concrete" } as any);
-    expect(qty(r, "CHEMSET")).toBe(1);
-    expect(qty(r, "CHEMSET-NOZZLE")).toBe(2);
+    expect(qty(r, "TEC5")).toBe(1);
+    expect(qty(r, "TEN2")).toBe(2);
   });
   it("timber gets none", () => {
     const sp = getSystem("spectra")!;
     const r = design(sp, { ...sp.defaults, wallEnds: 0, plaMm: 0, sections: [{ lengthMm: 2600 }], posts: 3, fixing: "top", substrate: "timber" } as any);
-    expect(qty(r, "CHEMSET")).toBe(0);
+    expect(qty(r, "TEC5")).toBe(0);
   });
 });

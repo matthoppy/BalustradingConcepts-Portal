@@ -156,15 +156,24 @@ function livePlan(system: SystemDef, input: DesignInput, result: DesignResult | 
 
 function colourField(input: DesignInput, lock: string): string {
   const hex = colourHex(input.colourName, input.finishGroup);
-  const list = POWDER_COATS.map((coat) => `<option value="${esc(coat.name)}"></option>`).join("");
-  const chips = POWDER_COATS.map(
-    (coat) => `<button type="button" class="swatch" data-colour="${esc(coat.name)}" title="${esc(coat.name)}" style="background:${coat.hex}" ${lock}></button>`,
-  ).join("");
+  const list = POWDER_COATS.map((coat) => `<option value="${esc(coat.name)}">${esc(coat.category.replace("PC", "P"))} ${esc(coat.finish)}</option>`).join("");
+  const groups: Array<[string, string]> = [["PC1", "P1 standard"], ["PC2", "P2"], ["PC3", "P3"]];
+  const chips = groups
+    .map(([cat, label]) => {
+      const row = POWDER_COATS.filter((coat) => coat.category === cat)
+        .map(
+          (coat) =>
+            `<button type="button" class="swatch" data-colour="${esc(coat.name)}" data-cat="${cat}" title="${esc(`${coat.name} (${label}, ${coat.finish}, ${coat.code})`)}" style="background:${coat.hex}" ${lock}></button>`,
+        )
+        .join("");
+      return `<div class="swatch-group"><small>${label}</small>${row}</div>`;
+    })
+    .join("");
   return `<div class="colour-field"><label>Powder coat colour</label>
     <div class="row"><span class="swatch big" id="colour-swatch" style="background:${hex}"></span><input name="colour" list="coat-list" value="${esc(input.colourName ?? "")}" placeholder="For example Ironsand" ${lock}></div>
     <datalist id="coat-list">${list}</datalist>
     <div class="swatches noprint">${chips}</div>
-    <p class="help">Unex P1 standard range. Any other name or a #hex code also works. Shades on screen are a guide only.</p></div>`;
+    <p class="help">Unex colour list, 1 Oct 2026. Picking a P2 or P3 colour sets the finish so it prices right. Colours not listed are POA. Shades on screen are a guide only.</p></div>`;
 }
 
 function liveDrawing(system: SystemDef, input: DesignInput, result: DesignResult | null): string {
@@ -454,13 +463,21 @@ const BUILDER_SCRIPT = `<script>
     if (!input) return;
     input.value = chip.dataset.colour;
     if (swatch) swatch.style.background = chip.style.background;
+    setFinish(chip.dataset.cat);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   form?.querySelector('[name="colour"]')?.addEventListener("input", (event) => {
     const value = event.target.value.trim().toLowerCase();
     const chip = [...form.querySelectorAll("[data-colour]")].find((item) => item.dataset.colour.toLowerCase() === value);
     if (swatch) swatch.style.background = chip ? chip.style.background : (/^#[0-9a-f]{6}$/.test(value) ? value : "#2f3a42");
+    if (chip) setFinish(chip.dataset.cat);
   });
+  function setFinish(cat) {
+    const finish = form?.querySelector('[name="finish"]');
+    if (!finish || !cat || finish.value === cat) return;
+    finish.value = cat;
+    finish.dispatchEvent(new Event("change", { bubbles: true }));
+  }
   joins();
   redraw();
 })();

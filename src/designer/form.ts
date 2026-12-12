@@ -13,12 +13,12 @@ export const SUBSTRATES: Array<[string, string]> = [
 
 export const FINISHES: Array<[string, string]> = [
   ["MILL", "Mill"],
-  ["PC1", "Powder coat"],
-  ["PC2", "Powder coat, second colour"],
-  ["PC3", "Powder coat, third colour"],
-  ["ANO1", "Anodised"],
-  ["ANO2", "Anodised, second"],
-  ["ANO3", "Anodised, third"],
+  ["PC1", "Powder coat P1 (standard)"],
+  ["PC2", "Powder coat P2"],
+  ["PC3", "Powder coat P3"],
+  ["ANO1", "Anodised A1 (12 mic natural)"],
+  ["ANO2", "Anodised A2 (20/25 mic natural, 12 mic bronze)"],
+  ["ANO3", "Anodised A3 (20 mic bronze, 25 mic black or champagne)"],
 ];
 
 export const CAPS = ["PRR", "VRE", "VRR", "VRT", "CRT", "CRR"];

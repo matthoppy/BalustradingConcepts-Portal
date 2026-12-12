@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getSystem } from "../src/designer/catalogue";
 import { design } from "../src/designer/engine";
-import { colourHex, POWDER_COATS } from "../src/designer/profiles";
+import { coatCategory, colourHex, POWDER_COATS } from "../src/designer/profiles";
 import { applySurface, parseSteps, stepsText } from "../src/designer/stairs";
 import { renderElevation, renderPlan } from "../src/designer/svg";
 import type { DesignInput } from "../src/designer/types";
@@ -118,7 +118,13 @@ describe("measuring the surface", () => {
 
 describe("powder coat colour", () => {
   it("uses the Unex P1 range, a typed hex, or mill grey", () => {
-    expect(POWDER_COATS).toHaveLength(26);
+    expect(POWDER_COATS.filter((coat) => coat.category === "PC1")).toHaveLength(26);
+    expect(POWDER_COATS.filter((coat) => coat.category === "PC2")).toHaveLength(19);
+    expect(POWDER_COATS.filter((coat) => coat.category === "PC3")).toHaveLength(18);
+    expect(new Set(POWDER_COATS.map((coat) => coat.name.toLowerCase())).size).toBe(POWDER_COATS.length);
+    expect(coatCategory("Ironsand")).toBe("PC1");
+    expect(coatCategory("ironsand ptx")).toBe("PC2");
+    expect(coatCategory("Windsor Grey")).toBe("PC3");
     expect(colourHex("ironsand", "PC1")).toBe(POWDER_COATS.find((coat) => coat.name === "Ironsand")?.hex);
     expect(colourHex("#AABBCC", "PC1")).toBe("#aabbcc");
     expect(colourHex("", "MILL")).toBe("#b8bcbf");

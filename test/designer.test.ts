@@ -89,7 +89,7 @@ describe("Avon worked example, item 242778", () => {
     expect(qty(result, "PZT", 993)).toBe(2);
     expect(qty(result, "AIR")).toBe(8);
     const glass = result.lines.find((item) => item.group === "glass");
-    expect(glass?.widthMm).toBe(825);
+    expect(glass?.widthMm).toBe(883); // V6 had 825; Matt: 20 mm post face to glass each side, less 2 clearance;
     expect(glass?.heightMm).toBe(898); // V6 quote had 914; Unex geometry (Matt, 12 Dec) gives 1000 - 88 - 28 + 14;
     expect(glass?.qty).toBe(4);
   });
@@ -540,12 +540,12 @@ describe("stairs", () => {
     expect(result.panes).toHaveLength(2);
     const pane = result.panes[0]!;
     expect(pane.shape).toBe("parallelogram");
-    expect(pane.widthMm).toBe(850);
+    expect(pane.widthMm).toBe(908);
     expect(pane.heightMm).toBe(898);
     expect(pane.pitchDeg).toBe(32);
     const rad = (32 * Math.PI) / 180;
-    expect(pane.outline[1]?.x).toBeCloseTo(850 * Math.cos(rad), 1);
-    expect(pane.outline[1]?.y).toBeCloseTo(850 * Math.sin(rad), 1);
+    expect(pane.outline[1]?.x).toBeCloseTo(908 * Math.cos(rad), 1);
+    expect(pane.outline[1]?.y).toBeCloseTo(908 * Math.sin(rad), 1);
     expect(pane.outline[3]).toEqual({ x: 0, y: 898 });
     const dxf = paneToDxf(pane, "BC-00001_P1");
     expect(dxf).toContain("\nCUT\n");
@@ -556,7 +556,7 @@ describe("stairs", () => {
     const pdf = Buffer.from(glassOrderPdf({ jobNumber: "BC-00001", orderDate: "2026-12-09", panes: result.panes }));
     expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
     expect(pdf.toString("latin1")).toContain("BC-00001");
-    expect(pdf.toString("latin1")).toContain("850");
+    expect(pdf.toString("latin1")).toContain("908");
     expect(pdf.toString("latin1")).toContain("parallelogram");
   });
 });
@@ -1105,5 +1105,17 @@ describe("glass heights from the post top (Matt, 12 Dec 2026)", () => {
     expect(r.lines.find((l) => l.group === "glass")?.heightMm).toBe(820);
     expect(r.lines.find((l) => l.code === "AIR")?.lengthMm).toBe(89);
     expect(r.lines.find((l) => l.code === "AIA")?.lengthMm).toBe(70);
+  });
+});
+
+describe("glass widths (Matt, 12 Dec 2026)", () => {
+  const job = { heightMm: 1000, gapMm: 0, fixing: "top" as const, substrate: "concrete", posts: 2, sections: [{ lengthMm: 1050, pitchDeg: 0, bays: 1 }] };
+  it("Spectra glass goes 7.5 into each APS post, less 2 clearance", () => {
+    const s = getSystem("spectra")!;
+    const r = design(s, { ...s.defaults, ...job, postProfile: "APS" } as any);
+    const bay = Number(r.lines.find((l) => l.group === "glass")?.widthMm);
+    const avon = design(getSystem("avon")!, { ...getSystem("avon")!.defaults, ...job } as any);
+    // Same post centres: Spectra = centres - 50 + 15 - 2, Avon = centres - 50 - 40 - 2.
+    expect(bay - Number(avon.lines.find((l) => l.group === "glass")?.widthMm)).toBe(55);
   });
 });

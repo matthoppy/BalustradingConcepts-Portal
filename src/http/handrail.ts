@@ -12,7 +12,7 @@ export const HANDRAIL_FAMILIES: Array<[HandrailFamily, string]> = [
 
 const ENDS: Array<[HandrailEnd, string]> = [
   ["cap", "End cap"],
-  ["return", "Return to wall"],
+  ["return", "Return to wall (commercial)"],
   ["wall", "Into a wall"],
 ];
 
@@ -87,7 +87,7 @@ export function handrailPage(
 ): string {
   const first = !("family" in q);
   const runRows = Array.from({ length: RUN_ROWS }, (_, i) => {
-    const ext = first ? "1" : (q[`ext${i}`] ?? "");
+    const ext = q[`ext${i}`] ?? "";
     const v = (name: string, fallback = "") => esc(q[`${name}${i}`] ?? fallback);
     return `<tr>
       <td>Run ${i + 1}</td>
@@ -111,9 +111,9 @@ export function handrailPage(
       <div><label>Rail height, mm</label><input name="height" inputmode="numeric" value="${esc(String(input.heightMm))}"><p class="help">900 to 1000 above the floor or stair pitch line.</p></div>
       <div><label><input type="checkbox" name="install" value="1"${input.install ? " checked" : ""}> Supply and install</label><p class="help">Install is an estimate until measured.</p></div>
     </div>
-    <div style="overflow-x:auto"><table><thead><tr><th></th><th>Entered as</th><th>Length, mm</th><th>Pitch, °</th><th>Risers</th><th>Rise each</th><th>Going each</th><th>Start</th><th>End</th><th>300 ext.</th></tr></thead>
+    <div style="overflow-x:auto"><table><thead><tr><th></th><th>Entered as</th><th>Length, mm</th><th>Pitch, °</th><th>Risers</th><th>Rise each</th><th>Going each</th><th>Start</th><th>End</th><th>300 ext. (2 bends)</th></tr></thead>
     <tbody>${runRows}</tbody></table></div>
-    <p class="help">Flat: length. Steps: risers, rise and going (the rail follows the nosing line). Stringer / pitch line: length along the slope and the pitch.</p>
+    <p class="help">Flat: length. Steps: risers, rise and going (the pitch line runs through the nosings down to the bottom floor). A straight rail is the default; extensions and returns add bends, which cost extra. Stringer / pitch line: length along the slope and the pitch.</p>
     <p><button type="submit">Price it</button></p>
   </form>`;
 

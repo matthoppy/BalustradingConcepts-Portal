@@ -15,14 +15,32 @@ export type HandrailFamily = "wall" | "post-vre" | "post-round";
 /** How a run finishes at each end. */
 export type HandrailEnd = "cap" | "return" | "wall";
 
-/** Round tube sizes offered for the rail. Codes are the price book tubes, to be confirmed with Paynes. */
+/**
+ * Round tube offered for the rail (Matt, 12 Dec 2026): 38 mm and 51 mm are satin
+ * stainless, 44.5 mm is aluminium that we powder coat. The stainless codes are
+ * placeholders with no price yet; the aluminium code is the price book tube.
+ */
 export type TubeSize = "38" | "44" | "51";
 
-export const TUBES: Record<TubeSize, { code: string; odMm: number; label: string }> = {
-  "38": { code: "TU8610", odMm: 38.1, label: "38 mm round tube" },
-  "44": { code: "TU8620", odMm: 44.45, label: "44.5 mm round tube" },
-  "51": { code: "TU8248", odMm: 50.8, label: "51 mm round tube" },
+export interface TubeChoice {
+  code: string;
+  odMm: number;
+  label: string;
+  material: "stainless" | "aluminium";
+}
+
+export const TUBES: Record<TubeSize, TubeChoice> = {
+  "38": { code: "HR-SS38-M", odMm: 38.1, label: "38 mm stainless tube, satin", material: "stainless" },
+  "44": { code: "TU8620", odMm: 44.45, label: "44.5 mm aluminium tube, powder coated", material: "aluminium" },
+  "51": { code: "HR-SS51-M", odMm: 50.8, label: "51 mm stainless tube, satin", material: "stainless" },
 };
+
+/** Unex stocks LRR bends at these angles; the nearest is used for a 44.5 mm rail. */
+const UNEX_BENDS = [30, 32, 34, 36, 45];
+export function unexBendCode(pitchDeg: number): string {
+  const nearest = UNEX_BENDS.reduce((best, a) => (Math.abs(a - pitchDeg) < Math.abs(best - pitchDeg) ? a : best), UNEX_BENDS[0]);
+  return `LRR-B0${nearest}`;
+}
 
 /** A flight as counted on site. The rail follows the line of the nosings. */
 export interface StairSteps {
@@ -33,11 +51,12 @@ export interface StairSteps {
 }
 
 /**
- * Plan length and rise of the nosing line: from the first nosing to the landing
- * nosing there is one going and one rise fewer than the riser count.
+ * Plan length and rise of the pitch line. It runs through the nosings and carries on
+ * down to the bottom floor (Matt, 12 Dec 2026), so it covers one going and one rise
+ * per riser, starting one going out from the bottom riser.
  */
 export function stepsToRun(steps: StairSteps): { lengthMm: number; riseMm: number } {
-  const n = Math.max(0, Math.round(steps.risers) - 1);
+  const n = Math.max(0, Math.round(steps.risers));
   return { lengthMm: n * steps.goingMm, riseMm: n * steps.riseMm };
 }
 
@@ -54,7 +73,10 @@ export interface HandrailRun {
   riseMm: number;
   startEnd: HandrailEnd;
   endEnd: HandrailEnd;
-  /** Add the D1 horizontal extension at the top and bottom of a stair. */
+  /**
+   * Level 300 mm extensions at the top and bottom of a stair. Each one is a bend in the
+   * tube and costs extra, so the default is a straight rail.
+   */
   extensions: boolean;
   /** Set when the run was entered as steps. Used for the drawing and the step checks. */
   steps?: StairSteps;
@@ -103,6 +125,8 @@ export interface HandrailParams {
   baseplateCode: string;
   postTopFlatCode: string;
   postTopSlopeCode: string;
+  /** Bend in a stainless tube, each (placeholder component). */
+  stainlessBendCode: string;
   /** Powder coat on mill tube, cost per metre (placeholder component). */
   coatCode: string;
   /** Wall plugs / screws per bracket (placeholder component). */
@@ -139,6 +163,7 @@ export const HANDRAIL_DEFAULTS: HandrailParams = {
   baseplateCode: "BSHR",
   postTopFlatCode: "LRTT.P1",
   postTopSlopeCode: "LSST2.P1",
+  stainlessBendCode: "HR-BEND-SS",
   coatCode: "HR-COAT-M",
   bracketFixingCode: "HR-FIX-WALL",
   anchorCode: "HR-ANCHOR-M10",
@@ -223,6 +248,9 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
   let joiners = 0;
   const ends: Record<HandrailEnd, number> = { cap: 0, return: 0, wall: 0 };
   const postCuts = new Map<number, number>();
+  const bends = new Map<string, number>();
+  const roundRail = input.family !== "post-vre";
+  const stainless = input.family === "wall" && tube.material === "stainless";
   let slopeTops = 0;
   let flatTops = 0;
 
@@ -243,7 +271,11 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
       warnings.push({ code: "steps", message: `${label}: rise ${run.steps.riseMm} / going ${run.steps.goingMm} mm looks outside the usual stair limits. Check the measurements.` });
     }
     if (isStair && !run.extensions) {
-      warnings.push({ code: "extensions", message: `${label}: no 300 mm extensions. Accessible stairs need them at both ends.` });
+      warnings.push({ code: "extensions", message: `${label}: straight rail, no 300 mm extensions. Accessible and commercial stairs need them at both ends.` });
+    }
+    if (isStair && run.extensions && roundRail) {
+      const code = stainless ? params.stainlessBendCode : unexBendCode(pitch);
+      bends.set(code, (bends.get(code) ?? 0) + 2);
     }
 
     const railCode =
@@ -304,7 +336,9 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     // A wall end uses an extra bracket at the very end; brackets already include both ends.
     add({ group: "hardware", code: params.wallBracketCode, description: "Wall bracket", qty: brackets, unit: "each", category: "hardware" });
     add({ group: "hardware", code: params.bracketFixingCode, description: "Bracket fixings (set per bracket)", qty: brackets, unit: "each", category: "hardware" });
-    add({ group: "hardware", code: params.coatCode, description: "Powder coat rail, per metre", qty: Math.ceil(railMm / 1000), unit: "m", category: "hardware" });
+    if (tube.material === "aluminium") {
+      add({ group: "hardware", code: params.coatCode, description: "Powder coat rail, per metre", qty: Math.ceil(railMm / 1000), unit: "m", category: "hardware" });
+    }
   } else {
     for (const [cut, qty] of postCuts) {
       add({ group: "cut", code: params.postCode, description: "Post APS2", qty, unit: "mm", lengthMm: cut, category: "aluminium", role: "post" });
@@ -319,8 +353,11 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
 
   const capCode = input.family === "post-vre" ? params.endCapVreCode : params.endCapRoundCode;
   add({ group: "hardware", code: capCode, description: "Rail end cap", qty: ends.cap + ends.return, unit: "each", category: "hardware" });
+  for (const [code, qty] of bends) {
+    add({ group: "hardware", code, description: "Bend in the rail for a level extension", qty, unit: "each", category: "hardware" });
+  }
   if (input.family !== "post-vre") {
-    add({ group: "hardware", code: params.returnBendCode, description: "90° bend for a return to the wall", qty: ends.return, unit: "each", category: "hardware" });
+    add({ group: "hardware", code: stainless ? params.stainlessBendCode : params.returnBendCode, description: "90° bend for a return to the wall (commercial)", qty: ends.return, unit: "each", category: "hardware" });
     add({ group: "hardware", code: params.wallEndCode, description: "Wall connector at a wall end", qty: ends.wall, unit: "each", category: "hardware" });
   } else {
     add({ group: "hardware", code: params.vreWallPlateCode, description: "VRE wallplate at a wall end", qty: ends.wall, unit: "each", category: "hardware" });

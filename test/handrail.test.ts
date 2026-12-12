@@ -41,6 +41,7 @@ describe("wall rail", () => {
     expect(qty(r, "HR-BRKT-WALL")).toBe(10);
     expect(qty(r, "LRWC.P1")).toBe(1); // one wall end
     expect(qty(r, "LRR-B090")).toBe(2);
+    expect(qty(r, "LRR-B036")).toBe(2); // 36.9° stair, two level extensions
     expect(qty(r, "LCS")).toBe(3); // two returns + one cap
     expect(qty(r, "HR-COAT-M")).toBe(8);
     expect(r.warnings).toEqual([]);
@@ -100,8 +101,8 @@ describe("checks and pricing", () => {
 });
 
 describe("stair entry and tube choice", () => {
-  it("steps follow the nosing line: one going and rise fewer than the risers", () => {
-    expect(stepsToRun({ risers: 13, riseMm: 175, goingMm: 280 })).toEqual({ lengthMm: 3360, riseMm: 2100 });
+  it("the pitch line runs down to the bottom floor: one going and one rise per riser", () => {
+    expect(stepsToRun({ risers: 13, riseMm: 175, goingMm: 280 })).toEqual({ lengthMm: 3640, riseMm: 2275 });
   });
   it("a stringer length and pitch give the same run", () => {
     expect(pitchToRun(4000, 30)).toEqual({ lengthMm: 3464, riseMm: 2000 });
@@ -115,12 +116,16 @@ describe("stair entry and tube choice", () => {
       mode3: "steps", n3: "13",
     });
     expect(input.tube).toBe("38");
-    expect(input.runs.map((r) => [r.lengthMm, r.riseMm])).toEqual([[2000, 0], [3360, 2100], [3464, 2000]]);
+    expect(input.runs.map((r) => [r.lengthMm, r.riseMm])).toEqual([[2000, 0], [3640, 2275], [3464, 2000]]);
     expect(input.runs[1].steps?.risers).toBe(13);
   });
   it("prices the chosen tube on a wall rail and keeps 44.5 on Unex post tops", () => {
-    const wall = designHandrail({ ...job("wall", [flat]), tube: "38" });
-    expect(qty(wall, "TU8610")).toBe(1);
+    const wall = designHandrail({ ...job("wall", [flat, stair]), tube: "38" });
+    expect(qty(wall, "HR-SS38-M")).toBe(2);
+    expect(qty(wall, "HR-COAT-M")).toBe(0); // stainless is not powder coated
+    expect(qty(wall, "HR-BEND-SS")).toBe(2 + 2); // two extensions, two returns
+    const straight = designHandrail({ ...job("wall", [{ ...stair, extensions: false }]), tube: "44" });
+    expect(straight.lines.some((l) => l.code.startsWith("LRR-B"))).toBe(false);
     const big = designHandrail({ ...job("wall", [flat]), tube: "51" });
     expect(big.warnings.map((w) => w.code)).toContain("grasp");
     const post = designHandrail({ ...job("post-round", [flat]), tube: "38" });

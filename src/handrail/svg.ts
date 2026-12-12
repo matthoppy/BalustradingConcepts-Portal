@@ -30,10 +30,14 @@ export function runSvg(
 
   let ground: string;
   if (run.steps && R > 0) {
-    const n = Math.max(1, Math.round(run.steps.risers) - 1);
-    let d = `M ${X(-ext - pad / 2)} ${Y(-run.steps.riseMm)} L ${X(0)} ${Y(-run.steps.riseMm)} L ${X(0)} ${Y(0)}`;
-    for (let i = 0; i < n; i++) {
-      d += ` L ${X((i + 1) * run.steps.goingMm)} ${Y(i * run.steps.riseMm)} L ${X((i + 1) * run.steps.goingMm)} ${Y((i + 1) * run.steps.riseMm)}`;
+    // The pitch line starts on the bottom floor, one going out from the first riser.
+    const g = run.steps.goingMm;
+    const r = run.steps.riseMm;
+    const n = Math.max(1, Math.round(run.steps.risers));
+    let d = `M ${X(-ext - pad / 2)} ${Y(0)} L ${X(g)} ${Y(0)}`;
+    for (let i = 1; i <= n; i++) {
+      d += ` L ${X(i * g)} ${Y(i * r)}`;
+      if (i < n) d += ` L ${X((i + 1) * g)} ${Y(i * r)}`;
     }
     d += ` L ${X(L + ext + pad / 2)} ${Y(R)}`;
     ground = `<path d="${d}" fill="none" stroke="#6b7280" stroke-width="${sw}"/>

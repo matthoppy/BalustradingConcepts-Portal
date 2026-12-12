@@ -3,7 +3,7 @@ import { evalBool, evalNumber, punchedCount, type FormulaContext } from "./formu
 import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
 import { capSize, colourHex, infillWidthMm } from "./profiles";
-import { endCapFor, plateFootprintMm, resolvePlates } from "./plates";
+import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
 import { applySurface, paneOutline, postTopSchedule, resolveSegments, roundAngle, surfaceSteps, type ResolvedSegment } from "./stairs";
 import type {
   BayDrawing,
@@ -220,6 +220,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     panelCount: bays.length,
     inlinePlate: plates.inline,
     cornerPlate: plates.corner,
+    plateStuds: studsPerPlate(plates.inline),
     endCapCode: endCapFor(input.capProfile),
     endCaps: endCapCount(input),
     capEndStart: capEndDeduct(input.startEnd, input, system),

@@ -1,3 +1,4 @@
+import { studsPerPlate } from "../src/designer/plates";
 import { describe, expect, it } from "vitest";
 import { design } from "../src/designer/engine";
 import { getSystem } from "../src/designer/catalogue";
@@ -80,5 +81,20 @@ describe("chemset on concrete top fix", () => {
     const sp = getSystem("spectra")!;
     const r = design(sp, { ...sp.defaults, wallEnds: 0, plaMm: 0, sections: [{ lengthMm: 2600 }], posts: 3, fixing: "top", substrate: "timber" } as any);
     expect(qty(r, "TEC5")).toBe(0);
+  });
+  it("face fix on concrete is 2 studs per post", () => {
+    const sp = getSystem("spectra")!;
+    const r = design(sp, { ...sp.defaults, wallEnds: 0, plaMm: 0, sections: [{ lengthMm: 2600 }], posts: 3, fixing: "face", substrate: "concrete" } as any);
+    expect(qty(r, "TEC5")).toBe(1);
+    expect(qty(r, "TEN2")).toBe(2);
+  });
+  it("counts studs from the plate holes", () => {
+    expect(studsPerPlate("BSMR")).toBe(2);
+    expect(studsPerPlate("BSRF")).toBe(4);
+    expect(studsPerPlate("NONE")).toBe(0);
+    const sp = getSystem("spectra")!;
+    const r = design(sp, { ...sp.defaults, wallEnds: 0, plaMm: 0, sections: [{ lengthMm: 24000 }], posts: 21, fixing: "top", substrate: "concrete" } as any);
+    const studs = studsPerPlate(r.meta.inlinePlate) * 21;
+    expect(qty(r, "TEC5")).toBe(Math.ceil(studs / 40));
   });
 });

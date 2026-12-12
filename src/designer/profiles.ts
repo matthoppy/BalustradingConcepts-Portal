@@ -17,6 +17,7 @@ import type { DesignInput } from "./types";
  */
 export const LOWER_RAIL_SIZES: Record<string, { widthMm: number; heightMm: number }> = {
   VRL3: { widthMm: 36, heightMm: 28 },
+  VRL2: { widthMm: 36, heightMm: 28 }, // NZBAL-B12.0: same section, pocket 19.6 x 26.3, supersedes DRL3
   ARN: { widthMm: 39, heightMm: 30 },
   VRW: { widthMm: 42, heightMm: 25 },
 };

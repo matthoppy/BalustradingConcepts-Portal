@@ -13,7 +13,7 @@ These are the business's rules for how the designer measures, sets out, cuts and
 - Rails stop at post faces.
 
 ## Source of truth for parts
-- The Unex fabrication manual pages Matt sends win over V6 quotes. Avon (AS.25.06T): VRL2 lower rail on ANG connectors (2 x FT10-32.T1 each), SBH setting blocks 30 from the rail ends, SRG70 outer gasket, SWE70 / SWE50 / SWE55 wedge for 6 / 8 / 10 mm glass, PZT + PRR with SRD both sides.
+- The Unex fabrication manual pages Matt sends win over V6 quotes. Avon (AS.25.06T): VRL2 lower rail on ANG connectors (2 x FT10-32.T1 each), SBH setting blocks 30 from the rail ends, gasket and wedge by glass thickness from the B12.0 p52 table (6: SRG70+SWE70, 8: SRG70+SWE50, 10: SRG40+SWE55, 11.2: SRG40+SWE50, 12: SRG40+SWE35, 15: SWL15 both sides); Siena post recesses use the same table, PZT + PRR with SRD both sides.
 
 ## Top cap
 - The cap always overhangs the end posts by default: 25 mm past the post face. This replaces the V6 rule (20 mm short of the post centre).

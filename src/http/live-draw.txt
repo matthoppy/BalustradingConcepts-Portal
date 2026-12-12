@@ -237,6 +237,18 @@
   // src/designer/catalogue.ts
   var POST_LEN = "postLength";
   var CAP_LEN = "sectionLength - (isFirstSection ? capEndStart : 0) - (isLastSection ? capEndFinish : 0)";
+  function glazingSeals(prefix, qty, where) {
+    const g = (code, description, when, times = "") => ({ id: `${prefix}-${code.toLowerCase()}`, scope: "run", group: "hardware", code, description: `${description}, ${where}`, qty: times ? `${times} * ${qty}` : qty, when, unit: "m" });
+    return [
+      g("SRG70", "Retained gasket, outer face (6/8 mm glass)", "glassT < 9"),
+      g("SRG40", "Retained gasket, outer face (10-12 mm glass)", "glassT >= 9 && glassT < 13.5"),
+      g("SWE70", "Wedge, white stripe, 6 mm glass", "glassT < 7"),
+      g("SWE50", "Wedge, purple stripe, 8 mm glass", "(glassT >= 7 && glassT < 9) || (glassT >= 10.9 && glassT < 11.6)"),
+      g("SWE55", "Wedge, red stripe, 10 mm glass", "glassT >= 9 && glassT < 10.9"),
+      g("SWE35", "Wedge, brown stripe, 12 mm glass", "glassT >= 11.6 && glassT < 13.5"),
+      g("SWL15", "Wedge both sides, 15 mm glass", "glassT >= 13.5", "2")
+    ];
+  }
   function ends(param) {
     return `sectionLength - (isFirstSection ? ${param} / 2 : 0) - (isLastSection ? ${param} / 2 : 0)`;
   }
@@ -374,10 +386,7 @@
       { id: "avon-ang", scope: "run", group: "hardware", code: "ANG", description: "Lower rail connector", qty: "2 * panelCount", unit: "each", notes: "Unex AS.25.06T: ANG connector each end of the lower rail, 2 x FT10-32.T1 screws into the post." },
       { id: "avon-sbh", scope: "run", group: "hardware", code: "SBH", description: "Setting block, 30 mm from the lower rail ends", qty: "2 * panelCount", unit: "each" },
       { id: "avon-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
-      { id: "avon-wedge6", scope: "run", group: "hardware", code: "SWE70", description: "Wedge gasket, inner face, 6 mm glass", qty: "sumBottomRail / 1000", when: "glassT < 7", unit: "m" },
-      { id: "avon-wedge8", scope: "run", group: "hardware", code: "SWE50", description: "Wedge gasket, inner face, 8 mm glass", qty: "sumBottomRail / 1000", when: "glassT >= 7 && glassT < 9", unit: "m" },
-      { id: "avon-wedge10", scope: "run", group: "hardware", code: "SWE55", description: "Wedge gasket, inner face, 10 mm glass", qty: "sumBottomRail / 1000", when: "glassT >= 9", unit: "m" },
-      { id: "avon-seal", scope: "run", group: "hardware", code: "SRG70", description: "Retained gasket, outer face of glass", qty: "sumBottomRail / 1000", unit: "m" },
+      ...glazingSeals("avon", "sumBottomRail / 1000", "lower rail"),
       { id: "avon-srd", scope: "run", group: "hardware", code: "SRD", description: "Retained double seal", qty: "2 * sumTopInner / 1000", unit: "m", notes: "V6 was about 4% under 2 \xD7 the PZT length on the worked example." },
       { id: "avon-edge", scope: "run", group: "edgework", code: "EWORK-FP", description: "Flat polish, two vertical edges", qty: "2 * (H - glassHeightDrop) * panelCount / 1000", unit: "m" },
       { id: "avon-8g", scope: "run", group: "hardware", code: "SCREW-8G-PAN", description: "8G pan screw", qty: "4 * panelCount", unit: "each" },
@@ -439,8 +448,7 @@
       { id: "siena-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, into the top rail", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
       { id: "siena-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
       { id: "siena-srd", scope: "run", group: "hardware", code: "SRD", description: "Bubble rubber, both sides of the glass", qty: "2 * sumTopInner / 1000", unit: "m" },
-      { id: "siena-srg", scope: "run", group: "hardware", code: "SRG40", description: "Back seal at the posts", qty: "posts * H / 1000", unit: "m", notes: "Per metre of post recess. Confirm the both-sides count." },
-      { id: "siena-wedge", scope: "run", group: "hardware", code: "SWL8", description: "Wedge, 8 mm glass", qty: "posts * H / 1000", unit: "m" },
+      ...glazingSeals("siena", "posts * H / 1000", "post recess"),
       ...plates(),
       { id: "siena-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
       { id: "siena-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "10 * panelCount", unit: "min", notes: "Placeholder, same minutes as Avon. Not a V6 fit for Siena." }

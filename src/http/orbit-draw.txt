@@ -1,0 +1,375 @@
+"use strict";
+(() => {
+  // src/designer/svg.ts
+  var drawingCount = 0;
+  function scoped(id, css) {
+    return css.replace(/(^|\n)(\s*)([^{}\n]+)\{/g, (_all, start, indent, selectors) => {
+      const scopedSelectors = selectors.split(",").map((part) => `#${id} ${part.trim()}`).join(", ");
+      return `${start}${indent}${scopedSelectors} {`;
+    });
+  }
+  function n(value) {
+    if (!Number.isFinite(value)) return "0";
+    return (Math.round(value * 10) / 10).toString();
+  }
+  function render3d(model, view3d = {}) {
+    if (model.bare || model.sections.length === 0) return "";
+    if (!view3d.always && !model.sections.some((section) => section.cornerAfter)) return "";
+    const coat = model.colourHex ?? "#2f3a42";
+    const base = model.baseAboveMm ?? 0;
+    const postTop = model.postTopMm ?? model.heightMm;
+    const capTop = model.capTopMm ?? postTop + 26;
+    const capH = 30;
+    const capW = 64;
+    const postW = model.postWidthMm ?? 50;
+    const under = model.underspaceMm ?? 68;
+    const railH = 28;
+    const down = model.faceDownMm ? Math.min(model.faceDownMm, 260) : 0;
+    const fascia = Math.max(down, 180);
+    const runs = [];
+    let heading = 0;
+    let at = { x: 0, y: 0, z: 0 };
+    for (const section of model.sections) {
+      const ux = Math.cos(heading);
+      const uy = Math.sin(heading);
+      const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+      const b = { x: at.x + ux * edge, y: at.y + uy * edge, z: at.z + section.riseMm };
+      runs.push({ a: at, b, ux, uy, section });
+      at = b;
+      if (section.cornerAfter) heading -= (section.cornerDeg ?? 90) * Math.PI / 180;
+    }
+    let sumNx = 0;
+    let sumNy = 0;
+    for (const r of runs) {
+      sumNx += -r.uy * r.section.horizontalMm;
+      sumNy += r.ux * r.section.horizontalMm;
+    }
+    const view = Math.atan2(sumNy, sumNx) + Math.PI;
+    const turn = -view - Math.PI / 4 + (view3d.turn ?? 0);
+    const ct = Math.cos(turn);
+    const st = Math.sin(turn);
+    const rot = (p) => ({ x: p.x * ct - p.y * st, y: p.x * st + p.y * ct, z: p.z });
+    const c30 = Math.cos(Math.PI / 6);
+    const tilt = Math.min(Math.max(view3d.tilt ?? Math.PI / 6, 0.03), Math.PI / 2 - 0.03);
+    const kDepth = c30 * Math.sin(tilt) / c30;
+    const kUp = Math.cos(tilt) / c30;
+    const proj = (p) => {
+      const q = rot(p);
+      return { sx: (q.x - q.y) * c30, sy: (q.x + q.y) * kDepth - q.z * kUp, depth: q.x + q.y };
+    };
+    const faces = [];
+    const poly = (pts, cls, bias = 0) => {
+      const ps = pts.map(proj);
+      const depth = ps.reduce((sum, p) => sum + p.depth, 0) / ps.length + bias;
+      faces.push({ depth, svg: `<polygon class="${cls}" points="${ps.map((p) => `${n(p.sx)},${n(p.sy)}`).join(" ")}" />` });
+    };
+    const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
+    const up = (p, dz) => ({ x: p.x, y: p.y, z: p.z + dz });
+    const off = (p, nx, ny, d) => ({ x: p.x + nx * d, y: p.y + ny * d, z: p.z });
+    const box = (a, b, w2, z0, z1, cls, bias = 0) => {
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const c = [off(a, nx, ny, -w2 / 2), off(b, nx, ny, -w2 / 2), off(b, nx, ny, w2 / 2), off(a, nx, ny, w2 / 2)];
+      const lo = c.map((p) => up(p, z0));
+      const hi = c.map((p) => up(p, z1));
+      const sides = [
+        [lo[0], lo[1], hi[1], hi[0]],
+        [lo[1], lo[2], hi[2], hi[1]],
+        [lo[2], lo[3], hi[3], hi[2]],
+        [lo[3], lo[0], hi[0], hi[3]]
+      ];
+      for (const face of sides) {
+        const mid2 = lerp(face[0], face[1], 0.5);
+        const centre = lerp(lerp(lo[0], lo[2], 0.5), mid2, 0);
+        const outward = rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
+        if (outward.x + outward.y > 1e-3) poly(face, `${cls} side`, bias);
+      }
+      poly(hi, `${cls} top`, bias + 0.5);
+    };
+    const ends = runs.flatMap((r) => [r.a, r.b]);
+    const mid = { x: ends.reduce((s, p) => s + p.x, 0) / ends.length, y: ends.reduce((s, p) => s + p.y, 0) / ends.length };
+    const flat = runs.every((r) => Math.abs(r.section.riseMm) < 1);
+    if (flat && runs.length > 1) {
+      const ring = [runs[0].a, ...runs.map((r) => r.b)];
+      poly(ring, "deck", -1e9);
+    }
+    const capRuns = [];
+    for (const r of runs) {
+      const { a, b, section } = r;
+      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      let nx = -r.uy;
+      let ny = r.ux;
+      const m = lerp(a, b, 0.5);
+      if ((mid.x - m.x) * nx + (mid.y - m.y) * ny < 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+      const outward = rot({ x: -nx, y: -ny, z: 0 });
+      const facing = outward.x + outward.y > 0;
+      if (facing || down > 0) poly([a, b, up(b, -fascia), up(a, -fascia)], "fascia", -2e9);
+      if (!flat || runs.length < 2) poly([a, b, off(b, nx, ny, 900), off(a, nx, ny, 900)], "deck", -400);
+      if (model.bare) continue;
+      let along = 0;
+      const slopeLen = section.lengthMm || len;
+      const inset0 = section.insetStartMm ?? 0;
+      const shift = model.fixing === "face" ? postW / 2 + 6 : 0;
+      const edgeAt = (d2) => lerp(a, b, (inset0 + d2 / slopeLen * section.horizontalMm) / len);
+      const toPlan = (d2) => off(edgeAt(d2), nx, ny, -shift);
+      section.bays.forEach((bay) => {
+        const p0 = toPlan(along);
+        const p1 = toPlan(along + bay.widthMm);
+        const g0 = toPlan(along + postW / 2);
+        const g1 = toPlan(along + bay.widthMm - postW / 2);
+        if (bay.glass) {
+          poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
+        }
+        if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
+        for (const mark of bay.infill) {
+          const m2 = toPlan(along + mark.xMm);
+          const w2 = mark.widthMm || 16;
+          const dirx2 = (b.x - a.x) / len;
+          const diry2 = (b.y - a.y) / len;
+          const m0 = { x: m2.x - dirx2 * w2 / 2, y: m2.y - diry2 * w2 / 2, z: m2.z };
+          const m1 = { x: m2.x + dirx2 * w2 / 2, y: m2.y + diry2 * w2 / 2, z: m2.z };
+          box(m0, m1, 19, base + under + railH, base + capTop - capH, "metal3d", 3);
+        }
+        along += bay.widthMm;
+        void p0;
+        void p1;
+      });
+      let d = 0;
+      const posts = [];
+      section.bays.forEach((bay, index) => {
+        if (index === 0 && bay.postAtStart !== false) posts.push(0);
+        d += bay.widthMm;
+        if (bay.postAtEnd !== false) posts.push(d);
+      });
+      if (model.postless) posts.length = 0;
+      const dirx = (b.x - a.x) / len;
+      const diry = (b.y - a.y) / len;
+      for (const at2 of posts) {
+        const c = toPlan(at2);
+        const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
+        const p1 = { x: c.x + dirx * postW / 2, y: c.y + diry * postW / 2, z: c.z };
+        if (facing || down <= 0) {
+          box(p0, p1, postW, -down, base + Math.min(postTop, capTop - capH), "post3d", 4);
+        } else {
+          box(p0, p1, postW, -down, 0, "post3d", -15e8);
+          box(p0, p1, postW, 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
+        }
+      }
+      capRuns.push({ index: runs.indexOf(r), nx, ny, dirx, diry, shift, start: toPlan(-postW / 2 - 25), end: toPlan(slopeLen + postW / 2 + 25) });
+    }
+    const meet = (p, d, q, e) => {
+      const cross = d.x * e.y - d.y * e.x;
+      if (Math.abs(cross) < 1e-9) return p;
+      const t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / cross;
+      return { x: p.x + d.x * t, y: p.y + d.y * t, z: p.z };
+    };
+    capRuns.forEach((c, i) => {
+      const run = runs[c.index];
+      const prev = i > 0 && runs[c.index - 1].section.cornerAfter ? capRuns[i - 1] : void 0;
+      const next = run.section.cornerAfter ? capRuns[i + 1] : void 0;
+      const edge = (side) => {
+        const o = side * capW / 2;
+        const p0 = off(c.start, c.nx, c.ny, o);
+        const p1 = off(c.end, c.nx, c.ny, o);
+        const dir = { x: c.dirx, y: c.diry };
+        const s0 = prev ? meet(p0, dir, off(prev.end, prev.nx, prev.ny, o), { x: prev.dirx, y: prev.diry }) : p0;
+        const s1 = next ? meet(p1, dir, off(next.start, next.nx, next.ny, o), { x: next.dirx, y: next.diry }) : p1;
+        return [s0, s1];
+      };
+      const [i0, i1] = edge(1);
+      const [o0, o1] = edge(-1);
+      const z0 = base + capTop - capH;
+      const z1 = base + capTop;
+      const lenHere = Math.max(Math.hypot(o1.x - o0.x, o1.y - o0.y), Math.hypot(i1.x - i0.x, i1.y - i0.y));
+      const slices = Math.max(1, Math.ceil(lenHere / 120));
+      for (let k = 0; k < slices; k++) {
+        const t0 = k / slices;
+        const t1 = (k + 1) / slices;
+        const q = [lerp(o0, o1, t0), lerp(o0, o1, t1), lerp(i0, i1, t1), lerp(i0, i1, t0)];
+        const lo = q.map((p) => up(p, z0));
+        const hi = q.map((p) => up(p, z1));
+        const centre = lerp(lerp(lo[0], lo[2], 0.5), lerp(lo[1], lo[3], 0.5), 0.5);
+        const sides = [[lo[0], lo[1], hi[1], hi[0]], [lo[2], lo[3], hi[3], hi[2]]];
+        if (k === 0 && !prev) sides.push([lo[3], lo[0], hi[0], hi[3]]);
+        if (k === slices - 1 && !next) sides.push([lo[1], lo[2], hi[2], hi[1]]);
+        for (const face of sides) {
+          const mid2 = lerp(face[0], face[1], 0.5);
+          const outward = rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
+          if (outward.x + outward.y > 1e-3) poly(face, "cap3d side slice", 1e9);
+        }
+        poly(hi, "cap3d top slice", 1e9 + 0.5);
+      }
+      const line = (pts) => {
+        const ps = pts.map(proj);
+        faces.push({ depth: 3e9, svg: `<polyline class="cap3d-edge" points="${ps.map((p) => `${n(p.sx)},${n(p.sy)}`).join(" ")}" />` });
+      };
+      line([up(o0, z1), up(o1, z1), up(i1, z1), up(i0, z1), up(o0, z1)]);
+      const midO = lerp(o0, o1, 0.5);
+      const midI = lerp(i0, i1, 0.5);
+      const outerSeen = (() => {
+        const v = rot({ x: midO.x - midI.x, y: midO.y - midI.y, z: 0 });
+        return v.x + v.y > 0;
+      })();
+      const [e0, e1] = outerSeen ? [o0, o1] : [i0, i1];
+      line([up(e0, z0), up(e1, z0)]);
+      if (!prev) {
+        line([up(o0, z0), up(o0, z1)]);
+        line([up(i0, z0), up(i0, z1)]);
+      }
+      if (!next) {
+        line([up(o1, z0), up(o1, z1)]);
+        line([up(i1, z0), up(i1, z1)]);
+      }
+    });
+    faces.sort((p, q) => p.depth - q.depth);
+    const all = runs.flatMap((r) => [r.a, r.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]);
+    const xs = all.map((p) => p.sx);
+    const ys = all.map((p) => p.sy);
+    const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1e3);
+    const pad = size * 0.06;
+    let minX = Math.min(...xs) - pad;
+    let minY = Math.min(...ys) - pad;
+    let w = Math.max(...xs) - minX + pad;
+    let h = Math.max(...ys) - minY + pad;
+    if (view3d.always) {
+      const pts = runs.flatMap((r) => [r.a, r.b]).flatMap((p) => [up(p, -fascia), up(p, base + capTop + 100)]);
+      const c = pts.reduce((m, p) => ({ x: m.x + p.x / pts.length, y: m.y + p.y / pts.length, z: m.z + p.z / pts.length }), { x: 0, y: 0, z: 0 });
+      let halfW = 500;
+      let halfH = 300;
+      for (let k = 0; k < 24; k += 1) {
+        const t = k / 24 * 2 * Math.PI;
+        const ck = Math.cos(t);
+        const sk = Math.sin(t);
+        for (const p of pts) {
+          const dx = p.x - c.x;
+          const dy = p.y - c.y;
+          const x = dx * ck - dy * sk;
+          const y = dx * sk + dy * ck;
+          halfW = Math.max(halfW, Math.abs((x - y) * c30));
+          halfH = Math.max(halfH, Math.abs((x + y) * kDepth - (p.z - c.z) * kUp));
+        }
+      }
+      const pc = proj(c);
+      w = 2 * halfW * 1.06;
+      h = 2 * halfH * 1.06;
+      minX = pc.sx - w / 2;
+      minY = pc.sy - h / 2;
+    }
+    const zoom = Math.max(0.2, Math.min(view3d.zoom ?? 1, 8));
+    if (zoom !== 1) {
+      const cx = minX + w / 2;
+      const cy = minY + h / 2;
+      w /= zoom;
+      h /= zoom;
+      minX = cx - w / 2;
+      minY = cy - h / 2;
+    }
+    const font = Math.max(18, Math.round(size / 40));
+    drawingCount += 1;
+    const id = `iso${drawingCount}`;
+    const stroke = n(Math.max(1, size / 1400));
+    return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="iso" viewBox="${n(minX)} ${n(minY)} ${n(w)} ${n(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="3D view of the run">
+  <style>${scoped(id, `
+    polygon { stroke-linejoin: round; }
+    .fascia { fill: #d8c7a8; stroke: #a08a6c; stroke-width: ${stroke}; }
+    .deck { fill: #eee3d0; fill-opacity: .82; stroke: #c9b79a; stroke-width: ${stroke}; }
+    .glass3d { fill: #bfe0ea; fill-opacity: .45; stroke: #6f97a8; stroke-width: ${stroke}; }
+    .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
+    .post3d.top, .metal3d.top, .cap3d.top { fill: ${mixWhite(coat, 0.35)}; }
+    .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
+    .cap3d.top.slice { stroke: ${mixWhite(coat, 0.35)}; }
+    .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
+    .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
+  </style>
+  <rect x="${n(minX)}" y="${n(minY)}" width="${n(w)}" height="${n(h)}" fill="#fbfaf7" />
+  <text class="label" x="${n(minX + font * 0.6)}" y="${n(minY + font * 1.2)}">3D view</text>
+  ${faces.map((f) => f.svg).join("\n  ")}
+</svg>`;
+  }
+  function mixWhite(hex, t) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+    if (!m) return hex;
+    const v = parseInt(m[1], 16);
+    const ch = (shift) => Math.round((v >> shift & 255) * (1 - t) + 255 * t);
+    return `#${[16, 8, 0].map((s) => ch(s).toString(16).padStart(2, "0")).join("")}`;
+  }
+
+  // client/orbit.ts
+  function mount(host) {
+    const source = host.querySelector("script[type='application/json']");
+    if (!source) return;
+    const model = JSON.parse(source.textContent || "{}");
+    const canvas = host.querySelector(".orbit-canvas");
+    const start = { turn: model.sections.some((section) => section.cornerAfter) ? 0 : 0.7, tilt: Math.PI / 6, zoom: 1 };
+    const view = { ...start };
+    let queued = false;
+    const draw = () => {
+      queued = false;
+      canvas.innerHTML = render3d(model, { always: true, turn: view.turn, tilt: view.tilt, zoom: view.zoom });
+    };
+    const redraw = () => {
+      if (!queued) {
+        queued = true;
+        requestAnimationFrame(draw);
+      }
+    };
+    draw();
+    const pointers = /* @__PURE__ */ new Map();
+    let pinch = 0;
+    canvas.addEventListener("pointerdown", (event) => {
+      canvas.setPointerCapture(event.pointerId);
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinch = Math.hypot(a.x - b.x, a.y - b.y);
+      }
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      const last = pointers.get(event.pointerId);
+      if (!last) return;
+      const dx = event.clientX - last.x;
+      const dy = event.clientY - last.y;
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch > 0) view.zoom = Math.min(8, Math.max(0.4, view.zoom * (d / pinch)));
+        pinch = d;
+      } else {
+        view.turn += dx * 0.01;
+        view.tilt = Math.min(Math.PI / 2 - 0.05, Math.max(0.05, view.tilt + dy * 6e-3));
+      }
+      redraw();
+    });
+    const release = (event) => {
+      pointers.delete(event.pointerId);
+      pinch = 0;
+    };
+    canvas.addEventListener("pointerup", release);
+    canvas.addEventListener("pointercancel", release);
+    canvas.addEventListener(
+      "wheel",
+      (event) => {
+        event.preventDefault();
+        view.zoom = Math.min(8, Math.max(0.4, view.zoom * Math.exp(-event.deltaY * 15e-4)));
+        redraw();
+      },
+      { passive: false }
+    );
+    canvas.addEventListener("dblclick", () => {
+      Object.assign(view, start);
+      redraw();
+    });
+    host.querySelector(".orbit-reset")?.addEventListener("click", () => {
+      Object.assign(view, start);
+      redraw();
+    });
+  }
+  document.querySelectorAll(".orbit3d").forEach(mount);
+})();

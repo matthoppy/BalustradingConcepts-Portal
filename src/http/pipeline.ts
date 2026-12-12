@@ -118,7 +118,7 @@ export async function jobsPage(db: D1Database, user: SessionUser, params: URLSea
   </form>`;
   const body = query.view === "board"
     ? await board(db, filter, seeMoney, !user.installer)
-    : await table(db, query, filter, seeMoney);
+    : await table(db, query, filter, seeMoney, !user.installer);
   return `<h1>Jobs</h1>${views}${form}${body}${query.view === "board" && !user.installer ? BOARD_SCRIPT : ""}`;
 }
 
@@ -127,6 +127,7 @@ async function table(
   query: ListQuery,
   filter: { sql: string; binds: Array<string | number> },
   seeMoney: boolean,
+  canEdit = false,
 ): Promise<string> {
   const pageSize = 40;
   const totalRow = await one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM jobs j WHERE ${filter.sql}`, ...filter.binds);
@@ -160,14 +161,44 @@ async function table(
   const pager = `<p class="pager"><span class="muted">${total} jobs · page ${page} of ${pages}</span>
     ${page > 1 ? `<a class="button ghost" href="/app/jobs?${queryString}&page=${page - 1}">Previous</a>` : ""}
     ${page < pages ? `<a class="button ghost" href="/app/jobs?${queryString}&page=${page + 1}">Next</a>` : ""}</p>`;
-  return `${pager}<table><thead><tr><th>Job</th><th>Customer</th><th>Title</th><th>Stage</th><th>Updated</th>${seeMoney ? "<th>Sell incl GST</th>" : ""}</tr></thead><tbody>
+  return `${pager}<table class="jobs-table"><thead><tr><th>Job</th><th>Customer</th><th>Title</th><th>Stage</th><th>Updated</th>${seeMoney ? "<th>Sell incl GST</th>" : ""}</tr></thead><tbody>
     ${rows
       .map(
         (job) =>
-          `<tr><td><a href="/app/jobs/${job.id}">${esc(job.number)}</a></td><td>${esc(job.customer)}</td><td>${esc(job.title)}</td><td>${statusPill(job.status)}</td><td>${esc(nzDate(job.updated_at))}</td>${seeMoney ? `<td>${money(job.sell_total)}</td>` : ""}</tr>`,
+          `<tr class="job-row" data-href="/app/jobs/${job.id}"><td><a href="/app/jobs/${job.id}">${esc(job.number)}</a></td><td>${esc(job.customer)}</td><td>${esc(job.title)}</td><td class="stage-cell">${canEdit ? stagePicker(job.id, job.status) : statusPill(job.status)}</td><td>${esc(nzDate(job.updated_at))}</td>${seeMoney ? `<td>${money(job.sell_total)}</td>` : ""}</tr>`,
       )
-      .join("")}</tbody></table>${pager}`;
+      .join("")}</tbody></table>${pager}${TABLE_SCRIPT}`;
 }
+
+/** Stage cell: tap the pill to get a small box of stages; picking one saves it straight away. */
+function stagePicker(jobId: number, status: string): string {
+  return `<details class="menu stage-menu" data-job="${jobId}">
+    <summary title="Change stage">${statusPill(status)}</summary>
+    <div class="menu-pop stage-pop">${JOB_STATUSES.map(
+      (s) => `<button type="button" class="stage-opt${s === status ? " current" : ""}" data-status="${s}">${statusPill(s)}</button>`,
+    ).join("")}</div>
+  </details>`;
+}
+
+const TABLE_SCRIPT = `<script>
+  document.querySelectorAll("tr.job-row").forEach((row) => {
+    row.addEventListener("click", (event) => {
+      if (event.target.closest("a, button, summary, details, input, select")) return;
+      location.href = row.dataset.href;
+    });
+  });
+  document.querySelectorAll(".stage-menu .stage-opt").forEach((option) => {
+    option.addEventListener("click", async () => {
+      const menu = option.closest(".stage-menu");
+      const status = option.dataset.status;
+      const response = await fetch("/app/jobs/" + menu.dataset.job + "/stage", { method: "POST", body: new URLSearchParams({ status }), credentials: "same-origin" });
+      if (!response.ok) { alert(await response.text()); return; }
+      menu.querySelector("summary").innerHTML = option.innerHTML;
+      menu.querySelectorAll(".stage-opt").forEach((o) => o.classList.toggle("current", o === option));
+      menu.open = false;
+    });
+  });
+</script>`;
 
 async function board(db: D1Database, filter: { sql: string; binds: Array<string | number> }, seeMoney: boolean, canDrag: boolean): Promise<string> {
   const rows = await many<{ id: number; number: string; title: string; status: string; customer: string; sell_total: number | null }>(

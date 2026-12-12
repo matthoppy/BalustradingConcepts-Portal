@@ -4,6 +4,7 @@ import { optimiseCuts } from "./cutting";
 import { applyBarrier } from "./designer/checks";
 import { applyStyleDefaults } from "./designer/form";
 import { render3d, renderElevation, renderPlan } from "./designer/svg";
+import orbitJs from "./http/orbit-draw.txt";
 import { dashboardHtml, aucklandToday } from "./http/dashboard";
 import { assignedToJob, createSnag, finishVisit, resolveSnag, saveFieldFile, scheduleReturn, snagList, todayHtml, SNAG_CATEGORIES } from "./http/field";
 import { jobsPage, moveJobStage } from "./http/pipeline";
@@ -866,9 +867,9 @@ app.get("/app/jobs/:id", async (c) => {
   const job = await loadJob(c.env.DB, Number(c.req.param("id")));
   if (!job) return c.notFound();
   if (c.get("user").installer && !(await assignedToJob(c.env.DB, c.get("user").id, job.id))) return c.notFound();
-  const quotes = await many<{ id: number; number: string; version_id: number; version_no: number; status: string; sell_total: number | null }>(
+  const quotes = await many<{ id: number; number: string; option_name: string | null; version_id: number; version_no: number; status: string; sell_total: number | null; locked_by_name: string | null }>(
     c.env.DB,
-    `SELECT q.id, q.number, v.id AS version_id, v.version_no, v.status, v.sell_total
+    `SELECT q.id, q.number, q.option_name, v.id AS version_id, v.version_no, v.status, v.sell_total, v.locked_by_name
      FROM quotes q JOIN quote_versions v ON v.quote_id = q.id
      WHERE q.job_id = ? ORDER BY q.id, v.version_no`,
     job.id,
@@ -907,12 +908,13 @@ app.get("/app/jobs/:id", async (c) => {
     <p>${user.installer ? esc(job.customer) : `<a href="/app/customers/${job.customer_id}">${esc(job.customer)}</a>`} · ${statusPill(job.status)} · ${esc(job.job_type_name)}${value ? ` · ${value} incl GST` : ""}</p>
     <p class="row noprint">${user.installer ? "" : `<a class="button" href="/app/schedule/new?job=${job.id}">Book</a>`}${latest && !user.installer ? `<a class="button ghost" href="/app/jobs/${job.id}/quotes/${latest.version_id}">Open design</a>` : ""}</p></header>`;
   const schedule = `<h2>Schedule</h2><ul>${bookings.map((booking) => `<li><a href="/app/schedule/${booking.id}">${esc(kindMeta(booking.kind).label)}</a> ${esc(nzWhen(booking.starts_at))} ${esc(booking.address ?? "")}</li>`).join("") || "<li class='muted'>No bookings yet</li>"}</ul>`;
-  const design = `<h2>Design</h2>${items.length ? `<ul>${items.map((item) => `<li>${esc(item.system_code ?? "")} ${esc(item.description ?? "")}</li>`).join("")}</ul>` : `<div class="empty"><strong>No design yet</strong><p>Lines appear here after a quote is drawn.</p></div>`}`;
+  const view3d = await jobOrbit(c.env.DB, job.id);
+  const design = `<h2>Design</h2>${view3d}${items.length ? `<ul>${items.map((item) => `<li>${esc(item.system_code ?? "")} ${esc(item.description ?? "")}</li>`).join("")}</ul>` : `<div class="empty"><strong>No design yet</strong><p>Lines appear here after a quote is drawn.</p></div>`}`;
   const pricing = user.installer
     ? ""
     : `<h2>Pricing</h2><p class="noprint"><form method="post" action="/app/jobs/${job.id}/quotes"><button type="submit">New quote</button></form></p>
-    <table><thead><tr><th>Quote</th><th>Version</th><th>Status</th>${seeMoney ? "<th>Total incl GST</th>" : ""}</tr></thead><tbody>
-    ${quotes.map((row) => `<tr><td><a href="/app/jobs/${job.id}/quotes/${row.version_id}">${esc(row.number)}</a></td><td>${row.version_no}</td><td>${statusPill(row.status)}</td>${seeMoney ? `<td>${money(row.sell_total)}</td>` : ""}</tr>`).join("")}
+    <table><thead><tr><th>Quote</th><th>Option</th><th>Revision</th><th>Status</th>${seeMoney ? "<th>Total incl GST</th>" : ""}</tr></thead><tbody>
+    ${quotes.map((row) => `<tr><td><a href="/app/jobs/${job.id}/quotes/${row.version_id}">${esc(row.number)}</a></td><td>${esc(row.option_name ?? "")}</td><td>${revLabel(row.version_no)}</td><td>${statusPill(row.status)}${row.locked_by_name ? ` <span class="muted">Locked by ${esc(row.locked_by_name)}</span>` : ""}</td>${seeMoney ? `<td>${money(row.sell_total)}</td>` : ""}</tr>`).join("")}
     </tbody></table>`;
   const fileList = `<h2>Files and photos</h2><ul>${files.map((file) => `<li><a href="/app/jobs/${job.id}/files/${file.id}">${esc(file.filename)}</a></li>`).join("") || "<li class='muted'>None yet</li>"}</ul>`;
   const activity = `<h2>Activity</h2><ul>${events.map((event) => `<li>${esc(nzWhen(event.created_at))} · ${esc(event.actor_name ?? "")} · ${esc(statusLabel(event.status))} ${esc(event.note ?? "")}</li>`).join("") || "<li class='muted'>No activity yet</li>"}</ul>
@@ -1009,7 +1011,8 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
   return html(
     c,
     ctx.quote.number,
-    `<h1>${esc(ctx.quote.number)} · v${ctx.version.version_no}</h1>
+    `<h1>${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)}${ctx.quote.option_name ? ` · ${esc(ctx.quote.option_name)}` : ""}</h1>
+    ${ctx.version.locked_by_name ? `<div class="warn">Design locked by ${esc(ctx.version.locked_by_name)}${ctx.version.locked_at ? ` on ${esc(new Date(ctx.version.locked_at.replace(" ", "T") + "Z").toLocaleString("en-NZ", { timeZone: "Pacific/Auckland", day: "2-digit", month: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit" }))}` : ""}. ${designBlocked(ctx, c.get("user")) ? "Only they or an admin can unlock it." : "You can still edit it."}</div>` : ""}
     <p><a href="/app/jobs/${ctx.job.id}">${esc(ctx.job.number)}</a> · ${esc(ctx.customer.name)}${seeMoney ? ` · class discount ${(ctx.classPct * 100).toFixed(0)}%` : ""} · <span class="status">${esc(statusLabel(ctx.version.status))}</span></p>
     ${seeMoney ? (discount.error ? `<div class="warn">${esc(discount.error)}</div>` : `<p>Discount applied: ${(discount.pct * 100).toFixed(1)}%${ctx.version.manual_discount ? " (manual, replaces the class discount)" : " (customer class)"}</p>`) : ""}
     ${seeMoney && ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/discount" class="row noprint"><label>Manual discount %</label><input name="discount" value="${ctx.version.manual_discount ? String((ctx.version.discount_pct ?? 0) * 100) : ""}" placeholder="blank = class" style="max-width:8rem"><button type="submit">Save discount</button></form>` : ""}
@@ -1022,16 +1025,24 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
       .join("")}
     </tbody></table>
     ${seeMoney || seeCost ? `<p class="card">${seeCost ? `Cost ${money(ctx.version.cost_total)} · ` : ""}${seeMoney ? `Sell ${money(ctx.version.gross_total)} · Nett ${money(ctx.version.nett_total)} · GST ${money(ctx.version.gst_total)} · <strong>Total ${money(ctx.version.sell_total)}</strong>` : ""}</p>` : ""}
-    ${ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items" class="row noprint"><select name="system">${systems.map((row) => `<option value="${esc(row.code)}">${esc(row.name)}</option>`).join("")}</select><button type="submit">Add run</button></form>` : ""}
+    ${ctx.version.status === "draft" && !designBlocked(ctx, c.get("user")) ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items" class="row noprint"><select name="system">${systems.map((row) => `<option value="${esc(row.code)}">${esc(row.name)}</option>`).join("")}</select><button type="submit">Add run</button></form>` : ""}
     <p class="noprint row">
       ${ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/send"><button type="submit">Mark sent</button></form>` : ""}
-      <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/copy"><button class="quiet" type="submit">New version</button></form>
+      ${designBlocked(ctx, c.get("user")) ? "" : `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/copy"><button class="quiet" type="submit">New revision</button></form>`}
+      ${ctx.version.locked_by_name
+        ? (designBlocked(ctx, c.get("user")) ? "" : `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/unlock"><button class="quiet" type="submit">Unlock design</button></form>`)
+        : `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/lock"><button class="quiet" type="submit" title="Only you (or an admin) can change it until you unlock it">Lock design</button></form>`}
       ${ctx.version.status !== "accepted" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/accept"><button type="submit">Accept</button></form>` : ""}
       ${canInvoice ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="invoice"><button class="quiet" type="submit">Draft Xero invoice</button></form>
       <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="deposit"><button class="quiet" type="submit">Deposit invoice</button></form>` : ""}
       <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/po"><button class="quiet" type="submit">Purchase order</button></form>
     </p>
     ${quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status)}
+    <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/option" class="card noprint">
+      <label>Quote another style as a separate option</label>
+      <p class="muted">Copies these runs into a new quote with its own number and revisions, so you can change the style and the customer can compare.</p>
+      <p class="row"><input name="option_name" placeholder="e.g. Option B: Avon in Black" required style="max-width:22rem"><button class="quiet" type="submit">New option</button></p>
+    </form>
     <p class="muted">${esc(ctx.version.notes ?? "")}</p>`,
   );
 });
@@ -1039,6 +1050,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
 app.post("/app/jobs/:jobId/quotes/:versionId/items", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx || ctx.version.status !== "draft") return c.redirect(go(`/app/jobs/${c.req.param("jobId")}`, "Only a draft can be edited."));
+  if (designBlocked(ctx, c.get("user"))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, `Design locked by ${ctx.version.locked_by_name}.`));
   const body = await formOf(c);
   const system = await loadSystem(c.env.DB, body.system || "ascot");
   const input = applyBarrier(
@@ -1129,6 +1141,7 @@ app.post("/app/jobs/:jobId/quotes/:versionId/accept", async (c) => {
 app.post("/app/jobs/:jobId/quotes/:versionId/copy", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
+  if (designBlocked(ctx, c.get("user"))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, `Design locked by ${ctx.version.locked_by_name}. Ask them to unlock it first.`));
   const latest = await one<{ n: number }>(c.env.DB, "SELECT MAX(version_no) AS n FROM quote_versions WHERE quote_id = ?", ctx.quote.id);
   const versionId = await run(
     c.env.DB,
@@ -1161,6 +1174,70 @@ app.post("/app/jobs/:jobId/quotes/:versionId/copy", async (c) => {
   return c.redirect(`/app/jobs/${ctx.job.id}/quotes/${versionId}`);
 });
 
+/** Lock the design (e.g. after the final measure) so only the person who locked it, or an admin, can change it. */
+app.post("/app/jobs/:jobId/quotes/:versionId/lock", async (c) => {
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  const user = c.get("user");
+  if (user.installer) return c.text("Not allowed", 403);
+  if (!ctx.version.locked_by_id) {
+    await run(c.env.DB, "UPDATE quote_versions SET locked_by_id = ?, locked_by_name = ?, locked_at = datetime('now') WHERE id = ?", user.id, user.name, ctx.version.id);
+    await run(c.env.DB, "INSERT INTO job_events (job_id, status, note, actor_name) VALUES (?, ?, ?, ?)", ctx.job.id, ctx.job.status, `Design locked: ${ctx.quote.number} ${revLabel(ctx.version.version_no)}`, user.name);
+  }
+  return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Design locked. Only you or an admin can change it now."));
+});
+
+app.post("/app/jobs/:jobId/quotes/:versionId/unlock", async (c) => {
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  const user = c.get("user");
+  if (designBlocked(ctx, user)) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, `Only ${ctx.version.locked_by_name} or an admin can unlock this design.`));
+  await run(c.env.DB, "UPDATE quote_versions SET locked_by_id = NULL, locked_by_name = NULL, locked_at = NULL WHERE id = ?", ctx.version.id);
+  await run(c.env.DB, "INSERT INTO job_events (job_id, status, note, actor_name) VALUES (?, ?, ?, ?)", ctx.job.id, ctx.job.status, `Design unlocked: ${ctx.quote.number} ${revLabel(ctx.version.version_no)}`, user.name);
+  return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Design unlocked."));
+});
+
+/** A separate quote for another style: copies the runs into a new quote number, Rev A. */
+app.post("/app/jobs/:jobId/quotes/:versionId/option", async (c) => {
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  if (c.get("user").installer) return c.text("Not allowed", 403);
+  const body = await formOf(c);
+  const settings = await loadSettings(c.env.DB);
+  const optionName = (body.option_name || "").trim().slice(0, 120) || null;
+  if (!ctx.quote.option_name) await run(c.env.DB, "UPDATE quotes SET option_name = ? WHERE id = ?", "Option A", ctx.quote.id);
+  const number = await nextNumber(c.env.DB, "quote_counter", "Q-");
+  const quoteId = await run(c.env.DB, "INSERT INTO quotes (job_id, number, option_name) VALUES (?, ?, ?)", ctx.job.id, number, optionName);
+  const versionId = await run(
+    c.env.DB,
+    "INSERT INTO quote_versions (quote_id, version_no, status, discount_pct, manual_discount, valid_days, notes) VALUES (?, 1, 'draft', ?, ?, ?, ?)",
+    quoteId,
+    ctx.version.discount_pct,
+    ctx.version.manual_discount,
+    ctx.version.valid_days ?? settings.quote_valid_days,
+    ctx.version.notes,
+  );
+  const items = await many<{ system_code: string; description: string | null; input_json: string; manual_sell: number | null; sort_order: number }>(
+    c.env.DB,
+    "SELECT system_code, description, input_json, manual_sell, sort_order FROM quote_items WHERE version_id = ?",
+    ctx.version.id,
+  );
+  for (const item of items) {
+    await run(
+      c.env.DB,
+      "INSERT INTO quote_items (version_id, sort_order, system_code, description, input_json, manual_sell) VALUES (?, ?, ?, ?, ?, ?)",
+      versionId,
+      item.sort_order,
+      item.system_code,
+      item.description,
+      item.input_json,
+      item.manual_sell,
+    );
+  }
+  await recalcVersion(c.env.DB, versionId);
+  return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${versionId}`, `${number} created. Change the style on each run.`));
+});
+
 /** Drawings for the customer and the team: each run in its colour, no prices. */
 app.get("/app/jobs/:jobId/quotes/:versionId/drawings", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
@@ -1190,7 +1267,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId/drawings", async (c) => {
       .sheet-plan svg { width:49%; height:auto; vertical-align:top; margin-top:.6rem; border:1px solid var(--line); border-radius:10px; }
       @media print { @page { size: A4 landscape; margin: 10mm; } .sheet-drawing svg.elevation { max-height:170mm; } .sheet .chip.edit rect { fill:#fff; } }
     </style>
-    <h1>${esc(ctx.quote.number)} · v${ctx.version.version_no} drawings</h1>
+    <h1>${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)} drawings</h1>
     <p>${esc(ctx.customer.name)} · ${esc(ctx.job.number)}${ctx.job.title ? ` · ${esc(ctx.job.title)}` : ""}</p>
     <p class="muted noprint">Use Print to save a PDF for the customer. Prices are not shown. Colours on screen are a guide only.</p>
     ${sheets || "<p>No runs on this quote yet.</p>"}
@@ -1286,6 +1363,12 @@ app.post("/app/jobs/:jobId/quotes/:versionId/po", async (c) => {
   const settings = await loadSettings(c.env.DB);
   const plans = await cutPlans(c.env.DB, ctx.version.id, settings);
   const number = await nextNumber(c.env.DB, "po_counter", "PO-");
+  // Matt (12 Dec): once it goes off to be cut the design is final, so ordering locks it to whoever ordered it.
+  if (!ctx.version.locked_by_id) {
+    const user = c.get("user");
+    await run(c.env.DB, "UPDATE quote_versions SET locked_by_id = ?, locked_by_name = ?, locked_at = datetime('now') WHERE id = ?", user.id, user.name, ctx.version.id);
+    await run(c.env.DB, "INSERT INTO job_events (job_id, status, note, actor_name) VALUES (?, ?, ?, ?)", ctx.job.id, ctx.job.status, `Design locked for cutting: ${ctx.quote.number} ${revLabel(ctx.version.version_no)} (${number})`, user.name);
+  }
   const poId = await run(
     c.env.DB,
     "INSERT INTO purchase_orders (job_id, quote_version_id, number, supplier_name, notes) VALUES (?, ?, ?, ?, ?)",
@@ -1994,7 +2077,7 @@ app.post("/app/jobs/:jobId/quotes/:versionId/xero", async (c) => {
   const kind = body.kind === "deposit" ? "deposit" : "invoice";
   const today = new Date().toISOString().slice(0, 10);
   const due = new Date(Date.now() + (ctx.version.valid_days || settings.quote_valid_days) * 86400000).toISOString().slice(0, 10);
-  const reference = `${ctx.job.number} ${ctx.quote.number} v${ctx.version.version_no}`;
+  const reference = `${ctx.job.number} ${ctx.quote.number} ${revLabel(ctx.version.version_no)}`;
   const items = await many<{ description: string | null; price_json: string | null }>(
     c.env.DB,
     "SELECT description, price_json FROM quote_items WHERE version_id = ? ORDER BY sort_order, id",
@@ -2068,9 +2151,12 @@ async function loadJob(db: D1Database, id: number): Promise<JobRecord | null> {
 interface VersionCtx {
   job: JobRecord;
   customer: { name: string; email: string | null; class_code: string };
-  quote: { id: number; number: string };
+  quote: { id: number; number: string; option_name: string | null };
   version: {
     id: number;
+    locked_by_id: number | null;
+    locked_by_name: string | null;
+    locked_at: string | null;
     quote_id: number;
     version_no: number;
     status: string;
@@ -2093,14 +2179,14 @@ async function loadVersion(db: D1Database, jobId: number, versionId: number): Pr
   const version = await one<VersionCtx["version"]>(
     db,
     `SELECT v.id, v.quote_id, v.version_no, v.status, v.discount_pct, v.manual_discount, v.valid_days, v.notes,
-            v.cost_total, v.gross_total, v.nett_total, v.gst_total, v.sell_total
+            v.locked_by_id, v.locked_by_name, v.locked_at, v.cost_total, v.gross_total, v.nett_total, v.gst_total, v.sell_total
      FROM quote_versions v JOIN quotes q ON q.id = v.quote_id
      WHERE v.id = ? AND q.job_id = ?`,
     versionId,
     jobId,
   );
   if (!version) return null;
-  const quote = await one<{ id: number; number: string }>(db, "SELECT id, number FROM quotes WHERE id = ?", version.quote_id);
+  const quote = await one<{ id: number; number: string; option_name: string | null }>(db, "SELECT id, number, option_name FROM quotes WHERE id = ?", version.quote_id);
   const customer = await one<{ name: string; email: string | null; class_code: string }>(
     db,
     "SELECT name, email, class_code FROM customers WHERE id = ?",
@@ -2191,14 +2277,14 @@ async function renderItem(c: Context<AppVars>, saving: boolean): Promise<Respons
     versionId,
   );
   if (!item) return c.notFound();
-  const editable = ctx.version.status === "draft";
+  const editable = ctx.version.status === "draft" && !designBlocked(ctx, c.get("user"));
   let error: string | undefined;
   let systemCode = item.system_code;
   let description = item.description ?? "";
   let manualSell = item.manual_sell;
   let input = JSON.parse(item.input_json) as DesignInput;
   if (saving) {
-    if (!editable) return c.redirect(go(`/app/jobs/${jobId}/quotes/${versionId}`, "This version is frozen."));
+    if (!editable) return c.redirect(go(`/app/jobs/${jobId}/quotes/${versionId}`, ctx.version.locked_by_name && ctx.version.status === "draft" ? `Design locked by ${ctx.version.locked_by_name}.` : "This version is frozen."));
     const body = await formOf(c);
     const parsed = parseDesignForm(body);
     if (parsed.error) error = parsed.error;
@@ -2353,4 +2439,53 @@ async function xeroAccess(env: Env): Promise<{ token: string; tenant: string } |
     .bind(token.access_token, token.refresh_token || row.refresh_token, expires)
     .run();
   return { token: token.access_token, tenant: row.tenant_id };
+}
+
+/** Revisions read as letters, like drawings: 1 = Rev A, 2 = Rev B, 27 = Rev AA. */
+export function revLabel(versionNo: number): string {
+  let n = Math.max(1, Math.floor(versionNo));
+  let out = "";
+  while (n > 0) {
+    n -= 1;
+    out = String.fromCharCode(65 + (n % 26)) + out;
+    n = Math.floor(n / 26);
+  }
+  return `Rev ${out}`;
+}
+
+/** True when the design is locked by someone else and this user is not an admin. */
+function designBlocked(ctx: VersionCtx, user: SessionUser): boolean {
+  return ctx.version.locked_by_id != null && ctx.version.locked_by_id !== user.id && !user.admin;
+}
+
+/**
+ * The job page 3D view (Matt, 12 Dec): the accepted quote's runs, else the latest revision's,
+ * each drawn in 3D that you can drag round, tilt and zoom.
+ */
+async function jobOrbit(db: D1Database, jobId: number): Promise<string> {
+  const version = await one<{ id: number; number: string; version_no: number; option_name: string | null }>(
+    db,
+    `SELECT v.id, q.number, v.version_no, q.option_name FROM quote_versions v JOIN quotes q ON q.id = v.quote_id
+     WHERE q.job_id = ? ORDER BY (v.status = 'accepted') DESC, v.id DESC LIMIT 1`,
+    jobId,
+  );
+  if (!version) return "";
+  const items = await many<{ description: string | null; result_json: string | null }>(
+    db,
+    "SELECT description, result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL ORDER BY sort_order, id",
+    version.id,
+  );
+  const views = items
+    .map((item, index) => {
+      const result = JSON.parse(item.result_json!) as DesignResult;
+      if (!result.drawing || result.drawing.bare || !result.drawing.sections?.length) return "";
+      const json = JSON.stringify(result.drawing).replaceAll("<", "\\u003c");
+      return `<figure class="orbit3d card"><figcaption>${index + 1}. ${esc(item.description || "Run")}<button type="button" class="quiet orbit-reset">Reset view</button></figcaption>
+        <div class="orbit-canvas" title="Drag to turn, scroll or pinch to zoom, double-click to reset"></div>
+        <script type="application/json">${json}</script></figure>`;
+    })
+    .filter(Boolean)
+    .join("");
+  if (!views) return "";
+  return `<p class="muted">3D from ${esc(version.number)} ${revLabel(version.version_no)}${version.option_name ? ` (${esc(version.option_name)})` : ""}. Drag to turn it, scroll or pinch to zoom.</p>${views}<script>${orbitJs}</script>`;
 }

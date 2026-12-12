@@ -10,7 +10,7 @@ const SECRET = "test-session-secret-value";
 
 function database() {
   const db = memoryDb();
-  for (const file of ["0001_schema.sql", "0002_seed.sql", "0005_auth.sql", "0006_roles_jobs.sql"]) {
+  for (const file of ["0001_schema.sql", "0002_seed.sql", "0005_auth.sql", "0006_roles_jobs.sql", "0008_schedule.sql", "0009_field.sql", "0011_quote_options_lock.sql"]) {
     db.exec(readFileSync(fileURLToPath(new URL(`../migrations/${file}`, import.meta.url).href), "utf8"));
   }
   return db;
@@ -200,5 +200,65 @@ describe("permission gates", () => {
     };
     expect(after.markup_aluminium).toBe(before);
     expect(after.gst).toBe(0.15);
+  });
+});
+
+describe("design lock, revisions and options (Matt, 12 Dec 2026)", () => {
+  it("labels revisions with letters", async () => {
+    const { revLabel } = await import("../src/app");
+    expect([1, 2, 26, 27].map(revLabel)).toEqual(["Rev A", "Rev B", "Rev Z", "Rev AA"]);
+  });
+
+  it("lets only the locker or an admin change a locked design, and copies runs into a new option", async () => {
+    const db = database();
+    const hash = await hashPassword("not-used-in-this-test-1");
+    const add = (email: string, name: string, role: string, roleId: number) => {
+      db.prepare("INSERT INTO staff_users (email, name, role, role_id, password_hash) VALUES (?, ?, ?, ?, ?)").run(email, name, role, roleId, hash);
+      return (db.prepare("SELECT id FROM staff_users WHERE email = ?").get(email) as { id: number }).id;
+    };
+    const kim = await signSession(add("kim@example.com", "Kim", "staff", 2), SECRET);
+    const sam = await signSession(add("sam@example.com", "Sam", "staff", 2), SECRET);
+    const boss = await signSession(add("boss@example.com", "Boss", "admin", 1), SECRET);
+    const bound = { DB: asD1(db), ENVIRONMENT: "development", SESSION_SECRET: SECRET } as Env;
+    db.prepare("INSERT INTO customers (name, class_code) VALUES ('Ada Homes', 'retail')").run();
+    const customerId = (db.prepare("SELECT id FROM customers").get() as { id: number }).id;
+    db.prepare("INSERT INTO jobs (number, customer_id, title, status) VALUES ('BC-00010', ?, 'Ada', 'measure')").run(customerId);
+    const jobId = (db.prepare("SELECT id FROM jobs").get() as { id: number }).id;
+    db.prepare("INSERT INTO quotes (job_id, number) VALUES (?, 'Q-00010')").run(jobId);
+    const quoteId = (db.prepare("SELECT id FROM quotes").get() as { id: number }).id;
+    db.prepare("INSERT INTO quote_versions (quote_id, version_no, status) VALUES (?, 1, 'draft')").run(quoteId);
+    const versionId = (db.prepare("SELECT id FROM quote_versions").get() as { id: number }).id;
+    db.prepare("INSERT INTO quote_items (version_id, sort_order, system_code, description, input_json) VALUES (?, 0, 'zz-none', 'Deck', '{}')").run(versionId);
+    const base = `http://example.com/app/jobs/${jobId}/quotes/${versionId}`;
+    const post = (path: string, who: string, body = "") =>
+      app.request(`${base}${path}`, { method: "POST", headers: { cookie: `bcl_session=${who}`, "content-type": "application/x-www-form-urlencoded" }, body }, bound);
+    const view = async (who: string) => (await app.request(base, { headers: { cookie: `bcl_session=${who}` } }, bound)).text();
+
+    await post("/lock", kim);
+    const locked = db.prepare("SELECT locked_by_name FROM quote_versions WHERE id = ?").get(versionId) as { locked_by_name: string };
+    expect(locked.locked_by_name).toBe("Kim");
+    expect(await view(kim)).toContain("Add run");
+    const samView = await view(sam);
+    expect(samView).toContain("Design locked by Kim");
+    expect(samView).not.toContain("Add run");
+    expect(samView).not.toContain("Unlock design");
+
+    await post("/items", sam, "system=ascot");
+    await post("/copy", sam);
+    await post("/unlock", sam);
+    expect((db.prepare("SELECT COUNT(*) AS n FROM quote_items").get() as { n: number }).n).toBe(1);
+    expect((db.prepare("SELECT COUNT(*) AS n FROM quote_versions").get() as { n: number }).n).toBe(1);
+    expect((db.prepare("SELECT locked_by_name FROM quote_versions WHERE id = ?").get(versionId) as { locked_by_name: string | null }).locked_by_name).toBe("Kim");
+
+    await post("/unlock", boss);
+    expect((db.prepare("SELECT locked_by_name FROM quote_versions WHERE id = ?").get(versionId) as { locked_by_name: string | null }).locked_by_name).toBeNull();
+
+    await post("/option", sam, "option_name=Option+B%3A+Avon+black");
+    const quotes = db.prepare("SELECT number, option_name FROM quotes ORDER BY id").all() as Array<{ number: string; option_name: string }>;
+    expect(quotes.map((q) => q.option_name)).toEqual(["Option A", "Option B: Avon black"]);
+    expect((db.prepare("SELECT COUNT(*) AS n FROM quote_items").get() as { n: number }).n).toBe(2);
+    const jobHtml = await (await app.request(`http://example.com/app/jobs/${jobId}`, { headers: { cookie: `bcl_session=${kim}` } }, bound)).text();
+    expect(jobHtml).toContain("Option B: Avon black");
+    expect(jobHtml).toContain("Rev A");
   });
 });

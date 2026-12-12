@@ -1099,11 +1099,11 @@ describe("glass heights from the post top (Matt, 12 Dec 2026)", () => {
       expect(r.lines.find((l) => l.group === "glass")?.heightMm).toBe(898);
     }
   });
-  it("Spectra: glass in the post recess, 99 under the post top, on the AIA at 88", () => {
+  it("Spectra: glass in the post recess, 90 under the post top, on the AIA at 88", () => {
     const s = getSystem("spectra")!;
     const r = design(s, { ...s.defaults, ...job } as any);
-    expect(r.lines.find((l) => l.group === "glass")?.heightMm).toBe(813);
-    expect(r.lines.find((l) => l.code === "AIR")?.lengthMm).toBe(98);
+    expect(r.lines.find((l) => l.group === "glass")?.heightMm).toBe(822);
+    expect(r.lines.find((l) => l.code === "AIR")?.lengthMm).toBe(89);
     expect(r.lines.find((l) => l.code === "AIA")?.lengthMm).toBe(70);
   });
 });

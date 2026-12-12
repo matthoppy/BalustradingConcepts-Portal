@@ -1,0 +1,97 @@
+import { describe, expect, it } from "vitest";
+import { designHandrail, railLengthMm, splitRail, supportsFor, HANDRAIL_DEFAULTS, type HandrailInput } from "../src/handrail/engine";
+import { priceBom } from "../src/pricing";
+
+const flat = { lengthMm: 3000, riseMm: 0, startEnd: "return", endEnd: "return", extensions: true } as const;
+const stair = { lengthMm: 2800, riseMm: 2100, startEnd: "cap", endEnd: "wall", extensions: true } as const;
+
+function job(family: HandrailInput["family"], runs: HandrailInput["runs"], install = false): HandrailInput {
+  return { family, finishGroup: "PC1", heightMm: 950, runs: [...runs], install };
+}
+
+const qty = (r: ReturnType<typeof designHandrail>, code: string) =>
+  r.lines.filter((l) => l.code === code).reduce((s, l) => s + l.qty, 0);
+
+describe("handrail geometry", () => {
+  it("measures along the slope and adds 300 mm extensions on stairs only", () => {
+    expect(railLengthMm({ ...flat })).toBe(3000);
+    expect(railLengthMm({ ...stair })).toBe(3500 + 600);
+    expect(railLengthMm({ ...stair, extensions: false })).toBe(3500);
+  });
+  it("splits long rails into equal pieces off 6 m bars", () => {
+    expect(splitRail(5000, 6000, 5)).toEqual([5000]);
+    expect(splitRail(9000, 6000, 5)).toEqual([4500, 4500]);
+    expect(splitRail(12001, 6000, 5)).toEqual([4001, 4001, 3999]);
+  });
+  it("puts supports at no more than the max centres, both ends included", () => {
+    expect(supportsFor(3000, 1000)).toBe(4);
+    expect(supportsFor(3001, 1000)).toBe(5);
+    expect(supportsFor(0, 1000)).toBe(0);
+  });
+});
+
+describe("wall rail", () => {
+  it("lists tube, brackets, ends and coating", () => {
+    const r = designHandrail(job("wall", [flat, stair]));
+    expect(r.railMm).toBe(3000 + 4100);
+    expect(qty(r, "TU8620")).toBe(2);
+    expect(r.brackets).toBe(4 + 6);
+    expect(qty(r, "LRWC.P1")).toBe(10 + 1); // brackets + one wall end
+    expect(qty(r, "LRR-B090")).toBe(2);
+    expect(qty(r, "LCS")).toBe(3); // two returns + one cap
+    expect(qty(r, "HR-COAT-M")).toBe(8);
+    expect(r.warnings).toEqual([]);
+  });
+  it("joins a run longer than a bar", () => {
+    const r = designHandrail(job("wall", [{ ...flat, lengthMm: 9000 }]));
+    expect(qty(r, "TU8620")).toBe(2);
+    expect(qty(r, "LJS-015")).toBe(1);
+  });
+});
+
+describe("Unex post rails", () => {
+  it("VRE: posts at 1.5 m max on baseplates with DRH under the rail", () => {
+    const r = designHandrail(job("post-vre", [{ ...flat, startEnd: "cap", endEnd: "wall" }]));
+    expect(r.posts).toBe(3);
+    expect(r.lines.find((l) => l.code === "APS2")).toMatchObject({ qty: 3, lengthMm: 950 - 33 });
+    expect(qty(r, "BSHR")).toBe(3);
+    expect(qty(r, "VRE")).toBe(1);
+    expect(qty(r, "DRH")).toBe(1);
+    expect(qty(r, "VECT")).toBe(1);
+    expect(qty(r, "VEWC")).toBe(1);
+  });
+  it("round top: sloping connectors on stairs, flat ones on landings", () => {
+    const r = designHandrail(job("post-round", [flat, stair]));
+    expect(qty(r, "LRTT.P1")).toBe(3);
+    expect(qty(r, "LSST2.P1")).toBe(3);
+    expect(qty(r, "LRR")).toBe(2);
+  });
+});
+
+describe("checks and pricing", () => {
+  it("warns on height outside 900 to 1000 and missing stair extensions", () => {
+    const r = designHandrail({ ...job("wall", [{ ...stair, extensions: false }]), heightMm: 1050 });
+    expect(r.warnings.map((w) => w.code).sort()).toEqual(["extensions", "height"]);
+  });
+  it("adds install time only when asked", () => {
+    expect(qty(designHandrail(job("wall", [flat])), "INSTALL")).toBe(0);
+    expect(qty(designHandrail(job("wall", [flat], true)), "INSTALL")).toBe(Math.ceil(3 * HANDRAIL_DEFAULTS.installMinutesPerM));
+  });
+  it("prices through the normal price book and flags placeholders", () => {
+    const r = designHandrail(job("wall", [flat]));
+    const priced = priceBom(
+      r.lines,
+      {
+        extrusionPerM: (code) => (code === "TU8620" ? 12 : null),
+        componentEach: (code) => ({ "LRWC.P1": 35, LCS: 8.96, "LRR-B090": 56.63 } as Record<string, number>)[code] ?? null,
+        glassPerM2: () => null,
+        labourPerHour: () => 60,
+      },
+      { aluminium: 1.5, hardware: 1.5, glass: 1, labour: 1, gst: 0.15, maxDiscount: 0.2, edgePolishPerM: 0 },
+      0,
+      "PC1",
+    );
+    expect(priced.lines.filter((l) => l.missingPrice).map((l) => l.line.code).sort()).toEqual(["HR-COAT-M", "HR-FIX-WALL"]);
+    expect(priced.total).toBeGreaterThan(0);
+  });
+});

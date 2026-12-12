@@ -29,11 +29,12 @@ export function runSvg(
   const fs = Math.max(70, w / 34);
 
   let ground: string;
-  if (run.steps && R > 0) {
+  if (R > 0 && L > 0) {
     // The pitch line starts on the bottom floor, one going out from the first riser.
-    const g = run.steps.goingMm;
-    const r = run.steps.riseMm;
-    const n = Math.max(1, Math.round(run.steps.risers));
+    // A run entered as a slope length still shows its stair, drawn at about 175 mm a rise.
+    const n = run.steps ? Math.max(1, Math.round(run.steps.risers)) : Math.max(1, Math.round(R / 175));
+    const g = L / n;
+    const r = R / n;
     let d = `M ${X(-ext - pad / 2)} ${Y(0)} L ${X(g)} ${Y(0)}`;
     for (let i = 1; i <= n; i++) {
       d += ` L ${X(i * g)} ${Y(i * r)}`;

@@ -1125,6 +1125,7 @@ export function render3d(model: DrawingModel): string {
     const ring = [runs[0]!.a, ...runs.map((r) => r.b)];
     poly(ring, "deck", -1e9);
   }
+  const capRuns: Array<{ index: number; nx: number; ny: number; dirx: number; diry: number; shift: number; start: P3; end: P3 }> = [];
   for (const r of runs) {
     const { a, b, section } = r;
     const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
@@ -1187,15 +1188,68 @@ export function render3d(model: DrawingModel): string {
       const c = toPlan(at);
       const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
       const p1 = { x: c.x + dirx * postW / 2, y: c.y + diry * postW / 2, z: c.z };
-      box(p0, p1, postW, facing ? -down : 0, base + postTop, "post3d", 4);
+      box(p0, p1, postW, facing ? -down : 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
     }
-    // The cap meets the next face at a corner, and overhangs the end posts elsewhere.
-    const index = runs.indexOf(r);
-    const cornerBefore = index > 0 && runs[index - 1]!.section.cornerAfter;
-    const capA = cornerBefore ? off(off(a, nx, ny, -shift), dirx, diry, -shift) : toPlan(-postW / 2 - 25);
-    const capB = section.cornerAfter ? off(off(b, nx, ny, -shift), dirx, diry, shift) : toPlan(slopeLen + postW / 2 + 25);
-    box(capA, capB, capW, base + capTop - capH, base + capTop, "cap3d", 5);
+    capRuns.push({ index: runs.indexOf(r), nx, ny, dirx, diry, shift, start: toPlan(-postW / 2 - 25), end: toPlan(slopeLen + postW / 2 + 25) });
   }
+  // The cap: mitred where two faces meet, overhanging the end posts elsewhere. It is drawn in
+  // short slices so it sorts correctly against the posts under it.
+  const meet = (p: P3, d: { x: number; y: number }, q: P3, e: { x: number; y: number }): P3 => {
+    const cross = d.x * e.y - d.y * e.x;
+    if (Math.abs(cross) < 1e-9) return p;
+    const t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / cross;
+    return { x: p.x + d.x * t, y: p.y + d.y * t, z: p.z };
+  };
+  capRuns.forEach((c, i) => {
+    const run = runs[c.index]!;
+    const prev = i > 0 && runs[c.index - 1]!.section.cornerAfter ? capRuns[i - 1] : undefined;
+    const next = run.section.cornerAfter ? capRuns[i + 1] : undefined;
+    const edge = (side: number) => {
+      const o = side * capW / 2;
+      const p0 = off(c.start, c.nx, c.ny, o);
+      const p1 = off(c.end, c.nx, c.ny, o);
+      const dir = { x: c.dirx, y: c.diry };
+      const s0 = prev ? meet(p0, dir, off(prev.end, prev.nx, prev.ny, o), { x: prev.dirx, y: prev.diry }) : p0;
+      const s1 = next ? meet(p1, dir, off(next.start, next.nx, next.ny, o), { x: next.dirx, y: next.diry }) : p1;
+      return [s0, s1] as const;
+    };
+    const [i0, i1] = edge(1);
+    const [o0, o1] = edge(-1);
+    const z0 = base + capTop - capH;
+    const z1 = base + capTop;
+    const lenHere = Math.max(Math.hypot(o1.x - o0.x, o1.y - o0.y), Math.hypot(i1.x - i0.x, i1.y - i0.y));
+    const slices = Math.max(1, Math.ceil(lenHere / 120));
+    for (let k = 0; k < slices; k++) {
+      const t0 = k / slices;
+      const t1 = (k + 1) / slices;
+      const q = [lerp(o0, o1, t0), lerp(o0, o1, t1), lerp(i0, i1, t1), lerp(i0, i1, t0)];
+      const lo = q.map((p) => up(p, z0));
+      const hi = q.map((p) => up(p, z1));
+      const centre = lerp(lerp(lo[0]!, lo[2]!, 0.5), lerp(lo[1]!, lo[3]!, 0.5), 0.5);
+      const sides: P3[][] = [[lo[0]!, lo[1]!, hi[1]!, hi[0]!], [lo[2]!, lo[3]!, hi[3]!, hi[2]!]];
+      if (k === 0 && !prev) sides.push([lo[3]!, lo[0]!, hi[0]!, hi[3]!]);
+      if (k === slices - 1 && !next) sides.push([lo[1]!, lo[2]!, hi[2]!, hi[1]!]);
+      for (const face of sides) {
+        const mid = lerp(face[0]!, face[1]!, 0.5);
+        const outward = rot({ x: mid.x - centre.x, y: mid.y - centre.y, z: 0 });
+        if (outward.x + outward.y > 0.001) poly(face, "cap3d side slice", 1e9);
+      }
+      poly(hi, "cap3d top slice", 1e9 + 0.5);
+    }
+    // Outline the cap over its slices: the top, the bottom edge turned to the viewer, and square ends.
+    const line = (pts: P3[]) => {
+      const ps = pts.map(proj);
+      faces.push({ depth: 3e9, svg: `<polyline class="cap3d-edge" points="${ps.map((p) => `${n(p.sx)},${n(p.sy)}`).join(" ")}" />` });
+    };
+    line([up(o0, z1), up(o1, z1), up(i1, z1), up(i0, z1), up(o0, z1)]);
+    const midO = lerp(o0, o1, 0.5);
+    const midI = lerp(i0, i1, 0.5);
+    const outerSeen = (() => { const v = rot({ x: midO.x - midI.x, y: midO.y - midI.y, z: 0 }); return v.x + v.y > 0; })();
+    const [e0, e1] = outerSeen ? [o0, o1] : [i0, i1];
+    line([up(e0, z0), up(e1, z0)]);
+    if (!prev) { line([up(o0, z0), up(o0, z1)]); line([up(i0, z0), up(i0, z1)]); }
+    if (!next) { line([up(o1, z0), up(o1, z1)]); line([up(i1, z0), up(i1, z1)]); }
+  });
   faces.sort((p, q) => p.depth - q.depth);
   const all = runs.flatMap((r) => [r.a, r.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]);
   const xs = all.map((p) => p.sx);
@@ -1218,6 +1272,9 @@ export function render3d(model: DrawingModel): string {
     .glass3d { fill: #bfe0ea; fill-opacity: .45; stroke: #6f97a8; stroke-width: ${stroke}; }
     .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d.top, .metal3d.top, .cap3d.top { fill: ${mixWhite(coat, 0.35)}; }
+    .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
+    .cap3d.top.slice { stroke: ${mixWhite(coat, 0.35)}; }
+    .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
   </style>
   <rect x="${n(minX)}" y="${n(minY)}" width="${n(w)}" height="${n(h)}" fill="#fbfaf7" />

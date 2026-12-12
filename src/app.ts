@@ -4,6 +4,7 @@ import { optimiseCuts } from "./cutting";
 import { applyBarrier } from "./designer/checks";
 import { applyStyleDefaults } from "./designer/form";
 import { render3d, renderElevation, renderPlan } from "./designer/svg";
+import orbitJs from "./http/orbit-draw.txt";
 import { dashboardHtml, aucklandToday } from "./http/dashboard";
 import { assignedToJob, createSnag, finishVisit, resolveSnag, saveFieldFile, scheduleReturn, snagList, todayHtml, SNAG_CATEGORIES } from "./http/field";
 import { jobsPage, moveJobStage } from "./http/pipeline";
@@ -892,7 +893,8 @@ app.get("/app/jobs/:id", async (c) => {
     <p>${user.installer ? esc(job.customer) : `<a href="/app/customers/${job.customer_id}">${esc(job.customer)}</a>`} · ${statusPill(job.status)} · ${esc(job.job_type_name)}${value ? ` · ${value} incl GST` : ""}</p>
     <p class="row noprint">${user.installer ? "" : `<a class="button" href="/app/schedule/new?job=${job.id}">Book</a>`}${latest && !user.installer ? `<a class="button ghost" href="/app/jobs/${job.id}/quotes/${latest.version_id}">Open design</a>` : ""}</p></header>`;
   const schedule = `<h2>Schedule</h2><ul>${bookings.map((booking) => `<li><a href="/app/schedule/${booking.id}">${esc(kindMeta(booking.kind).label)}</a> ${esc(nzWhen(booking.starts_at))} ${esc(booking.address ?? "")}</li>`).join("") || "<li class='muted'>No bookings yet</li>"}</ul>`;
-  const design = `<h2>Design</h2>${items.length ? `<ul>${items.map((item) => `<li>${esc(item.system_code ?? "")} ${esc(item.description ?? "")}</li>`).join("")}</ul>` : `<div class="empty"><strong>No design yet</strong><p>Lines appear here after a quote is drawn.</p></div>`}`;
+  const view3d = await jobOrbit(c.env.DB, job.id);
+  const design = `<h2>Design</h2>${view3d}${items.length ? `<ul>${items.map((item) => `<li>${esc(item.system_code ?? "")} ${esc(item.description ?? "")}</li>`).join("")}</ul>` : `<div class="empty"><strong>No design yet</strong><p>Lines appear here after a quote is drawn.</p></div>`}`;
   const pricing = user.installer
     ? ""
     : `<h2>Pricing</h2><p class="noprint"><form method="post" action="/app/jobs/${job.id}/quotes"><button type="submit">New quote</button></form></p>
@@ -2439,4 +2441,36 @@ export function revLabel(versionNo: number): string {
 /** True when the design is locked by someone else and this user is not an admin. */
 function designBlocked(ctx: VersionCtx, user: SessionUser): boolean {
   return ctx.version.locked_by_id != null && ctx.version.locked_by_id !== user.id && !user.admin;
+}
+
+/**
+ * The job page 3D view (Matt, 12 Dec): the accepted quote's runs, else the latest revision's,
+ * each drawn in 3D that you can drag round, tilt and zoom.
+ */
+async function jobOrbit(db: D1Database, jobId: number): Promise<string> {
+  const version = await one<{ id: number; number: string; version_no: number; option_name: string | null }>(
+    db,
+    `SELECT v.id, q.number, v.version_no, q.option_name FROM quote_versions v JOIN quotes q ON q.id = v.quote_id
+     WHERE q.job_id = ? ORDER BY (v.status = 'accepted') DESC, v.id DESC LIMIT 1`,
+    jobId,
+  );
+  if (!version) return "";
+  const items = await many<{ description: string | null; result_json: string | null }>(
+    db,
+    "SELECT description, result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL ORDER BY sort_order, id",
+    version.id,
+  );
+  const views = items
+    .map((item, index) => {
+      const result = JSON.parse(item.result_json!) as DesignResult;
+      if (!result.drawing || result.drawing.bare || !result.drawing.sections?.length) return "";
+      const json = JSON.stringify(result.drawing).replaceAll("<", "\\u003c");
+      return `<figure class="orbit3d card"><figcaption>${index + 1}. ${esc(item.description || "Run")}<button type="button" class="quiet orbit-reset">Reset view</button></figcaption>
+        <div class="orbit-canvas" title="Drag to turn, scroll or pinch to zoom, double-click to reset"></div>
+        <script type="application/json">${json}</script></figure>`;
+    })
+    .filter(Boolean)
+    .join("");
+  if (!views) return "";
+  return `<p class="muted">3D from ${esc(version.number)} ${revLabel(version.version_no)}${version.option_name ? ` (${esc(version.option_name)})` : ""}. Drag to turn it, scroll or pinch to zoom.</p>${views}<script>${orbitJs}</script>`;
 }

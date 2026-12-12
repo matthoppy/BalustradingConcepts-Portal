@@ -1036,9 +1036,20 @@ type P3 = { x: number; y: number; z: number };
  * A 3D view of the run from above, so returns and corners read at a glance. Built from the
  * same drawing model as the elevation and plan: posts, glass or balusters, rails and cap.
  */
-export function render3d(model: DrawingModel): string {
+export interface View3d {
+  /** Extra turn about the vertical axis, radians, added to the default view. */
+  turn?: number;
+  /** Look-down angle, radians. The default 30° gives the classic iso view. */
+  tilt?: number;
+  /** Draw straight runs too (the job page orbit view). */
+  always?: boolean;
+  /** Zoom factor on the fitted view (1 = fit). */
+  zoom?: number;
+}
+
+export function render3d(model: DrawingModel, view3d: View3d = {}): string {
   if (model.bare || model.sections.length === 0) return "";
-  if (!model.sections.some((section) => section.cornerAfter)) return "";
+  if (!view3d.always && !model.sections.some((section) => section.cornerAfter)) return "";
   const coat = model.colourHex ?? "#2f3a42";
   const base = model.baseAboveMm ?? 0;
   const postTop = model.postTopMm ?? model.heightMm;
@@ -1071,16 +1082,19 @@ export function render3d(model: DrawingModel): string {
     sumNy += r.ux * r.section.horizontalMm;
   }
   const view = Math.atan2(sumNy, sumNx) + Math.PI;
-  const turn = -view - Math.PI / 4;
+  const turn = -view - Math.PI / 4 + (view3d.turn ?? 0);
   const ct = Math.cos(turn);
   const st = Math.sin(turn);
   const rot = (p: P3): P3 => ({ x: p.x * ct - p.y * st, y: p.x * st + p.y * ct, z: p.z });
   const c30 = Math.cos(Math.PI / 6);
-  const s30 = 0.5;
+  const tilt = Math.min(Math.max(view3d.tilt ?? Math.PI / 6, 0.03), Math.PI / 2 - 0.03);
+  // At the default 30° this is the classic iso: sy = 0.5 (x + y) - z.
+  const kDepth = (c30 * Math.sin(tilt)) / c30;
+  const kUp = Math.cos(tilt) / c30;
   // Nearer to the viewer is larger x + y after the turn.
   const proj = (p: P3) => {
     const q = rot(p);
-    return { sx: (q.x - q.y) * c30, sy: (q.x + q.y) * s30 - q.z, depth: q.x + q.y };
+    return { sx: (q.x - q.y) * c30, sy: (q.x + q.y) * kDepth - q.z * kUp, depth: q.x + q.y };
   };
   const faces: Array<{ depth: number; svg: string }> = [];
   const poly = (pts: P3[], cls: string, bias = 0) => {
@@ -1263,10 +1277,44 @@ export function render3d(model: DrawingModel): string {
   const ys = all.map((p) => p.sy);
   const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1000);
   const pad = size * 0.06;
-  const minX = Math.min(...xs) - pad;
-  const minY = Math.min(...ys) - pad;
-  const w = Math.max(...xs) - minX + pad;
-  const h = Math.max(...ys) - minY + pad;
+  let minX = Math.min(...xs) - pad;
+  let minY = Math.min(...ys) - pad;
+  let w = Math.max(...xs) - minX + pad;
+  let h = Math.max(...ys) - minY + pad;
+  if (view3d.always) {
+    // Orbit view: a fixed frame around the whole job at every turn, so it doesn't jump in size as it turns.
+    const pts = runs.flatMap((r) => [r.a, r.b]).flatMap((p) => [up(p, -fascia), up(p, base + capTop + 100)]);
+    const c = pts.reduce((m, p) => ({ x: m.x + p.x / pts.length, y: m.y + p.y / pts.length, z: m.z + p.z / pts.length }), { x: 0, y: 0, z: 0 });
+    let halfW = 500;
+    let halfH = 300;
+    for (let k = 0; k < 24; k += 1) {
+      const t = (k / 24) * 2 * Math.PI;
+      const ck = Math.cos(t);
+      const sk = Math.sin(t);
+      for (const p of pts) {
+        const dx = p.x - c.x;
+        const dy = p.y - c.y;
+        const x = dx * ck - dy * sk;
+        const y = dx * sk + dy * ck;
+        halfW = Math.max(halfW, Math.abs((x - y) * c30));
+        halfH = Math.max(halfH, Math.abs((x + y) * kDepth - (p.z - c.z) * kUp));
+      }
+    }
+    const pc = proj(c);
+    w = 2 * halfW * 1.06;
+    h = 2 * halfH * 1.06;
+    minX = pc.sx - w / 2;
+    minY = pc.sy - h / 2;
+  }
+  const zoom = Math.max(0.2, Math.min(view3d.zoom ?? 1, 8));
+  if (zoom !== 1) {
+    const cx = minX + w / 2;
+    const cy = minY + h / 2;
+    w /= zoom;
+    h /= zoom;
+    minX = cx - w / 2;
+    minY = cy - h / 2;
+  }
   const font = Math.max(18, Math.round(size / 40));
   drawingCount += 1;
   const id = `iso${drawingCount}`;

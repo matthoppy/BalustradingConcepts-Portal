@@ -4819,9 +4819,9 @@
   function xml(value) {
     return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
-  function render3d(model) {
+  function render3d(model, view3d = {}) {
     if (model.bare || model.sections.length === 0) return "";
-    if (!model.sections.some((section) => section.cornerAfter)) return "";
+    if (!view3d.always && !model.sections.some((section) => section.cornerAfter)) return "";
     const coat = model.colourHex ?? "#2f3a42";
     const base = model.baseAboveMm ?? 0;
     const postTop = model.postTopMm ?? model.heightMm;
@@ -4852,15 +4852,17 @@
       sumNy += r2.ux * r2.section.horizontalMm;
     }
     const view = Math.atan2(sumNy, sumNx) + Math.PI;
-    const turn = -view - Math.PI / 4;
+    const turn = -view - Math.PI / 4 + (view3d.turn ?? 0);
     const ct = Math.cos(turn);
     const st = Math.sin(turn);
     const rot = (p) => ({ x: p.x * ct - p.y * st, y: p.x * st + p.y * ct, z: p.z });
     const c30 = Math.cos(Math.PI / 6);
-    const s30 = 0.5;
+    const tilt = Math.min(Math.max(view3d.tilt ?? Math.PI / 6, 0.03), Math.PI / 2 - 0.03);
+    const kDepth = c30 * Math.sin(tilt) / c30;
+    const kUp = Math.cos(tilt) / c30;
     const proj = (p) => {
       const q = rot(p);
-      return { sx: (q.x - q.y) * c30, sy: (q.x + q.y) * s30 - q.z, depth: q.x + q.y };
+      return { sx: (q.x - q.y) * c30, sy: (q.x + q.y) * kDepth - q.z * kUp, depth: q.x + q.y };
     };
     const faces = [];
     const poly = (pts, cls, bias = 0) => {
@@ -5038,10 +5040,43 @@
     const ys = all.map((p) => p.sy);
     const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1e3);
     const pad = size * 0.06;
-    const minX = Math.min(...xs) - pad;
-    const minY = Math.min(...ys) - pad;
-    const w = Math.max(...xs) - minX + pad;
-    const h = Math.max(...ys) - minY + pad;
+    let minX = Math.min(...xs) - pad;
+    let minY = Math.min(...ys) - pad;
+    let w = Math.max(...xs) - minX + pad;
+    let h = Math.max(...ys) - minY + pad;
+    if (view3d.always) {
+      const pts = runs.flatMap((r2) => [r2.a, r2.b]).flatMap((p) => [up(p, -fascia), up(p, base + capTop + 100)]);
+      const c = pts.reduce((m, p) => ({ x: m.x + p.x / pts.length, y: m.y + p.y / pts.length, z: m.z + p.z / pts.length }), { x: 0, y: 0, z: 0 });
+      let halfW = 500;
+      let halfH = 300;
+      for (let k = 0; k < 24; k += 1) {
+        const t = k / 24 * 2 * Math.PI;
+        const ck = Math.cos(t);
+        const sk = Math.sin(t);
+        for (const p of pts) {
+          const dx = p.x - c.x;
+          const dy = p.y - c.y;
+          const x = dx * ck - dy * sk;
+          const y = dx * sk + dy * ck;
+          halfW = Math.max(halfW, Math.abs((x - y) * c30));
+          halfH = Math.max(halfH, Math.abs((x + y) * kDepth - (p.z - c.z) * kUp));
+        }
+      }
+      const pc = proj(c);
+      w = 2 * halfW * 1.06;
+      h = 2 * halfH * 1.06;
+      minX = pc.sx - w / 2;
+      minY = pc.sy - h / 2;
+    }
+    const zoom2 = Math.max(0.2, Math.min(view3d.zoom ?? 1, 8));
+    if (zoom2 !== 1) {
+      const cx = minX + w / 2;
+      const cy = minY + h / 2;
+      w /= zoom2;
+      h /= zoom2;
+      minX = cx - w / 2;
+      minY = cy - h / 2;
+    }
     const font = Math.max(18, Math.round(size / 40));
     drawingCount += 1;
     const id = `iso${drawingCount}`;

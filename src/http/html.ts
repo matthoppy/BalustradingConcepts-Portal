@@ -233,6 +233,11 @@ h2 { font-size:1rem; margin:0 0 .6rem; }
 .menu-pop { position:absolute; right:0; top:calc(100% + .35rem); background:#fff; border:1px solid var(--line); border-radius:10px; box-shadow:var(--shadow); min-width:11rem; padding:.3rem; z-index:40; }
 .menu-pop a { display:block; padding:.5rem .65rem; border-radius:8px; text-decoration:none; color:var(--ink); }
 .menu-pop a:hover { background:#f3f5f8; }
+.orbit3d { margin:0 0 .9rem; padding:.6rem; }
+.orbit3d figcaption { display:flex; justify-content:space-between; align-items:center; font-weight:600; margin-bottom:.4rem; }
+.orbit-canvas { touch-action:none; cursor:grab; user-select:none; border-radius:10px; overflow:hidden; }
+.orbit-canvas:active { cursor:grabbing; }
+.orbit-canvas svg { display:block; width:100%; height:auto; max-height:560px; overflow:hidden; }
 table.jobs-table { overflow:visible; }
 tr.job-row { cursor:pointer; }
 tr.job-row:hover td { background:#f7f9fc; }

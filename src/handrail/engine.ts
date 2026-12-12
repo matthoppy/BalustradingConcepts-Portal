@@ -121,7 +121,10 @@ export interface HandrailParams {
   maxHeightMm: number;
   /** Post below the rail: height less this gives the APS2 cut for VRE (VRE 26 + DRH 7, approx). */
   vreTopAllowanceMm: number;
-  /** Height less this gives the APS2 cut under an LRTT / LSST2 connector (approx). */
+  /**
+   * Height less this gives the APS2 cut under a round rail: the 44.5 tube plus the round
+   * stem of the post-top connector, about 60 mm on Matt's ramp jobs (measured off photos, to confirm).
+   */
   roundTopAllowanceMm: number;
   /** Bracket along a wall rail. China import, estimated landed cost in migration 0013. */
   wallBracketCode: string;
@@ -165,7 +168,7 @@ export const HANDRAIL_DEFAULTS: HandrailParams = {
   minHeightMm: 900,
   maxHeightMm: 1000,
   vreTopAllowanceMm: 33,
-  roundTopAllowanceMm: 45,
+  roundTopAllowanceMm: 105,
   wallBracketCode: "HR-BRKT-WALL",
   vreWallBracketCode: "LBWC.P1",
   wallEndCode: "LRWC.P1",

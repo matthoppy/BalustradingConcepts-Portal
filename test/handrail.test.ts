@@ -36,7 +36,8 @@ describe("wall rail", () => {
     expect(r.railMm).toBe(3000 + 4100);
     expect(qty(r, "TU8620")).toBe(2);
     expect(r.brackets).toBe(4 + 6);
-    expect(qty(r, "LRWC.P1")).toBe(10 + 1); // brackets + one wall end
+    expect(qty(r, "HR-BRKT-WALL")).toBe(10);
+    expect(qty(r, "LRWC.P1")).toBe(1); // one wall end
     expect(qty(r, "LRR-B090")).toBe(2);
     expect(qty(r, "LCS")).toBe(3); // two returns + one cap
     expect(qty(r, "HR-COAT-M")).toBe(8);
@@ -83,7 +84,7 @@ describe("checks and pricing", () => {
       r.lines,
       {
         extrusionPerM: (code) => (code === "TU8620" ? 12 : null),
-        componentEach: (code) => ({ "LRWC.P1": 35, LCS: 8.96, "LRR-B090": 56.63 } as Record<string, number>)[code] ?? null,
+        componentEach: (code) => ({ "HR-BRKT-WALL": 10, "LRWC.P1": 35, LCS: 8.96, "LRR-B090": 56.63 } as Record<string, number>)[code] ?? null,
         glassPerM2: () => null,
         labourPerHour: () => 60,
       },

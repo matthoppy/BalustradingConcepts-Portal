@@ -54,7 +54,10 @@ export interface HandrailParams {
   vreTopAllowanceMm: number;
   /** Height less this gives the APS2 cut under an LRTT / LSST2 connector (approx). */
   roundTopAllowanceMm: number;
+  /** Bracket along a wall rail. China import, estimated landed cost in migration 0013. */
   wallBracketCode: string;
+  /** Connector where a rail runs into a wall (Unex). */
+  wallEndCode: string;
   endCapRoundCode: string;
   endCapVreCode: string;
   returnBendCode: string;
@@ -89,7 +92,8 @@ export const HANDRAIL_DEFAULTS: HandrailParams = {
   maxHeightMm: 1000,
   vreTopAllowanceMm: 33,
   roundTopAllowanceMm: 45,
-  wallBracketCode: "LRWC.P1",
+  wallBracketCode: "HR-BRKT-WALL",
+  wallEndCode: "LRWC.P1",
   endCapRoundCode: "LCS",
   endCapVreCode: "VECT",
   returnBendCode: "LRR-B090",
@@ -256,7 +260,7 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
   add({ group: "hardware", code: capCode, description: "Rail end cap", qty: ends.cap + ends.return, unit: "each", category: "hardware" });
   if (input.family !== "post-vre") {
     add({ group: "hardware", code: params.returnBendCode, description: "90° bend for a return to the wall", qty: ends.return, unit: "each", category: "hardware" });
-    add({ group: "hardware", code: params.wallBracketCode, description: "Wall connector at a wall end", qty: ends.wall, unit: "each", category: "hardware" });
+    add({ group: "hardware", code: params.wallEndCode, description: "Wall connector at a wall end", qty: ends.wall, unit: "each", category: "hardware" });
   } else {
     add({ group: "hardware", code: params.vreWallPlateCode, description: "VRE wallplate at a wall end", qty: ends.wall, unit: "each", category: "hardware" });
     if (ends.return > 0) warnings.push({ code: "vre-return", message: "VRE has no return bend. Returns are priced as end caps." });

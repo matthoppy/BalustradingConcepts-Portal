@@ -233,6 +233,15 @@ h2 { font-size:1rem; margin:0 0 .6rem; }
 .menu-pop { position:absolute; right:0; top:calc(100% + .35rem); background:#fff; border:1px solid var(--line); border-radius:10px; box-shadow:var(--shadow); min-width:11rem; padding:.3rem; z-index:40; }
 .menu-pop a { display:block; padding:.5rem .65rem; border-radius:8px; text-decoration:none; color:var(--ink); }
 .menu-pop a:hover { background:#f3f5f8; }
+table.jobs-table { overflow:visible; }
+tr.job-row { cursor:pointer; }
+tr.job-row:hover td { background:#f7f9fc; }
+.stage-menu summary { display:inline-block; }
+.stage-pop { left:0; right:auto; display:flex; flex-direction:column; gap:.2rem; min-width:12rem; }
+.stage-opt { background:transparent; justify-content:flex-start; padding:.3rem .4rem; border-radius:8px; }
+.stage-opt:hover { background:#f3f5f8; }
+.stage-opt.current { outline:2px solid var(--brand-soft); }
+@media (max-width:640px) { .stage-pop { left:auto; right:0; } }
 main { padding:1.25rem 1.4rem 5rem; max-width:1180px; }
 .card, fieldset { background:var(--card); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:1rem 1.05rem; margin:0 0 .9rem; }
 legend { font-weight:650; padding:0 .25rem; }

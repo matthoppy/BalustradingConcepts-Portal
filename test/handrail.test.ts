@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { designHandrail, railLengthMm, splitRail, supportsFor, HANDRAIL_DEFAULTS, type HandrailInput } from "../src/handrail/engine";
+import { designHandrail, pitchToRun, railLengthMm, splitRail, stepsToRun, supportsFor, HANDRAIL_DEFAULTS, type HandrailInput } from "../src/handrail/engine";
+import { parseHandrailQuery } from "../src/http/handrail";
+import { runSvg } from "../src/handrail/svg";
 import { priceBom } from "../src/pricing";
 
 const flat = { lengthMm: 3000, riseMm: 0, startEnd: "return", endEnd: "return", extensions: true } as const;
@@ -94,5 +96,40 @@ describe("checks and pricing", () => {
     );
     expect(priced.lines.filter((l) => l.missingPrice).map((l) => l.line.code).sort()).toEqual(["HR-COAT-M", "HR-FIX-WALL"]);
     expect(priced.total).toBeGreaterThan(0);
+  });
+});
+
+describe("stair entry and tube choice", () => {
+  it("steps follow the nosing line: one going and rise fewer than the risers", () => {
+    expect(stepsToRun({ risers: 13, riseMm: 175, goingMm: 280 })).toEqual({ lengthMm: 3360, riseMm: 2100 });
+  });
+  it("a stringer length and pitch give the same run", () => {
+    expect(pitchToRun(4000, 30)).toEqual({ lengthMm: 3464, riseMm: 2000 });
+  });
+  it("reads each entry mode from the form", () => {
+    const input = parseHandrailQuery({
+      family: "wall", tube: "38", height: "950",
+      mode0: "flat", len0: "2000",
+      mode1: "steps", n1: "13", rise1: "175", going1: "280", ext1: "1",
+      mode2: "pitch", len2: "4000", ang2: "30",
+      mode3: "steps", n3: "13",
+    });
+    expect(input.tube).toBe("38");
+    expect(input.runs.map((r) => [r.lengthMm, r.riseMm])).toEqual([[2000, 0], [3360, 2100], [3464, 2000]]);
+    expect(input.runs[1].steps?.risers).toBe(13);
+  });
+  it("prices the chosen tube on a wall rail and keeps 44.5 on Unex post tops", () => {
+    const wall = designHandrail({ ...job("wall", [flat]), tube: "38" });
+    expect(qty(wall, "TU8610")).toBe(1);
+    const big = designHandrail({ ...job("wall", [flat]), tube: "51" });
+    expect(big.warnings.map((w) => w.code)).toContain("grasp");
+    const post = designHandrail({ ...job("post-round", [flat]), tube: "38" });
+    expect(qty(post, "LRR")).toBe(1);
+    expect(post.warnings.map((w) => w.code)).toContain("post-tube");
+  });
+  it("draws every run", () => {
+    const r = designHandrail(job("post-vre", [{ ...stepsToRun({ risers: 13, riseMm: 175, goingMm: 280 }), startEnd: "cap", endEnd: "cap", extensions: true, steps: { risers: 13, riseMm: 175, goingMm: 280 } }]));
+    expect(r.runs).toHaveLength(1);
+    expect(runSvg(r.runs[0], "post-vre", 950, "Run 1")).toContain("<svg");
   });
 });

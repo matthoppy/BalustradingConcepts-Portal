@@ -15,6 +15,38 @@ export type HandrailFamily = "wall" | "post-vre" | "post-round";
 /** How a run finishes at each end. */
 export type HandrailEnd = "cap" | "return" | "wall";
 
+/** Round tube sizes offered for the rail. Codes are the price book tubes, to be confirmed with Paynes. */
+export type TubeSize = "38" | "44" | "51";
+
+export const TUBES: Record<TubeSize, { code: string; odMm: number; label: string }> = {
+  "38": { code: "TU8610", odMm: 38.1, label: "38 mm round tube" },
+  "44": { code: "TU8620", odMm: 44.45, label: "44.5 mm round tube" },
+  "51": { code: "TU8248", odMm: 50.8, label: "51 mm round tube" },
+};
+
+/** A flight as counted on site. The rail follows the line of the nosings. */
+export interface StairSteps {
+  /** Risers in the flight, the top one up to the landing included. */
+  risers: number;
+  riseMm: number;
+  goingMm: number;
+}
+
+/**
+ * Plan length and rise of the nosing line: from the first nosing to the landing
+ * nosing there is one going and one rise fewer than the riser count.
+ */
+export function stepsToRun(steps: StairSteps): { lengthMm: number; riseMm: number } {
+  const n = Math.max(0, Math.round(steps.risers) - 1);
+  return { lengthMm: n * steps.goingMm, riseMm: n * steps.riseMm };
+}
+
+/** A stringer or pitch line measured along the slope, with its angle from level. */
+export function pitchToRun(slopeMm: number, angleDeg: number): { lengthMm: number; riseMm: number } {
+  const a = (angleDeg * Math.PI) / 180;
+  return { lengthMm: Math.round(slopeMm * Math.cos(a)), riseMm: Math.round(slopeMm * Math.sin(a)) };
+}
+
 export interface HandrailRun {
   /** Horizontal length of the run, mm (plan length, not along the slope). */
   lengthMm: number;
@@ -24,11 +56,15 @@ export interface HandrailRun {
   endEnd: HandrailEnd;
   /** Add the D1 horizontal extension at the top and bottom of a stair. */
   extensions: boolean;
+  /** Set when the run was entered as steps. Used for the drawing and the step checks. */
+  steps?: StairSteps;
 }
 
 export interface HandrailInput {
   family: HandrailFamily;
   finishGroup: string;
+  /** Round tube size. Wall rails only: Unex post-top connectors fit 44.5 mm. Omitted is 44.5. */
+  tube?: TubeSize;
   /** Rail height above the floor or stair pitch line, mm. */
   heightMm: number;
   runs: HandrailRun[];
@@ -38,8 +74,8 @@ export interface HandrailInput {
 
 /** Codes and rules. Placeholders are marked; change them here when Paynes and China prices land. */
 export interface HandrailParams {
-  /** Round tube for the wall family. TU8620 is 44.45 x 3 in the price book, so Unex LR* fittings fit. Confirm with Paynes. */
-  wallRailCode: string;
+  /** Largest round rail that still counts as graspable (NZBC D1/AS1), mm. */
+  maxGraspMm: number;
   /** Unex round rail used on posts. */
   postRoundRailCode: string;
   stockMm: number;
@@ -81,7 +117,7 @@ export interface HandrailParams {
 }
 
 export const HANDRAIL_DEFAULTS: HandrailParams = {
-  wallRailCode: "TU8620",
+  maxGraspMm: 50,
   postRoundRailCode: "LRR",
   stockMm: 6000,
   sawMm: 5,
@@ -118,8 +154,18 @@ export interface HandrailWarning {
   message: string;
 }
 
+/** One drawn run: what the picture and the summary need. */
+export interface HandrailRunResult {
+  run: HandrailRun;
+  railMm: number;
+  pitchDeg: number;
+  /** Brackets or posts on this run. */
+  supports: number;
+}
+
 export interface HandrailResult {
   lines: BomLine[];
+  runs: HandrailRunResult[];
   warnings: HandrailWarning[];
   /** Total rail along the slope, mm, extensions included. */
   railMm: number;
@@ -162,6 +208,14 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     });
   }
 
+  const tube = TUBES[input.tube ?? "44"] ?? TUBES["44"];
+  if (input.family === "wall" && tube.odMm > params.maxGraspMm) {
+    warnings.push({ code: "grasp", message: `${tube.label} is ${tube.odMm} mm, just over the ${params.maxGraspMm} mm graspable size. Check before using it as the only handrail.` });
+  }
+  if (input.family === "post-round" && tube !== TUBES["44"]) {
+    warnings.push({ code: "post-tube", message: "Unex post-top connectors fit the 44.5 mm rail only, so this is priced with 44.5 mm LRR." });
+  }
+  const runResults: HandrailRunResult[] = [];
   let railMm = 0;
   let posts = 0;
   let brackets = 0;
@@ -185,14 +239,17 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     if (isStair && (pitch < 20 || pitch > 45)) {
       warnings.push({ code: "pitch", message: `${label}: pitch ${pitch.toFixed(1)}° is outside the usual 20 to 45° stair range. Check rise and length.` });
     }
+    if (run.steps && (run.steps.riseMm > 190 || run.steps.goingMm < 250)) {
+      warnings.push({ code: "steps", message: `${label}: rise ${run.steps.riseMm} / going ${run.steps.goingMm} mm looks outside the usual stair limits. Check the measurements.` });
+    }
     if (isStair && !run.extensions) {
       warnings.push({ code: "extensions", message: `${label}: no 300 mm extensions. Accessible stairs need them at both ends.` });
     }
 
     const railCode =
-      input.family === "wall" ? params.wallRailCode : input.family === "post-round" ? params.postRoundRailCode : "VRE";
+      input.family === "wall" ? tube.code : input.family === "post-round" ? params.postRoundRailCode : "VRE";
     const railDesc =
-      input.family === "wall" ? "Round handrail tube" : input.family === "post-round" ? "Round handrail LRR" : "Elliptical top rail VRE";
+      input.family === "wall" ? tube.label : input.family === "post-round" ? "Round handrail LRR" : "Elliptical top rail VRE";
     for (const cut of cuts) {
       add({
         group: "cut",
@@ -222,10 +279,13 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     ends[run.startEnd] += 1;
     ends[run.endEnd] += 1;
 
+    let supports: number;
     if (input.family === "wall") {
-      brackets += supportsFor(length, params.bracketMaxMm);
+      supports = supportsFor(length, params.bracketMaxMm);
+      brackets += supports;
     } else {
       const runPosts = supportsFor(run.lengthMm, params.postMaxMm);
+      supports = runPosts;
       posts += runPosts;
       const allowance = input.family === "post-vre" ? params.vreTopAllowanceMm : params.roundTopAllowanceMm;
       const cut = Math.max(0, input.heightMm - allowance);
@@ -235,9 +295,10 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
         else flatTops += runPosts;
       }
     }
+    runResults.push({ run, railMm: length, pitchDeg: pitch, supports });
   });
 
-  if (railMm === 0) return { lines, warnings: [...warnings, { code: "empty", message: "Add at least one run." }], railMm, posts, brackets };
+  if (railMm === 0) return { lines, runs: runResults, warnings: [...warnings, { code: "empty", message: "Add at least one run." }], railMm, posts, brackets };
 
   if (input.family === "wall") {
     // A wall end uses an extra bracket at the very end; brackets already include both ends.
@@ -294,5 +355,5 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     });
   }
 
-  return { lines, warnings, railMm, posts, brackets };
+  return { lines, runs: runResults, warnings, railMm, posts, brackets };
 }

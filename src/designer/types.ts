@@ -2,7 +2,7 @@ export type Fixing = "face" | "top";
 /** Deck default is the top of the post. A stair can be measured to the top of the cap. */
 export type HeightDatum = "post" | "cap";
 /** Where the typed length was taken. Centres need no extra inset. */
-export type MeasureRef = "centres" | "post_face" | "plate_edge" | "wall_face" | "wall_to_wall";
+export type MeasureRef = "centres" | "post_face" | "plate_edge" | "wall_face" | "wall_to_wall" | "deck_edge";
 /** What the run terminates into. Default is an end post. "building" is a post set off the wall. "edge" keeps the whole base plate on the stringer or deck. */
 export type EndKind = "post" | "wall" | "corner" | "existing" | "open" | "building" | "edge";
 export type Occupancy = "housing" | "other" | "pool";
@@ -78,6 +78,9 @@ export interface SectionInput {
    * landing going times the rake, and the landing balusters lengthen to suit.
    */
   topRake?: boolean;
+  /** Set on the calculated copy for a deck-edge length: deck edge to the first post centre, and last post centre to the edge. */
+  insetStartMm?: number;
+  insetEndMm?: number;
 }
 
 export interface HoleSpec {
@@ -93,8 +96,18 @@ export interface CutoutSpec {
   heightMm: number;
 }
 
+export type LoadingClass = "N07" | "N03R" | "NPF";
+
 export interface DesignInput {
   heightMm: number;
+  /** Unex loading class for the post-centre check: N07 (N07C/N07R), N03R, or NPF (not preventing falls). Omitted skips it. */
+  loadingClass?: LoadingClass;
+  /** Design wind speed in m/s for the post-centre check. */
+  windSpeedMs?: number;
+  /** Unex fixing specification id (FIXING_SPECS in fixings.ts). The post-centre check takes the lesser of the style and fixing S max. */
+  fixingSpec?: string;
+  /** The fixing's detail: t, joist depth, slab depth, embedment, studs or fastener, per FIXING_SPECS. */
+  fixingDetail?: string;
   /** 2 builds this run on both sides of a stair, as a mirror image: every quantity is doubled. Omitted is 1. */
   sides?: number;
   /** Omitted means the top of the post, which is the deck default. */
@@ -306,6 +319,9 @@ export interface BayDrawing {
 
 export interface SectionDrawing {
   lengthMm: number;
+  /** Deck edge (corner or house) to the first post centre, and the last post centre to the edge. */
+  insetStartMm?: number;
+  insetEndMm?: number;
   horizontalMm: number;
   riseMm: number;
   pitchDeg: number;
@@ -339,6 +355,8 @@ export interface SectionDrawing {
 
 export interface DrawingModel {
   heightMm: number;
+  /** False for a style with no bottom rail (glass held in the posts, such as Siena). */
+  bottomRail?: boolean;
   /** 2 when the run is built on both sides of the stair. */
   sides?: number;
   postless: boolean;

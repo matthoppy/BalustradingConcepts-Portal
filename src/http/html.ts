@@ -322,10 +322,13 @@ svg.elevation, .sketch svg { width:100%; height:auto; background:#fff; border:1p
 .design-form .pg[data-for="each_step"] textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
 .colour-field .row { align-items:center; gap:.5rem; flex-wrap:nowrap; }
 .colour-field .swatches { display:flex; flex-wrap:wrap; gap:.3rem; margin-top:.45rem; }
+.colour-field .swatch-group { display:flex; flex-wrap:wrap; gap:.3rem; align-items:center; width:100%; }
+.colour-field .swatch-group small { width:5.5rem; color:#667; }
 .swatch { width:26px; height:26px; min-height:26px; padding:0; border-radius:6px; border:1px solid rgba(0,0,0,.18); box-shadow:inset 0 0 0 1px rgba(255,255,255,.25); cursor:pointer; }
 .swatch.big { width:40px; height:40px; flex:none; display:inline-block; }
 #live-plan:empty { display:none; }
 #live-plan svg { width:100%; height:auto; display:block; border-top:1px solid var(--line); max-height:380px; }
+#live-plan svg.iso { max-height:560px; }
 .design-form [hidden] { display:none !important; }
 .missing { color:#9a3412; font-weight:700; }
 .bom-note summary { cursor:pointer; color:var(--muted); font-size:.82rem; }

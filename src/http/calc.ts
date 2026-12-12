@@ -294,6 +294,10 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
   const input: DesignInput = {
     heightMm: num(body.height) || 1000,
     sides: body.sides === "2" ? 2 : 1,
+    loadingClass: body.loading_class === "N07" || body.loading_class === "N03R" || body.loading_class === "NPF" ? body.loading_class : undefined,
+    windSpeedMs: num(body.wind_speed) || undefined,
+    fixingSpec: (body.fixing_spec ?? "").trim() || undefined,
+    fixingDetail: (body.fixing_detail ?? "").trim() || undefined,
     heightDatum: body.height_to === "cap" ? "cap" : "post",
     baseAbovePitchMm: (body.base_above ?? "").trim() ? num(body.base_above) : 0,
     fixing: body.fixing === "top" ? "top" : "face",
@@ -360,7 +364,7 @@ function parseCutouts(text: string): DesignInput["cutouts"] {
 }
 
 function measureOf(value: string | undefined): DesignInput["sections"][number]["measure"] {
-  if (value === "post_face" || value === "plate_edge" || value === "wall_face" || value === "wall_to_wall" || value === "centres") return value;
+  if (value === "post_face" || value === "plate_edge" || value === "wall_face" || value === "wall_to_wall" || value === "deck_edge" || value === "centres") return value;
   return undefined;
 }
 

@@ -82,14 +82,15 @@ describe("Avon worked example, item 242778", () => {
 
   it("matches the extrusion and glass predictions", () => {
     expect(qty(result, "VPH2", 962)).toBe(5);
-    expect(qty(result, "PRR", 3860)).toBe(1);
-    expect(qty(result, "VRL3", 885)).toBe(4);
+    // V6 cut the cap 20 short of each end post centre; Matt (Dec 2026): the cap always overhangs the end post by 25.
+    expect(qty(result, "PRR", 4000)).toBe(1);
+    expect(qty(result, "VRL2", 885)).toBe(4);
     expect(qty(result, "PZT", 933)).toBe(2);
     expect(qty(result, "PZT", 993)).toBe(2);
     expect(qty(result, "AIR")).toBe(8);
     const glass = result.lines.find((item) => item.group === "glass");
-    expect(glass?.widthMm).toBe(825);
-    expect(glass?.heightMm).toBe(914);
+    expect(glass?.widthMm).toBe(883); // V6 had 825; Matt: 20 mm post face to glass each side, less 2 clearance;
+    expect(glass?.heightMm).toBe(898); // V6 quote had 914; Unex geometry (Matt, 12 Dec) gives 1000 - 88 - 28 + 14;
     expect(glass?.qty).toBe(4);
   });
 
@@ -98,13 +99,16 @@ describe("Avon worked example, item 242778", () => {
     expect(qty(result, "SDSM610150")).toBe(10);
     expect(qty(result, "NTDM610")).toBe(10);
     expect(qty(result, "WASHER-M10")).toBe(10);
-    expect(qty(result, "ANGG")).toBe(8);
+    expect(qty(result, "ANG")).toBe(8);
+    expect(qty(result, "SBH")).toBe(8);
     expect(qty(result, "PRCT")).toBe(2);
-    expect(qty(result, "SWL6")).toBe(3.54);
-    expect(qty(result, "SRG40")).toBe(3.54);
+    expect(qty(result, "SWE70")).toBe(3.54);
+    expect(qty(result, "SRG70")).toBe(3.54);
     expect(qty(result, "SRD")).toBe(7.7);
-    expect(qty(result, "EWORK-FP")).toBe(7.31);
-    expect(qty(result, "SCREW-8G-PAN")).toBe(16);
+    expect(qty(result, "EWORK-FP")).toBe(7.18);
+    // Unex AS.25.06T: FV10-19.T1 inner rail screws, 4 per post; FS4-4 rivet pairs within 150 of each panel end.
+    expect(qty(result, "SCREW-10G-CSK-25")).toBe(20);
+    expect(qty(result, "FS4-4")).toBe(16);
     expect(qty(result, "GLAZE")).toBe(40);
     expect(line(result, "FAB")?.qty).toBe(155);
     expect(line(result, "INSTALL")?.qty).toBe(206.5);
@@ -536,13 +540,13 @@ describe("stairs", () => {
     expect(result.panes).toHaveLength(2);
     const pane = result.panes[0]!;
     expect(pane.shape).toBe("parallelogram");
-    expect(pane.widthMm).toBe(850);
-    expect(pane.heightMm).toBe(914);
+    expect(pane.widthMm).toBe(908);
+    expect(pane.heightMm).toBe(898);
     expect(pane.pitchDeg).toBe(32);
     const rad = (32 * Math.PI) / 180;
-    expect(pane.outline[1]?.x).toBeCloseTo(850 * Math.cos(rad), 1);
-    expect(pane.outline[1]?.y).toBeCloseTo(850 * Math.sin(rad), 1);
-    expect(pane.outline[3]).toEqual({ x: 0, y: 914 });
+    expect(pane.outline[1]?.x).toBeCloseTo(908 * Math.cos(rad), 1);
+    expect(pane.outline[1]?.y).toBeCloseTo(908 * Math.sin(rad), 1);
+    expect(pane.outline[3]).toEqual({ x: 0, y: 898 });
     const dxf = paneToDxf(pane, "BC-00001_P1");
     expect(dxf).toContain("\nCUT\n");
     expect(dxf).toContain("\nHOLES\n");
@@ -552,7 +556,7 @@ describe("stairs", () => {
     const pdf = Buffer.from(glassOrderPdf({ jobNumber: "BC-00001", orderDate: "2026-12-09", panes: result.panes }));
     expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
     expect(pdf.toString("latin1")).toContain("BC-00001");
-    expect(pdf.toString("latin1")).toContain("850");
+    expect(pdf.toString("latin1")).toContain("908");
     expect(pdf.toString("latin1")).toContain("parallelogram");
   });
 });
@@ -717,7 +721,7 @@ describe("Safa-Slat", () => {
     expect(qty(result, "SAF", 1180)).toBe(12);
     expect(qty(result, "AIAP", 960)).toBe(4);
     expect(qty(result, "VPH2", 1184)).toBe(3);
-    expect(qty(result, "PRR", 2360)).toBe(1);
+    expect(qty(result, "PRR", 2500)).toBe(1); // overhangs both end posts by 25
     expect(qty(result, "SSTHG12050T17")).toBe(24);
     expect(qty(result, "BCSM608165")).toBe(12);
     const holes = result.lines.find((item) => item.code === "MILL-SAFA-POST");
@@ -1083,5 +1087,35 @@ describe("flat landing then a raked flight", () => {
     expect(parsed.input.finishEnd).toBe("edge");
     expect(parsed.input.sections[1]?.pitchDeg).toBeCloseTo(-37.5, 2);
     expect(parsed.input.sections[1]?.descends).toBe(true);
+  });
+});
+
+describe("glass heights from the post top (Matt, 12 Dec 2026)", () => {
+  const job = { heightMm: 1000, gapMm: 0, fixing: "top" as const, substrate: "concrete", posts: 3, sections: [{ lengthMm: 2400, pitchDeg: 0, bays: 2 }] };
+  it("Avon: glass 7 into the top rail and 7 into the VRL2, for every cap", () => {
+    for (const cap of ["VRR", "PRR", "VRE"]) {
+      const s = getSystem("avon")!;
+      const r = design(s, { ...s.defaults, ...job, capProfile: cap } as any);
+      expect(r.lines.find((l) => l.group === "glass")?.heightMm).toBe(898);
+    }
+  });
+  it("Spectra: glass in the post recess, 90 under the post top, on the AIA at 88", () => {
+    const s = getSystem("spectra")!;
+    const r = design(s, { ...s.defaults, ...job } as any);
+    expect(r.lines.find((l) => l.group === "glass")?.heightMm).toBe(820);
+    expect(r.lines.find((l) => l.code === "AIR")?.lengthMm).toBe(89);
+    expect(r.lines.find((l) => l.code === "AIA")?.lengthMm).toBe(70);
+  });
+});
+
+describe("glass widths (Matt, 12 Dec 2026)", () => {
+  const job = { heightMm: 1000, gapMm: 0, fixing: "top" as const, substrate: "concrete", posts: 2, sections: [{ lengthMm: 1050, pitchDeg: 0, bays: 1 }] };
+  it("Spectra glass goes 7.5 into each APS post, less 2 clearance", () => {
+    const s = getSystem("spectra")!;
+    const r = design(s, { ...s.defaults, ...job, postProfile: "APS" } as any);
+    const bay = Number(r.lines.find((l) => l.group === "glass")?.widthMm);
+    const avon = design(getSystem("avon")!, { ...getSystem("avon")!.defaults, ...job } as any);
+    // Same post centres: Spectra = centres - 50 + 15 - 2, Avon = centres - 50 - 40 - 2.
+    expect(bay - Number(avon.lines.find((l) => l.group === "glass")?.widthMm)).toBe(55);
   });
 });

@@ -3,7 +3,7 @@
   // src/designer/unex.ts
   var CAPS = [
     { code: "ART", label: "ART square", stockMm: 1e4, inserts: ["DRI2", "DRH", "PZT"] },
-    { code: "PRR", label: "PRR rectangular", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT"] },
+    { code: "PRR", label: "PRR rectangular (phasing out, use VRR)", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT"] },
     { code: "VRE", label: "VRE elliptical", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT"] },
     { code: "VRR", label: "VRR rectangular", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT", "CRF"] },
     { code: "VRT", label: "VRT outer", stockMm: 6e3, inserts: ["DRI2", "DRH", "DZT3"] },
@@ -237,6 +237,18 @@
   // src/designer/catalogue.ts
   var POST_LEN = "postLength";
   var CAP_LEN = "sectionLength - (isFirstSection ? capEndStart : 0) - (isLastSection ? capEndFinish : 0)";
+  function glazingSeals(prefix, qty, where) {
+    const g = (code, description, when, times = "") => ({ id: `${prefix}-${code.toLowerCase()}`, scope: "run", group: "hardware", code, description: `${description}, ${where}`, qty: times ? `${times} * ${qty}` : qty, when, unit: "m" });
+    return [
+      g("SRG70", "Retained gasket, outer face (6/8 mm glass)", "glassT < 9"),
+      g("SRG40", "Retained gasket, outer face (10-12 mm glass)", "glassT >= 9 && glassT < 13.5"),
+      g("SWE70", "Wedge, white stripe, 6 mm glass", "glassT < 7"),
+      g("SWE50", "Wedge, purple stripe, 8 mm glass", "(glassT >= 7 && glassT < 9) || (glassT >= 10.9 && glassT < 11.6)"),
+      g("SWE55", "Wedge, red stripe, 10 mm glass", "glassT >= 9 && glassT < 10.9"),
+      g("SWE35", "Wedge, brown stripe, 12 mm glass", "glassT >= 11.6 && glassT < 13.5"),
+      g("SWL15", "Wedge both sides, 15 mm glass", "glassT >= 13.5", "2")
+    ];
+  }
   function ends(param) {
     return `sectionLength - (isFirstSection ? ${param} / 2 : 0) - (isLastSection ? ${param} / 2 : 0)`;
   }
@@ -280,7 +292,19 @@
     return [
       { id: "plate-same", scope: "run", group: "hardware", productFrom: "inlinePlate", description: "Base plate", qty: "posts", when: 'inlinePlate != "NONE" && inlinePlate == cornerPlate', unit: "each" },
       { id: "plate-inline", scope: "run", group: "hardware", productFrom: "inlinePlate", description: "Base plate", qty: "posts - corners", when: 'inlinePlate != "NONE" && inlinePlate != cornerPlate && (posts - corners) > 0', unit: "each" },
-      { id: "plate-corner", scope: "run", group: "hardware", productFrom: "cornerPlate", description: "Corner base plate", qty: "corners", when: 'cornerPlate != "NONE" && cornerPlate != inlinePlate && corners > 0', unit: "each" }
+      { id: "plate-corner", scope: "run", group: "hardware", productFrom: "cornerPlate", description: "Corner base plate", qty: "corners", when: 'cornerPlate != "NONE" && cornerPlate != inlinePlate && corners > 0', unit: "each" },
+      // Matt (12 Dec 2026): into concrete is always chemset. Face fix: 2 studs per post. Top fix: one per plate hole (2 or 4).
+      // Unex epoxy page: 1 cartridge does about 40 M10 studs (assumed for TEC5), 2 nozzles per cartridge.
+      { id: "chem-cartridge", scope: "run", group: "hardware", code: "TEC5", description: "Chemset: Epcon G5 Xtrem 600 ml epoxy cartridge, M10 studs into concrete", qty: "ceil(plateStuds * posts / 40)", when: 'fixing == "top" && substrate == "concrete" && inlinePlate != "NONE"', unit: "each", notes: "Studs = plate holes x posts. About 40 studs per cartridge (assumed)." },
+      { id: "chem-nozzle", scope: "run", group: "hardware", code: "TEN2", description: "Chemset mixing nozzle (TEC2/3/5)", qty: "2 * ceil(plateStuds * posts / 40)", when: 'fixing == "top" && substrate == "concrete" && inlinePlate != "NONE"', unit: "each" },
+      { id: "chem-cartridge-face", scope: "run", group: "hardware", code: "TEC5", description: "Chemset: Epcon G5 Xtrem 600 ml epoxy cartridge, M10 studs into concrete", qty: "ceil(2 * posts / 40)", when: 'fixing == "face" && substrate == "concrete"', unit: "each", notes: "Face fix: 2 studs per post (Matt). About 40 studs per cartridge (assumed)." },
+      { id: "chem-nozzle-face", scope: "run", group: "hardware", code: "TEN2", description: "Chemset mixing nozzle (TEC2/3/5)", qty: "2 * ceil(2 * posts / 40)", when: 'fixing == "face" && substrate == "concrete"', unit: "each" },
+      // Unex NZBAL-B12.0 side fixed post connections: the post foot is closed with a blank (5 mm drain hole).
+      { id: "blank-vam", scope: "run", group: "hardware", code: "VAM", description: "Post blank (side fixed, 5 mm drain hole)", qty: "posts", when: 'fixing == "face" && inlinePlate == "NONE" && postProfile == "VPM2"', unit: "each", notes: "Unex side fixed post connections: VAM blank, 2 x FV10-19.T1." },
+      { id: "blank-vap", scope: "run", group: "hardware", code: "VAP", description: "Post blank (side fixed, 5 mm drain hole)", qty: "posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "VPH2" || postProfile == "VPE")', unit: "each", notes: "Unex side fixed post connections and DKF page: VAP blank for VPH2 and VPE, 2 x FV10-19.T1." },
+      { id: "blank-vap-screw", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "10G x 1in CSK self tapper (Anzor), post blank", qty: "2 * posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "VPM2" || postProfile == "VPH2" || postProfile == "VPE")', unit: "each" },
+      { id: "blank-aaps", scope: "run", group: "hardware", code: "AAPS", description: "Post blank (side mounted recess post, carries the AIA insert)", qty: "posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "APS" || postProfile == "APS2")', unit: "each", notes: "Unex p165: AAPS must be fixed with 4 screws. Mill two 5 x 5 drain slots in the post webbing at blank level." },
+      { id: "blank-aaps-screw", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "10G x 1in CSK self tapper (Anzor), AAPS post blank (4 per blank)", qty: "4 * posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "APS" || postProfile == "APS2")', unit: "each" }
     ];
   }
   var ascot = {
@@ -294,7 +318,7 @@
     summary: "Square balusters in a punched rail between posts. 115 mm centres, pattern centred so both end gaps match.",
     decisionNotes: "Quote 13158 v2 is the workshop check. Bottom rail and the AIR clip are the clear gap between posts. The cap is one length, 20 mm off each building. The top rail is 19 mm off each building. The post is the FFL height, minus 26 mm for the cap, plus 210 mm below FFL on a face fix. Baluster length is height minus 68 mm, minus 24 mm, minus 23 mm. The 23 mm is the remainder on that sheet, not a labeled profile size.",
     sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
-    defaults: { heightMm: 1e3, gapMm: 115, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+    defaults: { heightMm: 1e3, gapMm: 115, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
     parameters: {
       ...POST_PARAMS,
       bottomDeduct: 130,
@@ -353,16 +377,15 @@
     postless: false,
     usesGlass: true,
     summary: "Framed glass. Bottom rail and glazing bead between posts. Glass height depends on the top rail.",
-    decisionNotes: "Glass height follows V6, not the supplier sheet: PRR is H \u2212 86, VRE H \u2212 105, VRR H \u2212 119. Bottom rail is bay \u2212 61 face fix and bay \u2212 90 top fix. PZT is bay \u2212 42 internal and bay + 18 at the run ends. On stairs the glass is a parallelogram: width along the slope, height vertical.",
+    decisionNotes: "Glass height from the Unex VD.25.06T geometry (Matt, 12 Dec): H is the post top above FFL; the glass goes 7 into the top rail above the post top and 7 into the 28 mm VRL2 lower rail, which sits at the underspace (88 Unex nominal). Glass = H \u2212 underspace \u2212 14 (898 at 1000), whatever the cap. Glass width: 20 mm gap from each post face to the glass (filled by the AIR infill in the rails), less 2 mm clearance (Matt, 12 Dec). Bottom rail is bay \u2212 61 face fix and bay \u2212 90 top fix. PZT is bay \u2212 42 internal and bay + 18 at the run ends. On stairs the glass is a parallelogram: width along the slope, height vertical.",
     sharedBlocks: ["posted-cap-40", "post-family", "glazing-inner-end", "base-plate-matrix"],
-    defaults: { heightMm: 1e3, gapMm: 0, fixing: "face", posts: 5, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "06CLTGH", glassThicknessMm: 6, substrate: "concrete", finishGroup: "PC1" },
-    parameters: { ...POST_PARAMS, bottomDeductFace: 61, bottomDeductTop: 90, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 60, glassHeightDrop: 86 },
-    glassHeightByCap: { PRR: 86, VRE: 105, VRR: 119 },
+    defaults: { heightMm: 1e3, gapMm: 0, fixing: "face", posts: 5, wallEnds: 0, plaMm: 200, capProfile: "VRR", postProfile: "VPH2", glassCode: "06CLTGH", glassThicknessMm: 6, substrate: "concrete", finishGroup: "PC1" },
+    parameters: { ...POST_PARAMS, bottomDeductFace: 61, bottomDeductTop: 90, innerDeduct: 42, innerEndAdd: 18, underspace: 88, glassBite: 7, lowerRailHeight: 28, glassSideGap: 20, glassClearance: 2 },
     rules: [
       { id: "avon-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
-      { id: "avon-bottom", scope: "bay", group: "cut", code: "VRL3", description: "Bottom rail", qty: "1", length: 'bay - (fixing == "face" ? bottomDeductFace : bottomDeductTop)', unit: "mm", role: "bottomRail", exportAs: "bottomRail" },
+      { id: "avon-bottom", scope: "bay", group: "cut", code: "VRL2", description: "Lower rail", qty: "1", length: 'bay - (fixing == "face" ? bottomDeductFace : bottomDeductTop)', unit: "mm", role: "bottomRail", exportAs: "bottomRail" },
       { id: "avon-pzt", scope: "bay", group: "cut", code: "PZT", description: "Glazing inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", exportAs: "topInner" },
-      { id: "avon-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane", qty: "1", width: "bottomRail - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
+      { id: "avon-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane", qty: "1", width: "bay - postAlong - 2 * glassSideGap - glassClearance", height: "H - underspace - lowerRailHeight + 2 * glassBite", unit: "pane", draw: "glass", notes: "Post top H above FFL. Glass top 7 above the post top (into the top rail), glass bottom 7 down into the VRL2 at the underspace." },
       { id: "avon-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
       { id: "avon-air", scope: "bay", group: "hardware", code: "AIR", description: "Infill clip", qty: "2", unit: "each" },
       ...plates(),
@@ -371,14 +394,16 @@
       { id: "avon-washer10", scope: "run", group: "hardware", code: "WASHER-M10", description: "M10 washer", qty: "2 * posts", when: 'fixing == "top"', unit: "each" },
       { id: "avon-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
       { id: "avon-washer8", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
-      { id: "avon-grub", scope: "run", group: "hardware", code: "ANGG", description: "Grub screw", qty: "2 * panelCount", unit: "each" },
+      { id: "avon-ang", scope: "run", group: "hardware", code: "ANG", description: "Lower rail connector", qty: "2 * panelCount", unit: "each", notes: "Unex AS.25.06T: ANG connector each end of the lower rail, 2 x FT10-32.T1 screws into the post." },
+      { id: "avon-sbh", scope: "run", group: "hardware", code: "SBH", description: "Setting block, 30 mm from the lower rail ends", qty: "2 * panelCount", unit: "each" },
       { id: "avon-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
-      { id: "avon-wedge", scope: "run", group: "hardware", code: "SWL6", description: "Wedge, 6 mm glass", qty: "sumBottomRail / 1000", unit: "m" },
-      { id: "avon-seal", scope: "run", group: "hardware", code: "SRG40", description: "Retained back seal", qty: "sumBottomRail / 1000", unit: "m" },
+      { id: "avon-end-rivet", scope: "run", group: "hardware", code: "FS4-6", description: "Rivet, end cap (one side of the top rail only)", qty: "endCaps", when: "endCaps > 0", unit: "each", notes: "Unex p191-192: 1 x FS4-6 per end cap, one side only, or glue." },
+      ...glazingSeals("avon", "sumBottomRail / 1000", "lower rail"),
       { id: "avon-srd", scope: "run", group: "hardware", code: "SRD", description: "Retained double seal", qty: "2 * sumTopInner / 1000", unit: "m", notes: "V6 was about 4% under 2 \xD7 the PZT length on the worked example." },
-      { id: "avon-edge", scope: "run", group: "edgework", code: "EWORK-FP", description: "Flat polish, two vertical edges", qty: "2 * (H - glassHeightDrop) * panelCount / 1000", unit: "m" },
-      { id: "avon-8g", scope: "run", group: "hardware", code: "SCREW-8G-PAN", description: "8G pan screw", qty: "4 * panelCount", unit: "each" },
-      { id: "avon-10g", scope: "run", group: "hardware", code: "SCREW-10G-PAN", description: "10G pan screw", qty: "4 * panelCount", unit: "each" },
+      { id: "avon-edge", scope: "run", group: "edgework", code: "EWORK-FP", description: "Flat polish, two vertical edges", qty: "2 * (H - underspace - lowerRailHeight + 2 * glassBite) * panelCount / 1000", unit: "m" },
+      { id: "avon-fv10", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "Screw, inner top rail to post (drill 5.5)", qty: "4 * posts", unit: "each", notes: "Unex AS.25.06T: 4 per post." },
+      { id: "avon-rivet", scope: "bay", group: "hardware", code: "FS4-4", description: "Rivet, inner rail to top rail (pair within 150 of each panel end, 1000 max between)", qty: "2 * (1 + max(1, ceil((bay - 300) / 1000)))", unit: "each", notes: "Unex AS.25.06T: FS4-4, drill 3.3. Add a pair either side of any top rail joint." },
+      { id: "avon-10g", scope: "run", group: "hardware", code: "SCREW-10G-PAN", description: "10G pan screw (FT10-32.T1, connectors to posts)", qty: "4 * panelCount", unit: "each" },
       { id: "avon-polish-l", scope: "run", group: "milling", code: "POLISH-L", description: "Polish left edge", qty: "panelCount", unit: "each" },
       { id: "avon-polish-r", scope: "run", group: "milling", code: "POLISH-R", description: "Polish right edge", qty: "panelCount", unit: "each" },
       { id: "avon-drill-bot", scope: "run", group: "milling", code: "DRILL-HOLE-BOT", description: "Drill bottom rail", qty: "4 * panelCount", unit: "each" },
@@ -428,7 +453,7 @@
     summary: "Glass runs up into the top rail and is held by bubble rubber. Unex spelling is Siena; V6 said Sienna.",
     decisionNotes: "Glass height defaults to the V6 figure H \u2212 86, which includes the bite into the top rail. Width is bay \u2212 56. Bubble rubber (SRD) is 2 \xD7 the inner top rail. Post length for the recess posts is H + the post-length adjustment \u2014 confirm.",
     sharedBlocks: ["posted-cap-40", "glazing-inner-end", "base-plate-matrix"],
-    defaults: { heightMm: 1e3, gapMm: 0, fixing: "face", posts: 4, wallEnds: 0, plaMm: 0, capProfile: "PRR", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
+    defaults: { heightMm: 1e3, gapMm: 0, fixing: "face", posts: 4, wallEnds: 0, plaMm: 0, capProfile: "VRR", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
     parameters: { ...POST_PARAMS, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 56, glassHeightDrop: 86 },
     rules: [
       { id: "siena-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
@@ -436,8 +461,7 @@
       { id: "siena-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, into the top rail", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
       { id: "siena-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
       { id: "siena-srd", scope: "run", group: "hardware", code: "SRD", description: "Bubble rubber, both sides of the glass", qty: "2 * sumTopInner / 1000", unit: "m" },
-      { id: "siena-srg", scope: "run", group: "hardware", code: "SRG40", description: "Back seal at the posts", qty: "posts * H / 1000", unit: "m", notes: "Per metre of post recess. Confirm the both-sides count." },
-      { id: "siena-wedge", scope: "run", group: "hardware", code: "SWL8", description: "Wedge, 8 mm glass", qty: "posts * H / 1000", unit: "m" },
+      ...glazingSeals("siena", "posts * H / 1000", "post recess"),
       ...plates(),
       { id: "siena-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
       { id: "siena-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "10 * panelCount", unit: "min", notes: "Placeholder, same minutes as Avon. Not a V6 fit for Siena." }
@@ -452,18 +476,24 @@
     postless: false,
     usesGlass: true,
     summary: "Glass with a gap under the top rail. The top rail has an infill; the glass does not run up into it.",
-    decisionNotes: "Glass height defaults to V6 H \u2212 196. An AIR infill is generated for the top rail because that is the Spectra detail; V6 did not count a horizontal AIR piece. DRH length reuses the glazing-rail end formula \u2014 confirm for Spectra.",
+    decisionNotes: "Glass goes into the post recess both sides (Unex glazing cover past the post face: APS 7.5, APE/APR2/APQ2 10.5, less 2 mm clearance), no bottom rail, gap under the top rail (Matt, 12 Dec). Glass height per Unex VD.40.06T from the post top: H \u2212 underspace (88) \u2212 top space (90, Matt; Unex 99) \u2212 2 mm clearance = 820 at 1000, replacing V6 H \u2212 196. An AIR infill is generated for the top rail because that is the Spectra detail; V6 did not count a horizontal AIR piece. DRH length reuses the glazing-rail end formula \u2014 confirm for Spectra. Parts per Unex AS.40.06T: AIR infill and AIA insert in the post recess (above and below the glass), AKS2 bracket, SRG70/SRG40 + SWE wedge, FS4-4 rivets, FV10-19 screws. Setting blocks come from the Chapter 5 table (not yet sent).",
     sharedBlocks: ["posted-cap-40", "base-plate-matrix"],
     defaults: { heightMm: 1030, gapMm: 0, fixing: "top", posts: 3, wallEnds: 0, plaMm: 0, capProfile: "VRE", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
-    parameters: { ...POST_PARAMS, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 56, glassHeightDrop: 196 },
+    parameters: { ...POST_PARAMS, innerDeduct: 42, innerEndAdd: 18, underspace: 88, topSpace: 90, glassClearance: 2, glazingCover: 10.5, glazingCoverAps: 7.5 },
     rules: [
       { id: "spectra-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
       { id: "spectra-drh", scope: "bay", group: "cut", code: "DRH", description: "Inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", notes: "Length formula copied from the Avon/Siena glazing rail. Confirm." },
-      { id: "spectra-air", scope: "section", group: "cut", code: "AIR", description: "Top-rail infill", qty: "1", length: CAP_LEN, unit: "mm", notes: "Added because Spectra has an infill and a gap. V6 did not list this piece." },
-      { id: "spectra-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, gap under the top rail", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
+      { id: "spectra-air", scope: "bay", group: "cut", code: "AIR", description: "Infill in the post recess above the glass", qty: "2", length: "topSpace - 1", unit: "mm", notes: "Unex VD.40.06T: insert length top ILT = T - 1 (Unex 98 at T 99; 89 at our 90). Some corner posts 3 less (VAPU)." },
+      { id: "spectra-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, gap under the top rail", qty: "1", width: 'bay - postAlong + 2 * (postProfile == "APS" ? glazingCoverAps : glazingCover) - glassClearance', height: "H - underspace - topSpace - glassClearance", unit: "pane", draw: "glass", notes: "Unex VD.40.06T: H is the post top above FFL; glass stops topSpace under the post top (Unex 99; Matt 12 Dec: use 90 for margin) and stands on the AIA at the underspace (88), less 2 mm glassClearance so it drops in (Matt, 12 Dec). 820 at 1000." },
       { id: "spectra-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
       ...plates(),
+      { id: "spectra-aia", scope: "bay", group: "cut", code: "AIA", description: "Insert under the glass in the post recess, carries the glass to the base plate", qty: "2", length: "underspace - 18", unit: "mm", notes: "Unex VD.40.06T: insert length lower ILL = U - 18 = 70 (underspace 88)." },
+      { id: "spectra-aks", scope: "bay", group: "hardware", code: "AKS2", description: "Glass support bracket, press fit on the AIA insert", qty: "2", unit: "each" },
+      ...glazingSeals("spectra", "2 * panelCount * (H - underspace - topSpace - glassClearance) / 1000", "post recess"),
+      { id: "spectra-fv10", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "Screw, inner top rail to post (drill 5.5)", qty: "4 * posts", unit: "each", notes: "Unex AS.40.06T: 4 per post." },
+      { id: "spectra-rivet", scope: "bay", group: "hardware", code: "FS4-4", description: "Rivet, inner rail to top rail (pair within 150 of each panel end, 1000 max between)", qty: "2 * (1 + max(1, ceil((bay - 300) / 1000)))", unit: "each", notes: "Unex AS.40.06T: FS4-4, drill 3.3. Add a pair either side of any top rail joint." },
       { id: "spectra-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
+      { id: "spectra-end-rivet", scope: "run", group: "hardware", code: "FS4-6", description: "Rivet, end cap (one side of the top rail only)", qty: "endCaps", when: "endCaps > 0", unit: "each", notes: "Unex p191-192: 1 x FS4-6 per end cap, one side only, or glue." },
       { id: "spectra-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "20 * panelCount", unit: "min" }
     ]
   };
@@ -478,7 +508,7 @@
     summary: "Balusters with a mid-rail adaptor. Punched at 115 mm like Ascot. Bottom rail defaults to bay \u2212 90.",
     decisionNotes: "Baluster length uses the Ascot H \u2212 117 figure and is marked partial. The three V6 Windsor checks did not match the punched-hole count (end gap 102 mm).",
     sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
-    defaults: { heightMm: 1100, gapMm: 115, fixing: "top", posts: 5, wallEnds: 0, plaMm: 0, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+    defaults: { heightMm: 1100, gapMm: 115, fixing: "top", posts: 5, wallEnds: 0, plaMm: 0, capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
     parameters: {
       ...POST_PARAMS,
       bottomDeduct: 90,
@@ -540,7 +570,7 @@
     summary: "40 \xD7 16 mm fins between posts, with a smaller gap under the bottom rail.",
     decisionNotes: "Fin count uses the equal-gap rule. Fin cut length is not confirmed, so no fin bars are generated \u2014 only the count, as a note.",
     sharedBlocks: ["posted-cap-40", "post-family", "equal-gap-count", "base-plate-matrix"],
-    defaults: { heightMm: 1030, gapMm: 100, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+    defaults: { heightMm: 1030, gapMm: 100, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
     parameters: { ...POST_PARAMS, endGapMin: 55, endGapMax: 100, postWidthForCount: 50 },
     rules: [
       { id: "kes-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
@@ -617,7 +647,7 @@
       posts: 0,
       wallEnds: 0,
       plaMm: 0,
-      capProfile: "PRR",
+      capProfile: "VRR",
       postProfile: "VPH2",
       glassCode: "",
       glassThicknessMm: 0,
@@ -1050,6 +1080,595 @@
     return truthy(evalFormula(source, ctx, label));
   }
 
+  // src/designer/spans.ts
+  var N07_SPEEDS = [50, 52, 54, 56, 58, 60, 62, 64];
+  var NPF_SPEEDS = [38, 40, 42, 44, 46, 48, 50, 52, 54, 56];
+  var r = (h, post, n07, n03r, npf, glass) => ({
+    h,
+    post,
+    glass,
+    n07: n07.split(" ").map(Number),
+    n03r,
+    npf: npf.split(" ").map(Number)
+  });
+  var AVON = [
+    r(1, "VPM2", "1.10 1.10 1.10 1.10 1.02 0.96 0.89 0.84", 1.57, "1.57 1.57 1.57 1.57 1.57 1.50 1.38 1.27 1.18 1.10"),
+    r(1, "VPH2", "1.38 1.38 1.38 1.37 1.28 1.20 1.12 1.05", 1.57, "1.57 1.57 1.57 1.57 1.57 1.57 1.57 1.57 1.48 1.37"),
+    r(1, "VPE", "1.55 1.55 1.55 1.54 1.44 1.34 1.26 1.18", 1.57, "1.57 1.57 1.57 1.57 1.57 1.57 1.57 1.57 1.57 1.54"),
+    r(1.1, "VPM2", "1.00 1.00 0.98 0.91 0.84 0.79 0.74 0.69", 1.57, "1.57 1.57 1.52 1.41 1.31 1.21 1.13 1.05 0.98 0.91"),
+    r(1.1, "VPH2", "1.25 1.25 1.19 1.11 1.04 0.98 0.92 0.87", 1.57, "1.57 1.57 1.57 1.57 1.55 1.45 1.36 1.27 1.19 1.11"),
+    r(1.1, "VPE", "1.41 1.41 1.37 1.27 1.19 1.11 1.04 0.97", 1.57, "1.57 1.57 1.57 1.57 1.57 1.57 1.55 1.46 1.37 1.27"),
+    r(1.2, "VPM2", "0.81 0.75 0.70 0.65 0.61 0.57 0.53 0.50", 1.57, "1.36 1.24 1.13 1.04 0.95 0.88 0.81 0.75 0.70 0.65"),
+    r(1.2, "VPH2", "1.00 0.93 0.87 0.81 0.75 0.70 0.66 0.62", 1.57, "1.57 1.49 1.38 1.27 1.17 1.08 1.00 0.93 0.87 0.81"),
+    r(1.2, "VPE", "1.18 1.10 1.02 0.96 0.90 0.84 0.79 0.74", 1.57, "1.57 1.57 1.57 1.47 1.36 1.27 1.18 1.10 1.02 0.96")
+  ];
+  var S6 = "1.28 1.23 1.19 1.15 1.12 1.09 1.06 1.03 1.01 0.99";
+  var Z = "0 0 0 0 0 0 0 0";
+  var SPECTRA = [
+    ...["APR2", "APS"].flatMap((post) => [
+      r(1, post, Z, 1.43, S6, 6),
+      r(1, post, "1.15 1.15 1.15 1.15 1.15 1.15 1.13 1.06", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.41 1.37 1.34 1.31", 8),
+      r(1, post, "1.39 1.39 1.39 1.38 1.29 1.20 1.13 1.06", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.38", 10),
+      r(1.1, post, Z, 1.43, S6, 6),
+      r(1.1, post, "1.15 1.15 1.15 1.14 1.06 0.99 0.93 0.87", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.39 1.30 1.22 1.14", 8),
+      r(1.1, post, "1.26 1.26 1.22 1.14 1.06 0.99 0.93 0.87", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.39 1.30 1.22 1.14", 10),
+      r(1.2, post, Z, 1.43, "1.28 1.23 1.19 1.15 1.12 1.09 1.03 0.96 0.89 0.83", 6),
+      r(1.2, post, "1.03 0.96 0.89 0.83 0.78 0.73 0.68 0.64", 1.45, "1.45 1.45 1.41 1.30 1.20 1.11 1.03 0.96 0.89 0.83", 8),
+      r(1.2, post, "1.03 0.96 0.89 0.83 0.78 0.73 0.68 0.64", 1.45, "1.45 1.45 1.41 1.30 1.20 1.11 1.03 0.96 0.89 0.83", 10)
+    ]),
+    ...[10, 12].flatMap((glass) => [
+      r(1, "APE", "1.41 1.41 1.41 1.41 1.41 1.41 1.41 1.35", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45", glass),
+      r(1.1, "APE", "1.41 1.41 1.41 1.41 1.36 1.27 1.19 1.11", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45 1.45", glass),
+      r(1.2, "APE", "1.37 1.28 1.20 1.12 1.06 0.99 0.93 0.88", 1.45, "1.45 1.45 1.45 1.45 1.45 1.45 1.37 1.28 1.20 1.12", glass)
+    ])
+  ];
+  var SPAN_TABLES = {
+    avon: { spec: "SS.25.06T", rows: AVON, usesGlass: false },
+    spectra: { spec: "SS.40.06T", rows: SPECTRA, usesGlass: true }
+  };
+  function column(speeds, speed) {
+    const i = speeds.findIndex((s) => speed <= s + 1e-9);
+    return i;
+  }
+  function valueAt(row2, cls, speed) {
+    if (cls === "N03R") return row2.n03r;
+    const speeds = cls === "N07" ? N07_SPEEDS : NPF_SPEEDS;
+    const values = cls === "N07" ? row2.n07 : row2.npf;
+    const i = column(speeds, Math.max(speed, speeds[0]));
+    return i < 0 ? null : values[i];
+  }
+  function spanMax(code, input) {
+    const table = SPAN_TABLES[code];
+    const cls = input.loadingClass;
+    if (!table || !cls) return { ok: false, reason: "no table" };
+    const speed = input.windSpeedMs ?? 0;
+    if (cls !== "N03R" && !(speed > 0)) return { ok: false, reason: "Add the design wind speed to check the post centres.", spec: table.spec };
+    const post = input.postProfile === "APS2" ? "APS" : input.postProfile === "APE2" ? "APE" : input.postProfile;
+    let rows = table.rows.filter((row2) => row2.post === post);
+    if (rows.length === 0) return { ok: false, reason: `Unex ${table.spec} has no post centres for ${input.postProfile} posts.`, spec: table.spec };
+    if (table.usesGlass) {
+      const t = input.glassThicknessMm;
+      const glass = rows.map((row2) => row2.glass).filter((g) => g <= t + 0.6).sort((a, b) => b - a)[0];
+      if (glass === void 0) return { ok: false, reason: `Unex ${table.spec} has no ${input.postProfile} row for ${t} mm glass.`, spec: table.spec };
+      rows = rows.filter((row2) => row2.glass === glass);
+    }
+    const h = input.heightMm / 1e3;
+    const heights = [...new Set(rows.map((row2) => row2.h))].sort((a, b) => a - b);
+    if (h > heights[heights.length - 1] + 1e-6) return { ok: false, reason: `Unex ${table.spec} stops at ${heights[heights.length - 1]} m high.`, spec: table.spec };
+    const at = (hh) => valueAt(rows.find((row2) => row2.h === hh), cls, speed);
+    let max;
+    if (h <= heights[0]) max = at(heights[0]);
+    else {
+      const hi = heights.find((x) => x >= h - 1e-9);
+      const lo = heights[heights.indexOf(hi) - 1] ?? hi;
+      const a = at(lo);
+      const b = at(hi);
+      max = a === null || b === null ? null : hi === lo ? b : a + (b - a) * (h - lo) / (hi - lo);
+    }
+    if (max === null) return { ok: false, reason: `${speed} m/s is past the top of the Unex ${table.spec} table.`, spec: table.spec };
+    const label = cls === "NPF" ? "not preventing falls" : cls;
+    return { ok: true, maxMm: Math.round(max * 1e3), spec: table.spec, note: `${input.postProfile}, ${label}${cls === "N03R" ? "" : ` at ${speed} m/s`}, ${input.heightMm} high` };
+  }
+
+  // src/designer/fixings.ts
+  var cells = (text, n2) => {
+    const v = text.split(" ").map((x) => x === "-" ? 0 : Number(x));
+    while (v.length < n2) v.push(0);
+    return v;
+  };
+  var row = (h, key, fasteners, n07, n03r, npf) => ({
+    h,
+    key,
+    fasteners,
+    n07: cells(n07, 8),
+    n03r: n03r === "-" ? 0 : Number(n03r),
+    npf: cells(npf, 10)
+  });
+  var TOP_65 = [
+    row(1, "19", "4 x FC8-165", "1.39 1.39 1.39 1.39 1.29 1.21 1.13 1.06", "2.98", "2.61 2.61 2.46 2.24 2.05 1.89 1.74 1.61 1.49 1.39"),
+    row(1, "25", "4 x FC8-165", "1.33 1.33 1.33 1.33 1.24 1.16 1.08 1.02", "2.86", "2.50 2.50 2.36 2.15 1.97 1.81 1.67 1.54 1.43 1.33"),
+    row(1, "32", "4 x FC8-165", "1.27 1.27 1.27 1.26 1.18 1.10 1.03 0.97", "2.71", "2.38 2.38 2.24 2.04 1.87 1.72 1.58 1.46 1.36 1.26"),
+    row(1, "bolts", "4 x M8 bolts", "1.60 1.60 1.60 1.59 1.48 1.39 1.30 1.22", "3.42", "2.99 2.99 2.83 2.58 2.36 2.16 1.99 1.84 1.71 1.59"),
+    row(1.1, "19", "4 x FC8-165", "1.26 1.26 1.23 1.14 1.07 1.00 0.93 0.88", "2.71", "2.15 2.15 2.04 1.85 1.70 1.56 1.44 1.33 1.23 1.14"),
+    row(1.1, "25", "4 x FC8-165", "1.21 1.21 1.18 1.10 1.02 0.96 0.90 0.84", "2.60", "2.07 2.07 1.95 1.78 1.63 1.50 1.38 1.27 1.18 1.10"),
+    row(1.1, "32", "4 x FC8-165", "1.15 1.15 1.12 1.04 0.97 0.91 0.85 0.80", "2.47", "1.96 1.96 1.85 1.69 1.55 1.42 1.31 1.21 1.12 1.04"),
+    row(1.1, "bolts", "4 x M8 bolts", "1.45 1.45 1.41 1.31 1.22 1.14 1.07 1.01", "3.11", "2.47 2.47 2.34 2.13 1.95 1.79 1.65 1.52 1.41 1.31"),
+    row(1.2, "19", "4 x FC8-165", "1.16 1.12 1.03 0.96 0.90 0.84 0.78 0.74", "2.48", "1.81 1.81 1.71 1.56 1.43 1.31 1.21 1.12 1.03 0.96"),
+    row(1.2, "25", "4 x FC8-165", "1.11 1.07 0.99 0.92 0.86 0.80 0.75 0.71", "2.38", "1.74 1.74 1.64 1.50 1.37 1.26 1.16 1.07 0.99 0.92"),
+    row(1.2, "32", "4 x FC8-165", "1.06 1.02 0.94 0.88 0.82 0.76 0.72 0.67", "2.26", "1.65 1.65 1.56 1.42 1.30 1.19 1.10 1.02 0.94 0.88"),
+    row(1.2, "bolts", "4 x M8 bolts", "1.33 1.28 1.19 1.10 1.03 0.96 0.90 0.85", "2.85", "2.08 2.08 1.96 1.79 1.64 1.50 1.39 1.28 1.19 1.10")
+  ];
+  var TOP_90 = [
+    row(1, "19", "4 x FC8-165", "1.87 1.87 1.87 1.86 1.74 1.62 1.52 1.43", "4.01", "3.51 3.51 3.31 3.02 2.76 2.54 2.34 2.16 2.00 1.86"),
+    row(1, "25", "4 x FC8-165", "1.79 1.79 1.79 1.79 1.66 1.56 1.46 1.37", "3.84", "3.36 3.36 3.17 2.89 2.65 2.43 2.24 2.07 1.92 1.79"),
+    row(1, "32", "4 x FC8-165", "1.70 1.70 1.70 1.69 1.58 1.48 1.38 1.30", "3.64", "3.19 3.19 3.01 2.74 2.51 2.31 2.13 1.97 1.82 1.69"),
+    row(1, "bolts", "4 x M8 bolts", "2.15 2.15 2.15 2.15 2.00 1.87 1.75 1.64", "4.62", "4.04 4.04 3.82 3.48 3.18 2.92 2.69 2.49 2.31 2.15"),
+    row(1.1, "19", "4 x FC8-165", "1.70 1.70 1.66 1.54 1.44 1.34 1.26 1.18", "3.64", "2.90 2.90 2.74 2.49 2.28 2.10 1.93 1.79 1.66 1.54"),
+    row(1.1, "25", "4 x FC8-165", "1.63 1.63 1.59 1.48 1.38 1.29 1.20 1.13", "3.49", "2.78 2.78 2.62 2.39 2.19 2.01 1.85 1.71 1.59 1.48"),
+    row(1.1, "32", "4 x FC8-165", "1.55 1.55 1.51 1.40 1.31 1.22 1.14 1.07", "3.31", "2.63 2.63 2.49 2.27 2.08 1.91 1.76 1.62 1.51 1.40"),
+    row(1.1, "bolts", "4 x M8 bolts", "1.96 1.96 1.91 1.77 1.65 1.55 1.45 1.36", "4.20", "3.34 3.34 3.15 2.87 2.63 2.42 2.23 2.06 1.91 1.77"),
+    row(1.2, "19", "4 x FC8-165", "1.56 1.50 1.39 1.29 1.21 1.13 1.06 0.99", "3.34", "2.44 2.44 2.30 2.10 1.92 1.76 1.62 1.50 1.39 1.29"),
+    row(1.2, "25", "4 x FC8-165", "1.49 1.44 1.33 1.24 1.16 1.08 1.01 0.95", "3.20", "2.33 2.33 2.20 2.01 1.84 1.69 1.56 1.44 1.33 1.24"),
+    row(1.2, "32", "4 x FC8-165", "1.42 1.36 1.27 1.18 1.10 1.03 0.96 0.90", "3.04", "2.21 2.21 2.09 1.91 1.74 1.60 1.48 1.36 1.27 1.18"),
+    row(1.2, "bolts", "4 x M8 bolts", "1.80 1.73 1.60 1.49 1.39 1.30 1.22 1.14", "3.85", "2.81 2.81 2.65 2.42 2.21 2.03 1.87 1.73 1.60 1.49")
+  ];
+  var SIDE = [
+    row(1, "VPM2@140", "3 x FC8-165", "0.84 0.84 0.84 0.82 0.76 0.71 0.67 0.63", "1.80", "1.43 1.43 1.43 1.32 1.21 1.11 1.02 0.95 0.88 0.82"),
+    row(1, "VPM2@190", "4 x FC8-165", "0.84 0.84 0.84 0.84 0.84 0.81 0.76 0.71", "1.80", "1.49 1.49 1.49 1.49 1.38 1.27 1.17 1.08 1.00 0.93"),
+    row(1, "VPH2@140", "3 x FC8-165", "0.89 0.89 0.89 0.87 0.81 0.75 0.71 0.66", "1.90", "1.49 1.49 1.49 1.40 1.28 1.18 1.09 1.00 0.93 0.87"),
+    row(1, "VPE@140", "3 x FC8-165", "0.89 0.89 0.89 0.87 0.81 0.75 0.71 0.66", "1.90", "1.49 1.49 1.49 1.40 1.28 1.18 1.09 1.00 0.93 0.87"),
+    row(1, "VPH2@190", "4 x FC8-165", "1.06 1.06 1.06 1.06 1.06 1.02 0.95 0.89", "2.28", "1.89 1.89 1.89 1.89 1.73 1.59 1.46 1.35 1.25 1.17"),
+    row(1, "VPE@190", "4 x FC8-165", "1.33 1.33 1.33 1.33 1.31 1.22 1.14 1.07", "2.85", "2.33 2.33 2.33 2.27 2.08 1.91 1.76 1.63 1.51 1.40"),
+    row(1.1, "VPM2@140", "3 x FC8-165", "-", "-", "1.20 1.20 1.18 1.07 0.98 0.90 0.83 0.77 0.71 0.66"),
+    row(1.1, "VPM2@190", "4 x FC8-165", "-", "-", "1.24 1.24 1.24 1.24 1.16 1.06 0.98 0.91 0.84 0.78"),
+    row(1.1, "VPH2@140", "3 x FC8-165", "0.81 0.81 0.78 0.72 0.67 0.63 0.59 0.55", "1.74", "1.25 1.25 1.25 1.17 1.07 0.98 0.91 0.84 0.78 0.72"),
+    row(1.1, "VPE@140", "3 x FC8-165", "0.81 0.81 0.78 0.72 0.67 0.63 0.59 0.55", "1.74", "1.25 1.25 1.25 1.17 1.07 0.98 0.91 0.84 0.78 0.72"),
+    row(1.1, "VPH2@190", "4 x FC8-165", "0.97 0.97 0.97 0.97 0.91 0.85 0.80 0.75", "2.08", "1.57 1.57 1.57 1.57 1.44 1.33 1.22 1.13 1.05 0.98"),
+    row(1.1, "VPE@190", "4 x FC8-165", "1.22 1.22 1.22 1.17 1.09 1.02 0.96 0.90", "2.60", "1.97 1.97 1.97 1.90 1.74 1.59 1.47 1.36 1.26 1.17"),
+    row(1.2, "VPM2@140", "3 x FC8-165", "-", "-", "1.03 1.03 1.00 0.91 0.84 0.77 0.71 0.65 0.61 0.56"),
+    row(1.2, "VPM2@190", "4 x FC8-165", "-", "-", "1.05 1.05 1.05 1.05 0.98 0.90 0.83 0.77 0.71 0.66"),
+    row(1.2, "VPH2@140", "3 x FC8-165", "-", "-", "1.07 1.07 1.07 0.99 0.91 0.84 0.77 0.71 0.66 0.61"),
+    row(1.2, "VPE@140", "3 x FC8-165", "-", "-", "1.07 1.07 1.07 0.99 0.91 0.84 0.77 0.71 0.66 0.61"),
+    row(1.2, "VPH2@190", "4 x FC8-165", "0.90 0.90 0.89 0.83 0.77 0.72 0.67 0.63", "1.92", "1.34 1.34 1.34 1.34 1.22 1.12 1.04 0.96 0.89 0.83"),
+    row(1.2, "VPE@190", "4 x FC8-165", "1.12 1.12 1.07 0.99 0.92 0.86 0.81 0.76", "2.40", "1.67 1.67 1.67 1.61 1.47 1.35 1.24 1.15 1.07 0.99"),
+    row(1, "APS@140", "3 x FC8-165", "0.89 0.89 0.89 0.87 0.81 0.75 0.71 0.66", "1.90", "1.49 1.49 1.49 1.40 1.28 1.18 1.09 1.00 0.93 0.87"),
+    row(1, "APS@190", "4 x FC8-165", "1.25 1.25 1.25 1.25 1.25 1.16 1.09 1.02", "2.69", "2.23 2.23 2.23 2.16 1.98 1.82 1.68 1.55 1.44 1.34"),
+    row(1, "APE@140", "3 x FC8-165", "0.92 0.92 0.92 0.92 0.86 0.81 0.76 0.71", "1.98", "1.54 1.54 1.54 1.50 1.37 1.26 1.16 1.07 1.00 0.93"),
+    row(1, "APE@190", "4 x FC8-165", "1.47 1.47 1.47 1.47 1.43 1.34 1.25 1.17", "3.14", "2.37 2.37 2.37 2.37 2.27 2.09 1.92 1.78 1.65 1.53"),
+    row(1, "APE@240", "4 x FC8-165", "1.66 1.66 1.66 1.66 1.64 1.53 1.44 1.35", "3.56", "2.94 2.94 2.94 2.85 2.61 2.40 2.21 2.04 1.89 1.76"),
+    row(1.1, "APS@140", "3 x FC8-165", "0.81 0.81 0.78 0.72 0.67 0.63 0.59 0.55", "1.74", "1.25 1.25 1.25 1.17 1.07 0.98 0.91 0.84 0.78 0.72"),
+    row(1.1, "APS@190", "4 x FC8-165", "1.15 1.15 1.15 1.12 1.04 0.97 0.91 0.85", "2.46", "1.86 1.86 1.86 1.81 1.65 1.52 1.40 1.29 1.20 1.12"),
+    row(1.1, "APE@140", "3 x FC8-165", "0.85 0.85 0.83 0.77 0.72 0.68 0.63 0.59", "1.82", "1.30 1.30 1.30 1.26 1.15 1.05 0.97 0.90 0.83 0.77"),
+    row(1.1, "APE@190", "4 x FC8-165", "1.35 1.35 1.35 1.28 1.19 1.12 1.04 0.98", "2.90", "2.01 2.01 2.01 2.01 1.90 1.74 1.61 1.49 1.38 1.28"),
+    row(1.1, "APE@240", "4 x FC8-165", "1.51 1.51 1.51 1.47 1.37 1.28 1.20 1.12", "3.24", "2.45 2.45 2.45 2.38 2.18 2.00 1.84 1.70 1.58 1.47"),
+    row(1.2, "APS@140", "3 x FC8-165", "-", "-", "1.07 1.07 1.07 0.99 0.91 0.84 0.77 0.71 0.66 0.61"),
+    row(1.2, "APS@190", "4 x FC8-165", "1.06 1.06 1.02 0.95 0.88 0.83 0.77 0.73", "2.26", "1.57 1.57 1.57 1.53 1.40 1.29 1.19 1.10 1.02 0.95"),
+    row(1.2, "APE@140", "3 x FC8-165", "-", "-", "1.11 1.11 1.11 1.07 0.97 0.90 0.83 0.76 0.71 0.66"),
+    row(1.2, "APE@190", "4 x FC8-165", "1.26 1.26 1.17 1.09 1.01 0.95 0.89 0.83", "2.69", "1.73 1.73 1.73 1.73 1.61 1.48 1.36 1.26 1.17 1.09"),
+    row(1.2, "APE@240", "4 x FC8-165", "1.39 1.39 1.34 1.25 1.16 1.09 1.02 0.95", "2.99", "2.08 2.08 2.08 2.02 1.85 1.70 1.56 1.44 1.34 1.25")
+  ];
+  var DKFB = ["VPH2", "VPE"].flatMap((post) => [
+    row(1, `${post}@140/M8`, "2 x M8 bolts", "1.02 1.02 1.02 1.02 0.97 0.91 0.85 0.80", "2.19", "2.00 2.00 1.86 1.69 1.55 1.42 1.31 1.21 1.12 1.04"),
+    row(1, `${post}@140/FC8`, "4 x FC8-165", "1.13 1.13 1.13 1.13 1.06 0.99 0.93 0.87", "2.43", "2.21 2.21 2.02 1.84 1.68 1.55 1.43 1.32 1.22 1.14"),
+    row(1, `${post}@140/FC6`, "4 x FC6-130", "-", "-", "1.53 1.53 1.43 1.31 1.19 1.10 1.01 0.93 0.87 0.81"),
+    row(1, `${post}@190/FC6`, "4 x FC6-130", "1.10 1.10 1.10 1.10 1.10 1.03 0.96 0.90", "2.37", "2.16 2.16 2.10 1.91 1.75 1.61 1.48 1.37 1.27 1.18"),
+    post === "VPH2" ? row(1, `${post}@240/FC6`, "4 x FC6-130", "1.25 1.25 1.25 1.17 1.09 1.02 0.96 0.90", "2.67", "2.46 2.30 2.09 1.90 1.74 1.60 1.47 1.36 1.26 1.17") : row(1, `${post}@240/FC6`, "4 x FC6-130", "1.40 1.40 1.40 1.40 1.31 1.23 1.15 1.08", "3.00", "2.74 2.74 2.50 2.28 2.09 1.92 1.77 1.63 1.52 1.41")
+  ]);
+  var SIDE_BOLTS = [
+    ...[["1.0", "0.85 0.85 0.85 0.85 0.83 0.78 0.73 0.68", "1.81", "1.51 1.51 1.51 1.45 1.33 1.22 1.12 1.04 0.96 0.89"], ["1.1", "-", "-", "1.26 1.26 1.26 1.21 1.11 1.02 0.94 0.87 0.80 0.75"], ["1.2", "-", "-", "1.06 1.06 1.06 1.02 0.94 0.86 0.79 0.73 0.68 0.63"]].flatMap(([h, a, b, c]) => ["VPM2@140", "VPM2@190"].map((k) => row(Number(h), k, "2 x M8 bolts", a, b, c))),
+    ...[["1.0", "1.03 1.03 1.03 1.03 0.97 0.90 0.85 0.79", "2.21", "1.73 1.73 1.73 1.68 1.54 1.41 1.30 1.20 1.11 1.04"], ["1.1", "0.95 0.95 0.93 0.87 0.81 0.76 0.71 0.66", "2.03", "1.46 1.46 1.46 1.40 1.28 1.18 1.09 1.01 0.93 0.87"], ["1.2", "0.88 0.85 0.79 0.73 0.68 0.64 0.60 0.56", "1.89", "1.24 1.24 1.24 1.19 1.09 1.00 0.92 0.85 0.79 0.73"]].flatMap(([h, a, b, c]) => ["VPH2@140", "VPE@140", "APS@140", "APE@140"].map((k) => row(Number(h), k, "2 x M8 bolts", a, b, c))),
+    row(1, "VPH2@190", "2 x M8 bolts", "1.07 1.07 1.07 1.07 1.06 0.99 0.92 0.87", "2.28", "1.90 1.90 1.90 1.83 1.68 1.54 1.42 1.31 1.22 1.13"),
+    row(1, "VPE@190", "2 x M8 bolts", "1.34 1.34 1.34 1.34 1.28 1.20 1.12 1.05", "2.86", "2.38 2.38 2.38 2.23 2.04 1.88 1.73 1.60 1.48 1.38"),
+    row(1.1, "VPH2@190", "2 x M8 bolts", "0.97 0.97 0.97 0.95 0.88 0.82 0.77 0.72", "2.09", "1.58 1.58 1.58 1.53 1.40 1.29 1.19 1.10 1.02 0.95"),
+    row(1.1, "VPE@190", "2 x M8 bolts", "1.22 1.22 1.22 1.15 1.07 1.00 0.94 0.88", "2.62", "1.99 1.99 1.99 1.86 1.70 1.56 1.44 1.33 1.24 1.15"),
+    row(1.2, "VPH2@190", "2 x M8 bolts", "0.90 0.90 0.86 0.80 0.75 0.70 0.65 0.61", "1.92", "1.34 1.34 1.34 1.30 1.19 1.09 1.00 0.93 0.86 0.80"),
+    row(1.2, "VPE@190", "2 x M8 bolts", "1.12 1.12 1.05 0.97 0.91 0.85 0.80 0.75", "2.41", "1.68 1.68 1.68 1.58 1.44 1.33 1.22 1.13 1.05 0.97"),
+    row(1, "APS@190", "2 x M8 bolts", "1.26 1.26 1.26 1.26 1.22 1.14 1.07 1.00", "2.70", "2.25 2.25 2.25 2.12 1.94 1.78 1.64 1.52 1.41 1.31"),
+    row(1, "APE@190", "2 x M8 bolts", "1.50 1.50 1.50 1.50 1.49 1.39 1.30 1.22", "3.22", "2.41 2.41 2.41 2.41 2.37 2.17 2.00 1.85 1.72 1.60"),
+    row(1, "APE@240", "2 x M8 bolts", "1.66 1.66 1.66 1.66 1.60 1.50 1.40 1.32", "3.55", "2.96 2.96 2.96 2.79 2.55 2.34 2.16 2.00 1.85 1.72"),
+    row(1.1, "APS@190", "2 x M8 bolts", "1.15 1.15 1.15 1.09 1.02 0.95 0.89 0.84", "2.47", "1.87 1.87 1.87 1.77 1.62 1.49 1.37 1.27 1.18 1.09"),
+    row(1.1, "APE@190", "2 x M8 bolts", "1.39 1.39 1.39 1.33 1.24 1.16 1.09 1.02", "2.97", "2.04 2.04 2.04 2.04 1.98 1.82 1.67 1.55 1.44 1.33"),
+    row(1.1, "APE@240", "2 x M8 bolts", "1.52 1.52 1.52 1.43 1.34 1.25 1.17 1.10", "3.25", "2.47 2.47 2.47 2.32 2.12 1.95 1.80 1.66 1.54 1.43"),
+    row(1.2, "APS@190", "2 x M8 bolts", "1.06 1.06 1.00 0.93 0.86 0.81 0.76 0.71", "2.27", "1.59 1.59 1.59 1.50 1.37 1.26 1.16 1.07 1.00 0.93"),
+    row(1.2, "APE@190", "2 x M8 bolts", "1.29 1.29 1.22 1.13 1.05 0.99 0.92 0.87", "2.75", "1.76 1.76 1.76 1.76 1.68 1.54 1.42 1.31 1.22 1.13"),
+    row(1.2, "APE@240", "2 x M8 bolts", "1.39 1.39 1.30 1.21 1.13 1.06 0.99 0.93", "2.99", "2.09 2.09 2.09 1.96 1.80 1.65 1.52 1.41 1.30 1.21")
+  ];
+  var WET_TOP_65 = [
+    row(1, "19", "4 x FC8-165", "1.11 1.11 1.11 1.11 1.04 0.97 0.91 0.85", "2.39", "2.09 2.09 1.97 1.80 1.65 1.51 1.39 1.29 1.19 1.11"),
+    row(1, "25", "4 x FC8-165", "1.08 1.08 1.08 1.07 1.00 0.93 0.87 0.82", "2.30", "2.02 2.02 1.91 1.74 1.59 1.46 1.34 1.24 1.15 1.07"),
+    row(1, "32", "4 x FC8-165", "1.03 1.03 1.03 1.02 0.95 0.89 0.83 0.78", "2.20", "1.93 1.93 1.82 1.66 1.52 1.39 1.28 1.19 1.10 1.02"),
+    row(1, "bolts", "4 x M8 bolts", "1.34 1.34 1.34 1.33 1.24 1.16 1.09 1.02", "2.87", "2.51 2.51 2.37 2.16 1.98 1.82 1.67 1.55 1.43 1.33"),
+    row(1.1, "19", "4 x FC8-165", "1.01 1.01 0.99 0.92 0.86 0.80 0.75 0.70", "2.17", "1.73 1.73 1.63 1.49 1.36 1.25 1.15 1.06 0.99 0.92"),
+    row(1.1, "25", "4 x FC8-165", "0.98 0.98 0.95 0.89 0.83 0.77 0.72 0.68", "2.10", "1.67 1.67 1.57 1.43 1.31 1.21 1.11 1.03 0.95 0.89"),
+    row(1.1, "32", "4 x FC8-165", "0.93 0.93 0.91 0.85 0.79 0.74 0.69 0.65", "2.00", "1.59 1.59 1.50 1.37 1.25 1.15 1.06 0.98 0.91 0.85"),
+    row(1.1, "bolts", "4 x M8 bolts", "1.22 1.22 1.19 1.10 1.03 0.96 0.90 0.84", "2.61", "2.07 2.07 1.96 1.79 1.63 1.50 1.38 1.28 1.19 1.10"),
+    row(1.2, "19", "4 x FC8-165", "0.93 0.89 0.83 0.77 0.72 0.67 0.63 0.59", "1.99", "1.45 1.45 1.37 1.25 1.14 1.05 0.97 0.89 0.83 0.77"),
+    row(1.2, "25", "4 x FC8-165", "0.90 0.86 0.80 0.74 0.69 0.65 0.61 0.57", "1.92", "1.40 1.40 1.32 1.21 1.10 1.01 0.93 0.86 0.80 0.74"),
+    row(1.2, "32", "4 x FC8-165", "0.86 0.82 0.76 0.71 0.66 0.62 0.58 0.54", "1.83", "1.34 1.34 1.26 1.15 1.05 0.97 0.89 0.82 0.76 0.71"),
+    row(1.2, "bolts", "4 x M8 bolts", "1.12 1.07 1.00 0.93 0.86 0.81 0.76 0.71", "2.39", "1.74 1.74 1.65 1.50 1.37 1.26 1.16 1.07 1.00 0.93")
+  ];
+  var DKG2 = [
+    row(1, "VPH2@100", "4 x FC8-165", "1.00 1.00 0.98 0.91 0.85 0.80 0.75 0.70", "1.94", "1.80 1.67 1.54 1.42 1.31 1.22 1.13 1.05 0.98 0.91"),
+    row(1, "VPE@100", "4 x FC8-165", "1.15 1.15 1.12 1.04 0.97 0.91 0.85 0.80", "2.10", "1.95 1.82 1.70 1.58 1.48 1.38 1.28 1.18 1.12 1.04"),
+    row(1, "VPH2@150", "4 x FC8-165", "0.90 0.90 0.83 0.78 0.73", "1.78", "1.58 1.46 1.34 1.22 1.13 1.04 0.97 0.90 0.83 0.78"),
+    row(1, "VPE@150", "4 x FC8-165", "1.04 1.02 0.95 0.89 0.83 0.78 0.73", "1.95", "1.76 1.63 1.50 1.38 1.28 1.19 1.10 1.02 0.95 0.89"),
+    row(1, "VPE@200", "4 x FC8-165", "0.92 0.88 0.82 0.76 0.71", "1.80", "1.57 1.44 1.31 1.20 1.12 1.03 0.95 0.88 0.82 0.76"),
+    row(1, "VPE@250", "4 x FC8-165", "0.82 0.76 0.70", "1.65", "1.37 1.25 1.14 1.05 0.96 0.89 0.82 0.76 0.70"),
+    row(1, "VPE@300", "4 x FC8-165", "0.71", "1.53", "1.20 1.10 1.00 0.91 0.83 0.77 0.71"),
+    row(1, "VPE@350", "4 x FC8-165", "-", "1.40", "1.05 0.95 0.87 0.79 0.73"),
+    row(1, "APS@100", "4 x FC8-165", "1.12 1.12 1.08 1.00 0.94 0.88 0.83 0.75", "2.05", "1.92 1.80 1.66 1.54 1.44 1.33 1.24 1.16 1.08 1.00"),
+    row(1, "APE@100", "4 x FC8-165", "1.30 1.30 1.25 1.16 1.10 1.04 0.97 0.92", "2.25", "2.10 1.98 1.86 1.74 1.62 1.52 1.43 1.34 1.25 1.16"),
+    row(1, "APS@150", "4 x FC8-165", "1.00 1.00 0.92 0.86 0.80 0.75 0.71", "1.90", "1.73 1.58 1.46 1.34 1.24 1.15 1.07 1.00 0.92 0.86"),
+    row(1, "APE@150", "4 x FC8-165", "1.17 1.15 1.07 1.01 0.95 0.89 0.83 0.78", "2.10", "1.93 1.80 1.66 1.54 1.44 1.34 1.24 1.15 1.07 1.01"),
+    row(1, "APE@200", "4 x FC8-165", "1.05 1.00 0.93 0.87 0.81 0.76 0.71", "1.98", "1.72 1.60 1.48 1.36 1.25 1.16 1.08 1.00 0.93 0.87"),
+    row(1, "APE@250", "4 x FC8-165", "0.95 0.87 0.80 0.75 0.70", "1.84", "1.54 1.42 1.30 1.19 1.09 1.01 0.93 0.87 0.80 0.75"),
+    row(1, "APE@300", "4 x FC8-165", "0.81 0.75 0.70", "1.70", "1.37 1.25 1.13 1.04 0.96 0.88 0.81 0.75 0.70"),
+    row(1, "APE@350", "4 x FC8-165", "-", "1.58", "1.20 1.09 1.00 0.91 0.83 0.77 0.71")
+  ];
+  var WET_TOP_90 = [
+    row(1, "19", "4 x FC8-165", "1.51 1.51 1.51 1.51 1.41 1.31 1.23 1.16", "3.25", "2.84 2.84 2.68 2.44 2.24 2.05 1.89 1.75 1.62 1.51"),
+    row(1, "25", "4 x FC8-165", "1.46 1.46 1.46 1.45 1.35 1.27 1.19 1.11", "3.12", "2.73 2.73 2.58 2.35 2.15 1.98 1.82 1.68 1.56 1.45"),
+    row(1, "32", "4 x FC8-165", "1.39 1.39 1.39 1.39 1.29 1.21 1.13 1.06", "2.98", "2.61 2.61 2.46 2.24 2.05 1.89 1.74 1.61 1.49 1.39"),
+    row(1, "bolts", "4 x M8 bolts", "1.84 1.84 1.84 1.84 1.71 1.60 1.50 1.41", "3.95", "3.46 3.46 3.27 2.98 2.72 2.50 2.31 2.13 1.98 1.84"),
+    row(1.1, "19", "4 x FC8-165", "1.38 1.38 1.34 1.25 1.16 1.09 1.02 0.96", "2.95", "2.35 2.35 2.22 2.02 1.85 1.70 1.56 1.45 1.34 1.25"),
+    row(1.1, "25", "4 x FC8-165", "1.33 1.33 1.29 1.20 1.12 1.05 0.98 0.92", "2.84", "2.26 2.26 2.13 1.94 1.78 1.63 1.51 1.39 1.29 1.20"),
+    row(1.1, "32", "4 x FC8-165", "1.26 1.26 1.23 1.14 1.07 1.00 0.93 0.88", "2.71", "2.15 2.15 2.04 1.85 1.70 1.56 1.44 1.33 1.23 1.14"),
+    row(1.1, "bolts", "4 x M8 bolts", "1.68 1.68 1.63 1.52 1.42 1.32 1.24 1.16", "3.59", "2.86 2.86 2.70 2.46 2.25 2.07 1.91 1.76 1.63 1.52"),
+    row(1.2, "19", "4 x FC8-165", "1.26 1.22 1.13 1.05 0.98 0.91 0.86 0.80", "2.70", "1.97 1.97 1.86 1.70 1.55 1.43 1.31 1.22 1.13 1.05"),
+    row(1.2, "25", "4 x FC8-165", "1.21 1.17 1.08 1.01 0.94 0.88 0.82 0.77", "2.60", "1.90 1.90 1.79 1.63 1.50 1.37 1.27 1.17 1.08 1.01"),
+    row(1.2, "32", "4 x FC8-165", "1.16 1.12 1.03 0.96 0.90 0.84 0.78 0.74", "2.48", "1.81 1.81 1.71 1.56 1.43 1.31 1.21 1.12 1.03 0.96"),
+    row(1.2, "bolts", "4 x M8 bolts", "1.54 1.48 1.37 1.28 1.19 1.11 1.04 0.98", "3.29", "2.40 2.40 2.27 2.07 1.89 1.74 1.60 1.48 1.37 1.28")
+  ];
+  var WET_SIDE = [
+    row(1, "VPM2@190", "4 x FC8-165", "0.84 0.84 0.84 0.84 0.81 0.76 0.71 0.67", "1.80", "1.49 1.49 1.49 1.41 1.29 1.19 1.09 1.01 0.94 0.87"),
+    row(1, "VPH2@140", "3 x FC8-165", "-", "-", "1.08 1.06 0.96 0.87 0.80 0.73 0.68 0.63 0.58 0.54"),
+    row(1, "VPE@140", "3 x FC8-165", "-", "-", "1.08 1.06 0.96 0.87 0.80 0.73 0.68 0.63 0.58 0.54"),
+    row(1, "VPH2@190", "4 x FC8-165", "1.07 1.07 1.07 1.07 1.02 0.95 0.89 0.84", "2.28", "1.88 1.88 1.88 1.77 1.62 1.49 1.37 1.27 1.18 1.10"),
+    row(1, "VPE@190", "4 x FC8-165", "1.15 1.15 1.15 1.14 1.06 0.99 0.93 0.87", "2.47", "1.88 1.88 1.88 1.84 1.69 1.55 1.43 1.32 1.22 1.14"),
+    row(1, "VPE@240", "4 x FC8-165", "1.33 1.33 1.33 1.33 1.25 1.17 1.10 1.03", "2.85", "2.36 2.36 2.36 2.18 1.99 1.83 1.69 1.56 1.45 1.34"),
+    row(1.1, "VPM2@190", "4 x FC8-165", "-", "-", "1.24 1.24 1.24 1.18 1.08 0.99 0.91 0.84 0.78 0.73"),
+    row(1.1, "VPH2@140", "3 x FC8-165", "-", "-", "0.91 0.89 0.81 0.74 0.67 0.62 0.57 0.53 0.49 0.45"),
+    row(1.1, "VPE@140", "3 x FC8-165", "-", "-", "0.91 0.89 0.81 0.74 0.67 0.62 0.57 0.53 0.49 0.45"),
+    row(1.1, "VPH2@190", "4 x FC8-165", "0.97 0.97 0.97 0.91 0.85 0.80 0.74 0.70", "2.09", "1.58 1.58 1.58 1.48 1.35 1.24 1.15 1.06 0.98 0.91"),
+    row(1.1, "VPE@190", "4 x FC8-165", "1.06 1.06 1.03 0.95 0.89 0.83 0.78 0.73", "2.27", "1.59 1.59 1.59 1.55 1.41 1.30 1.20 1.11 1.03 0.95"),
+    row(1.1, "VPE@240", "4 x FC8-165", "1.22 1.22 1.21 1.12 1.05 0.98 0.91 0.86", "2.61", "1.97 1.97 1.97 1.82 1.66 1.53 1.41 1.30 1.21 1.12"),
+    row(1.2, "VPM2@190", "4 x FC8-165", "-", "-", "1.05 1.05 1.05 1.00 0.92 0.84 0.77 0.72 0.66 0.62"),
+    row(1.2, "VPH2@140", "3 x FC8-165", "-", "-", "0.77 0.76 0.69 0.63 0.57 0.53 0.49 0.45 0.42 0.39"),
+    row(1.2, "VPE@140", "3 x FC8-165", "-", "-", "0.77 0.76 0.69 0.63 0.57 0.53 0.49 0.45 0.42 0.39"),
+    row(1.2, "VPH2@190", "4 x FC8-165", "0.90 0.90 0.83 0.77 0.72 0.67 0.63 0.59", "1.92", "1.34 1.34 1.34 1.25 1.15 1.05 0.97 0.90 0.83 0.77"),
+    row(1.2, "VPE@190", "4 x FC8-165", "0.98 0.94 0.87 0.81 0.76 0.71 0.66 0.62", "2.11", "1.37 1.37 1.37 1.31 1.20 1.10 1.02 0.94 0.87 0.81"),
+    row(1.2, "VPE@240", "4 x FC8-165", "1.12 1.10 1.02 0.95 0.89 0.83 0.78 0.73", "2.40", "1.67 1.67 1.67 1.54 1.41 1.29 1.19 1.10 1.02 0.95"),
+    row(1, "APS@190", "4 x FC8-165", "1.15 1.15 1.15 1.14 1.06 0.99 0.93 0.87", "2.47", "1.88 1.88 1.88 1.84 1.69 1.55 1.43 1.32 1.22 1.14"),
+    row(1, "APS@240", "4 x FC8-165", "1.26 1.26 1.26 1.26 1.19 1.11 1.04 0.98", "2.69", "2.23 2.23 2.23 2.06 1.89 1.73 1.60 1.48 1.37 1.27"),
+    row(1, "APE@190", "4 x FC8-165", "1.19 1.19 1.19 1.18 1.10 1.02 0.96 0.90", "2.55", "1.94 1.94 1.94 1.90 1.74 1.60 1.47 1.36 1.26 1.18"),
+    row(1, "APE@240", "4 x FC8-165", "1.63 1.63 1.63 1.63 1.55 1.45 1.36 1.27", "3.49", "2.57 2.57 2.57 2.57 2.47 2.27 2.09 1.93 1.79 1.66"),
+    row(1, "APE@290", "4 x FC8-165", "1.66 1.66 1.66 1.66 1.55 1.45 1.36 1.27", "3.55", "2.94 2.94 2.94 2.70 2.47 2.27 2.09 1.93 1.79 1.66"),
+    row(1.1, "APS@190", "4 x FC8-165", "1.06 1.06 1.03 0.95 0.89 0.83 0.78 0.73", "2.27", "1.59 1.59 1.59 1.55 1.41 1.30 1.20 1.11 1.03 0.95"),
+    row(1.1, "APS@240", "4 x FC8-165", "1.15 1.15 1.14 1.06 0.99 0.93 0.87 0.81", "2.46", "1.86 1.86 1.86 1.72 1.58 1.45 1.33 1.23 1.14 1.06"),
+    row(1.1, "APE@190", "4 x FC8-165", "1.09 1.09 1.06 0.99 0.92 0.86 0.80 0.75", "2.35", "1.64 1.64 1.64 1.60 1.46 1.34 1.24 1.14 1.06 0.99"),
+    row(1.1, "APE@240", "4 x FC8-165", "1.50 1.50 1.49 1.39 1.29 1.21 1.13 1.06", "3.22", "2.19 2.19 2.19 2.19 2.06 1.89 1.74 1.61 1.49 1.39"),
+    row(1.1, "APE@290", "4 x FC8-165", "1.52 1.52 1.49 1.39 1.30 1.21 1.13 1.06", "3.25", "2.46 2.46 2.46 2.25 2.06 1.89 1.74 1.61 1.49 1.39"),
+    row(1.2, "APS@190", "4 x FC8-165", "0.98 0.94 0.87 0.81 0.76 0.71 0.66 0.62", "2.11", "1.37 1.37 1.37 1.31 1.20 1.10 1.02 0.94 0.87 0.81"),
+    row(1.2, "APS@240", "4 x FC8-165", "1.06 1.05 0.97 0.90 0.84 0.78 0.74 0.69", "2.26", "1.57 1.57 1.57 1.46 1.34 1.23 1.13 1.05 0.97 0.90"),
+    row(1.2, "APE@190", "4 x FC8-165", "1.02 0.97 0.90 0.84 0.78 0.73 0.68 0.64", "2.18", "1.41 1.41 1.41 1.36 1.24 1.14 1.05 0.97 0.90 0.84"),
+    row(1.2, "APE@240", "4 x FC8-165", "1.40 1.36 1.27 1.18 1.10 1.02 0.96 0.90", "2.99", "1.88 1.88 1.88 1.88 1.74 1.60 1.48 1.36 1.27 1.18"),
+    row(1.2, "APE@290", "4 x FC8-165", "1.39 1.37 1.27 1.18 1.10 1.03 0.96 0.90", "2.99", "2.08 2.08 2.08 1.91 1.75 1.60 1.48 1.37 1.27 1.18")
+  ];
+  var WET_SIDE_135 = [
+    row(1, "VPM2@190", "4 x FC8-165", "0.84 0.84 0.84 0.84 0.81 0.76 0.71 0.67", "1.80", "1.49 1.49 1.49 1.41 1.29 1.19 1.09 1.01 0.94 0.87"),
+    row(1, "VPH2@190", "4 x FC8-165", "1.07 1.07 1.07 1.07 1.02 0.95 0.89 0.84", "2.28", "1.89 1.89 1.89 1.77 1.62 1.49 1.37 1.27 1.18 1.10"),
+    row(1, "VPH2@240", "4 x FC8-165", "1.07 1.07 1.07 1.07 1.02 0.95 0.89 0.84", "2.29", "1.89 1.89 1.89 1.77 1.62 1.49 1.37 1.27 1.18 1.09"),
+    row(1, "VPE@190", "4 x FC8-165", "1.31 1.31 1.30 1.21 1.13 1.05 0.99 0.92", "2.81", "2.22 2.22 2.15 1.96 1.79 1.64 1.52 1.40 1.30 1.21"),
+    row(1, "VPE@240", "4 x FC8-165", "1.33 1.33 1.33 1.33 1.25 1.17 1.10 1.03", "2.85", "2.36 2.36 2.36 2.18 1.99 1.83 1.69 1.56 1.45 1.34"),
+    row(1.1, "VPM2@190", "4 x FC8-165", "-", "-", "1.24 1.24 1.24 1.18 1.08 0.99 0.91 0.84 0.78 0.73"),
+    row(1.1, "VPH2@190", "4 x FC8-165", "0.97 0.97 0.97 0.91 0.85 0.80 0.74 0.70", "2.09", "1.58 1.58 1.58 1.48 1.35 1.24 1.15 1.06 0.98 0.91"),
+    row(1.1, "VPH2@240", "4 x FC8-165", "0.97 0.97 0.97 0.91 0.85 0.80 0.74 0.70", "2.09", "1.58 1.58 1.58 1.48 1.35 1.24 1.15 1.06 0.98 0.91"),
+    row(1.1, "VPE@190", "4 x FC8-165", "1.21 1.19 1.10 1.02 0.95 0.89 0.83 0.78", "2.59", "1.87 1.87 1.82 1.66 1.51 1.39 1.28 1.19 1.10 1.02"),
+    row(1.1, "VPE@240", "4 x FC8-165", "1.22 1.22 1.21 1.12 1.05 0.98 0.91 0.86", "2.61", "1.97 1.97 1.97 1.82 1.66 1.53 1.41 1.30 1.21 1.12"),
+    row(1.2, "VPM2@190", "4 x FC8-165", "-", "-", "1.05 1.05 1.05 1.00 0.92 0.84 0.77 0.72 0.66 0.62"),
+    row(1.2, "VPH2@190", "4 x FC8-165", "0.90 0.90 0.83 0.77 0.72 0.67 0.63 0.59", "1.92", "1.34 1.34 1.34 1.25 1.15 1.05 0.97 0.90 0.83 0.77"),
+    row(1.2, "VPH2@240", "4 x FC8-165", "0.90 0.90 0.83 0.77 0.72 0.67 0.63 0.59", "1.92", "1.34 1.34 1.34 1.25 1.15 1.05 0.97 0.90 0.83 0.77"),
+    row(1.2, "VPE@190", "4 x FC8-165", "1.10 1.02 0.94 0.88 0.82 0.76 0.71 0.67", "2.40", "1.61 1.61 1.56 1.42 1.30 1.19 1.10 1.02 0.94 0.88"),
+    row(1.2, "VPE@240", "4 x FC8-165", "1.12 1.10 1.02 0.95 0.89 0.83 0.78 0.73", "2.40", "1.67 1.67 1.67 1.54 1.41 1.29 1.19 1.10 1.02 0.95"),
+    row(1, "APS@190", "4 x FC8-165", "1.26 1.26 1.26 1.21 1.13 1.05 0.99 0.92", "2.69", "2.22 2.22 2.15 1.96 1.79 1.64 1.52 1.40 1.30 1.21"),
+    row(1, "APS@240", "4 x FC8-165", "1.26 1.26 1.26 1.26 1.19 1.11 1.04 0.98", "2.69", "2.23 2.23 2.23 2.06 1.89 1.73 1.60 1.48 1.37 1.27"),
+    row(1, "APE@190", "4 x FC8-165", "1.35 1.35 1.35 1.33 1.24 1.16 1.09 1.02", "2.90", "2.26 2.26 2.26 2.15 1.97 1.81 1.67 1.54 1.43 1.33"),
+    row(1, "APE@240", "4 x FC8-165", "1.66 1.66 1.66 1.66 1.55 1.45 1.36 1.27", "3.55", "2.94 2.94 2.94 2.70 2.47 2.27 2.09 1.93 1.79 1.66"),
+    row(1.1, "APS@190", "4 x FC8-165", "1.15 1.15 1.10 1.02 0.95 0.89 0.83 0.78", "2.46", "1.86 1.86 1.82 1.66 1.51 1.39 1.28 1.19 1.10 1.02"),
+    row(1.1, "APS@240", "4 x FC8-165", "1.15 1.15 1.14 1.06 0.99 0.93 0.87 0.81", "2.46", "1.86 1.86 1.86 1.72 1.58 1.45 1.33 1.23 1.14 1.06"),
+    row(1.1, "APE@190", "4 x FC8-165", "1.25 1.25 1.20 1.12 1.04 0.97 0.91 0.85", "2.67", "1.91 1.91 1.91 1.81 1.65 1.52 1.40 1.29 1.20 1.12"),
+    row(1.1, "APE@240", "4 x FC8-165", "1.52 1.52 1.49 1.39 1.29 1.21 1.13 1.06", "3.25", "2.46 2.46 2.46 2.25 2.06 1.89 1.74 1.61 1.49 1.39"),
+    row(1.2, "APS@190", "4 x FC8-165", "1.06 1.02 0.94 0.88 0.82 0.76 0.71 0.67", "2.27", "1.58 1.58 1.56 1.42 1.30 1.19 1.10 1.02 0.94 0.88"),
+    row(1.2, "APS@240", "4 x FC8-165", "1.06 1.05 0.97 0.90 0.84 0.78 0.74 0.69", "2.26", "1.57 1.57 1.57 1.46 1.34 1.23 1.13 1.05 0.97 0.90"),
+    row(1.2, "APE@190", "4 x FC8-165", "1.15 1.10 1.02 0.95 0.88 0.83 0.77 0.73", "2.47", "1.64 1.64 1.64 1.54 1.41 1.29 1.19 1.10 1.02 0.95"),
+    row(1.2, "APE@240", "4 x FC8-165", "1.40 1.36 1.27 1.18 1.10 1.02 0.96 0.90", "2.99", "2.08 2.08 2.08 1.91 1.74 1.60 1.48 1.36 1.27 1.18")
+  ];
+  var WET_SIDE_BOLTS = [
+    row(1, "VPM2@190", "2 x M8 bolts", "0.84 0.84 0.84 0.84 0.80 0.75 0.70 0.66", "1.81", "1.51 1.51 1.51 1.39 1.27 1.17 1.07 0.99 0.92 0.86"),
+    row(1, "VPH2@140", "2 x M8 bolts", "0.92 0.92 0.91 0.85 0.79 0.74 0.69 0.65", "1.98", "1.56 1.56 1.51 1.37 1.25 1.15 1.06 0.98 0.91 0.85"),
+    row(1, "VPH2@190", "2 x M8 bolts", "1.07 1.07 1.07 1.07 1.00 0.94 0.88 0.83", "2.30", "1.91 1.91 1.91 1.75 1.60 1.47 1.35 1.25 1.16 1.08"),
+    row(1, "VPE@190", "2 x M8 bolts", "1.34 1.34 1.34 1.33 1.24 1.16 1.08 1.02", "2.87", "2.26 2.26 2.26 2.15 1.97 1.81 1.67 1.54 1.43 1.33"),
+    row(1.1, "VPM2@190", "2 x M8 bolts", "-", "-", "1.26 1.26 1.26 1.16 1.06 0.97 0.90 0.83 0.77 0.71"),
+    row(1.1, "VPH2@140", "2 x M8 bolts", "0.85 0.83 0.77 0.71 0.67 0.62 0.58 0.55", "1.82", "1.32 1.32 1.27 1.16 1.06 0.97 0.90 0.83 0.77 0.71"),
+    row(1.1, "VPH2@190", "2 x M8 bolts", "0.98 0.98 0.97 0.90 0.84 0.78 0.73 0.69", "2.10", "1.59 1.59 1.59 1.46 1.33 1.22 1.13 1.04 0.97 0.90"),
+    row(1.1, "VPE@190", "2 x M8 bolts", "1.22 1.22 1.19 1.11 1.03 0.97 0.90 0.85", "2.62", "1.91 1.91 1.91 1.79 1.64 1.51 1.39 1.28 1.19 1.11"),
+    row(1.2, "VPM2@190", "2 x M8 bolts", "-", "-", "1.06 1.06 1.06 0.98 0.90 0.82 0.76 0.70 0.65 0.60"),
+    row(1.2, "VPH2@140", "2 x M8 bolts", "-", "-", "1.12 1.12 1.09 0.99 0.91 0.83 0.77 0.71 0.66 0.61"),
+    row(1.2, "VPH2@190", "2 x M8 bolts", "0.90 0.88 0.82 0.76 0.71 0.66 0.62 0.58", "1.93", "1.35 1.35 1.35 1.23 1.13 1.04 0.95 0.88 0.82 0.76"),
+    row(1.2, "VPE@190", "2 x M8 bolts", "1.12 1.09 1.01 0.94 0.87 0.82 0.77 0.72", "2.41", "1.64 1.64 1.64 1.52 1.39 1.28 1.18 1.09 1.01 0.94"),
+    row(1, "APS@190", "2 x M8 bolts", "1.26 1.26 1.26 1.26 1.17 1.10 1.03 0.96", "2.70", "2.25 2.25 2.24 2.04 1.86 1.71 1.58 1.46 1.35 1.26"),
+    row(1, "APE@140", "2 x M8 bolts", "0.96 0.96 0.96 0.91 0.85 0.80 0.74 0.70", "2.06", "1.63 1.63 1.62 1.48 1.35 1.24 1.15 1.06 0.98 0.91"),
+    row(1, "APE@190", "2 x M8 bolts", "1.42 1.42 1.42 1.41 1.31 1.23 1.15 1.08", "3.05", "2.31 2.31 2.31 2.28 2.09 1.92 1.77 1.63 1.52 1.41"),
+    row(1, "APE@240", "2 x M8 bolts", "1.67 1.67 1.67 1.65 1.54 1.44 1.34 1.26", "3.57", "2.90 2.90 2.90 2.67 2.44 2.24 2.07 1.91 1.77 1.65"),
+    row(1.1, "APS@190", "2 x M8 bolts", "1.15 1.15 1.13 1.05 0.98 0.91 0.86 0.80", "2.47", "1.88 1.88 1.87 1.70 1.56 1.43 1.32 1.22 1.13 1.05"),
+    row(1.1, "APE@140", "2 x M8 bolts", "0.88 0.88 0.82 0.76 0.71 0.67 0.62 0.59", "1.90", "1.37 1.37 1.36 1.24 1.13 1.04 0.96 0.89 0.82 0.76"),
+    row(1.1, "APE@190", "2 x M8 bolts", "1.31 1.31 1.27 1.18 1.10 1.03 0.96 0.90", "2.81", "1.96 1.96 1.96 1.91 1.75 1.61 1.48 1.37 1.27 1.18"),
+    row(1.1, "APE@240", "2 x M8 bolts", "1.52 1.52 1.48 1.37 1.28 1.20 1.12 1.05", "3.26", "2.47 2.47 2.44 2.23 2.04 1.87 1.72 1.59 1.48 1.37"),
+    row(1.2, "APS@190", "2 x M8 bolts", "1.06 1.03 0.95 0.89 0.83 0.77 0.72 0.68", "2.27", "1.59 1.59 1.58 1.44 1.32 1.21 1.11 1.03 0.95 0.89"),
+    row(1.2, "APE@140", "2 x M8 bolts", "0.81 0.75 0.70 0.65 0.61 0.57 0.53 0.50", "1.75", "1.17 1.17 1.15 1.05 0.96 0.88 0.81 0.75 0.70 0.65"),
+    row(1.2, "APE@190", "2 x M8 bolts", "1.21 1.16 1.08 1.00 0.94 0.87 0.82 0.77", "2.60", "1.68 1.68 1.68 1.63 1.49 1.37 1.26 1.16 1.08 1.00"),
+    row(1.2, "APE@240", "2 x M8 bolts", "1.40 1.35 1.25 1.16 1.08 1.01 0.95 0.89", "3.00", "2.10 2.10 2.07 1.88 1.72 1.58 1.46 1.35 1.25 1.16")
+  ];
+  var CONC_TOP_65 = [
+    row(1, "M8", "4 x M8 (FE8) d80", "1.30 1.30 1.30 1.30 1.20 1.13 1.06 0.99", "2.79", "2.54 2.54 2.30 2.10 1.92 1.76 1.62 1.50 1.39 1.30"),
+    row(1, "M10", "4 x M10 (FE10) d90", "1.44 1.44 1.44 1.43 1.34 1.25 1.17 1.10", "3.09", "2.82 2.82 2.55 2.33 2.13 1.95 1.80 1.66 1.54 1.43"),
+    row(1.1, "M8", "4 x M8 (FE8) d80", "1.18 1.18 1.15 1.07 1.00 0.93 0.87 0.82", "2.53", "2.31 2.10 1.90 1.74 1.59 1.45 1.35 1.24 1.15 1.07"),
+    row(1.1, "M10", "4 x M10 (FE10) d90", "1.31 1.31 1.27 1.18 1.10 1.04 0.97 0.91", "2.81", "2.56 2.33 2.11 1.92 1.76 1.61 1.49 1.37 1.27 1.18"),
+    row(1.2, "M8", "4 x M8 (FE8) d80", "1.08 1.04 0.97 0.90 0.84 0.78 0.73 0.69", "2.32", "1.96 1.76 1.60 1.46 1.33 1.22 1.13 1.04 0.97 0.90"),
+    row(1.2, "M10", "4 x M10 (FE10) d90", "1.20 1.15 1.07 1.00 0.93 0.87 0.81 0.76", "2.57", "2.17 1.96 1.77 1.62 1.48 1.35 1.25 1.15 1.07 1.00")
+  ];
+  var CONC_TOP_90 = [
+    row(1, "2M8", "2 x M8 d80, 115 x 90", "0.89 0.89 0.89 0.88 0.83 0.77 0.72 0.68", "1.90", "1.73 1.73 1.57 1.43 1.31 1.20 1.11 1.02 0.95 0.88"),
+    row(1, "2M10", "2 x M10 d90, 115 x 90", "1.10 1.10 1.10 1.10 1.03 0.96 0.90 0.84", "2.37", "2.16 2.16 1.96 1.78 1.63 1.50 1.38 1.28 1.18 1.10"),
+    row(1, "4M8", "4 x M8 d80, 115 x 105", "1.75 1.75 1.75 1.74 1.63 1.52 1.42 1.34", "3.76", "3.40 3.40 3.10 2.83 2.59 2.37 2.19 2.02 1.88 1.74"),
+    row(1, "4M10", "4 x M10 d90, 115 x 105", "1.94 1.94 1.94 1.94 1.81 1.69 1.58 1.48", "4.10", "3.80 3.80 3.45 3.14 2.88 2.64 2.43 2.25 2.08 1.94"),
+    row(1.1, "2M8", "2 x M8 d80, 115 x 90", "0.80 0.80 0.79 0.73 0.68 0.64 0.60 0.56", "1.73", "1.57 1.43 1.30 1.18 1.08 1.00 0.92 0.85 0.79 0.73"),
+    row(1.1, "2M10", "2 x M10 d90, 115 x 90", "1.00 1.00 0.98 0.91 0.85 0.80 0.74 0.70", "2.16", "1.96 1.79 1.62 1.48 1.35 1.24 1.14 1.05 0.98 0.91"),
+    row(1.1, "4M8", "4 x M8 d80, 115 x 105", "1.59 1.59 1.55 1.44 1.35 1.26 1.18 1.10", "3.41", "3.10 2.83 2.56 2.34 2.14 1.96 1.81 1.67 1.55 1.44"),
+    row(1.1, "4M10", "4 x M10 d90, 115 x 105", "1.77 1.77 1.72 1.60 1.50 1.40 1.31 1.23", "3.79", "3.46 3.14 2.85 2.60 2.38 2.18 2.01 1.86 1.72 1.60"),
+    row(1.2, "2M8", "2 x M8 d80, 115 x 90", "0.74 0.71 0.66 0.61 0.57 0.54 0.50 0.47", "1.58", "1.33 1.20 1.09 1.00 0.91 0.84 0.77 0.71 0.66 0.61"),
+    row(1.2, "2M10", "2 x M10 d90, 115 x 90", "0.92 0.89 0.82 0.77 0.71 0.67 0.62 0.59", "1.97", "1.66 1.50 1.36 1.24 1.13 1.04 0.96 0.89 0.82 0.77"),
+    row(1.2, "4M8", "4 x M8 d80, 115 x 105", "1.46 1.40 1.30 1.21 1.13 1.06 0.99 0.93", "3.13", "2.63 2.38 2.16 1.96 1.80 1.65 1.52 1.40 1.30 1.21"),
+    row(1.2, "4M10", "4 x M10 d90, 115 x 105", "1.62 1.56 1.45 1.35 1.26 1.17 1.10 1.03", "3.48", "2.92 2.64 2.40 2.18 2.00 1.83 1.69 1.56 1.45 1.35")
+  ];
+  var CONC_SIDE = [
+    row(1, "VPH2@150", "2 x M10", "0.74 0.74 0.74 0.72 0.67 0.63 0.59 0.55", "1.58", "1.57 1.42 1.29 1.17 1.07 0.99 0.91 0.84 0.78 0.72"),
+    row(1, "VPH2@170", "2 x M10", "0.91 0.91 0.91 0.91 0.85 0.79 0.74 0.70", "1.94", "1.94 1.78 1.62 1.47 1.35 1.24 1.14 1.05 0.98 0.91"),
+    row(1, "VPH2@190", "2 x M10", "1.04 1.04 1.04 1.04 1.02 0.95 0.89 0.84", "2.32", "2.32 2.14 1.94 1.77 1.62 1.49 1.37 1.27 1.18 1.09"),
+    row(1, "VPE@150", "2 x M10", "0.90 0.90 0.90 0.90 0.86 0.80 0.75 0.70", "1.94", "1.76 1.76 1.63 1.49 1.36 1.25 1.15 1.07 0.99 0.92"),
+    row(1, "VPE@170", "2 x M10", "1.13 1.13 1.13 1.13 1.08 1.01 0.95 0.89", "2.40", "2.20 2.20 2.06 1.88 1.72 1.58 1.46 1.35 1.25 1.16"),
+    row(1, "VPE@190", "2 x M10", "1.30 1.30 1.30 1.30 1.30 1.23 1.15 1.08", "2.55", "2.54 2.54 2.51 2.29 2.09 1.92 1.77 1.64 1.52 1.41"),
+    row(1.1, "VPH2@150", "2 x M10", "0.68 0.68 0.65 0.60 0.56 0.52 0.49 0.46", "1.45", "1.31 1.18 1.07 0.98 0.89 0.82 0.76 0.70 0.65 0.60"),
+    row(1.1, "VPH2@170", "2 x M10", "0.84 0.84 0.81 0.76 0.70 0.66 0.62 0.58", "1.80", "1.64 1.48 1.34 1.22 1.12 1.03 0.95 0.88 0.81 0.76"),
+    row(1.1, "VPH2@190", "2 x M10", "0.95 0.95 0.95 0.91 0.85 0.79 0.74 0.70", "2.13", "1.98 1.78 1.62 1.47 1.35 1.24 1.14 1.06 0.98 0.91"),
+    row(1.1, "VPE@150", "2 x M10", "0.83 0.83 0.82 0.76 0.71 0.66 0.62 0.58", "1.78", "1.62 1.50 1.36 1.24 1.13 1.04 0.96 0.88 0.82 0.76"),
+    row(1.1, "VPE@170", "2 x M10", "1.04 1.04 1.04 0.97 0.91 0.85 0.79 0.74", "2.24", "2.04 1.90 1.73 1.57 1.44 1.32 1.22 1.13 1.04 0.97"),
+    row(1.1, "VPE@190", "2 x M10", "1.19 1.19 1.19 1.18 1.10 1.03 0.96 0.90", "2.40", "2.32 2.31 2.10 1.91 1.75 1.60 1.48 1.37 1.27 1.18"),
+    row(1.2, "VPH2@150", "2 x M10", "0.63 0.59 0.55 0.51 0.47 0.44 0.41 0.39", "1.34", "1.10 1.00 0.90 0.82 0.75 0.69 0.64 0.59 0.55 0.51"),
+    row(1.2, "VPH2@170", "2 x M10", "0.78 0.74 0.69 0.64 0.60 0.56 0.52 0.49", "1.66", "1.39 1.25 1.14 1.03 0.95 0.87 0.80 0.74 0.69 0.64"),
+    row(1.2, "VPH2@190", "2 x M10", "0.92 0.89 0.83 0.77 0.72 0.67 0.63 0.59", "1.97", "1.67 1.51 1.37 1.25 1.14 1.05 0.96 0.89 0.83 0.77"),
+    row(1.2, "VPE@150", "2 x M10", "0.76 0.74 0.69 0.64 0.60 0.56 0.52 0.49", "1.64", "1.40 1.26 1.14 1.04 0.96 0.88 0.80 0.74 0.69 0.64"),
+    row(1.2, "VPE@170", "2 x M10", "0.97 0.95 0.88 0.82 0.76 0.71 0.67 0.63", "2.07", "1.78 1.60 1.46 1.33 1.22 1.12 1.03 0.95 0.88 0.82"),
+    row(1.2, "VPE@190", "2 x M10", "1.10 1.10 1.07 1.00 0.93 0.87 0.81 0.76", "2.20", "2.13 1.95 1.77 1.61 1.48 1.35 1.25 1.15 1.07 1.00"),
+    row(1, "APS@150", "2 x M10", "0.90 0.90 0.90 0.90 0.86 0.80 0.75 0.70", "1.94", "1.76 1.76 1.63 1.49 1.36 1.25 1.15 1.07 0.99 0.92"),
+    row(1, "APS@170", "2 x M10", "1.13 1.13 1.13 1.13 1.08 1.01 0.95 0.89", "2.40", "2.21 2.21 2.06 1.88 1.72 1.58 1.46 1.35 1.25 1.16"),
+    row(1, "APS@190", "2 x M10", "1.22 1.22 1.22 1.22 1.22 1.22 1.15 1.08", "2.55", "2.39 2.39 2.39 2.29 2.09 1.92 1.77 1.64 1.52 1.41"),
+    row(1, "APE@150", "2 x M10", "0.92 0.92 0.92 0.92 0.88 0.83 0.77 0.72", "1.99", "1.81 1.81 1.68 1.54 1.40 1.29 1.19 1.10 1.02 0.95"),
+    row(1, "APE@170", "2 x M10", "1.15 1.15 1.15 1.15 1.12 1.04 0.98 0.92", "2.45", "2.26 2.26 2.13 1.94 1.78 1.63 1.50 1.39 1.29 1.20"),
+    row(1, "APE@190", "2 x M10", "1.37 1.37 1.37 1.37 1.35 1.26 1.18 1.11", "2.70", "2.65 2.65 2.58 2.35 2.15 1.98 1.82 1.68 1.56 1.45"),
+    row(1.1, "APS@150", "2 x M10", "0.83 0.83 0.82 0.76 0.71 0.66 0.62 0.58", "1.78", "1.62 1.50 1.36 1.24 1.13 1.04 0.96 0.88 0.82 0.76"),
+    row(1.1, "APS@170", "2 x M10", "1.04 1.04 1.04 0.97 0.91 0.85 0.79 0.74", "2.20", "2.04 1.90 1.73 1.57 1.44 1.32 1.22 1.13 1.04 0.97"),
+    row(1.1, "APS@190", "2 x M10", "1.12 1.12 1.12 1.12 1.10 1.03 0.96 0.90", "2.35", "2.18 2.18 2.10 1.91 1.75 1.60 1.48 1.37 1.27 1.18"),
+    row(1.1, "APE@150", "2 x M10", "0.85 0.85 0.85 0.79 0.74 0.69 0.65 0.61", "1.82", "1.66 1.56 1.41 1.28 1.18 1.08 1.00 0.92 0.85 0.79"),
+    row(1.1, "APE@170", "2 x M10", "1.06 1.06 1.06 1.00 0.94 0.87 0.82 0.77", "2.28", "2.08 1.96 1.78 1.62 1.48 1.36 1.26 1.16 1.08 1.00"),
+    row(1.1, "APE@190", "2 x M10", "1.26 1.26 1.26 1.21 1.13 1.06 0.99 0.93", "2.55", "2.47 2.38 2.15 1.96 1.80 1.65 1.52 1.41 1.30 1.21"),
+    row(1.2, "APS@150", "2 x M10", "0.76 0.74 0.69 0.64 0.60 0.56 0.52 0.49", "1.64", "1.40 1.26 1.14 1.04 0.96 0.88 0.80 0.74 0.69 0.64"),
+    row(1.2, "APS@170", "2 x M10", "0.96 0.95 0.88 0.82 0.76 0.71 0.67 0.63", "2.05", "1.78 1.60 1.46 1.33 1.22 1.12 1.03 0.95 0.88 0.82"),
+    row(1.2, "APS@190", "2 x M10", "1.00 1.00 1.00 1.00 0.93 0.87 0.81 0.76", "2.15", "2.00 1.95 1.77 1.61 1.48 1.35 1.25 1.15 1.07 1.00"),
+    row(1.2, "APE@150", "2 x M10", "0.78 0.78 0.72 0.67 0.62 0.58 0.54 0.51", "1.68", "1.45 1.31 1.19 1.08 0.99 0.91 0.84 0.78 0.72 0.67"),
+    row(1.2, "APE@170", "2 x M10", "0.98 0.98 0.91 0.84 0.79 0.74 0.69 0.65", "2.10", "1.84 1.66 1.50 1.37 1.25 1.15 1.06 0.98 0.91 0.84"),
+    row(1.2, "APE@190", "2 x M10", "1.17 1.17 1.10 1.02 0.95 0.89 0.83 0.78", "2.40", "2.22 2.00 1.82 1.66 1.52 1.39 1.28 1.18 1.10 1.02")
+  ];
+  var CONC_BUILT_IN = [
+    row(1, "VPM2@90", "grouted", "1.10 1.10 1.10 1.10 1.03 0.96 0.90 0.84", "2.20", "2.15 2.15 1.96 1.78 1.63 1.50 1.38 1.28 1.18 1.10"),
+    row(1, "VPH2@90", "grouted", "1.24 1.24 1.24 1.21 1.12 1.05 0.98 0.92", "2.40", "2.40 2.37 2.15 1.96 1.79 1.64 1.51 1.40 1.30 1.21"),
+    row(1, "VPH2@100", "grouted", "1.36 1.36 1.36 1.33 1.24 1.16 1.08 1.02", "2.40", "2.40 2.40 2.36 2.15 1.97 1.81 1.67 1.54 1.43 1.33"),
+    row(1, "VPE@100", "grouted", "1.63 1.63 1.63 1.60 1.48 1.39 1.30 1.22", "2.80", "2.75 2.75 2.75 2.58 2.36 2.17 2.00 1.85 1.71 1.60"),
+    row(1.1, "VPM2@90", "grouted", "0.85 0.85 0.85 0.85 0.85 0.80 0.74 0.70", "1.87", "1.83 1.79 1.62 1.48 1.35 1.24 1.14 1.06 0.98 0.91"),
+    row(1.1, "VPH2@90", "grouted", "1.13 1.13 1.08 1.00 0.93 0.87 0.82 0.76", "2.20", "2.17 1.96 1.78 1.62 1.48 1.36 1.26 1.16 1.08 1.00"),
+    row(1.1, "VPH2@100", "grouted", "1.13 1.13 1.13 1.10 1.03 0.96 0.90 0.84", "2.20", "2.20 2.16 1.96 1.78 1.63 1.50 1.38 1.28 1.18 1.10"),
+    row(1.1, "VPE@100", "grouted", "1.40 1.40 1.40 1.32 1.23 1.15 1.08 1.01", "2.60", "2.55 2.55 2.35 2.14 1.96 1.80 1.66 1.53 1.42 1.32"),
+    row(1.2, "VPM2@90", "grouted", "0.70 0.70 0.70 0.70 0.70 0.67 0.62 0.58", "1.60", "1.54 1.50 1.36 1.24 1.13 1.04 0.96 0.89 0.82 0.76"),
+    row(1.2, "VPH2@90", "grouted", "0.90 0.90 0.90 0.84 0.79 0.73 0.69 0.64", "2.00", "1.84 1.66 1.50 1.37 1.25 1.15 1.06 0.98 0.91 0.84"),
+    // Printed "0.65" at 42 m/s is a misprint in the manual (between 1.82 and 1.50); read as 1.65.
+    row(1.2, "VPH2@100", "grouted", "0.90 0.90 0.90 0.90 0.87 0.81 0.76 0.71", "2.00", "2.00 1.82 1.65 1.50 1.38 1.26 1.16 1.08 1.00 0.93"),
+    row(1.2, "VPE@100", "grouted", "1.20 1.20 1.20 1.14 1.04 0.97 0.91 0.85", "2.40", "2.35 2.18 1.98 1.80 1.65 1.51 1.40 1.29 1.20 1.14"),
+    row(1, "APS@100", "grouted", "1.27 1.27 1.27 1.25 1.16 1.09 1.02 0.95", "2.70", "2.48 2.44 2.22 2.02 1.85 1.70 1.56 1.45 1.34 1.25"),
+    row(1, "APS@120", "grouted", "1.44 1.44 1.44 1.42 1.32 1.24 1.16 1.09", "2.90", "2.80 2.79 2.53 2.30 2.11 1.94 1.78 1.65 1.53 1.42"),
+    row(1, "APE@100", "grouted", "1.42 1.42 1.42 1.39 1.30 1.21 1.13 1.06", "2.95", "2.77 2.72 2.47 2.25 2.06 1.89 1.74 1.61 1.49 1.39"),
+    row(1, "APE@120", "grouted", "1.67 1.67 1.67 1.63 1.52 1.42 1.33 1.25", "2.95", "2.90 2.90 2.90 2.65 2.42 2.22 2.05 1.90 1.76 1.63"),
+    row(1.1, "APS@100", "grouted", "1.16 1.16 1.11 1.03 0.96 0.90 0.84 0.79", "2.48", "2.24 2.02 1.84 1.67 1.53 1.40 1.30 1.20 1.11 1.03"),
+    row(1.1, "APS@120", "grouted", "1.32 1.32 1.27 1.18 1.10 1.03 0.96 0.90", "2.70", "2.56 2.31 2.10 1.91 1.75 1.61 1.48 1.37 1.27 1.18"),
+    row(1.1, "APE@100", "grouted", "1.29 1.29 1.24 1.15 1.07 1.00 0.94 0.88", "2.70", "2.50 2.25 2.04 1.86 1.70 1.56 1.44 1.33 1.24 1.15"),
+    row(1.1, "APE@120", "grouted", "1.52 1.52 1.45 1.35 1.26 1.18 1.10 1.04", "2.80", "2.94 2.65 2.41 2.19 2.00 1.84 1.70 1.57 1.45 1.35"),
+    row(1.2, "APS@100", "grouted", "1.06 1.01 0.93 0.87 0.81 0.75 0.71 0.66", "2.28", "1.89 1.70 1.55 1.41 1.29 1.18 1.09 1.01 0.93 0.87"),
+    row(1.2, "APS@120", "grouted", "1.15 1.15 1.07 0.99 0.92 0.86 0.81 0.76", "2.40", "2.15 1.94 1.76 1.60 1.47 1.35 1.24 1.15 1.07 0.99"),
+    row(1.2, "APE@100", "grouted", "1.18 1.12 1.04 0.97 0.90 0.84 0.79 0.74", "2.54", "2.10 1.90 1.72 1.57 1.43 1.32 1.22 1.12 1.04 0.97"),
+    row(1.2, "APE@120", "grouted", "1.39 1.32 1.23 1.14 1.06 1.00 0.93 0.87", "2.65", "2.48 2.24 2.03 1.85 1.69 1.55 1.43 1.32 1.23 1.14")
+  ];
+  var MAS_TOP_65 = [
+    row(1, "M8", "4 x M8 d115", "1.26 1.26 1.26 1.25 1.17 1.09 1.02 0.96", "2.70", "2.46 2.46 2.23 2.03 1.86 1.70 1.57 1.45 1.34 1.25"),
+    row(1, "M10", "4 x M10 d115", "1.48 1.48 1.48 1.48 1.38 1.29 1.20 1.13", "3.17", "2.89 2.89 2.62 2.39 2.18 2.01 1.85 1.71 1.58 1.48"),
+    row(1.1, "M8", "4 x M8 d115", "1.14 1.14 1.11 1.04 0.96 0.90 0.85 0.79", "2.45", "2.23 2.03 1.84 1.68 1.53 1.41 1.30 1.20 1.11 1.04"),
+    row(1.1, "M10", "4 x M10 d115", "1.34 1.34 1.31 1.22 1.14 1.06 1.00 0.93", "2.88", "2.63 2.39 2.17 1.97 1.80 1.66 1.53 1.41 1.31 1.22"),
+    row(1.2, "M8", "4 x M8 d115", "1.05 1.01 0.93 0.87 0.81 0.76 0.71 0.67", "2.25", "1.89 1.70 1.55 1.41 1.29 1.18 1.09 1.01 0.93 0.87"),
+    row(1.2, "M10", "4 x M10 d115", "1.23 1.19 1.10 1.02 0.96 0.89 0.84 0.78", "2.64", "2.22 2.01 1.82 1.66 1.52 1.39 1.28 1.19 1.10 1.02")
+  ];
+  var MAS_TOP_90 = [
+    row(1, "2M8", "2 x M8 d115, 115 x 90", "0.94 0.94 0.94 0.94 0.87 0.82 0.76 0.72", "2.00", "1.84 1.84 1.67 1.52 1.39 1.27 1.17 1.09 1.00 0.94"),
+    row(1, "2M10", "2 x M10 d115, 115 x 90", "1.16 1.16 1.16 1.15 1.07 1.00 0.94 0.88", "2.48", "2.26 2.26 2.05 1.86 1.71 1.57 1.48 1.34 1.24 1.15"),
+    row(1, "4M8", "4 x M8 d115, 115 x 105", "1.78 1.78 1.78 1.77 1.65 1.55 1.45 1.36", "3.80", "3.47 3.47 3.15 2.87 2.62 2.41 2.22 2.05 1.90 1.77"),
+    row(1, "4M10", "4 x M10 d115, 115 x 105", "2.14 2.14 2.14 2.13 1.99 1.86 1.74 1.64", "4.60", "4.19 4.19 3.80 3.46 3.17 2.91 2.68 2.48 2.30 2.13"),
+    row(1.1, "2M8", "2 x M8 d115, 115 x 90", "0.85 0.84 0.83 0.77 0.72 0.68 0.63 0.59", "1.83", "1.67 1.52 1.37 1.25 1.15 1.05 0.97 0.90 0.83 0.77"),
+    row(1.1, "2M10", "2 x M10 d115, 115 x 90", "1.05 1.05 1.02 0.95 0.89 0.83 0.78 0.73", "2.25", "2.05 1.86 1.69 1.54 1.41 1.30 1.20 1.10 1.02 0.95"),
+    row(1.1, "4M8", "4 x M8 d115, 115 x 105", "1.61 1.61 1.58 1.46 1.36 1.28 1.20 1.12", "3.46", "3.16 2.87 2.60 2.37 2.17 1.99 1.84 1.70 1.58 1.46"),
+    row(1.1, "4M10", "4 x M10 d115, 115 x 105", "1.95 1.95 1.90 1.76 1.65 1.54 1.44 1.35", "4.18", "3.81 3.46 3.14 2.86 2.62 2.40 2.21 2.05 1.90 1.76"),
+    row(1.2, "2M8", "2 x M8 d115, 115 x 90", "0.78 0.75 0.70 0.65 0.61 0.57 0.53 0.50", "1.68", "1.41 1.27 1.16 1.05 0.97 0.88 0.82 0.75 0.70 0.65"),
+    row(1.2, "2M10", "2 x M10 d115, 115 x 90", "0.96 0.93 0.86 0.80 0.75 0.70 0.65 0.61", "2.06", "1.74 1.57 1.42 1.30 1.19 1.09 1.00 0.93 0.86 0.80"),
+    row(1.2, "4M8", "4 x M8 d115, 115 x 105", "1.48 1.42 1.32 1.23 1.15 1.07 1.00 0.94", "3.17", "2.67 2.41 2.19 1.99 1.82 1.67 1.54 1.42 1.32 1.23"),
+    row(1.2, "4M10", "4 x M10 d115, 115 x 105", "1.78 1.72 1.59 1.48 1.38 1.29 1.21 1.14", "3.80", "3.22 2.91 2.64 2.40 2.20 2.02 1.86 1.72 1.59 1.48")
+  ];
+  var MAS_SIDE = [
+    row(1, "VPH2", "2 x M8 d115", "1.01 1.01 1.01 1.01 1.01 1.01 1.01 1.01", "2.18", "1.99 1.99 1.99 1.99 1.99 1.83 1.69 1.56 1.45 1.35"),
+    row(1, "VPE", "2 x M8 d115", "1.28 1.28 1.28 1.28 1.28 1.28 1.28 1.25", "2.55", "2.50 2.50 2.50 2.50 2.41 2.21 2.04 1.89 1.75 1.63"),
+    row(1, "APS", "2 x M8 d115", "1.20 1.20 1.20 1.20 1.20 1.20 1.20 1.19", "2.57", "2.34 2.34 2.34 2.34 2.30 2.12 1.95 1.80 1.67 1.55"),
+    row(1, "APE", "2 x M8 d115", "1.55 1.55 1.55 1.55 1.55 1.55 1.55 1.50", "2.70", "2.65 2.65 2.65 2.65 2.65 2.65 2.45 2.26 2.10 1.95"),
+    row(1.1, "VPH2", "2 x M8 d115", "0.93 0.93 0.93 0.93 0.93 0.93 0.91 0.85", "1.99", "1.82 1.82 1.82 1.80 1.65 1.52 1.40 1.29 1.20 1.11"),
+    row(1.1, "VPE", "2 x M8 d115", "1.17 1.17 1.17 1.17 1.17 1.17 1.10 1.03", "2.40", "2.28 2.28 2.28 2.18 2.00 1.84 1.69 1.56 1.45 1.35"),
+    row(1.1, "APS", "2 x M8 d115", "1.10 1.10 1.10 1.10 1.10 1.10 1.05 0.99", "2.36", "2.14 2.14 2.14 2.08 1.91 1.75 1.61 1.50 1.38 1.29"),
+    row(1.1, "APE", "2 x M8 d115", "1.42 1.42 1.42 1.42 1.42 1.41 1.32 1.24", "2.55", "2.50 2.50 2.50 2.50 2.40 2.20 2.03 1.87 1.74 1.62"),
+    row(1.2, "VPH2", "2 x M8 d115", "0.86 0.86 0.86 0.86 0.86 0.82 0.77 0.72", "1.84", "1.67 1.67 1.67 1.52 1.39 1.28 1.18 1.09 1.01 0.94"),
+    row(1.2, "VPE", "2 x M8 d115", "1.08 1.08 1.08 1.08 1.06 0.99 0.93 0.87", "2.20", "2.10 2.10 2.02 1.84 1.68 1.54 1.42 1.32 1.22 1.14"),
+    row(1.2, "APS", "2 x M8 d115", "1.01 1.01 1.01 1.01 1.01 0.94 0.88 0.83", "2.17", "1.98 1.98 1.92 1.75 1.60 1.47 1.36 1.26 1.17 1.08"),
+    row(1.2, "APE", "2 x M8 d115", "1.31 1.31 1.31 1.31 1.27 1.18 1.11 1.04", "2.40", "2.35 2.35 2.35 2.20 2.02 1.85 1.71 1.58 1.46 1.36")
+  ];
+  var STEEL_TOP_75 = [
+    row(1, "M10", "2 x M10 bolts", "1.40 1.40 1.40 1.39 1.30 1.21 1.14 1.07", "3.00", "3.03 2.74 2.48 2.26 2.07 1.90 1.75 1.62 1.50 1.39"),
+    row(1, "tap9", "2 x M12 tap, flange 9", "1.11 1.11 1.11 1.11 1.03 0.96 0.90 0.85", "2.38", "2.41 2.17 1.97 1.79 1.64 1.51 1.39 1.28 1.19 1.11"),
+    row(1, "tap11", "2 x M12 tap, flange 11", "1.35 1.35 1.35 1.35 1.26 1.17 1.10 1.03", "2.90", "2.93 2.64 2.40 2.18 2.00 1.83 1.69 1.56 1.45 1.35"),
+    row(1, "tap12", "2 x M12 tap, flange 12", "1.40 1.40 1.40 1.39 1.30 1.21 1.14 1.07", "3.00", "3.03 2.74 2.48 2.26 2.07 1.90 1.75 1.62 1.50 1.39"),
+    row(1.1, "M10", "2 x M10 bolts", "1.27 1.27 1.24 1.15 1.07 1.00 0.94 0.88", "2.73", "2.51 2.26 2.05 1.87 1.71 1.57 1.45 1.34 1.24 1.15"),
+    row(1.1, "tap9", "2 x M12 tap, flange 9", "1.01 1.01 0.98 0.91 0.85 0.79 0.74 0.70", "2.17", "1.99 1.79 1.63 1.48 1.36 1.24 1.15 1.06 0.98 0.91"),
+    row(1.1, "tap11", "2 x M12 tap, flange 11", "1.23 1.23 1.20 1.11 1.04 0.97 0.91 0.85", "2.64", "2.42 2.18 1.98 1.80 1.65 1.52 1.40 1.29 1.20 1.11"),
+    row(1.1, "tap12", "2 x M12 tap, flange 12", "1.27 1.27 1.24 1.15 1.07 1.00 0.94 0.88", "2.73", "2.51 2.26 2.05 1.87 1.71 1.57 1.45 1.34 1.24 1.15"),
+    row(1.2, "M10", "2 x M10 bolts", "1.17 1.12 1.04 0.97 0.90 0.84 0.79 0.74", "2.50", "2.11 1.90 1.72 1.57 1.44 1.32 1.21 1.12 1.04 0.97"),
+    row(1.2, "tap9", "2 x M12 tap, flange 9", "0.92 0.89 0.82 0.77 0.71 0.67 0.62 0.59", "1.99", "1.67 1.51 1.37 1.24 1.14 1.04 0.96 0.89 0.82 0.77"),
+    row(1.2, "tap11", "2 x M12 tap, flange 11", "1.13 1.08 1.00 0.93 0.87 0.81 0.76 0.71", "2.42", "2.03 1.83 1.66 1.52 1.39 1.27 1.17 1.08 1.00 0.93"),
+    row(1.2, "tap12", "2 x M12 tap, flange 12", "1.17 1.12 1.04 0.97 0.90 0.84 0.79 0.74", "2.50", "2.11 1.90 1.72 1.57 1.44 1.32 1.21 1.12 1.04 0.97")
+  ];
+  var STEEL_TOP_90 = [
+    row(1, "M10", "2 x M10 bolts", "1.48 1.48 1.48 1.47 1.37 1.28 1.20 1.13", "3.18", "3.18 2.89 2.62 2.39 2.19 2.01 1.85 1.71 1.59 1.47"),
+    row(1, "tap9", "2 x M12 tap, flange 9", "1.34 1.34 1.34 1.33 1.24 1.16 1.08 1.02", "2.87", "2.87 2.61 2.37 2.16 1.97 1.81 1.67 1.54 1.43 1.33"),
+    row(1, "tap11", "2 x M12 tap, flange 11+", "1.48 1.48 1.48 1.47 1.37 1.28 1.20 1.13", "3.18", "3.18 2.89 2.62 2.39 2.19 2.01 1.85 1.71 1.59 1.47"),
+    row(1.1, "M10", "2 x M10 bolts", "1.34 1.34 1.31 1.22 1.13 1.06 0.99 0.93", "2.89", "2.65 2.39 2.17 1.98 1.81 1.66 1.53 1.41 1.31 1.22"),
+    row(1.1, "tap9", "2 x M12 tap, flange 9", "1.21 1.21 1.18 1.10 1.02 0.96 0.90 0.84", "2.61", "2.39 2.16 1.96 1.78 1.63 1.50 1.38 1.28 1.18 1.10"),
+    row(1.1, "tap11", "2 x M12 tap, flange 11+", "1.34 1.34 1.31 1.22 1.13 1.06 0.99 0.93", "2.89", "2.65 2.39 2.17 1.98 1.81 1.66 1.53 1.41 1.31 1.22"),
+    row(1.2, "M10", "2 x M10 bolts", "1.23 1.19 1.10 1.02 0.95 0.89 0.83 0.78", "2.65", "2.23 2.01 1.82 1.66 1.52 1.39 1.28 1.19 1.10 1.02"),
+    row(1.2, "tap9", "2 x M12 tap, flange 9", "1.11 1.07 0.99 0.92 0.86 0.80 0.75 0.71", "2.39", "2.01 1.81 1.64 1.50 1.37 1.26 1.16 1.07 0.99 0.92"),
+    row(1.2, "tap11", "2 x M12 tap, flange 11+", "1.23 1.19 1.10 1.02 0.95 0.89 0.83 0.78", "2.65", "2.23 2.01 1.82 1.66 1.52 1.39 1.28 1.19 1.10 1.02")
+  ];
+  var STEEL_TOP_65 = [
+    row(1, "M8", "4 x M8 bolts", "2.46 2.46 2.46 2.45 2.29 2.14 2.00 1.88", "5.28", "5.28 4.81 4.36 3.98 3.64 3.34 3.08 2.85 2.64 2.45"),
+    row(1, "tap7", "4 x M10 tap, flange 7", "1.50 1.50 1.50 1.50 1.39 1.30 1.22 1.14", "3.22", "3.22 2.94 2.66 2.43 2.22 2.04 1.88 1.74 1.61 1.50"),
+    row(1.1, "M8", "4 x M8 bolts", "2.24 2.24 2.18 2.03 1.89 1.76 1.65 1.55", "4.80", "4.41 3.98 3.61 3.29 3.01 2.76 2.54 2.35 2.18 2.03"),
+    row(1.1, "tap7", "4 x M10 tap, flange 7", "1.36 1.36 1.33 1.24 1.15 1.08 1.01 0.94", "2.93", "2.69 2.43 2.20 2.00 1.83 1.68 1.55 1.43 1.33 1.24"),
+    row(1.2, "M8", "4 x M8 bolts", "2.05 1.97 1.83 1.70 1.59 1.48 1.39 1.30", "4.40", "3.70 3.34 3.03 2.76 2.52 2.32 2.14 1.97 1.83 1.70"),
+    row(1.2, "tap7", "4 x M10 tap, flange 7", "1.25 1.20 1.12 1.04 0.97 0.90 0.85 0.79", "2.69", "2.26 2.04 1.85 1.68 1.54 1.41 1.30 1.20 1.12 1.04")
+  ];
+  var STEEL_SIDE = [
+    ...["VPE", "VPC"].flatMap((p) => [
+      row(1, `${p}@150/M8`, "2 x M8 bolts", "1.36 1.36 1.36 1.36 1.36 1.36 1.35 1.26", "2.92", "2.92 2.92 2.92 2.67 2.45 2.25 2.07 1.91 1.78 1.65"),
+      row(1, `${p}@150/tap6`, "2 x M10 tap, web 6", "0.78 0.78 0.78 0.78 0.78 0.78 0.74 0.70", "1.67", "1.67 1.67 1.62 1.47 1.35 1.24 1.14 1.06 0.98 0.91"),
+      row(1, `${p}@200/tap6`, "2 x M10 tap, web 6", "1.09 1.09 1.09 1.09 1.09 1.09 1.08 1.02", "2.33", "2.33 2.33 2.33 2.15 1.97 1.80 1.66 1.54 1.43 1.33"),
+      row(1.1, `${p}@150/M8`, "2 x M8 bolts", "1.25 1.25 1.25 1.25 1.25 1.19 1.11 1.04", "2.67", "2.67 2.67 2.42 2.21 2.02 1.86 1.71 1.58 1.47 1.36"),
+      row(1.1, `${p}@150/tap6`, "2 x M10 tap, web 6", "0.72 0.72 0.72 0.72 0.70", "1.53", "1.53 1.47 1.34 1.22 1.11 1.02 0.94 0.87 0.81 0.75"),
+      row(1.1, `${p}@200/tap6`, "2 x M10 tap, web 6", "1.00 1.00 1.00 1.00 1.00 0.95 0.89 0.84", "2.15", "2.15 2.14 1.95 1.77 1.62 1.49 1.38 1.27 1.18 1.10"),
+      row(1.2, `${p}@150/M8`, "2 x M8 bolts", "1.15 1.15 1.15 1.15 1.07 1.00 0.94 0.88", "2.46", "2.46 2.24 2.03 1.85 1.70 1.56 1.44 1.33 1.23 1.15"),
+      row(1.2, `${p}@150/tap6`, "2 x M10 tap, web 6", "-", "1.42", "1.37 1.24 1.12 1.02 0.94 0.86 0.79 0.73 0.68 0.63"),
+      row(1.2, `${p}@200/tap6`, "2 x M10 tap, web 6", "0.93 0.93 0.93 0.92 0.86 0.80 0.75 0.71", "2.00", "2.00 1.80 1.64 1.49 1.36 1.25 1.16 1.07 0.99 0.92")
+    ]),
+    row(1, "APE@150/M8", "2 x M8 bolts", "1.48 1.48 1.48 1.48 1.48 1.36 1.27 1.19", "3.18", "3.18 3.06 2.78 2.53 2.31 2.12 1.96 1.81 1.68 1.56"),
+    row(1, "APE@200/M8", "2 x M8 bolts", "1.67 1.67 1.67 1.67 1.67 1.62 1.52 1.43", "3.58", "4.06 3.66 3.32 3.03 2.77 2.54 2.34 2.16 2.01 1.87"),
+    row(1, "APE@150/tap6", "2 x M10 tap, web 6", "0.77 0.77 0.77 0.77 0.77 0.74 0.70 0.65", "1.66", "1.86 1.68 1.52 1.39 1.27 1.16 1.07 0.99 0.92 0.85"),
+    row(1, "APE@200/tap6", "2 x M10 tap, web 6", "1.08 1.08 1.08 1.08 1.08 1.08 1.02 0.95", "2.32", "2.71 2.45 2.22 2.02 1.85 1.70 1.56 1.45 1.34 1.25"),
+    row(1.1, "APE@150/M8", "2 x M8 bolts", "1.37 1.37 1.37 1.30 1.21 1.13 1.06 0.99", "2.93", "2.93 2.54 2.31 2.10 1.92 1.77 1.63 1.50 1.39 1.30"),
+    row(1.1, "APE@200/M8", "2 x M8 bolts", "1.53 1.53 1.53 1.53 1.44 1.35 1.26 1.18", "3.28", "3.37 3.04 2.76 2.51 2.30 2.11 1.94 1.80 1.67 1.55"),
+    row(1.1, "APE@150/tap6", "2 x M10 tap, web 6", "0.71 0.71 0.71 0.71 0.66 0.62 0.58 0.54", "1.53", "1.54 1.39 1.26 1.15 1.05 0.97 0.89 0.82 0.76 0.71"),
+    row(1.1, "APE@200/tap6", "2 x M10 tap, web 6", "1.00 1.00 1.00 1.00 0.96 0.90 0.84 0.79", "2.15", "2.25 2.03 1.84 1.68 1.54 1.41 1.30 1.20 1.11 1.03"),
+    row(1.2, "APE@150/M8", "2 x M8 bolts", "1.27 1.27 1.18 1.09 1.02 0.95 0.89 0.84", "2.72", "2.38 2.15 1.95 1.77 1.62 1.49 1.37 1.27 1.18 1.09"),
+    row(1.2, "APE@200/M8", "2 x M8 bolts", "1.41 1.41 1.41 1.31 1.22 1.14 1.06 1.00", "3.02", "2.84 2.57 2.33 2.12 1.94 1.78 1.64 1.52 1.41 1.31"),
+    row(1.2, "APE@150/tap6", "2 x M10 tap, web 6", "0.66 0.66 0.64 0.60 0.56 0.52 0.49 0.46", "1.42", "1.30 1.18 1.07 0.97 0.89 0.81 0.75 0.69 0.64 0.60"),
+    row(1.2, "APE@200/tap6", "2 x M10 tap, web 6", "0.93 0.93 0.93 0.87 0.81 0.76 0.71 0.67", "2.00", "1.90 1.72 1.56 1.42 1.30 1.19 1.10 1.01 0.94 0.87")
+  ];
+  var N07_SPEEDS2 = [50, 52, 54, 56, 58, 60, 62, 64];
+  var NPF_SPEEDS2 = [38, 40, 42, 44, 46, 48, 50, 52, 54, 56];
+  var T = ["19", "25", "32", "bolts"];
+  var FIXING_SPECS = [
+    { id: "timber-top-65", label: "Timber (dry), top fix, 65 crs plate", spec: "FS.1T.01.00", rows: TOP_65, mode: "detail", detailLabel: "t (19 / 25 / 32 mm) or bolts", details: T },
+    { id: "timber-top-90", label: "Timber (dry), top fix, 90 crs plate", spec: "FS.1T.02.00", rows: TOP_90, mode: "detail", detailLabel: "t (19 / 25 / 32 mm) or bolts", details: T },
+    { id: "timber-side", label: "Timber (dry), side fix screws, 90 edge joist", spec: "FS.1S.02.01 / FS.1S.04.03", rows: SIDE, mode: "post@size", detailLabel: "Joist depth (mm)", details: ["140", "190", "240"] },
+    { id: "timber-side-bolts", label: "Timber (dry), side fix bolts", spec: "FS.1S.06.01 / FS.1S.06.03", rows: SIDE_BOLTS, mode: "post@size", detailLabel: "Joist depth (mm)", details: ["140", "190", "240"] },
+    { id: "timber-dkfb", label: "Timber (dry), DKFB bracket", spec: "FS.1S.08.01", rows: DKFB, mode: "post@detail", detailLabel: "Joist/fastener", details: ["140/M8", "140/FC8", "140/FC6", "190/FC6", "240/FC6"] },
+    { id: "timber-dkg2", label: "Timber, DKG2 gutter bracket", spec: "FS.1S.07.01 / FS.1S.07.03", rows: DKG2, mode: "post@size", detailLabel: "t (mm)", details: ["100", "150", "200", "250", "300", "350"] },
+    { id: "wet-top-65", label: "Timber (wet), top fix, 65 crs plate", spec: "FS.2T.01.00", rows: WET_TOP_65, mode: "detail", detailLabel: "t (19 / 25 / 32 mm) or bolts", details: T, note: "FC8-165 bonded with Sika Supergrip 2 Hour (TASG)." },
+    { id: "wet-top-90", label: "Timber (wet), top fix, 90 crs plate", spec: "FS.2T.02.00", rows: WET_TOP_90, mode: "detail", detailLabel: "t (19 / 25 / 32 mm) or bolts", details: T, note: "FC8-165 bonded with TASG." },
+    { id: "wet-side", label: "Timber (wet), side fix screws, 90 edge joist", spec: "FS.2S.04.01 / FS.2S.04.03", rows: WET_SIDE, mode: "post@size", detailLabel: "Joist depth (mm)", details: ["140", "190", "240", "290"], note: "FC8-165 bonded with TASG." },
+    { id: "wet-side-135", label: "Timber (wet), side fix screws, 135 edge joist (no fascia)", spec: "FS.2S.05.01 / FS.2S.05.03", rows: WET_SIDE_135, mode: "post@size", detailLabel: "Joist depth (mm)", details: ["190", "240"], note: "FC8-165 bonded with TASG." },
+    { id: "wet-side-bolts", label: "Timber (wet), side fix bolts", spec: "FS.2S.06.01 / FS.2S.06.03", rows: WET_SIDE_BOLTS, mode: "post@size", detailLabel: "Joist depth (mm)", details: ["140", "190", "240"] },
+    { id: "concrete-top-65", label: "Concrete, top fix, 65 crs plate", spec: "FS.3T.01.00", rows: CONC_TOP_65, mode: "detail", detailLabel: "Studs", details: ["M8", "M10"] },
+    { id: "concrete-top-90", label: "Concrete, top fix, 90 crs plate", spec: "FS.3T.02.00", rows: CONC_TOP_90, mode: "detail", detailLabel: "Studs (2 = 115 x 90 plate, 4 = 115 x 105)", details: ["2M8", "2M10", "4M8", "4M10"] },
+    { id: "concrete-side", label: "Concrete, side fix", spec: "FS.3S.19.01 / FS.3S.19.03", rows: CONC_SIDE, mode: "post@size", detailLabel: "Slab depth D (mm)", details: ["150", "170", "190"] },
+    { id: "concrete-dkg2", label: "Concrete, DKG2 gutter bracket", spec: "FS.3S.07.01 / FS.3S.07.03", rows: DKG2, mode: "post@size", detailLabel: "t (mm)", details: ["100", "150", "200", "250", "300", "350"] },
+    { id: "concrete-built-in", label: "Concrete, post built in (grouted)", spec: "FS.3T.12.01 / FS.3T.12.03", rows: CONC_BUILT_IN, mode: "post@size", detailLabel: "Embedment d (mm)", details: ["90", "100", "120"], note: "Assumes 25 MPa; for 20 MPa take 5% off. Edge distance e 130 if unknown." },
+    { id: "masonry-top-65", label: "Masonry, top fix, 65 crs plate", spec: "FS.4T.01.00", rows: MAS_TOP_65, mode: "detail", detailLabel: "Studs", details: ["M8", "M10"], note: "Not on walls under 190 wide." },
+    { id: "masonry-top-90", label: "Masonry, top fix, 90 crs plate", spec: "FS.4T.02.00", rows: MAS_TOP_90, mode: "detail", detailLabel: "Studs (2 = 115 x 90 plate, 4 = 115 x 105)", details: ["2M8", "2M10", "4M8", "4M10"], note: "Not on walls under 190 wide." },
+    { id: "masonry-side", label: "Masonry, side fix", spec: "FS.4S.19.00", rows: MAS_SIDE, mode: "post" },
+    { id: "steel-top-75", label: "Steel, top fix inline bolts, 75 x 115 plate", spec: "p119 (BSHR/BEHR)", rows: STEEL_TOP_75, mode: "detail", detailLabel: "Fastener", details: ["M10", "tap9", "tap11", "tap12"] },
+    { id: "steel-top-90", label: "Steel, top fix inline bolts, 90 x 115 plate", spec: "FS.5T.00.00", rows: STEEL_TOP_90, mode: "detail", detailLabel: "Fastener", details: ["M10", "tap9", "tap11"] },
+    { id: "steel-top-65", label: "Steel, top fix 4 bolts, 65 crs", spec: "FS.5T.01.00", rows: STEEL_TOP_65, mode: "detail", detailLabel: "Fastener", details: ["M8", "tap7"] },
+    { id: "steel-side", label: "Steel, side fix bolts", spec: "FS.5S.06.01 / FS.5S.06.03", rows: STEEL_SIDE, mode: "post@detail", detailLabel: "Steel depth/fastener", details: ["150/M8", "200/M8", "150/tap6", "200/tap6"] }
+  ];
+  function valueAt2(row2, cls, speed) {
+    if (cls === "N03R") return row2.n03r;
+    const speeds = cls === "N07" ? N07_SPEEDS2 : NPF_SPEEDS2;
+    const values = cls === "N07" ? row2.n07 : row2.npf;
+    const i = speeds.findIndex((s) => Math.max(speed, speeds[0]) <= s + 1e-9);
+    return i < 0 ? null : values[i];
+  }
+  function postCode(p) {
+    return p === "APS2" ? "APS" : p === "APE2" ? "APE" : p;
+  }
+  function fixingMax(input) {
+    const fx = FIXING_SPECS.find((f) => f.id === input.fixingSpec);
+    const cls = input.loadingClass;
+    if (!fx || !cls) return { ok: false, reason: "no table" };
+    const speed = input.windSpeedMs ?? 0;
+    if (cls !== "N03R" && !(speed > 0)) return { ok: false, reason: "Add the design wind speed to check the fixing.", spec: fx.spec };
+    const post = postCode(input.postProfile);
+    const detail = (input.fixingDetail ?? "").trim();
+    let key;
+    if (fx.mode === "post") key = post;
+    else if (fx.mode === "detail") key = detail || fx.details[0];
+    else if (fx.mode === "post@detail") key = `${post}@${detail || fx.details[0]}`;
+    else {
+      const size = Number(detail) || Number(fx.details[0]);
+      const sizes = [...new Set(fx.rows.filter((r2) => r2.key.startsWith(`${post}@`)).map((r2) => Number(r2.key.split("@")[1])))].sort((a, b) => a - b);
+      const fit = sizes.filter((s) => s <= size).pop();
+      if (fit === void 0) return { ok: false, reason: sizes.length ? `Unex ${fx.spec}: ${post} posts need ${fx.detailLabel?.toLowerCase()} of at least ${sizes[0]}.` : `Unex ${fx.spec} has no ${post} posts.`, spec: fx.spec };
+      key = `${post}@${fit}`;
+    }
+    const rows = fx.rows.filter((r2) => r2.key === key);
+    if (rows.length === 0) return { ok: false, reason: `Unex ${fx.spec} has no row for ${key}.`, spec: fx.spec };
+    const h = input.heightMm / 1e3;
+    const heights = rows.map((r2) => r2.h).sort((a, b) => a - b);
+    if (h > heights[heights.length - 1] + 1e-6) return { ok: false, reason: `Unex ${fx.spec} stops at ${heights[heights.length - 1]} m high.`, spec: fx.spec };
+    const at = (hh) => valueAt2(rows.find((r2) => r2.h === hh), cls, speed);
+    let max;
+    if (h <= heights[0]) max = at(heights[0]);
+    else {
+      const hi = heights.find((x) => x >= h - 1e-9);
+      const lo = heights[heights.indexOf(hi) - 1] ?? hi;
+      const a = at(lo);
+      const b = at(hi);
+      max = a === null || b === null ? null : a === 0 || b === 0 ? 0 : hi === lo ? b : a + (b - a) * (h - lo) / (hi - lo);
+    }
+    if (max === null) return { ok: false, reason: `${speed} m/s is past the top of the Unex ${fx.spec} table.`, spec: fx.spec };
+    const label = cls === "NPF" ? "not preventing falls" : cls;
+    const note = `${fx.label}, ${key.replace("@", " @ ")}, ${label}${cls === "N03R" ? "" : ` at ${speed} m/s`}${fx.note ? `. ${fx.note}` : ""}`;
+    if (max === 0) return { ok: false, reason: `Unex ${fx.spec} does not allow this fixing (${note}). Choose another fixing.`, spec: fx.spec };
+    return { ok: true, maxMm: Math.round(max * 1e3), spec: fx.spec, note };
+  }
+
   // src/designer/stairs.ts
   var DEG = Math.PI / 180;
   function roundAngle(deg) {
@@ -1238,7 +1857,7 @@
     };
   }
   function parseSteps(text) {
-    return text.split(/[\n;]+/).map((row) => row.trim().split(/[^0-9.]+/).filter(Boolean).map(Number)).filter((parts) => parts.length >= 2 && parts[0] > 0 && parts[1] > 0).map((parts) => ({ riserMm: parts[0], goingMm: parts[1] }));
+    return text.split(/[\n;]+/).map((row2) => row2.trim().split(/[^0-9.]+/).filter(Boolean).map(Number)).filter((parts) => parts.length >= 2 && parts[0] > 0 && parts[1] > 0).map((parts) => ({ riserMm: parts[0], goingMm: parts[1] }));
   }
   function stepsText(steps) {
     return (steps ?? []).map((step) => `${step.riserMm} ${step.goingMm}`).join("\n");
@@ -1501,6 +2120,23 @@
         message: `${system.name} is inactive in the catalogue (not quoted by BCL in 2026, pending Matt). It can still be calculated.`
       });
     }
+    if (input.loadingClass) {
+      const span = spanMax(system.code, input);
+      const fix = fixingMax(input);
+      const limits = [span, fix].filter((r2) => r2.ok);
+      for (const r2 of [span, fix]) if (!r2.ok && r2.reason !== "no table") warnings.push({ severity: r2.reason.includes("does not allow") ? "warning" : "info", code: "post-centres", message: r2.reason });
+      if (limits.length > 0) {
+        const gov = limits.reduce((m, r2) => r2.maxMm < m.maxMm ? r2 : m);
+        const widest = Math.max(0, ...bays.map((bay) => bay.widthMm * Math.cos(bay.pitchDeg * Math.PI / 180)));
+        const both = limits.length === 2 ? ` Style ${span.ok ? span.maxMm : "-"} mm, fixing ${fix.ok ? fix.maxMm : "-"} mm; the lesser governs.` : "";
+        const missing = !fix.ok && fix.reason === "no table" ? " Choose the fixing to check it too." : !span.ok && span.reason === "no table" ? " There is no style table for this system yet." : "";
+        if (widest > gov.maxMm + 0.5) {
+          warnings.push({ severity: "warning", code: "post-centres", message: `Post centres up to ${Math.round(widest)} mm exceed the Unex ${gov.spec} maximum of ${gov.maxMm} mm (${gov.note}).${both}${missing} Add posts or change the fixing. Warning only.` });
+        } else {
+          warnings.push({ severity: "info", code: "post-centres", message: `Post centres are within the Unex ${gov.spec} maximum of ${gov.maxMm} mm (${gov.note}).${both}${missing}` });
+        }
+      }
+    }
     return warnings;
   }
 
@@ -1532,7 +2168,7 @@
     PRR: "PRCT",
     VRE: "VECT",
     VRR: "VRCT",
-    VRT: "VRCT",
+    VRT: "VCT",
     CRR: "PRCT",
     CRT: "CCL"
   };
@@ -1558,6 +2194,10 @@
         return null;
     }
   }
+  function studsPerPlate(code) {
+    if (!code || code === "NONE") return 0;
+    return /R$/.test(code) ? 2 : 4;
+  }
 
   // src/designer/ends.ts
   var PLATE_ALONG_MM = 115;
@@ -1581,12 +2221,6 @@
     if (kind === "open" || kind === "existing") return 0;
     if (measure === "post_face") return postAlong / 2;
     return plateAlong / 2;
-  }
-  function railEndDeduct(kind, capDeduct, wallPlate) {
-    const end = kind ?? "post";
-    if (end === "wall") return wallPlate;
-    if (end === "open" || end === "existing") return 0;
-    return capDeduct / 2;
   }
   function keepsEndPost(kind) {
     const end = kind ?? "post";
@@ -1627,6 +2261,8 @@
         return "to wall face";
       case "wall_to_wall":
         return "wall to wall";
+      case "deck_edge":
+        return "deck edge";
       default:
         return "to post centres";
     }
@@ -1653,6 +2289,7 @@
     const plate = plateAlongMm(system);
     const wall = wallPlateMm(system);
     const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+    const cornerSetback = system.parameters.cornerSetbackMm ?? 50;
     const start = input.startEnd ?? "post";
     const finish = input.finishEnd ?? "post";
     const footprint = plateFootprintMm(resolvePlates(system.code, input).inline);
@@ -1660,7 +2297,7 @@
     const clearance = input.plateClearanceMm ?? 0;
     const last = input.sections.length - 1;
     const sections = input.sections.map(
-      (section, index) => adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff, edgeAlong, clearance)
+      (section, index) => section.measure === "deck_edge" ? deckEdgeSection(section, index === 0, index === last, index > 0 && !!input.sections[index - 1]?.cornerAfter, start, finish, postAlong, cornerSetback, cornerSetback) : adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff, edgeAlong, clearance)
     );
     const next = { ...input, sections };
     const limit = spanLimitMm(system, input);
@@ -1678,6 +2315,18 @@
     const pitch = Math.abs(section.pitchDeg ?? 0);
     if (section.lengthKind === "horizontal" && pitch > 0.5) return setback * Math.cos(pitch * Math.PI / 180);
     return setback;
+  }
+  function deckEdgeSection(section, isFirst, isLast, cornerBefore, start, finish, postAlong, wallSetoff, cornerSetback) {
+    const typed = typedLengthOf(section) > 0 ? typedLengthOf(section) : section.lengthMm;
+    const half = postAlong / 2;
+    const atEnd = (kind) => {
+      if (kind === "building") return wallSetoff + half;
+      if (kind === "post" || kind === "edge") return cornerSetback + half;
+      return 0;
+    };
+    const insetStartMm = isFirst ? atEnd(start) : cornerBefore ? cornerSetback + half : 0;
+    const insetEndMm = isLast ? atEnd(finish) : section.cornerAfter ? cornerSetback + half : 0;
+    return { ...section, typedLengthMm: typed, lengthMm: Math.max(1, section.lengthMm - insetStartMm - insetEndMm), insetStartMm, insetEndMm };
   }
   function adjustSection(section, isFirst, isLast, start, finish, postAlong, plate, wall, wallSetoff, edgeAlong, clearance) {
     const measure = section.measure ?? "centres";
@@ -1904,32 +2553,69 @@
     return 16;
   }
   var POWDER_COATS = [
-    { name: "Appliance White", hex: "#f1f1ec" },
-    { name: "Arctic White", hex: "#f5f5f2" },
-    { name: "Black", hex: "#1d1d1d" },
-    { name: "Bond Rivergum", hex: "#8a8e7e" },
-    { name: "Canvas Cloth", hex: "#cdc4b1" },
-    { name: "Charcoal", hex: "#363839" },
-    { name: "Desert Sand", hex: "#c9b597" },
-    { name: "FlaxPod", hex: "#3a3c35" },
-    { name: "Ghost Grey", hex: "#c8c9c4" },
-    { name: "Gravel", hex: "#555654" },
-    { name: "Grey Friars", hex: "#484b4e" },
-    { name: "Gull Grey", hex: "#a2a6a3" },
-    { name: "Ironsand", hex: "#413f3b" },
-    { name: "Karaka", hex: "#3e4237" },
-    { name: "Lichen", hex: "#9a9b86" },
-    { name: "Lignite", hex: "#3d3530" },
-    { name: "Metro Coal Dust", hex: "#3b3c3d" },
-    { name: "Metro Silver Pearl", hex: "#b6b8b9" },
-    { name: "New Denim Blue", hex: "#4a5a6c" },
-    { name: "Off White", hex: "#ebe8dc" },
-    { name: "Permanent Green", hex: "#2f4a3b" },
-    { name: "Sandstone Grey", hex: "#8a877d" },
-    { name: "Scoria", hex: "#6a3b30" },
-    { name: "Thunder Grey", hex: "#5d5f60" },
-    { name: "Titania", hex: "#dbd7cb" },
-    { name: "Window Bronze", hex: "#4b4036" }
+    { name: "Appliance White", hex: "#f1f1ec", code: "9151274M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Arctic White", hex: "#f5f5f2", code: "91558851", finish: "Satin, Duralloy", category: "PC1" },
+    { name: "Black", hex: "#1d1d1d", code: "9159041M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Bond Rivergum", hex: "#8a8e7e", code: "91552027", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Canvas Cloth", hex: "#cdc4b1", code: "9157327M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Charcoal", hex: "#363839", code: "9159058M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Desert Sand", hex: "#c9b597", code: "9153065M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "FlaxPod", hex: "#3a3c35", code: "9159145M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Ghost Grey", hex: "#c8c9c4", code: "9157401M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Gravel", hex: "#555654", code: "9157404M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Grey Friars", hex: "#484b4e", code: "9157167M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Gull Grey", hex: "#a2a6a3", code: "9157511M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Ironsand", hex: "#413f3b", code: "9158096M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Karaka", hex: "#3e4237", code: "9156064M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Lichen", hex: "#9a9b86", code: "9156101M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Lignite", hex: "#3d3530", code: "9158033M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Metro Coal Dust", hex: "#3b3c3d", code: "12P9069M", finish: "Kinetic matt, Duralloy", category: "PC1" },
+    { name: "Metro Silver Pearl", hex: "#b6b8b9", code: "12P7113S", finish: "Kinetic satin", category: "PC1" },
+    { name: "New Denim Blue", hex: "#4a5a6c", code: "9156063M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Off White", hex: "#ebe8dc", code: "9153144M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Permanent Green", hex: "#2f4a3b", code: "9156102M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Sandstone Grey", hex: "#8a877d", code: "9157217M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Scoria", hex: "#6a3b30", code: "9154114M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Thunder Grey", hex: "#5d5f60", code: "9157324M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Titania", hex: "#dbd7cb", code: "9152068M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Window Bronze", hex: "#4b4036", code: "12P8068M", finish: "Kinetic matt, Duralloy", category: "PC1" },
+    { name: "Anotec Mid Bronze", hex: "#5a4a3a", code: "91558751", finish: "Matt, Duralloy", category: "PC2" },
+    { name: "Appliance White PTX", hex: "#f1f1ec", code: "20T1274F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Arctic White PTX", hex: "#f5f5f2", code: "20T1342F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Black PTX", hex: "#1d1d1d", code: "20T9215F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Black Satin", hex: "#1d1d1d", code: "91558651", finish: "Satin, Duralloy", category: "PC2" },
+    { name: "Charcoal PTX", hex: "#363839", code: "20T9081F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Cloud", hex: "#e6e4dc", code: "9159712S", finish: "Satin, Duralloy", category: "PC2" },
+    { name: "FlaxPod PTX", hex: "#3a3c35", code: "20T9225F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Flint", hex: "#6d6e6a", code: "9157484M", finish: "Matt, Duralloy", category: "PC2" },
+    { name: "Grey Friars PTX", hex: "#484b4e", code: "20T7167F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Ironsand PTX", hex: "#413f3b", code: "20T8406F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Metro Warm White Pearl", hex: "#ece7dc", code: "12P2075S", finish: "Kinetic satin, Duralloy", category: "PC2" },
+    { name: "Metropolis Electric Cow", hex: "#2c2d30", code: "12P8028M", finish: "Kinetic matt, Duralloy", category: "PC2" },
+    { name: "Mist Green", hex: "#9fa894", code: "9156103M", finish: "Matt, Duralloy", category: "PC2" },
+    { name: "Rivergum Beige", hex: "#b8ad94", code: "9153143M", finish: "Matt, Duralloy", category: "PC2" },
+    { name: "Sandstone Grey PTX", hex: "#8a877d", code: "20T7156F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Silver Star", hex: "#c3c5c6", code: "12P7043S", finish: "Kinetic satin, Duralloy", category: "PC2" },
+    { name: "Titania PTX", hex: "#dbd7cb", code: "20T2068F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Warm White Pearl Kinetic", hex: "#ede8dc", code: "12P1176M", finish: "Kinetic matt, Duralloy", category: "PC2" },
+    { name: "Appliance White Duratec", hex: "#f1f1ec", code: "90Z1274M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Black Duratec", hex: "#1d1d1d", code: "90Z9238M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Charcoal Duratec", hex: "#363839", code: "90Z9081M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Dark Bronze", hex: "#3a3028", code: "9068184F", finish: "Kinetic flat, Electro", category: "PC3" },
+    { name: "FlaxPod Duratec", hex: "#3a3c35", code: "90Z9283M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Grey Friars Duratec", hex: "#484b4e", code: "90Z7A24M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Gunmetal Metallic", hex: "#54575a", code: "21P8391M", finish: "Kinetic matt, Duralloy Plus", category: "PC3" },
+    { name: "Ironsand Duratec", hex: "#413f3b", code: "90Z8531M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Metro Coal Dust Duratec", hex: "#3b3c3d", code: "91T9221M", finish: "Kinetic matt, Duratec", category: "PC3" },
+    { name: "Metro Silver Pearl Duratec", hex: "#b6b8b9", code: "91T7831S", finish: "Kinetic satin, Duratec", category: "PC3" },
+    { name: "Electric Cow Duratec", hex: "#2c2d30", code: "91T8153M", finish: "Kinetic matt, Duratec", category: "PC3" },
+    { name: "Palladium Silver", hex: "#a9abab", code: "12P7136S", finish: "Kinetic satin, Duralloy", category: "PC3" },
+    { name: "Sandstone Grey Duratec", hex: "#8a877d", code: "90Z7A23M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Slate", hex: "#50545a", code: "9157589M", finish: "Matt, Duralloy", category: "PC3" },
+    { name: "Titania Duratec", hex: "#dbd7cb", code: "90Z2332M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Tui Tuft", hex: "#4a5747", code: "9151266M", finish: "Matt, Duralloy", category: "PC3" },
+    { name: "Window Bronze Duratec", hex: "#4b4036", code: "91T8068M", finish: "Kinetic matt, Duratec", category: "PC3" },
+    { name: "Windsor Grey", hex: "#5c6164", code: "9157590M", finish: "Matt, Duralloy", category: "PC3" }
   ];
   var MILL = "#b8bcbf";
   var DEFAULT_COAT = "#2f3a42";
@@ -1951,9 +2637,9 @@
   function roundQty(unit, n2) {
     if (unit === "m" || unit === "m2") return roundDp(n2, 2);
     if (unit === "min") return roundDp(n2, 1);
-    const r = roundDp(n2, 3);
-    if (Math.abs(r - Math.round(r)) < 1e-6) return Math.round(r);
-    return r;
+    const r2 = roundDp(n2, 3);
+    if (Math.abs(r2 - Math.round(r2)) < 1e-6) return Math.round(r2);
+    return r2;
   }
   function categoryOf(rule) {
     if (rule.category) return rule.category;
@@ -2059,7 +2745,7 @@
       if (!next.slatAxis) next.slatAxis = "horizontal";
       if (!(next.gapMm > 0)) next.gapMm = 98;
       if (!next.postProfile) next.postProfile = "VPH2";
-      if (!next.capProfile) next.capProfile = "PRR";
+      if (!next.capProfile) next.capProfile = "VRR";
     }
     if (!system.sharedBlocks.includes("auto-posts") || next.posts >= 2 || next.sections.length !== 1) return next;
     const section = next.sections[0];
@@ -2094,18 +2780,21 @@
       pla: input.plaMm || 0,
       postLength: postCutMm(input, system),
       fixing: input.fixing,
+      substrate: input.substrate || "",
       postProfile: input.postProfile,
       capProfile: input.capProfile,
       glassCode: input.glassCode,
+      glassT: input.glassThicknessMm || 0,
       glassHeightDrop,
       postAlong: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
       panelCount: bays.length,
       inlinePlate: plates2.inline,
       cornerPlate: plates2.corner,
+      plateStuds: studsPerPlate(plates2.inline),
       endCapCode: endCapFor(input.capProfile),
       endCaps: endCapCount(input),
-      capEndStart: railEndDeduct(input.startEnd, system.parameters.capDeduct ?? 0, wallPlateMm(system)),
-      capEndFinish: railEndDeduct(input.finishEnd, system.parameters.capDeduct ?? 0, wallPlateMm(system)),
+      capEndStart: capEndDeduct(input.startEnd, input, system),
+      capEndFinish: capEndDeduct(input.finishEnd, input, system),
       slatCode: input.slatCode || "SAF",
       slatAxis: input.slatAxis || "horizontal",
       slatFace: (input.slatCode === "STH" ? system.parameters.slatFaceSth : system.parameters.slatFaceSaf) ?? 50,
@@ -2160,6 +2849,7 @@
       });
       const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - bayPostDeduct;
       const rakeCos = Math.cos(bay.pitchDeg * Math.PI / 180);
+      const matchRake = topRakeOf(sections, bay.sectionIndex);
       const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
       return {
         ...base,
@@ -2174,6 +2864,7 @@
         isEnd: bay.isFirst || bay.isLast,
         pitch: bay.pitchDeg,
         rakeCos,
+        matchCos: matchRake ? matchRake.cos : 0,
         sectionLength: sections[bay.sectionIndex]?.slopeMm ?? bay.widthMm,
         isFirstSection: bay.sectionIndex === 0,
         isLastSection: bay.sectionIndex === sections.length - 1,
@@ -2239,7 +2930,7 @@
     const evaluateScope = (pass) => {
       const rules = system.rules.filter((rule) => (rule.pass ?? 1) === pass);
       for (const scope of ["bay", "section", "run"]) {
-        for (const rule of rules.filter((r) => r.scope === scope)) {
+        for (const rule of rules.filter((r2) => r2.scope === scope)) {
           if (scope === "bay") {
             bays.forEach((bay, i) => {
               const ctx = bayContexts[i];
@@ -2284,7 +2975,7 @@
       if (index === 0 && keepsEndPost(input.startEnd) && input.startEnd !== "wall") line2.endAngleDeg = 0;
       if (index === sections.length - 1 && keepsEndPost(input.finishEnd) && input.finishEnd !== "wall") line2.endAngle2Deg = 0;
     }
-    const raked = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
+    const raked = applyDeckCorners(applyTopRake(raw, tags, sections, bays, bayDraw, rakes), tags, sections, input, system);
     const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
     const drawing = toDrawing(input, sections, bayDraw, system);
     sections.forEach((section, i) => {
@@ -2301,12 +2992,13 @@
       drawn.topKinkAtEnd = rake.kinkAtEnd;
     });
     const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
-    const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+    const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
+    const setoff = deckEdge ? system.parameters.cornerSetbackMm ?? 50 : input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
     if (input.startEnd === "building" || input.finishEnd === "building") {
       warnings.push({
         severity: "info",
         code: "building-overhang",
-        message: `A building end sets the post ${setoff} mm off the wall, to the outside face. The cap stops ${buildingClearanceMm(input, system)} mm off the wall and the top rail stops ${railBuildingClearanceMm(input, system)} mm off the wall.`
+        message: `A building end sets the post ${setoff} mm off the wall, to the outside face. The cap overhangs the post by ${Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system)))} mm, stopping ${setoff - Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system)))} mm off the wall, and the top rail stops ${railBuildingClearanceMm(input, system)} mm off the wall.`
       });
     }
     const freeEnd = (kind) => {
@@ -2423,7 +3115,7 @@
       warnings.push({
         severity: "info",
         code: "corner-posts",
-        message: "Corner: V6 splits the shared post into two posts 90 mm apart. Include both posts in the post count."
+        message: input.sections.some((section) => section.measure === "deck_edge") ? `Corner: two posts, each ${system.parameters.cornerSetbackMm ?? 50} mm in from the corner to the edge of the post. Include both posts in the post count.` : "Corner: V6 splits the shared post into two posts 90 mm apart. Include both posts in the post count."
       });
     }
     rakes.forEach((rake) => {
@@ -2471,6 +3163,72 @@
     }
     return out;
   }
+  var CAP_END_OVERHANG_MM = 25;
+  function capEndDeduct(kind, input, system) {
+    const end = kind ?? "post";
+    if (end === "wall") return wallPlateMm(system);
+    if (end === "open" || end === "existing" || end === "corner") return 0;
+    const half = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2;
+    if (end === "building") {
+      const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
+      const setoff = deckEdge ? system.parameters.cornerSetbackMm ?? 50 : input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+      return -(half + Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system))));
+    }
+    return -(half + CAP_END_OVERHANG_MM);
+  }
+  function applyDeckCorners(lines, tags, sections, input, system) {
+    const corner = (i) => sections[i]?.source.measure === "deck_edge" && !!sections[i]?.cornerAfter && !!sections[i + 1];
+    if (!sections.some((_, i) => corner(i))) return lines;
+    const cap = capSize(input.capProfile);
+    const offset = input.fixing === "face" ? postAlongMm(input.postProfile, 0) / 2 : 0;
+    const past = (inset) => (inset ?? 0) + offset + cap.widthMm / 2;
+    const out = [];
+    let innerCode = "";
+    let innerDescription = "";
+    for (const line2 of lines) {
+      const tag = tags.get(line2);
+      const i = tag?.section;
+      if (line2.role === "topInner" && !innerCode) {
+        innerCode = line2.code;
+        innerDescription = line2.description;
+      }
+      if (i == null || line2.role !== "cap" || !line2.lengthMm) {
+        out.push(line2);
+        continue;
+      }
+      const before = i > 0 && corner(i - 1);
+      const after = corner(i);
+      if (!before && !after) {
+        out.push(line2);
+        continue;
+      }
+      const half = (k) => roundAngle((sections[k]?.source.cornerDeg ?? 90) / 2);
+      out.push({
+        ...line2,
+        lengthMm: Math.round(line2.lengthMm + (before ? past(sections[i].source.insetStartMm) : 0) + (after ? past(sections[i].source.insetEndMm) : 0)),
+        ...before ? { endAngleDeg: half(i - 1) } : {},
+        ...after ? { endAngle2Deg: half(i) } : {},
+        notes: [line2.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" ")
+      });
+    }
+    const corners = sections.filter((_, i) => corner(i)).length;
+    if (innerCode && corners > 0) {
+      const legs = sections.flatMap((section, i) => corner(i) ? [past(section.source.insetEndMm) + past(sections[i + 1].source.insetStartMm)] : []);
+      out.push({
+        group: "cut",
+        code: innerCode,
+        description: `${innerDescription}, corner made up on site`,
+        qty: corners,
+        unit: "mm",
+        lengthMm: Math.round(Math.max(...legs)),
+        category: "aluminium",
+        role: "topInner",
+        notes: "Stock for each corner piece. The corner is made up on site and both legs are cut to fit."
+      });
+    }
+    void system;
+    return out;
+  }
   function applyTopRake(raw, tags, sections, bays, bayDraw, rakes) {
     if (!rakes.some(Boolean)) return raw;
     const offsets = bayOffsets(bays);
@@ -2487,8 +3245,18 @@
       const sectionIndex = tag?.bay?.sectionIndex ?? tag?.section;
       const rake = sectionIndex != null ? rakes[sectionIndex] : null;
       if (tag && rake && tag.section != null && line2.role === "cap") continue;
+      if (tag?.bay && rake && line2.role === "bottomRail" && line2.code.endsWith(" PU")) {
+        out.push({
+          ...line2,
+          code: line2.code.replace(/ PU$/, ""),
+          description: "Rail Lower, unpunched (drilled on site)",
+          notes: [line2.notes, `Unpunched: drilled at ${Math.round(line2.holeSpacingMm ?? 0)} mm centres, the stair's level baluster spacing, so the landing balusters match the stair.`].filter(Boolean).join(" ")
+        });
+        continue;
+      }
       if (tag?.bay && rake && line2.role === "topInner" && line2.lengthMm) {
         const scale = (v) => v == null ? v : Math.round(v / rake.cos);
+        const standard = Math.abs((line2.holeSpacingMm ?? 0) / rake.cos - 115) < 1;
         out.push({
           ...line2,
           lengthMm: scale(line2.lengthMm),
@@ -2498,7 +3266,7 @@
           endAngleDeg: rake.deg,
           endAngle2Deg: rake.deg,
           description: `${line2.description} (on the rake over the landing)`,
-          notes: [line2.notes, `Runs on the ${rake.deg}\xB0 rake over a level landing, so its holes sit at the level bottom rail's spacing divided by cos ${rake.deg}\xB0. Not the standard punch.`].filter(Boolean).join(" ")
+          notes: [line2.notes, standard ? `Runs on the ${rake.deg}\xB0 rake over a level landing. The landing bottom rail is drilled at the stair's level spacing, so this rail takes the standard 115 punch.` : `Runs on the ${rake.deg}\xB0 rake over a level landing, so its holes sit at the level bottom rail's spacing divided by cos ${rake.deg}\xB0. Not the standard punch.`].filter(Boolean).join(" ")
         });
         continue;
       }
@@ -2520,7 +3288,7 @@
         continue;
       }
       if (tag && sectionIndex != null) {
-        const fed = rakes.findIndex((r, i) => r != null && otherOf(i) === sectionIndex);
+        const fed = rakes.findIndex((r2, i) => r2 != null && otherOf(i) === sectionIndex);
         if (fed >= 0) {
           const landing = rakes[fed];
           const fromLandingStart = landing.kinkAtEnd;
@@ -2638,13 +3406,32 @@
     while (i < contexts.length) {
       let j = i;
       while (j + 1 < contexts.length && Number(contexts[j].mitreEnd) === 1 && Number(contexts[j + 1].mitreStart) === 1) j += 1;
-      if (j > i) placeChain(contexts.slice(i, j + 1), pitchMm, widthMm, maxClear);
+      if (j > i) {
+        const levelGap = (ctx, key) => {
+          if (!ctx || Number(ctx.holeMissing) === 1 || ctx[key] == null) return void 0;
+          const cos = Number(ctx.rakeCos ?? 1) || 1;
+          return Number(ctx[key]) * cos - widthMm / 2;
+        };
+        placeChain(contexts.slice(i, j + 1), pitchMm, widthMm, maxClear, levelGap(contexts[i - 1], "holeFirstEnd"), levelGap(contexts[j + 1], "holeFirst"));
+      }
       i = j + 1;
     }
   }
-  function placeChain(chain, pitch, width, maxClear) {
-    const openings = chain.map((ctx) => Number(ctx.holeOpening ?? 0));
-    if (openings.some((w) => !(w > 0)) || chain.some((ctx) => Number(ctx.holeMissing) === 1)) return;
+  function placeChain(chain, pitch, width, maxClear, beforeGap, afterGap) {
+    const real = chain.map((ctx) => Number(ctx.holeOpening ?? 0));
+    if (real.some((w) => !(w > 0)) || chain.some((ctx) => Number(ctx.holeMissing) === 1)) return;
+    const stretch = chain.map((ctx) => Number(ctx.matchCos) > 0 ? 1 / Number(ctx.matchCos) : 1);
+    const openings = real.map((w, i) => w * stretch[i]);
+    const toReal = (u) => {
+      let x = 0;
+      let at = 0;
+      openings.forEach((w, i) => {
+        const part = Math.max(0, Math.min(w, u - at));
+        x += part / stretch[i];
+        at += w;
+      });
+      return x;
+    };
     const total = openings.reduce((a, b) => a + b, 0);
     const kinks = [];
     let run = 0;
@@ -2652,7 +3439,7 @@
       run += w;
       kinks.push(run);
     }
-    const coses = chain.map((ctx) => Math.cos(Number(ctx.pitch ?? 0) * Math.PI / 180));
+    const coses = chain.map((ctx, i) => Math.cos(Number(ctx.pitch ?? 0) * Math.PI / 180) / stretch[i]);
     const level = (x) => {
       let h = 0;
       let at = 0;
@@ -2665,10 +3452,11 @@
     };
     const levelTotal = level(total);
     const clearOfJoint = width / 2 + 15;
+    const realTotal = toReal(total);
     const ok = (count2, first2) => {
       const xs = Array.from({ length: count2 }, (_, n2) => first2 + n2 * pitch);
-      if (xs[0] < width / 2 || xs[count2 - 1] > total - width / 2) return false;
-      if (!kinks.every((k) => xs.every((x) => Math.abs(x - k) >= clearOfJoint))) return false;
+      if (toReal(xs[0]) < width / 2 || toReal(xs[count2 - 1]) > realTotal - width / 2) return false;
+      if (!kinks.every((k) => xs.every((x) => Math.abs(toReal(x) - toReal(k)) >= clearOfJoint))) return false;
       const hs = xs.map(level);
       const under = maxClear - 0.5;
       if (hs[0] - width / 2 > under || levelTotal - hs[count2 - 1] - width / 2 > under) return false;
@@ -2677,19 +3465,28 @@
     let count = 0;
     let first = 0;
     const most = punchedCount(total, pitch, width, maxClear);
+    const score = (n2, f) => {
+      const hs = [f, f + (n2 - 1) * pitch].map(level);
+      const startGap = hs[0] - width / 2;
+      const endGap = levelTotal - hs[1] - width / 2;
+      let s = 0;
+      if (beforeGap != null) s += Math.abs(startGap - beforeGap);
+      if (afterGap != null) s += Math.abs(endGap - afterGap);
+      return s;
+    };
     for (let n2 = 1; n2 <= most && !count; n2 += 1) {
       const span = (n2 - 1) * pitch;
       const centred = Math.floor((total - span) / 2);
+      let best = Infinity;
       for (let d = 0; d <= total; d += 1) {
-        if (ok(n2, centred - d)) {
-          count = n2;
-          first = centred - d;
-          break;
-        }
-        if (d && ok(n2, centred + d)) {
-          count = n2;
-          first = centred + d;
-          break;
+        for (const f of d ? [centred - d, centred + d] : [centred]) {
+          if (!ok(n2, f)) continue;
+          const s = score(n2, f);
+          if (s < best - 0.5) {
+            best = s;
+            count = n2;
+            first = f;
+          }
         }
         if (centred - d < 0 && centred + d > total) break;
       }
@@ -2706,11 +3503,12 @@
       const mine = positions.filter((x) => x >= start && x < end);
       ctx.holeChain = 1;
       ctx.holeCount = mine.length;
-      ctx.holeSpacing = pitch;
+      const s = stretch[index];
+      ctx.holeSpacing = pitch / s;
       ctx.holeDerived = 0;
       if (mine.length) {
-        ctx.holeFirst = Math.round(mine[0] - start);
-        ctx.holeFirstEnd = Math.round(end - mine[mine.length - 1]);
+        ctx.holeFirst = Math.round((mine[0] - start) / s);
+        ctx.holeFirstEnd = Math.round((end - mine[mine.length - 1]) / s);
       }
       start = end;
     });
@@ -2794,7 +3592,7 @@
       const offset = ctx.bayInfillOffset != null ? Number(ctx.bayInfillOffset) : (bayWidth - opening) / 2;
       const chained = Number(ctx.holeChain) === 1;
       bay.infill = Array.from({ length: n2 }, (_, i) => ({
-        xMm: chained ? offset + Number(ctx.holeFirst) + i * pitch : offset + endGap + width / 2 + i * pitch,
+        xMm: chained ? offset + Number(ctx.holeFirst) + i * Number(ctx.holeSpacing ?? pitch) : offset + endGap + width / 2 + i * pitch,
         widthMm: width
       }));
     }
@@ -2882,6 +3680,8 @@
       transitionAfter: section.transitionAfter,
       cornerAfter: section.cornerAfter,
       measureNote: measureLabel(section.source.measure),
+      insetStartMm: section.source.insetStartMm,
+      insetEndMm: section.source.insetEndMm,
       underspaceMm: input.underspaceMm ?? system.parameters.underspace ?? 68,
       typedLengthMm: section.source.typedLengthMm ?? section.slopeMm,
       riserMm: section.riserMm,
@@ -2899,6 +3699,7 @@
     const gap = input.underspaceMm ?? system.parameters.underspace ?? 68;
     return {
       heightMm: input.heightMm,
+      bottomRail: system.rules.some((rule) => rule.role === "bottomRail"),
       postless,
       sections: drawn,
       underspaceMm: gap,
@@ -3058,6 +3859,10 @@
     const input = {
       heightMm: num2(body.height) || 1e3,
       sides: body.sides === "2" ? 2 : 1,
+      loadingClass: body.loading_class === "N07" || body.loading_class === "N03R" || body.loading_class === "NPF" ? body.loading_class : void 0,
+      windSpeedMs: num2(body.wind_speed) || void 0,
+      fixingSpec: (body.fixing_spec ?? "").trim() || void 0,
+      fixingDetail: (body.fixing_detail ?? "").trim() || void 0,
       heightDatum: body.height_to === "cap" ? "cap" : "post",
       baseAbovePitchMm: (body.base_above ?? "").trim() ? num2(body.base_above) : 0,
       fixing: body.fixing === "top" ? "top" : "face",
@@ -3120,7 +3925,7 @@
     return cutouts;
   }
   function measureOf(value) {
-    if (value === "post_face" || value === "plate_edge" || value === "wall_face" || value === "wall_to_wall" || value === "centres") return value;
+    if (value === "post_face" || value === "plate_edge" || value === "wall_face" || value === "wall_to_wall" || value === "deck_edge" || value === "centres") return value;
     return void 0;
   }
   function endOf(value) {
@@ -3192,6 +3997,11 @@
       minRise = Math.min(minRise, cursor);
       maxRise = Math.max(maxRise, cursor);
     }
+    const firstInset = model.sections[0]?.insetStartMm ?? 0;
+    model.sections.forEach((section, index) => {
+      horizontal += cornerGap(model, index);
+    });
+    horizontal += firstInset + (model.sections[model.sections.length - 1]?.insetEndMm ?? 0);
     if (horizontal <= 0) horizontal = 1;
     const font = Math.max(18, Math.round(Math.max(horizontal, 1800) / 46));
     const pitched = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
@@ -3231,12 +4041,20 @@
     const glass = [];
     const dims = [];
     const topChips = [];
-    ground.push(structure(ctx, pitched, padLeft));
-    let x = padLeft;
+    ground.push(structure(ctx, pitched, padLeft + firstInset));
+    let x = padLeft + firstInset;
     let yRise = 0;
     let postIndex = 0;
-    const dimRowTop = yOf(maxRise, capTop) - font * 1.6;
+    const dimRowTop = yOf(maxRise, capTop) - font * 2.4;
     model.sections.forEach((section, sectionIndex) => {
+      const gap = cornerGap(model, sectionIndex);
+      if (gap > 0 && !model.bare) {
+        if (!model.postless) {
+          postIndex += 1;
+          postLayer.push(postShape(ctx, x, yRise, postIndex, model.sections[sectionIndex - 1].pitchDeg));
+        }
+        x += gap;
+      }
       const x0 = x;
       const x1 = x + section.horizontalMm;
       const y0 = yRise;
@@ -3300,7 +4118,7 @@
           endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: c1.x - ctx.capH * sin, low: c1.x }, end: { high: e.x - ctx.capH * sin, low: e.x } }));
         }
         if (!top) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
-        bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
+        if (model.bottomRail !== false) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
         if (section.topRakeOption && !model.bare) {
           const on = !!top;
           const attrs = { "data-edit": "top_rake", "data-section": String(sectionIndex), "data-value": on ? "1" : "0" };
@@ -3314,8 +4132,8 @@
           const chipY = yOf((highAtStart ? y0 : y1) + (top ? top.lift(postX) : 0), capTop) - font * 1.5;
           topChips.push(on ? chip(ctx, postX + (highAtStart ? font * 1.1 : -font * 1.1), chipY, "Top follows stair", attrs, highAtStart ? "start" : "end", 0, true) : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, "Level top", attrs, "middle", 0, true));
         }
-        const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
-        dims.push(sectionDim(ctx, section, sectionIndex, x0, x1, dimRowTop - font * 1.9 + row));
+        const row2 = sectionIndex % 2 === 0 ? 0 : font * 1.9;
+        dims.push(sectionDim(ctx, section, sectionIndex, x0 - (section.insetStartMm ?? 0), x1 + (section.insetEndMm ?? 0), dimRowTop - font * 1.9 + row2));
         if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1, structureDrop));
         dims.push(stairDims(ctx, section, sectionIndex, x0, y0));
         if (section.bays.length > 1) bayDims(ctx, dims, section, sectionIndex, x0, x1, y0, y1, structureDrop);
@@ -3410,7 +4228,8 @@
     let heading = 0;
     model.sections.forEach((section) => {
       const last = pts[pts.length - 1];
-      pts.push({ x: last.x + Math.cos(heading) * section.horizontalMm, y: last.y + Math.sin(heading) * section.horizontalMm });
+      const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+      pts.push({ x: last.x + Math.cos(heading) * edge, y: last.y + Math.sin(heading) * edge });
       if (section.cornerAfter) heading -= (section.cornerDeg ?? 90) * Math.PI / 180;
     });
     const xs = pts.map((p) => p.x);
@@ -3445,7 +4264,8 @@
       const off = font * 1.6;
       const editable = section.surfaceMode === "angle" && Math.abs(section.pitchDeg) < 0.05;
       const attrs = editable ? { "data-edit": "length", "data-section": String(index), "data-value": String(Math.round(section.typedLengthMm ?? section.lengthMm)) } : {};
-      out.push(planChip(ctxFont, mx + nx * off, my + ny * off, `${Math.round(section.horizontalMm)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`, attrs));
+      const shown = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+      out.push(planChip(ctxFont, mx + nx * off, my + ny * off, `${Math.round(shown)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`, attrs));
       if (section.cornerAfter) {
         const deg = section.cornerDeg ?? 90;
         out.push(
@@ -3503,12 +4323,15 @@
     const base = model.baseAboveMm ?? 0;
     const depth = 220;
     model.sections.forEach((section, index) => {
+      x += cornerGap(model, index);
       const x0 = x;
       const x1 = x + section.horizontalMm;
       const y0 = rise;
       const y1 = rise + section.riseMm;
       const raked = Math.abs(section.pitchDeg) > 0.5;
       const extend = endExtension(model, section, index);
+      const d0 = x0 - (section.insetStartMm ?? 0);
+      const d1 = x1 + (section.insetEndMm ?? 0);
       const xEnd = x1 + extend.dx;
       const yEnd = y1 + extend.dy;
       if (raked && slab) {
@@ -3521,17 +4344,23 @@
       } else if (slab) {
         out.push(band2(x0, y0, x1, y1, base, base - 160, yOf, "hatch"));
       } else if ((model.faceDownMm ?? 0) > 0 && !pitched) {
-        out.push(deck(ctx, x0, x1, y0));
+        out.push(deck(ctx, d0, d1, y0));
       } else {
         const board = model.deckingMm ?? 32;
         out.push(band2(x0, y0, x1, y1, base, base - board, yOf, "timber"));
       }
-      if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(ctx, x0 - font * 1.1, y0));
-      if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(ctx, x1, y1));
+      if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(ctx, d0 - font * 1.1, y0));
+      if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(ctx, d1, y1));
       x = x1;
       rise = y1;
     });
     return out.join("\n  ");
+  }
+  function cornerGap(model, index) {
+    if (index === 0) return 0;
+    const prev = model.sections[index - 1];
+    if (!prev.cornerAfter) return 0;
+    return (prev.insetEndMm ?? 0) + (model.sections[index].insetStartMm ?? 0);
   }
   function deck(ctx, x0, x1, rise) {
     const { model, yOf } = ctx;
@@ -3676,8 +4505,8 @@
     const top = yOf(rise + lift, postTop);
     const climb = Math.abs(Math.tan(pitch * Math.PI / 180)) * (postW / 2 + font * 0.62);
     const tagY = Math.min(top, yOf(rise + lift, ctx.capTop + climb + (topLine ? Math.abs(topLine.k) * (postW / 2 + font * 0.62) : 0))) - font * 1.15;
-    const r = font * 0.62;
-    const tag = `<g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
+    const r2 = font * 0.62;
+    const tag = `<g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r2)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
     if (plated && Math.abs(pitch) > 0.5) {
       const rad = pitch * Math.PI / 180;
       const slope = Math.tan(rad);
@@ -3755,12 +4584,12 @@
         const w = infill.widthMm > 0 && infill.widthMm < 120 ? infill.widthMm : infillW;
         const k = x1 - x0 > 0.5 ? (y1 - y0) / (x1 - x0) : 0;
         const l = p.rise - k * w / 2;
-        const r = p.rise + k * w / 2;
+        const r2 = p.rise + k * w / 2;
         const lo = railUp + rail;
         const hi = postTop - 6;
         const tl = topLine ? p.rise + topLine.lift(p.x) - topLine.k * w / 2 : l;
-        const tr = topLine ? p.rise + topLine.lift(p.x) + topLine.k * w / 2 : r;
-        metal.push(`<polygon class="infill" points="${n(p.x - w / 2)},${n(yOf(tl, hi))} ${n(p.x + w / 2)},${n(yOf(tr, hi))} ${n(p.x + w / 2)},${n(yOf(r, lo))} ${n(p.x - w / 2)},${n(yOf(l, lo))}" />`);
+        const tr = topLine ? p.rise + topLine.lift(p.x) + topLine.k * w / 2 : r2;
+        metal.push(`<polygon class="infill" points="${n(p.x - w / 2)},${n(yOf(tl, hi))} ${n(p.x + w / 2)},${n(yOf(tr, hi))} ${n(p.x + w / 2)},${n(yOf(r2, lo))} ${n(p.x - w / 2)},${n(yOf(l, lo))}" />`);
       }
     }
   }
@@ -3896,8 +4725,9 @@
     const gap = Math.round(underGap);
     const chips = [];
     const chipY = y + font * 2.9;
-    chips.push(chip(ctx, x, chipY, `${gap} mm under bottom rail`, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
-    let chipX = x + textWidth(`${gap} mm under bottom rail`, font) + font * 2;
+    const gapText = `${gap} mm under ${model.bottomRail === false ? "the glass" : "bottom rail"}`;
+    chips.push(chip(ctx, x, chipY, gapText, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
+    let chipX = x + textWidth(gapText, font) + font * 2;
     if (base > 0) {
       const text = `${Math.round(base)} mm stringer above pitch line`;
       chips.push(chip(ctx, chipX, chipY, text, { "data-edit": "base", "data-value": String(base) }, "start"));
@@ -3988,6 +4818,258 @@
   }
   function xml(value) {
     return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function render3d(model) {
+    if (model.bare || model.sections.length === 0) return "";
+    if (!model.sections.some((section) => section.cornerAfter)) return "";
+    const coat = model.colourHex ?? "#2f3a42";
+    const base = model.baseAboveMm ?? 0;
+    const postTop = model.postTopMm ?? model.heightMm;
+    const capTop = model.capTopMm ?? postTop + 26;
+    const capH = 30;
+    const capW = 64;
+    const postW = model.postWidthMm ?? 50;
+    const under = model.underspaceMm ?? 68;
+    const railH = 28;
+    const down = model.faceDownMm ? Math.min(model.faceDownMm, 260) : 0;
+    const fascia = Math.max(down, 180);
+    const runs = [];
+    let heading = 0;
+    let at = { x: 0, y: 0, z: 0 };
+    for (const section of model.sections) {
+      const ux = Math.cos(heading);
+      const uy = Math.sin(heading);
+      const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+      const b = { x: at.x + ux * edge, y: at.y + uy * edge, z: at.z + section.riseMm };
+      runs.push({ a: at, b, ux, uy, section });
+      at = b;
+      if (section.cornerAfter) heading -= (section.cornerDeg ?? 90) * Math.PI / 180;
+    }
+    let sumNx = 0;
+    let sumNy = 0;
+    for (const r2 of runs) {
+      sumNx += -r2.uy * r2.section.horizontalMm;
+      sumNy += r2.ux * r2.section.horizontalMm;
+    }
+    const view = Math.atan2(sumNy, sumNx) + Math.PI;
+    const turn = -view - Math.PI / 4;
+    const ct = Math.cos(turn);
+    const st = Math.sin(turn);
+    const rot = (p) => ({ x: p.x * ct - p.y * st, y: p.x * st + p.y * ct, z: p.z });
+    const c30 = Math.cos(Math.PI / 6);
+    const s30 = 0.5;
+    const proj = (p) => {
+      const q = rot(p);
+      return { sx: (q.x - q.y) * c30, sy: (q.x + q.y) * s30 - q.z, depth: q.x + q.y };
+    };
+    const faces = [];
+    const poly = (pts, cls, bias = 0) => {
+      const ps = pts.map(proj);
+      const depth = ps.reduce((sum, p) => sum + p.depth, 0) / ps.length + bias;
+      faces.push({ depth, svg: `<polygon class="${cls}" points="${ps.map((p) => `${n(p.sx)},${n(p.sy)}`).join(" ")}" />` });
+    };
+    const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
+    const up = (p, dz) => ({ x: p.x, y: p.y, z: p.z + dz });
+    const off = (p, nx, ny, d) => ({ x: p.x + nx * d, y: p.y + ny * d, z: p.z });
+    const box = (a, b, w2, z0, z1, cls, bias = 0) => {
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const c = [off(a, nx, ny, -w2 / 2), off(b, nx, ny, -w2 / 2), off(b, nx, ny, w2 / 2), off(a, nx, ny, w2 / 2)];
+      const lo = c.map((p) => up(p, z0));
+      const hi = c.map((p) => up(p, z1));
+      const sides = [
+        [lo[0], lo[1], hi[1], hi[0]],
+        [lo[1], lo[2], hi[2], hi[1]],
+        [lo[2], lo[3], hi[3], hi[2]],
+        [lo[3], lo[0], hi[0], hi[3]]
+      ];
+      for (const face of sides) {
+        const mid2 = lerp(face[0], face[1], 0.5);
+        const centre = lerp(lerp(lo[0], lo[2], 0.5), mid2, 0);
+        const outward = rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
+        if (outward.x + outward.y > 1e-3) poly(face, `${cls} side`, bias);
+      }
+      poly(hi, `${cls} top`, bias + 0.5);
+    };
+    const ends2 = runs.flatMap((r2) => [r2.a, r2.b]);
+    const mid = { x: ends2.reduce((s, p) => s + p.x, 0) / ends2.length, y: ends2.reduce((s, p) => s + p.y, 0) / ends2.length };
+    const flat = runs.every((r2) => Math.abs(r2.section.riseMm) < 1);
+    if (flat && runs.length > 1) {
+      const ring = [runs[0].a, ...runs.map((r2) => r2.b)];
+      poly(ring, "deck", -1e9);
+    }
+    const capRuns = [];
+    for (const r2 of runs) {
+      const { a, b, section } = r2;
+      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      let nx = -r2.uy;
+      let ny = r2.ux;
+      const m = lerp(a, b, 0.5);
+      if ((mid.x - m.x) * nx + (mid.y - m.y) * ny < 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+      const outward = rot({ x: -nx, y: -ny, z: 0 });
+      const facing = outward.x + outward.y > 0;
+      if (facing || down > 0) poly([a, b, up(b, -fascia), up(a, -fascia)], "fascia", -2e9);
+      if (!flat || runs.length < 2) poly([a, b, off(b, nx, ny, 900), off(a, nx, ny, 900)], "deck", -400);
+      if (model.bare) continue;
+      let along = 0;
+      const slopeLen = section.lengthMm || len;
+      const inset0 = section.insetStartMm ?? 0;
+      const shift = model.fixing === "face" ? postW / 2 + 6 : 0;
+      const edgeAt = (d2) => lerp(a, b, (inset0 + d2 / slopeLen * section.horizontalMm) / len);
+      const toPlan = (d2) => off(edgeAt(d2), nx, ny, -shift);
+      section.bays.forEach((bay) => {
+        const p0 = toPlan(along);
+        const p1 = toPlan(along + bay.widthMm);
+        const g0 = toPlan(along + postW / 2);
+        const g1 = toPlan(along + bay.widthMm - postW / 2);
+        if (bay.glass) {
+          poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
+        }
+        if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
+        for (const mark of bay.infill) {
+          const m2 = toPlan(along + mark.xMm);
+          const w2 = mark.widthMm || 16;
+          const dirx2 = (b.x - a.x) / len;
+          const diry2 = (b.y - a.y) / len;
+          const m0 = { x: m2.x - dirx2 * w2 / 2, y: m2.y - diry2 * w2 / 2, z: m2.z };
+          const m1 = { x: m2.x + dirx2 * w2 / 2, y: m2.y + diry2 * w2 / 2, z: m2.z };
+          box(m0, m1, 19, base + under + railH, base + capTop - capH, "metal3d", 3);
+        }
+        along += bay.widthMm;
+        void p0;
+        void p1;
+      });
+      let d = 0;
+      const posts = [];
+      section.bays.forEach((bay, index) => {
+        if (index === 0 && bay.postAtStart !== false) posts.push(0);
+        d += bay.widthMm;
+        if (bay.postAtEnd !== false) posts.push(d);
+      });
+      if (model.postless) posts.length = 0;
+      const dirx = (b.x - a.x) / len;
+      const diry = (b.y - a.y) / len;
+      for (const at2 of posts) {
+        const c = toPlan(at2);
+        const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
+        const p1 = { x: c.x + dirx * postW / 2, y: c.y + diry * postW / 2, z: c.z };
+        if (facing || down <= 0) {
+          box(p0, p1, postW, -down, base + Math.min(postTop, capTop - capH), "post3d", 4);
+        } else {
+          box(p0, p1, postW, -down, 0, "post3d", -15e8);
+          box(p0, p1, postW, 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
+        }
+      }
+      capRuns.push({ index: runs.indexOf(r2), nx, ny, dirx, diry, shift, start: toPlan(-postW / 2 - 25), end: toPlan(slopeLen + postW / 2 + 25) });
+    }
+    const meet = (p, d, q, e) => {
+      const cross = d.x * e.y - d.y * e.x;
+      if (Math.abs(cross) < 1e-9) return p;
+      const t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / cross;
+      return { x: p.x + d.x * t, y: p.y + d.y * t, z: p.z };
+    };
+    capRuns.forEach((c, i) => {
+      const run = runs[c.index];
+      const prev = i > 0 && runs[c.index - 1].section.cornerAfter ? capRuns[i - 1] : void 0;
+      const next = run.section.cornerAfter ? capRuns[i + 1] : void 0;
+      const edge = (side) => {
+        const o = side * capW / 2;
+        const p0 = off(c.start, c.nx, c.ny, o);
+        const p1 = off(c.end, c.nx, c.ny, o);
+        const dir = { x: c.dirx, y: c.diry };
+        const s0 = prev ? meet(p0, dir, off(prev.end, prev.nx, prev.ny, o), { x: prev.dirx, y: prev.diry }) : p0;
+        const s1 = next ? meet(p1, dir, off(next.start, next.nx, next.ny, o), { x: next.dirx, y: next.diry }) : p1;
+        return [s0, s1];
+      };
+      const [i0, i1] = edge(1);
+      const [o0, o1] = edge(-1);
+      const z0 = base + capTop - capH;
+      const z1 = base + capTop;
+      const lenHere = Math.max(Math.hypot(o1.x - o0.x, o1.y - o0.y), Math.hypot(i1.x - i0.x, i1.y - i0.y));
+      const slices = Math.max(1, Math.ceil(lenHere / 120));
+      for (let k = 0; k < slices; k++) {
+        const t0 = k / slices;
+        const t1 = (k + 1) / slices;
+        const q = [lerp(o0, o1, t0), lerp(o0, o1, t1), lerp(i0, i1, t1), lerp(i0, i1, t0)];
+        const lo = q.map((p) => up(p, z0));
+        const hi = q.map((p) => up(p, z1));
+        const centre = lerp(lerp(lo[0], lo[2], 0.5), lerp(lo[1], lo[3], 0.5), 0.5);
+        const sides = [[lo[0], lo[1], hi[1], hi[0]], [lo[2], lo[3], hi[3], hi[2]]];
+        if (k === 0 && !prev) sides.push([lo[3], lo[0], hi[0], hi[3]]);
+        if (k === slices - 1 && !next) sides.push([lo[1], lo[2], hi[2], hi[1]]);
+        for (const face of sides) {
+          const mid2 = lerp(face[0], face[1], 0.5);
+          const outward = rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
+          if (outward.x + outward.y > 1e-3) poly(face, "cap3d side slice", 1e9);
+        }
+        poly(hi, "cap3d top slice", 1e9 + 0.5);
+      }
+      const line2 = (pts) => {
+        const ps = pts.map(proj);
+        faces.push({ depth: 3e9, svg: `<polyline class="cap3d-edge" points="${ps.map((p) => `${n(p.sx)},${n(p.sy)}`).join(" ")}" />` });
+      };
+      line2([up(o0, z1), up(o1, z1), up(i1, z1), up(i0, z1), up(o0, z1)]);
+      const midO = lerp(o0, o1, 0.5);
+      const midI = lerp(i0, i1, 0.5);
+      const outerSeen = (() => {
+        const v = rot({ x: midO.x - midI.x, y: midO.y - midI.y, z: 0 });
+        return v.x + v.y > 0;
+      })();
+      const [e0, e1] = outerSeen ? [o0, o1] : [i0, i1];
+      line2([up(e0, z0), up(e1, z0)]);
+      if (!prev) {
+        line2([up(o0, z0), up(o0, z1)]);
+        line2([up(i0, z0), up(i0, z1)]);
+      }
+      if (!next) {
+        line2([up(o1, z0), up(o1, z1)]);
+        line2([up(i1, z0), up(i1, z1)]);
+      }
+    });
+    faces.sort((p, q) => p.depth - q.depth);
+    const all = runs.flatMap((r2) => [r2.a, r2.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]);
+    const xs = all.map((p) => p.sx);
+    const ys = all.map((p) => p.sy);
+    const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1e3);
+    const pad = size * 0.06;
+    const minX = Math.min(...xs) - pad;
+    const minY = Math.min(...ys) - pad;
+    const w = Math.max(...xs) - minX + pad;
+    const h = Math.max(...ys) - minY + pad;
+    const font = Math.max(18, Math.round(size / 40));
+    drawingCount += 1;
+    const id = `iso${drawingCount}`;
+    const stroke = n(Math.max(1, size / 1400));
+    return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="iso" viewBox="${n(minX)} ${n(minY)} ${n(w)} ${n(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="3D view of the run">
+  <style>${scoped(id, `
+    polygon { stroke-linejoin: round; }
+    .fascia { fill: #d8c7a8; stroke: #a08a6c; stroke-width: ${stroke}; }
+    .deck { fill: #eee3d0; fill-opacity: .82; stroke: #c9b79a; stroke-width: ${stroke}; }
+    .glass3d { fill: #bfe0ea; fill-opacity: .45; stroke: #6f97a8; stroke-width: ${stroke}; }
+    .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
+    .post3d.top, .metal3d.top, .cap3d.top { fill: ${mixWhite(coat, 0.35)}; }
+    .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
+    .cap3d.top.slice { stroke: ${mixWhite(coat, 0.35)}; }
+    .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
+    .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
+  </style>
+  <rect x="${n(minX)}" y="${n(minY)}" width="${n(w)}" height="${n(h)}" fill="#fbfaf7" />
+  <text class="label" x="${n(minX + font * 0.6)}" y="${n(minY + font * 1.2)}">3D view</text>
+  ${faces.map((f) => f.svg).join("\n  ")}
+</svg>`;
+  }
+  function mixWhite(hex, t) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+    if (!m) return hex;
+    const v = parseInt(m[1], 16);
+    const ch = (shift) => Math.round((v >> shift & 255) * (1 - t) + 255 * t);
+    return `#${[16, 8, 0].map((s) => ch(s).toString(16).padStart(2, "0")).join("")}`;
   }
 
   // client/live.ts
@@ -4107,7 +5189,7 @@
         lastDrawing = key;
         host.innerHTML = renderElevation(result.drawing);
         const planHost = document.getElementById("live-plan");
-        if (planHost) planHost.innerHTML = renderPlan(result.drawing);
+        if (planHost) planHost.innerHTML = renderPlan(result.drawing) + render3d(result.drawing);
       }
     } catch {
       host.innerHTML = bare(parsed.input.heightMm);
@@ -4164,10 +5246,10 @@
       const step = Number(target.getAttribute("data-step"));
       if (field && Number.isInteger(step) && value > 0) {
         const steps = parseSteps(field.value);
-        const row = steps[step];
-        if (row) {
-          if (kind === "step_riser") row.riserMm = value;
-          else row.goingMm = value;
+        const row2 = steps[step];
+        if (row2) {
+          if (kind === "step_riser") row2.riserMm = value;
+          else row2.goingMm = value;
           writeField(form2, `s${section}_each`, stepsText(steps), previous);
         }
       }

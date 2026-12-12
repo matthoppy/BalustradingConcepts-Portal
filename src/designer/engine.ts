@@ -2,8 +2,8 @@ import { complianceWarnings } from "./checks";
 import { evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
 import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
-import { colourHex, infillWidthMm } from "./profiles";
-import { endCapFor, plateFootprintMm, resolvePlates } from "./plates";
+import { capSize, colourHex, infillWidthMm } from "./profiles";
+import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
 import { applySurface, paneOutline, postTopSchedule, resolveSegments, roundAngle, surfaceSteps, type ResolvedSegment } from "./stairs";
 import type {
   BayDrawing,
@@ -172,7 +172,7 @@ function prepareInput(system: SystemDef, input: DesignInput): DesignInput {
     if (!next.slatAxis) next.slatAxis = "horizontal";
     if (!(next.gapMm > 0)) next.gapMm = 98;
     if (!next.postProfile) next.postProfile = "VPH2";
-    if (!next.capProfile) next.capProfile = "PRR";
+    if (!next.capProfile) next.capProfile = "VRR";
   }
   if (!system.sharedBlocks.includes("auto-posts") || next.posts >= 2 || next.sections.length !== 1) return next;
   const section = next.sections[0]!;
@@ -210,18 +210,21 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     pla: input.plaMm || 0,
     postLength: postCutMm(input, system),
     fixing: input.fixing,
+    substrate: input.substrate || "",
     postProfile: input.postProfile,
     capProfile: input.capProfile,
     glassCode: input.glassCode,
+    glassT: input.glassThicknessMm || 0,
     glassHeightDrop,
     postAlong: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
     panelCount: bays.length,
     inlinePlate: plates.inline,
     cornerPlate: plates.corner,
+    plateStuds: studsPerPlate(plates.inline),
     endCapCode: endCapFor(input.capProfile),
     endCaps: endCapCount(input),
-    capEndStart: railEndDeduct(input.startEnd, system.parameters.capDeduct ?? 0, wallPlateMm(system)),
-    capEndFinish: railEndDeduct(input.finishEnd, system.parameters.capDeduct ?? 0, wallPlateMm(system)),
+    capEndStart: capEndDeduct(input.startEnd, input, system),
+    capEndFinish: capEndDeduct(input.finishEnd, input, system),
     slatCode: input.slatCode || "SAF",
     slatAxis: input.slatAxis || "horizontal",
     slatFace: (input.slatCode === "STH" ? system.parameters.slatFaceSth : system.parameters.slatFaceSaf) ?? 50,
@@ -279,6 +282,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     });
     const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - bayPostDeduct;
     const rakeCos = Math.cos((bay.pitchDeg * Math.PI) / 180);
+    // A landing whose top follows the stair: its bottom rail is unpunched and drilled at the stair's level spacing.
+    const matchRake = topRakeOf(sections, bay.sectionIndex);
     const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
     return {
       ...base,
@@ -293,6 +298,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       isEnd: bay.isFirst || bay.isLast,
       pitch: bay.pitchDeg,
       rakeCos,
+      matchCos: matchRake ? matchRake.cos : 0,
       sectionLength: sections[bay.sectionIndex]?.slopeMm ?? bay.widthMm,
       isFirstSection: bay.sectionIndex === 0,
       isLastSection: bay.sectionIndex === sections.length - 1,
@@ -408,7 +414,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     if (index === 0 && keepsEndPost(input.startEnd) && input.startEnd !== "wall") line.endAngleDeg = 0;
     if (index === sections.length - 1 && keepsEndPost(input.finishEnd) && input.finishEnd !== "wall") line.endAngle2Deg = 0;
   }
-  const raked = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
+  const raked = applyDeckCorners(applyTopRake(raw, tags, sections, bays, bayDraw, rakes), tags, sections, input, system);
   const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
   const drawing = toDrawing(input, sections, bayDraw, system);
   sections.forEach((section, i) => {
@@ -426,12 +432,13 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   });
 
   const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
-  const setoff = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+  const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
+  const setoff = deckEdge ? (system.parameters.cornerSetbackMm ?? 50) : (input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55);
   if (input.startEnd === "building" || input.finishEnd === "building") {
     warnings.push({
       severity: "info",
       code: "building-overhang",
-      message: `A building end sets the post ${setoff} mm off the wall, to the outside face. The cap stops ${buildingClearanceMm(input, system)} mm off the wall and the top rail stops ${railBuildingClearanceMm(input, system)} mm off the wall.`,
+      message: `A building end sets the post ${setoff} mm off the wall, to the outside face. The cap overhangs the post by ${Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system)))} mm, stopping ${setoff - Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system)))} mm off the wall, and the top rail stops ${railBuildingClearanceMm(input, system)} mm off the wall.`,
     });
   }
   const freeEnd = (kind: DesignInput["startEnd"]) => {
@@ -554,7 +561,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     warnings.push({
       severity: "info",
       code: "corner-posts",
-      message: "Corner: V6 splits the shared post into two posts 90 mm apart. Include both posts in the post count.",
+      message: input.sections.some((section) => section.measure === "deck_edge")
+        ? `Corner: two posts, each ${system.parameters.cornerSetbackMm ?? 50} mm in from the corner to the edge of the post. Include both posts in the post count.`
+        : "Corner: V6 splits the shared post into two posts 90 mm apart. Include both posts in the post count.",
     });
   }
   rakes.forEach((rake) => {
@@ -617,6 +626,87 @@ function bayOffsets(bays: BuiltBay[]): Map<number, number> {
  * rake, the landing cap joins the stair cap as one length, and each landing baluster is
  * lengthened by its own rise with its top cut to the rake. The bottom rail stays level.
  */
+/** Default overhang of the top cap past the face of an end post (Matt, Dec 2026: the cap always overhangs). */
+const CAP_END_OVERHANG_MM = 25;
+
+/**
+ * What the top cap gives up at an outer end, from the end post centre. Negative runs it on past
+ * the post: by default the cap overhangs an end post, and at a building it runs to the clearance
+ * off the wall. A wall bracket end still stops at the bracket.
+ */
+function capEndDeduct(kind: DesignInput["startEnd"], input: DesignInput, system: SystemDef): number {
+  const end = kind ?? "post";
+  if (end === "wall") return wallPlateMm(system);
+  if (end === "open" || end === "existing" || end === "corner") return 0;
+  const half = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2;
+  if (end === "building") {
+    const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
+    const setoff = deckEdge ? (system.parameters.cornerSetbackMm ?? 50) : (input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55);
+    return -(half + Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system))));
+  }
+  return -(half + CAP_END_OVERHANG_MM);
+}
+
+/**
+ * A deck-edge corner with split posts (Matt, Dec 2026): the top cap runs on past the corner post
+ * and is mitred at the corner, and the inner top rail turns the corner on a made-up corner piece
+ * that is cut to size on site.
+ */
+function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, sections: BuiltSection[], input: DesignInput, system: SystemDef): BomLine[] {
+  const corner = (i: number) => sections[i]?.source.measure === "deck_edge" && !!sections[i]?.cornerAfter && !!sections[i + 1];
+  if (!sections.some((_, i) => corner(i))) return lines;
+  const cap = capSize(input.capProfile);
+  // Face fix: the post stands on the fascia, so the balustrade line is half a post outside the deck edge.
+  const offset = input.fixing === "face" ? postAlongMm(input.postProfile, 0) / 2 : 0;
+  const past = (inset: number | undefined) => (inset ?? 0) + offset + cap.widthMm / 2;
+  const out: BomLine[] = [];
+  let innerCode = "";
+  let innerDescription = "";
+  for (const line of lines) {
+    const tag = tags.get(line);
+    const i = tag?.section;
+    if (line.role === "topInner" && !innerCode) {
+      innerCode = line.code;
+      innerDescription = line.description;
+    }
+    if (i == null || line.role !== "cap" || !line.lengthMm) {
+      out.push(line);
+      continue;
+    }
+    const before = i > 0 && corner(i - 1);
+    const after = corner(i);
+    if (!before && !after) {
+      out.push(line);
+      continue;
+    }
+    const half = (k: number) => roundAngle((sections[k]?.source.cornerDeg ?? 90) / 2);
+    out.push({
+      ...line,
+      lengthMm: Math.round(line.lengthMm + (before ? past(sections[i]!.source.insetStartMm) : 0) + (after ? past(sections[i]!.source.insetEndMm) : 0)),
+      ...(before ? { endAngleDeg: half(i - 1) } : {}),
+      ...(after ? { endAngle2Deg: half(i) } : {}),
+      notes: [line.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
+    });
+  }
+  const corners = sections.filter((_, i) => corner(i)).length;
+  if (innerCode && corners > 0) {
+    const legs = sections.flatMap((section, i) => (corner(i) ? [past(section.source.insetEndMm) + past(sections[i + 1]!.source.insetStartMm)] : []));
+    out.push({
+      group: "cut",
+      code: innerCode,
+      description: `${innerDescription}, corner made up on site`,
+      qty: corners,
+      unit: "mm",
+      lengthMm: Math.round(Math.max(...legs)),
+      category: "aluminium",
+      role: "topInner",
+      notes: "Stock for each corner piece. The corner is made up on site and both legs are cut to fit.",
+    });
+  }
+  void system;
+  return out;
+}
+
 function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: BuiltSection[], bays: BuiltBay[], bayDraw: Map<number, BayDrawing>, rakes: Array<TopRake | null>): BomLine[] {
   if (!rakes.some(Boolean)) return raw;
   const offsets = bayOffsets(bays);
@@ -633,8 +723,18 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
     const sectionIndex = tag?.bay?.sectionIndex ?? tag?.section;
     const rake = sectionIndex != null ? rakes[sectionIndex] : null;
     if (tag && rake && tag.section != null && line.role === "cap") continue;
+    if (tag?.bay && rake && line.role === "bottomRail" && line.code.endsWith(" PU")) {
+      out.push({
+        ...line,
+        code: line.code.replace(/ PU$/, ""),
+        description: "Rail Lower, unpunched (drilled on site)",
+        notes: [line.notes, `Unpunched: drilled at ${Math.round(line.holeSpacingMm ?? 0)} mm centres, the stair's level baluster spacing, so the landing balusters match the stair.`].filter(Boolean).join(" "),
+      });
+      continue;
+    }
     if (tag?.bay && rake && line.role === "topInner" && line.lengthMm) {
       const scale = (v: number | undefined) => (v == null ? v : Math.round(v / rake.cos));
+      const standard = Math.abs((line.holeSpacingMm ?? 0) / rake.cos - 115) < 1;
       out.push({
         ...line,
         lengthMm: scale(line.lengthMm),
@@ -644,7 +744,9 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
         endAngleDeg: rake.deg,
         endAngle2Deg: rake.deg,
         description: `${line.description} (on the rake over the landing)`,
-        notes: [line.notes, `Runs on the ${rake.deg}° rake over a level landing, so its holes sit at the level bottom rail's spacing divided by cos ${rake.deg}°. Not the standard punch.`].filter(Boolean).join(" "),
+        notes: [line.notes, standard
+          ? `Runs on the ${rake.deg}° rake over a level landing. The landing bottom rail is drilled at the stair's level spacing, so this rail takes the standard 115 punch.`
+          : `Runs on the ${rake.deg}° rake over a level landing, so its holes sit at the level bottom rail's spacing divided by cos ${rake.deg}°. Not the standard punch.`].filter(Boolean).join(" "),
       });
       continue;
     }
@@ -807,14 +909,36 @@ export function chainMitreHoles(
   while (i < contexts.length) {
     let j = i;
     while (j + 1 < contexts.length && Number(contexts[j]!.mitreEnd) === 1 && Number(contexts[j + 1]!.mitreStart) === 1) j += 1;
-    if (j > i) placeChain(contexts.slice(i, j + 1), pitchMm, widthMm, maxClear);
+    if (j > i) {
+      // The level gap on the far side of each end post, so the chain can match it.
+      const levelGap = (ctx: FormulaContext | undefined, key: "holeFirst" | "holeFirstEnd"): number | undefined => {
+        if (!ctx || Number(ctx.holeMissing) === 1 || ctx[key] == null) return undefined;
+        const cos = Number(ctx.rakeCos ?? 1) || 1;
+        return Number(ctx[key]) * cos - widthMm / 2;
+      };
+      placeChain(contexts.slice(i, j + 1), pitchMm, widthMm, maxClear, levelGap(contexts[i - 1], "holeFirstEnd"), levelGap(contexts[j + 1], "holeFirst"));
+    }
     i = j + 1;
   }
 }
 
-function placeChain(chain: FormulaContext[], pitch: number, width: number, maxClear: number): void {
-  const openings = chain.map((ctx) => Number(ctx.holeOpening ?? 0));
-  if (openings.some((w) => !(w > 0)) || chain.some((ctx) => Number(ctx.holeMissing) === 1)) return;
+function placeChain(chain: FormulaContext[], pitch: number, width: number, maxClear: number, beforeGap?: number, afterGap?: number): void {
+  const real = chain.map((ctx) => Number(ctx.holeOpening ?? 0));
+  if (real.some((w) => !(w > 0)) || chain.some((ctx) => Number(ctx.holeMissing) === 1)) return;
+  // Set out in "pattern" millimetres. A landing that matches the stair is stretched by 1/cos, so a
+  // 115 pitch there lands at the stair's level spacing on the real, level rail.
+  const stretch = chain.map((ctx) => (Number(ctx.matchCos) > 0 ? 1 / Number(ctx.matchCos) : 1));
+  const openings = real.map((w, i) => w * stretch[i]!);
+  const toReal = (u: number): number => {
+    let x = 0;
+    let at = 0;
+    openings.forEach((w, i) => {
+      const part = Math.max(0, Math.min(w, u - at));
+      x += part / stretch[i]!;
+      at += w;
+    });
+    return x;
+  };
   const total = openings.reduce((a, b) => a + b, 0);
   const kinks: number[] = [];
   let run = 0;
@@ -823,7 +947,7 @@ function placeChain(chain: FormulaContext[], pitch: number, width: number, maxCl
     kinks.push(run);
   }
   // Balusters are plumb, so gaps are measured level: each piece of the chain counts at its own cos.
-  const coses = chain.map((ctx) => Math.cos((Number(ctx.pitch ?? 0) * Math.PI) / 180));
+  const coses = chain.map((ctx, i) => Math.cos((Number(ctx.pitch ?? 0) * Math.PI) / 180) / stretch[i]!);
   const level = (x: number): number => {
     let h = 0;
     let at = 0;
@@ -837,26 +961,42 @@ function placeChain(chain: FormulaContext[], pitch: number, width: number, maxCl
   const levelTotal = level(total);
   // A hole centre this close to a mitre joint would cut into the joint.
   const clearOfJoint = width / 2 + 15;
+  const realTotal = toReal(total);
   const ok = (count: number, first: number): boolean => {
     const xs = Array.from({ length: count }, (_, n) => first + n * pitch);
-    if (xs[0]! < width / 2 || xs[count - 1]! > total - width / 2) return false;
-    if (!kinks.every((k) => xs.every((x) => Math.abs(x - k) >= clearOfJoint))) return false;
+    if (toReal(xs[0]!) < width / 2 || toReal(xs[count - 1]!) > realTotal - width / 2) return false;
+    if (!kinks.every((k) => xs.every((x) => Math.abs(toReal(x) - toReal(k)) >= clearOfJoint))) return false;
     const hs = xs.map(level);
     // Under the limit, not on it: a gap of exactly 100 would let the sphere through.
     const under = maxClear - 0.5;
     if (hs[0]! - width / 2 > under || levelTotal - hs[count - 1]! - width / 2 > under) return false;
     return hs.every((h, n) => n === 0 || h - hs[n - 1]! - width <= under);
   };
-  // The fewest balusters that keep every level gap within the limit, set as near centred as fits.
+  // The fewest balusters that keep every level gap within the limit. Where a post has a bay on its
+  // other side, the gap here is set to match the gap there, so the balusters sit evenly either side
+  // of the post. Otherwise the set-out is as near centred as fits.
   let count = 0;
   let first = 0;
   const most = punchedCount(total, pitch, width, maxClear);
+  const score = (n: number, f: number): number => {
+    const hs = [f, f + (n - 1) * pitch].map(level);
+    const startGap = hs[0]! - width / 2;
+    const endGap = levelTotal - hs[1]! - width / 2;
+    let s = 0;
+    if (beforeGap != null) s += Math.abs(startGap - beforeGap);
+    if (afterGap != null) s += Math.abs(endGap - afterGap);
+    return s;
+  };
   for (let n = 1; n <= most && !count; n += 1) {
     const span = (n - 1) * pitch;
     const centred = Math.floor((total - span) / 2);
+    let best = Infinity;
     for (let d = 0; d <= total; d += 1) {
-      if (ok(n, centred - d)) { count = n; first = centred - d; break; }
-      if (d && ok(n, centred + d)) { count = n; first = centred + d; break; }
+      for (const f of d ? [centred - d, centred + d] : [centred]) {
+        if (!ok(n, f)) continue;
+        const s = score(n, f);
+        if (s < best - 0.5) { best = s; count = n; first = f; }
+      }
       if (centred - d < 0 && centred + d > total) break;
     }
   }
@@ -873,11 +1013,12 @@ function placeChain(chain: FormulaContext[], pitch: number, width: number, maxCl
     const mine = positions.filter((x) => x >= start && x < end);
     ctx.holeChain = 1;
     ctx.holeCount = mine.length;
-    ctx.holeSpacing = pitch;
+    const s = stretch[index]!;
+    ctx.holeSpacing = pitch / s;
     ctx.holeDerived = 0;
     if (mine.length) {
-      ctx.holeFirst = Math.round(mine[0]! - start);
-      ctx.holeFirstEnd = Math.round(end - mine[mine.length - 1]!);
+      ctx.holeFirst = Math.round((mine[0]! - start) / s);
+      ctx.holeFirstEnd = Math.round((end - mine[mine.length - 1]!) / s);
     }
     start = end;
   });
@@ -970,7 +1111,7 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
     const offset = ctx.bayInfillOffset != null ? Number(ctx.bayInfillOffset) : (bayWidth - opening) / 2;
     const chained = Number(ctx.holeChain) === 1;
     bay.infill = Array.from({ length: n }, (_, i) => ({
-      xMm: chained ? offset + Number(ctx.holeFirst) + i * pitch : offset + endGap + width / 2 + i * pitch,
+      xMm: chained ? offset + Number(ctx.holeFirst) + i * Number(ctx.holeSpacing ?? pitch) : offset + endGap + width / 2 + i * pitch,
       widthMm: width,
     }));
   }
@@ -1071,6 +1212,8 @@ function toDrawing(
     transitionAfter: section.transitionAfter,
     cornerAfter: section.cornerAfter,
     measureNote: measureLabel(section.source.measure),
+    insetStartMm: section.source.insetStartMm,
+    insetEndMm: section.source.insetEndMm,
     underspaceMm: input.underspaceMm ?? system.parameters.underspace ?? 68,
     typedLengthMm: section.source.typedLengthMm ?? section.slopeMm,
     riserMm: section.riserMm,
@@ -1088,6 +1231,7 @@ function toDrawing(
   const gap = input.underspaceMm ?? system.parameters.underspace ?? 68;
   return {
     heightMm: input.heightMm,
+    bottomRail: system.rules.some((rule) => rule.role === "bottomRail"),
     postless,
     sections: drawn,
     underspaceMm: gap,

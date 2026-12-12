@@ -59,10 +59,29 @@ describe("landing top follows the stair rake", () => {
   });
   it("lengthens each landing baluster to the rake and keeps the bottom rail level", () => {
     const landingBalusters = cut("DTS3").filter((line) => line.description.includes("top cut"));
-    expect(landingBalusters).toHaveLength(2);
+    expect(landingBalusters).toHaveLength(3);
     const lengths = landingBalusters.map((line) => line.lengthMm!).sort((a, b) => a - b);
-    expect(Math.abs(lengths[1]! - lengths[0]! - Math.round(115 * Math.tan((37.5 * Math.PI) / 180)))).toBeLessThanOrEqual(1);
-    expect(cut("VRL3 PU").find((line) => line.lengthMm === 250)?.endAngleDeg).toBe(0);
+    const level = 115 * Math.cos((37.5 * Math.PI) / 180);
+    expect(Math.abs(lengths[1]! - lengths[0]! - level * Math.tan((37.5 * Math.PI) / 180))).toBeLessThanOrEqual(1);
+    expect(cut("VRL3").find((line) => line.lengthMm === 250)?.endAngleDeg).toBe(0);
+  });
+  it("sets the top panel so the balusters sit evenly either side of P2", () => {
+    const cos = Math.cos((37.5 * Math.PI) / 180);
+    const top = cut("VRL3 PU").find((line) => line.lengthMm === 891)!;
+    const next = cut("VRL3 PU").find((line) => line.lengthMm === 1141)!;
+    const left = top.firstCutEndMm! * cos - 8;
+    const right = next.firstCutMm! * cos - 8;
+    expect(Math.abs(left - right)).toBeLessThan(10);
+    const landing = cut("VRL3").find((line) => line.lengthMm === 250)!;
+    expect(landing.firstCutMm! - 8).toBeLessThan(100);
+  });
+  it("drills the landing bottom rail at the stair's level spacing and keeps the standard punch on top", () => {
+    const bottom = cut("VRL3").find((line) => line.lengthMm === 250)!;
+    expect(bottom.holeSpacingMm).toBe(Math.round(115 * Math.cos((37.5 * Math.PI) / 180)));
+    expect(bottom.description).toContain("unpunched");
+    const top = cut("DRI2 P").find((line) => line.description.includes("over the landing"))!;
+    expect(top.holeSpacingMm).toBe(115);
+    expect(top.notes).toContain("standard 115 punch");
   });
   it("draws a tappable switch on the landing top", () => {
     const svg = renderElevation(raked.drawing);
@@ -85,5 +104,52 @@ describe("both sides of the stair", () => {
     expect(two.meta.sides).toBe(2);
     expect(renderElevation(two.drawing)).toContain("x 2, one each side of the stair");
     expect(renderElevation(one.drawing)).toContain("One side");
+  });
+});
+
+describe("3D view", () => {
+  it("draws a run with returns in 3D, and skips a straight run", async () => {
+    const { render3d } = await import("../src/designer/svg");
+    const siena = getSystem("siena")!;
+    const base: any = { ...siena.defaults, wallEnds: 0, plaMm: 0, glassLaminated: false, glassInterlayer: "none", occupancy: "housing", childrenPresent: true, edgework: "flat polish",
+      heightMm: 1000, fixing: "face", substrate: "timber", colourName: "Black", startEnd: "post", finishEnd: "post", posts: 11,
+      sections: [{ lengthMm: 1000, pitchDeg: 0, cornerAfter: true, bays: 1 }, { lengthMm: 3600, pitchDeg: 0, cornerAfter: true, bays: 4 }, { lengthMm: 2500, pitchDeg: 0, bays: 3 }] };
+    const svg = render3d(design(siena, base).drawing);
+    expect(svg).toContain('class="iso"');
+    expect((svg.match(/class="glass3d"/g) ?? []).length).toBe(8);
+    expect(svg).not.toContain("NaN");
+    expect(render3d(design(siena, { ...base, posts: 3, sections: [{ lengthMm: 2000, pitchDeg: 0, bays: 2 }] }).drawing)).toBe("");
+  });
+});
+
+describe("deck edge, face fix", () => {
+  it("splits each corner into two posts 50 mm in from the corner, and sets the house post 50 mm off", () => {
+    const siena = getSystem("siena")!;
+    const input: any = { ...siena.defaults, wallEnds: 0, plaMm: 0, glassLaminated: false, glassInterlayer: "none", occupancy: "housing", childrenPresent: true, edgework: "flat polish",
+      heightMm: 1000, fixing: "face", substrate: "timber", colourName: "Appliance White", startEnd: "building", finishEnd: "post", posts: 11,
+      sections: [{ lengthMm: 1000, pitchDeg: 0, cornerAfter: true, bays: 1, measure: "deck_edge" }, { lengthMm: 3600, pitchDeg: 0, cornerAfter: true, bays: 4, measure: "deck_edge" }, { lengthMm: 2500, pitchDeg: 0, bays: 3, measure: "deck_edge" }] };
+    const result = design(siena, input);
+    const [a, b, c] = result.drawing.sections;
+    expect(a!.insetStartMm).toBe(75);
+    expect(a!.insetEndMm).toBe(75);
+    expect(a!.horizontalMm).toBeCloseTo(850, 0);
+    expect(b!.horizontalMm).toBeCloseTo(3450, 0);
+    expect(c!.horizontalMm).toBeCloseTo(2350, 0);
+    const svg = renderElevation(result.drawing);
+    expect((svg.match(/class="post-tag"/g) ?? []).length).toBe(11);
+  });
+  it("mitres the top cap at each deck corner and adds a made-up inner rail corner", () => {
+    const siena = getSystem("siena")!;
+    const input: any = { ...siena.defaults, wallEnds: 0, plaMm: 0, glassLaminated: false, glassInterlayer: "none", occupancy: "housing", childrenPresent: true, edgework: "flat polish",
+      heightMm: 1000, fixing: "face", substrate: "timber", startEnd: "building", finishEnd: "post", posts: 11,
+      sections: [{ lengthMm: 1000, pitchDeg: 0, cornerAfter: true, bays: 1, measure: "deck_edge" }, { lengthMm: 3600, pitchDeg: 0, cornerAfter: true, bays: 4, measure: "deck_edge" }, { lengthMm: 2500, pitchDeg: 0, bays: 3, measure: "deck_edge" }] };
+    const lines = design(siena, input).lines;
+    const caps = lines.filter((line) => line.code === "VRR");
+    // Corner post centre to the cap's long point: 75 set-back + 25 off the fascia + 32 half the VRR cap.
+    expect(caps.map((line) => line.lengthMm)).toEqual([830 + 132 + 70, 3450 + 264, 2330 + 132 + 70]);
+    expect(caps[1]!.endAngleDeg).toBe(45);
+    expect(caps[1]!.endAngle2Deg).toBe(45);
+    const corner = lines.find((line) => line.description.includes("corner made up on site"))!;
+    expect(corner.qty).toBe(2);
   });
 });

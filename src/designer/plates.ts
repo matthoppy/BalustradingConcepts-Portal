@@ -39,7 +39,7 @@ const END_CAPS: Record<string, string> = {
   PRR: "PRCT",
   VRE: "VECT",
   VRR: "VRCT",
-  VRT: "VRCT",
+  VRT: "VCT",
   CRR: "PRCT",
   CRT: "CCL",
 };
@@ -71,4 +71,14 @@ export function plateFootprintMm(code: string): { along: number; across: number 
     default:
       return null;
   }
+}
+
+/**
+ * Chemset studs per base plate. Unex "R" plates (BSHR, BSMR, BSLR, BEHR, BEMR...)
+ * have 2 anchors in line; the others (BSMF, BSRF, BSQF...) have 4.
+ * Matt (12 Dec 2026): 2- or 4-hole plates are chosen per style and site.
+ */
+export function studsPerPlate(code: string | undefined): number {
+  if (!code || code === "NONE") return 0;
+  return /R$/.test(code) ? 2 : 4;
 }

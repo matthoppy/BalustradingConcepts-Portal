@@ -3,7 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { optimiseCuts } from "./cutting";
 import { applyBarrier } from "./designer/checks";
 import { applyStyleDefaults } from "./designer/form";
-import { renderElevation, renderPlan } from "./designer/svg";
+import { render3d, renderElevation, renderPlan } from "./designer/svg";
 import { dashboardHtml, aucklandToday } from "./http/dashboard";
 import { assignedToJob, createSnag, finishVisit, resolveSnag, saveFieldFile, scheduleReturn, snagList, todayHtml, SNAG_CATEGORIES } from "./http/field";
 import { jobsPage, moveJobStage } from "./http/pipeline";
@@ -1161,7 +1161,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId/drawings", async (c) => {
       const title = `${index + 1}. ${item.description || "Run"}`;
       if (!item.result_json) return `<section class="sheet"><h2>${esc(title)}</h2><p class="muted">Open this run and press Calculate and save to draw it.</p></section>`;
       const result = JSON.parse(item.result_json) as DesignResult;
-      const plan = renderPlan(result.drawing);
+      const plan = renderPlan(result.drawing) + render3d(result.drawing);
       return `<section class="sheet"><h2>${esc(title)}</h2><div class="sheet-drawing">${renderElevation(result.drawing)}</div>${plan ? `<div class="sheet-plan">${plan}</div>` : ""}</section>`;
     })
     .join("");
@@ -1172,7 +1172,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId/drawings", async (c) => {
       .sheet { break-inside:avoid; page-break-inside:avoid; margin:0 0 1.5rem; }
       .sheet + .sheet { break-before:page; }
       .sheet-drawing svg.elevation { width:100%; height:auto; max-height:none; border:1px solid var(--line); border-radius:10px; }
-      .sheet-plan svg { width:50%; height:auto; margin-top:.6rem; border:1px solid var(--line); border-radius:10px; }
+      .sheet-plan svg { width:49%; height:auto; vertical-align:top; margin-top:.6rem; border:1px solid var(--line); border-radius:10px; }
       @media print { @page { size: A4 landscape; margin: 10mm; } .sheet-drawing svg.elevation { max-height:170mm; } .sheet .chip.edit rect { fill:#fff; } }
     </style>
     <h1>${esc(ctx.quote.number)} · v${ctx.version.version_no} drawings</h1>

@@ -5,6 +5,24 @@ const POST_LEN = "postLength";
 
 const CAP_LEN = "sectionLength - (isFirstSection ? capEndStart : 0) - (isLastSection ? capEndFinish : 0)";
 
+/**
+ * Glazing gasket and wedge by glass thickness, from Unex NZBAL-B12.0 p52 "Typical wedges for
+ * various glass thicknesses" (Matt: the manual is the source of truth). 6 and 8 mm take SRG70,
+ * 10 to 12 mm take SRG40, 15 mm has no gasket and takes SWL15 on both sides.
+ */
+function glazingSeals(prefix: string, qty: string, where: string): Rule[] {
+  const g = (code: string, description: string, when: string, times = ""): Rule => ({ id: `${prefix}-${code.toLowerCase()}`, scope: "run", group: "hardware", code, description: `${description}, ${where}`, qty: times ? `${times} * ${qty}` : qty, when, unit: "m" });
+  return [
+    g("SRG70", "Retained gasket, outer face (6/8 mm glass)", "glassT < 9"),
+    g("SRG40", "Retained gasket, outer face (10-12 mm glass)", "glassT >= 9 && glassT < 13.5"),
+    g("SWE70", "Wedge, white stripe, 6 mm glass", "glassT < 7"),
+    g("SWE50", "Wedge, purple stripe, 8 mm glass", "(glassT >= 7 && glassT < 9) || (glassT >= 10.9 && glassT < 11.6)"),
+    g("SWE55", "Wedge, red stripe, 10 mm glass", "glassT >= 9 && glassT < 10.9"),
+    g("SWE35", "Wedge, brown stripe, 12 mm glass", "glassT >= 11.6 && glassT < 13.5"),
+    g("SWL15", "Wedge both sides, 15 mm glass", "glassT >= 13.5", "2"),
+  ];
+}
+
 function ends(param: string): string {
   return `sectionLength - (isFirstSection ? ${param} / 2 : 0) - (isLastSection ? ${param} / 2 : 0)`;
 }
@@ -53,6 +71,18 @@ function plates(): Rule[] {
     { id: "plate-same", scope: "run", group: "hardware", productFrom: "inlinePlate", description: "Base plate", qty: "posts", when: 'inlinePlate != "NONE" && inlinePlate == cornerPlate', unit: "each" },
     { id: "plate-inline", scope: "run", group: "hardware", productFrom: "inlinePlate", description: "Base plate", qty: "posts - corners", when: 'inlinePlate != "NONE" && inlinePlate != cornerPlate && (posts - corners) > 0', unit: "each" },
     { id: "plate-corner", scope: "run", group: "hardware", productFrom: "cornerPlate", description: "Corner base plate", qty: "corners", when: 'cornerPlate != "NONE" && cornerPlate != inlinePlate && corners > 0', unit: "each" },
+    // Matt (12 Dec 2026): into concrete is always chemset. Face fix: 2 studs per post. Top fix: one per plate hole (2 or 4).
+    // Unex epoxy page: 1 cartridge does about 40 M10 studs (assumed for TEC5), 2 nozzles per cartridge.
+    { id: "chem-cartridge", scope: "run", group: "hardware", code: "TEC5", description: "Chemset: Epcon G5 Xtrem 600 ml epoxy cartridge, M10 studs into concrete", qty: "ceil(plateStuds * posts / 40)", when: 'fixing == "top" && substrate == "concrete" && inlinePlate != "NONE"', unit: "each", notes: "Studs = plate holes x posts. About 40 studs per cartridge (assumed)." },
+    { id: "chem-nozzle", scope: "run", group: "hardware", code: "TEN2", description: "Chemset mixing nozzle (TEC2/3/5)", qty: "2 * ceil(plateStuds * posts / 40)", when: 'fixing == "top" && substrate == "concrete" && inlinePlate != "NONE"', unit: "each" },
+    { id: "chem-cartridge-face", scope: "run", group: "hardware", code: "TEC5", description: "Chemset: Epcon G5 Xtrem 600 ml epoxy cartridge, M10 studs into concrete", qty: "ceil(2 * posts / 40)", when: 'fixing == "face" && substrate == "concrete"', unit: "each", notes: "Face fix: 2 studs per post (Matt). About 40 studs per cartridge (assumed)." },
+    { id: "chem-nozzle-face", scope: "run", group: "hardware", code: "TEN2", description: "Chemset mixing nozzle (TEC2/3/5)", qty: "2 * ceil(2 * posts / 40)", when: 'fixing == "face" && substrate == "concrete"', unit: "each" },
+    // Unex NZBAL-B12.0 side fixed post connections: the post foot is closed with a blank (5 mm drain hole).
+    { id: "blank-vam", scope: "run", group: "hardware", code: "VAM", description: "Post blank (side fixed, 5 mm drain hole)", qty: "posts", when: 'fixing == "face" && inlinePlate == "NONE" && postProfile == "VPM2"', unit: "each", notes: "Unex side fixed post connections: VAM blank, 2 x FV10-19.T1." },
+    { id: "blank-vap", scope: "run", group: "hardware", code: "VAP", description: "Post blank (side fixed, 5 mm drain hole)", qty: "posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "VPH2" || postProfile == "VPE")', unit: "each", notes: "Unex side fixed post connections and DKF page: VAP blank for VPH2 and VPE, 2 x FV10-19.T1." },
+    { id: "blank-vap-screw", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "10G x 1in CSK self tapper (Anzor), post blank", qty: "2 * posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "VPM2" || postProfile == "VPH2" || postProfile == "VPE")', unit: "each" },
+    { id: "blank-aaps", scope: "run", group: "hardware", code: "AAPS", description: "Post blank (side mounted recess post, carries the AIA insert)", qty: "posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "APS" || postProfile == "APS2")', unit: "each", notes: "Unex p165: AAPS must be fixed with 4 screws. Mill two 5 x 5 drain slots in the post webbing at blank level." },
+    { id: "blank-aaps-screw", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "10G x 1in CSK self tapper (Anzor), AAPS post blank (4 per blank)", qty: "4 * posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "APS" || postProfile == "APS2")', unit: "each" },
   ];
 }
 
@@ -67,7 +97,7 @@ const ascot: SystemDef = {
   summary: "Square balusters in a punched rail between posts. 115 mm centres, pattern centred so both end gaps match.",
   decisionNotes: "Quote 13158 v2 is the workshop check. Bottom rail and the AIR clip are the clear gap between posts. The cap is one length, 20 mm off each building. The top rail is 19 mm off each building. The post is the FFL height, minus 26 mm for the cap, plus 210 mm below FFL on a face fix. Baluster length is height minus 68 mm, minus 24 mm, minus 23 mm. The 23 mm is the remainder on that sheet, not a labeled profile size.",
   sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
-  defaults: { heightMm: 1000, gapMm: 115, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+  defaults: { heightMm: 1000, gapMm: 115, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
   parameters: {
     ...POST_PARAMS,
     bottomDeduct: 130,
@@ -127,16 +157,15 @@ const avon: SystemDef = {
   postless: false,
   usesGlass: true,
   summary: "Framed glass. Bottom rail and glazing bead between posts. Glass height depends on the top rail.",
-  decisionNotes: "Glass height follows V6, not the supplier sheet: PRR is H − 86, VRE H − 105, VRR H − 119. Bottom rail is bay − 61 face fix and bay − 90 top fix. PZT is bay − 42 internal and bay + 18 at the run ends. On stairs the glass is a parallelogram: width along the slope, height vertical.",
+  decisionNotes: "Glass height from the Unex VD.25.06T geometry (Matt, 12 Dec): H is the post top above FFL; the glass goes 7 into the top rail above the post top and 7 into the 28 mm VRL2 lower rail, which sits at the underspace (88 Unex nominal). Glass = H − underspace − 14 (898 at 1000), whatever the cap. Glass width: 20 mm gap from each post face to the glass (filled by the AIR infill in the rails), less 2 mm clearance (Matt, 12 Dec). Bottom rail is bay − 61 face fix and bay − 90 top fix. PZT is bay − 42 internal and bay + 18 at the run ends. On stairs the glass is a parallelogram: width along the slope, height vertical.",
   sharedBlocks: ["posted-cap-40", "post-family", "glazing-inner-end", "base-plate-matrix"],
-  defaults: { heightMm: 1000, gapMm: 0, fixing: "face", posts: 5, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "06CLTGH", glassThicknessMm: 6, substrate: "concrete", finishGroup: "PC1" },
-  parameters: { ...POST_PARAMS, bottomDeductFace: 61, bottomDeductTop: 90, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 60, glassHeightDrop: 86 },
-  glassHeightByCap: { PRR: 86, VRE: 105, VRR: 119 },
+  defaults: { heightMm: 1000, gapMm: 0, fixing: "face", posts: 5, wallEnds: 0, plaMm: 200, capProfile: "VRR", postProfile: "VPH2", glassCode: "06CLTGH", glassThicknessMm: 6, substrate: "concrete", finishGroup: "PC1" },
+  parameters: { ...POST_PARAMS, bottomDeductFace: 61, bottomDeductTop: 90, innerDeduct: 42, innerEndAdd: 18, underspace: 88, glassBite: 7, lowerRailHeight: 28, glassSideGap: 20, glassClearance: 2 },
   rules: [
     { id: "avon-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
-    { id: "avon-bottom", scope: "bay", group: "cut", code: "VRL3", description: "Bottom rail", qty: "1", length: 'bay - (fixing == "face" ? bottomDeductFace : bottomDeductTop)', unit: "mm", role: "bottomRail", exportAs: "bottomRail" },
+    { id: "avon-bottom", scope: "bay", group: "cut", code: "VRL2", description: "Lower rail", qty: "1", length: 'bay - (fixing == "face" ? bottomDeductFace : bottomDeductTop)', unit: "mm", role: "bottomRail", exportAs: "bottomRail" },
     { id: "avon-pzt", scope: "bay", group: "cut", code: "PZT", description: "Glazing inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", exportAs: "topInner" },
-    { id: "avon-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane", qty: "1", width: "bottomRail - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
+    { id: "avon-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane", qty: "1", width: "bay - postAlong - 2 * glassSideGap - glassClearance", height: "H - underspace - lowerRailHeight + 2 * glassBite", unit: "pane", draw: "glass", notes: "Post top H above FFL. Glass top 7 above the post top (into the top rail), glass bottom 7 down into the VRL2 at the underspace." },
     { id: "avon-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
     { id: "avon-air", scope: "bay", group: "hardware", code: "AIR", description: "Infill clip", qty: "2", unit: "each" },
     ...plates(),
@@ -145,14 +174,16 @@ const avon: SystemDef = {
     { id: "avon-washer10", scope: "run", group: "hardware", code: "WASHER-M10", description: "M10 washer", qty: "2 * posts", when: 'fixing == "top"', unit: "each" },
     { id: "avon-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
     { id: "avon-washer8", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
-    { id: "avon-grub", scope: "run", group: "hardware", code: "ANGG", description: "Grub screw", qty: "2 * panelCount", unit: "each" },
+    { id: "avon-ang", scope: "run", group: "hardware", code: "ANG", description: "Lower rail connector", qty: "2 * panelCount", unit: "each", notes: "Unex AS.25.06T: ANG connector each end of the lower rail, 2 x FT10-32.T1 screws into the post." },
+    { id: "avon-sbh", scope: "run", group: "hardware", code: "SBH", description: "Setting block, 30 mm from the lower rail ends", qty: "2 * panelCount", unit: "each" },
     { id: "avon-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
-    { id: "avon-wedge", scope: "run", group: "hardware", code: "SWL6", description: "Wedge, 6 mm glass", qty: "sumBottomRail / 1000", unit: "m" },
-    { id: "avon-seal", scope: "run", group: "hardware", code: "SRG40", description: "Retained back seal", qty: "sumBottomRail / 1000", unit: "m" },
+    { id: "avon-end-rivet", scope: "run", group: "hardware", code: "FS4-6", description: "Rivet, end cap (one side of the top rail only)", qty: "endCaps", when: "endCaps > 0", unit: "each", notes: "Unex p191-192: 1 x FS4-6 per end cap, one side only, or glue." },
+    ...glazingSeals("avon", "sumBottomRail / 1000", "lower rail"),
     { id: "avon-srd", scope: "run", group: "hardware", code: "SRD", description: "Retained double seal", qty: "2 * sumTopInner / 1000", unit: "m", notes: "V6 was about 4% under 2 × the PZT length on the worked example." },
-    { id: "avon-edge", scope: "run", group: "edgework", code: "EWORK-FP", description: "Flat polish, two vertical edges", qty: "2 * (H - glassHeightDrop) * panelCount / 1000", unit: "m" },
-    { id: "avon-8g", scope: "run", group: "hardware", code: "SCREW-8G-PAN", description: "8G pan screw", qty: "4 * panelCount", unit: "each" },
-    { id: "avon-10g", scope: "run", group: "hardware", code: "SCREW-10G-PAN", description: "10G pan screw", qty: "4 * panelCount", unit: "each" },
+    { id: "avon-edge", scope: "run", group: "edgework", code: "EWORK-FP", description: "Flat polish, two vertical edges", qty: "2 * (H - underspace - lowerRailHeight + 2 * glassBite) * panelCount / 1000", unit: "m" },
+    { id: "avon-fv10", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "Screw, inner top rail to post (drill 5.5)", qty: "4 * posts", unit: "each", notes: "Unex AS.25.06T: 4 per post." },
+    { id: "avon-rivet", scope: "bay", group: "hardware", code: "FS4-4", description: "Rivet, inner rail to top rail (pair within 150 of each panel end, 1000 max between)", qty: "2 * (1 + max(1, ceil((bay - 300) / 1000)))", unit: "each", notes: "Unex AS.25.06T: FS4-4, drill 3.3. Add a pair either side of any top rail joint." },
+    { id: "avon-10g", scope: "run", group: "hardware", code: "SCREW-10G-PAN", description: "10G pan screw (FT10-32.T1, connectors to posts)", qty: "4 * panelCount", unit: "each" },
     { id: "avon-polish-l", scope: "run", group: "milling", code: "POLISH-L", description: "Polish left edge", qty: "panelCount", unit: "each" },
     { id: "avon-polish-r", scope: "run", group: "milling", code: "POLISH-R", description: "Polish right edge", qty: "panelCount", unit: "each" },
     { id: "avon-drill-bot", scope: "run", group: "milling", code: "DRILL-HOLE-BOT", description: "Drill bottom rail", qty: "4 * panelCount", unit: "each" },
@@ -204,7 +235,7 @@ const siena: SystemDef = {
   summary: "Glass runs up into the top rail and is held by bubble rubber. Unex spelling is Siena; V6 said Sienna.",
   decisionNotes: "Glass height defaults to the V6 figure H − 86, which includes the bite into the top rail. Width is bay − 56. Bubble rubber (SRD) is 2 × the inner top rail. Post length for the recess posts is H + the post-length adjustment — confirm.",
   sharedBlocks: ["posted-cap-40", "glazing-inner-end", "base-plate-matrix"],
-  defaults: { heightMm: 1000, gapMm: 0, fixing: "face", posts: 4, wallEnds: 0, plaMm: 0, capProfile: "PRR", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
+  defaults: { heightMm: 1000, gapMm: 0, fixing: "face", posts: 4, wallEnds: 0, plaMm: 0, capProfile: "VRR", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
   parameters: { ...POST_PARAMS, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 56, glassHeightDrop: 86 },
   rules: [
     { id: "siena-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
@@ -212,8 +243,7 @@ const siena: SystemDef = {
     { id: "siena-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, into the top rail", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
     { id: "siena-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
     { id: "siena-srd", scope: "run", group: "hardware", code: "SRD", description: "Bubble rubber, both sides of the glass", qty: "2 * sumTopInner / 1000", unit: "m" },
-    { id: "siena-srg", scope: "run", group: "hardware", code: "SRG40", description: "Back seal at the posts", qty: "posts * H / 1000", unit: "m", notes: "Per metre of post recess. Confirm the both-sides count." },
-    { id: "siena-wedge", scope: "run", group: "hardware", code: "SWL8", description: "Wedge, 8 mm glass", qty: "posts * H / 1000", unit: "m" },
+    ...glazingSeals("siena", "posts * H / 1000", "post recess"),
     ...plates(),
     { id: "siena-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
     { id: "siena-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "10 * panelCount", unit: "min", notes: "Placeholder, same minutes as Avon. Not a V6 fit for Siena." },
@@ -229,18 +259,24 @@ const spectra: SystemDef = {
   postless: false,
   usesGlass: true,
   summary: "Glass with a gap under the top rail. The top rail has an infill; the glass does not run up into it.",
-  decisionNotes: "Glass height defaults to V6 H − 196. An AIR infill is generated for the top rail because that is the Spectra detail; V6 did not count a horizontal AIR piece. DRH length reuses the glazing-rail end formula — confirm for Spectra.",
+  decisionNotes: "Glass goes into the post recess both sides (Unex glazing cover past the post face: APS 7.5, APE/APR2/APQ2 10.5, less 2 mm clearance), no bottom rail, gap under the top rail (Matt, 12 Dec). Glass height per Unex VD.40.06T from the post top: H − underspace (88) − top space (90, Matt; Unex 99) − 2 mm clearance = 820 at 1000, replacing V6 H − 196. An AIR infill is generated for the top rail because that is the Spectra detail; V6 did not count a horizontal AIR piece. DRH length reuses the glazing-rail end formula — confirm for Spectra. Parts per Unex AS.40.06T: AIR infill and AIA insert in the post recess (above and below the glass), AKS2 bracket, SRG70/SRG40 + SWE wedge, FS4-4 rivets, FV10-19 screws. Setting blocks come from the Chapter 5 table (not yet sent).",
   sharedBlocks: ["posted-cap-40", "base-plate-matrix"],
   defaults: { heightMm: 1030, gapMm: 0, fixing: "top", posts: 3, wallEnds: 0, plaMm: 0, capProfile: "VRE", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
-  parameters: { ...POST_PARAMS, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 56, glassHeightDrop: 196 },
+  parameters: { ...POST_PARAMS, innerDeduct: 42, innerEndAdd: 18, underspace: 88, topSpace: 90, glassClearance: 2, glazingCover: 10.5, glazingCoverAps: 7.5 },
   rules: [
     { id: "spectra-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
     { id: "spectra-drh", scope: "bay", group: "cut", code: "DRH", description: "Inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", notes: "Length formula copied from the Avon/Siena glazing rail. Confirm." },
-    { id: "spectra-air", scope: "section", group: "cut", code: "AIR", description: "Top-rail infill", qty: "1", length: CAP_LEN, unit: "mm", notes: "Added because Spectra has an infill and a gap. V6 did not list this piece." },
-    { id: "spectra-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, gap under the top rail", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
+    { id: "spectra-air", scope: "bay", group: "cut", code: "AIR", description: "Infill in the post recess above the glass", qty: "2", length: "topSpace - 1", unit: "mm", notes: "Unex VD.40.06T: insert length top ILT = T - 1 (Unex 98 at T 99; 89 at our 90). Some corner posts 3 less (VAPU)." },
+    { id: "spectra-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, gap under the top rail", qty: "1", width: 'bay - postAlong + 2 * (postProfile == "APS" ? glazingCoverAps : glazingCover) - glassClearance', height: "H - underspace - topSpace - glassClearance", unit: "pane", draw: "glass", notes: "Unex VD.40.06T: H is the post top above FFL; glass stops topSpace under the post top (Unex 99; Matt 12 Dec: use 90 for margin) and stands on the AIA at the underspace (88), less 2 mm glassClearance so it drops in (Matt, 12 Dec). 820 at 1000." },
     { id: "spectra-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
     ...plates(),
+    { id: "spectra-aia", scope: "bay", group: "cut", code: "AIA", description: "Insert under the glass in the post recess, carries the glass to the base plate", qty: "2", length: "underspace - 18", unit: "mm", notes: "Unex VD.40.06T: insert length lower ILL = U - 18 = 70 (underspace 88)." },
+    { id: "spectra-aks", scope: "bay", group: "hardware", code: "AKS2", description: "Glass support bracket, press fit on the AIA insert", qty: "2", unit: "each" },
+    ...glazingSeals("spectra", "2 * panelCount * (H - underspace - topSpace - glassClearance) / 1000", "post recess"),
+    { id: "spectra-fv10", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "Screw, inner top rail to post (drill 5.5)", qty: "4 * posts", unit: "each", notes: "Unex AS.40.06T: 4 per post." },
+    { id: "spectra-rivet", scope: "bay", group: "hardware", code: "FS4-4", description: "Rivet, inner rail to top rail (pair within 150 of each panel end, 1000 max between)", qty: "2 * (1 + max(1, ceil((bay - 300) / 1000)))", unit: "each", notes: "Unex AS.40.06T: FS4-4, drill 3.3. Add a pair either side of any top rail joint." },
     { id: "spectra-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
+    { id: "spectra-end-rivet", scope: "run", group: "hardware", code: "FS4-6", description: "Rivet, end cap (one side of the top rail only)", qty: "endCaps", when: "endCaps > 0", unit: "each", notes: "Unex p191-192: 1 x FS4-6 per end cap, one side only, or glue." },
     { id: "spectra-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "20 * panelCount", unit: "min" },
   ],
 };
@@ -256,7 +292,7 @@ const windsor: SystemDef = {
   summary: "Balusters with a mid-rail adaptor. Punched at 115 mm like Ascot. Bottom rail defaults to bay − 90.",
   decisionNotes: "Baluster length uses the Ascot H − 117 figure and is marked partial. The three V6 Windsor checks did not match the punched-hole count (end gap 102 mm).",
   sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
-  defaults: { heightMm: 1100, gapMm: 115, fixing: "top", posts: 5, wallEnds: 0, plaMm: 0, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+  defaults: { heightMm: 1100, gapMm: 115, fixing: "top", posts: 5, wallEnds: 0, plaMm: 0, capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
   parameters: {
     ...POST_PARAMS,
     bottomDeduct: 90,
@@ -320,7 +356,7 @@ const keston: SystemDef = {
   summary: "40 × 16 mm fins between posts, with a smaller gap under the bottom rail.",
   decisionNotes: "Fin count uses the equal-gap rule. Fin cut length is not confirmed, so no fin bars are generated — only the count, as a note.",
   sharedBlocks: ["posted-cap-40", "post-family", "equal-gap-count", "base-plate-matrix"],
-  defaults: { heightMm: 1030, gapMm: 100, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+  defaults: { heightMm: 1030, gapMm: 100, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
   parameters: { ...POST_PARAMS, endGapMin: 55, endGapMax: 100, postWidthForCount: 50 },
   rules: [
     { id: "kes-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
@@ -402,7 +438,7 @@ const safa: SystemDef = {
     posts: 0,
     wallEnds: 0,
     plaMm: 0,
-    capProfile: "PRR",
+    capProfile: "VRR",
     postProfile: "VPH2",
     glassCode: "",
     glassThicknessMm: 0,

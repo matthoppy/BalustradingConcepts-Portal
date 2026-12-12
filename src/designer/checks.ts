@@ -1,4 +1,6 @@
 import { evenSlatCount, evenSlatGap, punchedCount, punchedEndGap } from "./formula";
+import { spanMax } from "./spans";
+import { fixingMax } from "./fixings";
 import { stairOpening, type ResolvedSegment } from "./stairs";
 import type { BarrierRule, BayDrawing, DesignInput, DesignWarning, SystemDef } from "./types";
 
@@ -302,5 +304,23 @@ export function complianceWarnings(
     });
   }
 
+  // Unex maximum post centres (S max): the lesser of the style and the fixing specification.
+  if (input.loadingClass) {
+    const span = spanMax(system.code, input);
+    const fix = fixingMax(input);
+    const limits = [span, fix].filter((r): r is Extract<typeof r, { ok: true }> => r.ok);
+    for (const r of [span, fix]) if (!r.ok && r.reason !== "no table") warnings.push({ severity: r.reason.includes("does not allow") ? "warning" : "info", code: "post-centres", message: r.reason });
+    if (limits.length > 0) {
+      const gov = limits.reduce((m, r) => (r.maxMm < m.maxMm ? r : m));
+      const widest = Math.max(0, ...bays.map((bay) => bay.widthMm * Math.cos((bay.pitchDeg * Math.PI) / 180)));
+      const both = limits.length === 2 ? ` Style ${span.ok ? span.maxMm : "-"} mm, fixing ${fix.ok ? fix.maxMm : "-"} mm; the lesser governs.` : "";
+      const missing = !fix.ok && fix.reason === "no table" ? " Choose the fixing to check it too." : !span.ok && span.reason === "no table" ? " There is no style table for this system yet." : "";
+      if (widest > gov.maxMm + 0.5) {
+        warnings.push({ severity: "warning", code: "post-centres", message: `Post centres up to ${Math.round(widest)} mm exceed the Unex ${gov.spec} maximum of ${gov.maxMm} mm (${gov.note}).${both}${missing} Add posts or change the fixing. Warning only.` });
+      } else {
+        warnings.push({ severity: "info", code: "post-centres", message: `Post centres are within the Unex ${gov.spec} maximum of ${gov.maxMm} mm (${gov.note}).${both}${missing}` });
+      }
+    }
+  }
   return warnings;
 }

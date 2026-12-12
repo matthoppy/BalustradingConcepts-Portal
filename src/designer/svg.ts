@@ -66,6 +66,12 @@ export function renderElevation(model: DrawingModel): string {
     minRise = Math.min(minRise, cursor);
     maxRise = Math.max(maxRise, cursor);
   }
+  // Split posts at a deck-edge corner: the elevation opens a gap for the corner between them.
+  const firstInset = model.sections[0]?.insetStartMm ?? 0;
+  model.sections.forEach((section, index) => {
+    horizontal += cornerGap(model, index);
+  });
+  horizontal += firstInset + (model.sections[model.sections.length - 1]?.insetEndMm ?? 0);
   if (horizontal <= 0) horizontal = 1;
   const font = Math.max(18, Math.round(Math.max(horizontal, 1800) / 46));
   const pitched = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
@@ -108,13 +114,23 @@ export function renderElevation(model: DrawingModel): string {
   // Drawn last so no dimension line crosses them.
   const topChips: string[] = [];
 
-  ground.push(structure(ctx, pitched, padLeft));
+  ground.push(structure(ctx, pitched, padLeft + firstInset));
 
-  let x = padLeft;
+  let x = padLeft + firstInset;
   let yRise = 0;
   let postIndex = 0;
-  const dimRowTop = yOf(maxRise, capTop) - font * 1.6;
+  // Clear of the post tags, which sit just above the cap.
+  const dimRowTop = yOf(maxRise, capTop) - font * 2.4;
   model.sections.forEach((section, sectionIndex) => {
+    const gap = cornerGap(model, sectionIndex);
+    if (gap > 0 && !model.bare) {
+      // The previous face's own corner post, then the corner itself.
+      if (!model.postless) {
+        postIndex += 1;
+        postLayer.push(postShape(ctx, x, yRise, postIndex, model.sections[sectionIndex - 1]!.pitchDeg));
+      }
+      x += gap;
+    }
     const x0 = x;
     const x1 = x + section.horizontalMm;
     const y0 = yRise;
@@ -182,7 +198,7 @@ export function renderElevation(model: DrawingModel): string {
         endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: c1.x - ctx.capH * sin, low: c1.x }, end: { high: e.x - ctx.capH * sin, low: e.x } }));
       }
       if (!top) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
-      bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
+      if (model.bottomRail !== false) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
       if (section.topRakeOption && !model.bare) {
         // Tap the top over a landing to switch it between level and following the stair.
         const on = !!top;
@@ -201,7 +217,7 @@ export function renderElevation(model: DrawingModel): string {
           : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, "Level top", attrs, "middle", 0, true));
       }
       const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
-      dims.push(sectionDim(ctx, section, sectionIndex, x0, x1, dimRowTop - font * 1.9 + row));
+      dims.push(sectionDim(ctx, section, sectionIndex, x0 - (section.insetStartMm ?? 0), x1 + (section.insetEndMm ?? 0), dimRowTop - font * 1.9 + row));
       if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1, structureDrop));
       dims.push(stairDims(ctx, section, sectionIndex, x0, y0));
       if (section.bays.length > 1) bayDims(ctx, dims, section, sectionIndex, x0, x1, y0, y1, structureDrop);
@@ -308,7 +324,8 @@ export function renderPlan(model: DrawingModel): string {
   let heading = 0;
   model.sections.forEach((section) => {
     const last = pts[pts.length - 1]!;
-    pts.push({ x: last.x + Math.cos(heading) * section.horizontalMm, y: last.y + Math.sin(heading) * section.horizontalMm });
+    const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+    pts.push({ x: last.x + Math.cos(heading) * edge, y: last.y + Math.sin(heading) * edge });
     if (section.cornerAfter) heading -= ((section.cornerDeg ?? 90) * Math.PI) / 180;
   });
   const xs = pts.map((p) => p.x);
@@ -345,7 +362,8 @@ export function renderPlan(model: DrawingModel): string {
     const attrs: Record<string, string> = editable
       ? { "data-edit": "length", "data-section": String(index), "data-value": String(Math.round(section.typedLengthMm ?? section.lengthMm)) }
       : {};
-    out.push(planChip(ctxFont, mx + nx * off, my + ny * off, `${Math.round(section.horizontalMm)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`, attrs));
+    const shown = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+    out.push(planChip(ctxFont, mx + nx * off, my + ny * off, `${Math.round(shown)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`, attrs));
     if (section.cornerAfter) {
       const deg = section.cornerDeg ?? 90;
       out.push(
@@ -408,12 +426,16 @@ function structure(ctx: Ctx, pitched: boolean, origin: number): string {
   const base = model.baseAboveMm ?? 0;
   const depth = 220;
   model.sections.forEach((section, index) => {
+    x += cornerGap(model, index);
     const x0 = x;
     const x1 = x + section.horizontalMm;
     const y0 = rise;
     const y1 = rise + section.riseMm;
     const raked = Math.abs(section.pitchDeg) > 0.5;
     const extend = endExtension(model, section, index);
+    // A deck-edge length: the deck runs on past the posts to the corner or the house.
+    const d0 = x0 - (section.insetStartMm ?? 0);
+    const d1 = x1 + (section.insetEndMm ?? 0);
     const xEnd = x1 + extend.dx;
     const yEnd = y1 + extend.dy;
     if (raked && slab) {
@@ -426,17 +448,25 @@ function structure(ctx: Ctx, pitched: boolean, origin: number): string {
     } else if (slab) {
       out.push(band(x0, y0, x1, y1, base, base - 160, yOf, "hatch"));
     } else if ((model.faceDownMm ?? 0) > 0 && !pitched) {
-      out.push(deck(ctx, x0, x1, y0));
+      out.push(deck(ctx, d0, d1, y0));
     } else {
       const board = model.deckingMm ?? 32;
       out.push(band(x0, y0, x1, y1, base, base - board, yOf, "timber"));
     }
-    if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(ctx, x0 - font * 1.1, y0));
-    if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(ctx, x1, y1));
+    if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(ctx, d0 - font * 1.1, y0));
+    if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(ctx, d1, y1));
     x = x1;
     rise = y1;
   });
   return out.join("\n  ");
+}
+
+/** The run opened up at a split-post corner: the previous face's set-back plus this face's. */
+function cornerGap(model: DrawingModel, index: number): number {
+  if (index === 0) return 0;
+  const prev = model.sections[index - 1]!;
+  if (!prev.cornerAfter) return 0;
+  return (prev.insetEndMm ?? 0) + (model.sections[index]!.insetStartMm ?? 0);
 }
 
 function deck(ctx: Ctx, x0: number, x1: number, rise: number): string {
@@ -888,8 +918,9 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const gap = Math.round(underGap);
   const chips: string[] = [];
   const chipY = y + font * 2.9;
-  chips.push(chip(ctx, x, chipY, `${gap} mm under bottom rail`, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
-  let chipX = x + textWidth(`${gap} mm under bottom rail`, font) + font * 2;
+  const gapText = `${gap} mm under ${model.bottomRail === false ? "the glass" : "bottom rail"}`;
+  chips.push(chip(ctx, x, chipY, gapText, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
+  let chipX = x + textWidth(gapText, font) + font * 2;
   if (base > 0) {
     const text = `${Math.round(base)} mm stringer above pitch line`;
     chips.push(chip(ctx, chipX, chipY, text, { "data-edit": "base", "data-value": String(base) }, "start"));
@@ -997,4 +1028,272 @@ function n(value: number): string {
 
 function xml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+type P3 = { x: number; y: number; z: number };
+
+/**
+ * A 3D view of the run from above, so returns and corners read at a glance. Built from the
+ * same drawing model as the elevation and plan: posts, glass or balusters, rails and cap.
+ */
+export function render3d(model: DrawingModel): string {
+  if (model.bare || model.sections.length === 0) return "";
+  if (!model.sections.some((section) => section.cornerAfter)) return "";
+  const coat = model.colourHex ?? "#2f3a42";
+  const base = model.baseAboveMm ?? 0;
+  const postTop = model.postTopMm ?? model.heightMm;
+  const capTop = model.capTopMm ?? postTop + 26;
+  const capH = 30;
+  const capW = 64;
+  const postW = model.postWidthMm ?? 50;
+  const under = model.underspaceMm ?? 68;
+  const railH = 28;
+  const down = model.faceDownMm ? Math.min(model.faceDownMm, 260) : 0;
+  const fascia = Math.max(down, 180);
+  // Walk the plan in 3D: x and y in plan, z up.
+  const runs: Array<{ a: P3; b: P3; ux: number; uy: number; section: SectionDrawing }> = [];
+  let heading = 0;
+  let at: P3 = { x: 0, y: 0, z: 0 };
+  for (const section of model.sections) {
+    const ux = Math.cos(heading);
+    const uy = Math.sin(heading);
+    const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+    const b = { x: at.x + ux * edge, y: at.y + uy * edge, z: at.z + section.riseMm };
+    runs.push({ a: at, b, ux, uy, section });
+    at = b;
+    if (section.cornerAfter) heading -= ((section.cornerDeg ?? 90) * Math.PI) / 180;
+  }
+  // View from the side most of the run faces, so the returns are seen from the front.
+  let sumNx = 0;
+  let sumNy = 0;
+  for (const r of runs) {
+    sumNx += -r.uy * r.section.horizontalMm;
+    sumNy += r.ux * r.section.horizontalMm;
+  }
+  const view = Math.atan2(sumNy, sumNx) + Math.PI;
+  const turn = -view - Math.PI / 4;
+  const ct = Math.cos(turn);
+  const st = Math.sin(turn);
+  const rot = (p: P3): P3 => ({ x: p.x * ct - p.y * st, y: p.x * st + p.y * ct, z: p.z });
+  const c30 = Math.cos(Math.PI / 6);
+  const s30 = 0.5;
+  // Nearer to the viewer is larger x + y after the turn.
+  const proj = (p: P3) => {
+    const q = rot(p);
+    return { sx: (q.x - q.y) * c30, sy: (q.x + q.y) * s30 - q.z, depth: q.x + q.y };
+  };
+  const faces: Array<{ depth: number; svg: string }> = [];
+  const poly = (pts: P3[], cls: string, bias = 0) => {
+    const ps = pts.map(proj);
+    const depth = ps.reduce((sum, p) => sum + p.depth, 0) / ps.length + bias;
+    faces.push({ depth, svg: `<polygon class="${cls}" points="${ps.map((p) => `${n(p.sx)},${n(p.sy)}`).join(" ")}" />` });
+  };
+  const lerp = (a: P3, b: P3, t: number): P3 => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
+  const up = (p: P3, dz: number): P3 => ({ x: p.x, y: p.y, z: p.z + dz });
+  const off = (p: P3, nx: number, ny: number, d: number): P3 => ({ x: p.x + nx * d, y: p.y + ny * d, z: p.z });
+  // A box between two plan points, w wide across, from z0 to z1 above the points.
+  const box = (a: P3, b: P3, w: number, z0: number, z1: number, cls: string, bias = 0) => {
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const c = [off(a, nx, ny, -w / 2), off(b, nx, ny, -w / 2), off(b, nx, ny, w / 2), off(a, nx, ny, w / 2)];
+    const lo = c.map((p) => up(p, z0));
+    const hi = c.map((p) => up(p, z1));
+    const sides: P3[][] = [
+      [lo[0]!, lo[1]!, hi[1]!, hi[0]!],
+      [lo[1]!, lo[2]!, hi[2]!, hi[1]!],
+      [lo[2]!, lo[3]!, hi[3]!, hi[2]!],
+      [lo[3]!, lo[0]!, hi[0]!, hi[3]!],
+    ];
+    // Only the faces turned towards the viewer.
+    for (const face of sides) {
+      const mid = lerp(face[0]!, face[1]!, 0.5);
+      const centre = lerp(lerp(lo[0]!, lo[2]!, 0.5), mid, 0);
+      const outward = rot({ x: mid.x - centre.x, y: mid.y - centre.y, z: 0 });
+      if (outward.x + outward.y > 0.001) poly(face, `${cls} side`, bias);
+    }
+    poly(hi, `${cls} top`, bias + 0.5);
+  };
+  // The deck is on the side of the run towards the middle of the shape.
+  const ends = runs.flatMap((r) => [r.a, r.b]);
+  const mid = { x: ends.reduce((s, p) => s + p.x, 0) / ends.length, y: ends.reduce((s, p) => s + p.y, 0) / ends.length };
+  const flat = runs.every((r) => Math.abs(r.section.riseMm) < 1);
+  if (flat && runs.length > 1) {
+    // Close the shape for the deck surface.
+    const ring = [runs[0]!.a, ...runs.map((r) => r.b)];
+    poly(ring, "deck", -1e9);
+  }
+  const capRuns: Array<{ index: number; nx: number; ny: number; dirx: number; diry: number; shift: number; start: P3; end: P3 }> = [];
+  for (const r of runs) {
+    const { a, b, section } = r;
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    // Deck edge: the fascia under the line, and a strip of deck on the inside.
+    let nx = -r.uy;
+    let ny = r.ux;
+    const m = lerp(a, b, 0.5);
+    if ((mid.x - m.x) * nx + (mid.y - m.y) * ny < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    // A run whose outside faces away is seen over the deck, so its fascia and post feet are hidden.
+    const outward = rot({ x: -nx, y: -ny, z: 0 });
+    const facing = outward.x + outward.y > 0;
+    // Face-fixed posts go down the fascia on every face; seen over the deck the fascia is drawn too, so they read as fixed.
+    if (facing || down > 0) poly([a, b, up(b, -fascia), up(a, -fascia)], "fascia", -2e9);
+    if (!flat || runs.length < 2) poly([a, b, off(b, nx, ny, 900), off(a, nx, ny, 900)], "deck", -400);
+    if (model.bare) continue;
+    let along = 0;
+    const slopeLen = section.lengthMm || len;
+    const inset0 = section.insetStartMm ?? 0;
+    // Along the rail to a point on the deck edge, past the set-back at the start.
+    // Face-fixed posts stand off the fascia, so the whole balustrade line sits just outside the deck edge.
+    const shift = model.fixing === "face" ? postW / 2 + 6 : 0;
+    const edgeAt = (d: number) => lerp(a, b, (inset0 + (d / slopeLen) * section.horizontalMm) / len);
+    const toPlan = (d: number) => off(edgeAt(d), nx, ny, -shift);
+    section.bays.forEach((bay) => {
+      const p0 = toPlan(along);
+      const p1 = toPlan(along + bay.widthMm);
+      const g0 = toPlan(along + postW / 2);
+      const g1 = toPlan(along + bay.widthMm - postW / 2);
+      if (bay.glass) {
+        poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
+      }
+      if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
+      for (const mark of bay.infill) {
+        const m = toPlan(along + mark.xMm);
+        const w = mark.widthMm || 16;
+        const dirx = (b.x - a.x) / len;
+        const diry = (b.y - a.y) / len;
+        const m0 = { x: m.x - dirx * w / 2, y: m.y - diry * w / 2, z: m.z };
+        const m1 = { x: m.x + dirx * w / 2, y: m.y + diry * w / 2, z: m.z };
+        box(m0, m1, 19, base + under + railH, base + capTop - capH, "metal3d", 3);
+      }
+      along += bay.widthMm;
+      void p0;
+      void p1;
+    });
+    // Posts at every bay end.
+    let d = 0;
+    const posts: number[] = [];
+    section.bays.forEach((bay, index) => {
+      if (index === 0 && bay.postAtStart !== false) posts.push(0);
+      d += bay.widthMm;
+      if (bay.postAtEnd !== false) posts.push(d);
+    });
+    if (model.postless) posts.length = 0;
+    const dirx = (b.x - a.x) / len;
+    const diry = (b.y - a.y) / len;
+    for (const at of posts) {
+      const c = toPlan(at);
+      const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
+      const p1 = { x: c.x + dirx * postW / 2, y: c.y + diry * postW / 2, z: c.z };
+      if (facing || down <= 0) {
+        box(p0, p1, postW, -down, base + Math.min(postTop, capTop - capH), "post3d", 4);
+      } else {
+        // Seen over the deck: the foot is behind the deck edge, so it shows faintly through it.
+        box(p0, p1, postW, -down, 0, "post3d", -1.5e9);
+        box(p0, p1, postW, 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
+      }
+    }
+    capRuns.push({ index: runs.indexOf(r), nx, ny, dirx, diry, shift, start: toPlan(-postW / 2 - 25), end: toPlan(slopeLen + postW / 2 + 25) });
+  }
+  // The cap: mitred where two faces meet, overhanging the end posts elsewhere. It is drawn in
+  // short slices so it sorts correctly against the posts under it.
+  const meet = (p: P3, d: { x: number; y: number }, q: P3, e: { x: number; y: number }): P3 => {
+    const cross = d.x * e.y - d.y * e.x;
+    if (Math.abs(cross) < 1e-9) return p;
+    const t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / cross;
+    return { x: p.x + d.x * t, y: p.y + d.y * t, z: p.z };
+  };
+  capRuns.forEach((c, i) => {
+    const run = runs[c.index]!;
+    const prev = i > 0 && runs[c.index - 1]!.section.cornerAfter ? capRuns[i - 1] : undefined;
+    const next = run.section.cornerAfter ? capRuns[i + 1] : undefined;
+    const edge = (side: number) => {
+      const o = side * capW / 2;
+      const p0 = off(c.start, c.nx, c.ny, o);
+      const p1 = off(c.end, c.nx, c.ny, o);
+      const dir = { x: c.dirx, y: c.diry };
+      const s0 = prev ? meet(p0, dir, off(prev.end, prev.nx, prev.ny, o), { x: prev.dirx, y: prev.diry }) : p0;
+      const s1 = next ? meet(p1, dir, off(next.start, next.nx, next.ny, o), { x: next.dirx, y: next.diry }) : p1;
+      return [s0, s1] as const;
+    };
+    const [i0, i1] = edge(1);
+    const [o0, o1] = edge(-1);
+    const z0 = base + capTop - capH;
+    const z1 = base + capTop;
+    const lenHere = Math.max(Math.hypot(o1.x - o0.x, o1.y - o0.y), Math.hypot(i1.x - i0.x, i1.y - i0.y));
+    const slices = Math.max(1, Math.ceil(lenHere / 120));
+    for (let k = 0; k < slices; k++) {
+      const t0 = k / slices;
+      const t1 = (k + 1) / slices;
+      const q = [lerp(o0, o1, t0), lerp(o0, o1, t1), lerp(i0, i1, t1), lerp(i0, i1, t0)];
+      const lo = q.map((p) => up(p, z0));
+      const hi = q.map((p) => up(p, z1));
+      const centre = lerp(lerp(lo[0]!, lo[2]!, 0.5), lerp(lo[1]!, lo[3]!, 0.5), 0.5);
+      const sides: P3[][] = [[lo[0]!, lo[1]!, hi[1]!, hi[0]!], [lo[2]!, lo[3]!, hi[3]!, hi[2]!]];
+      if (k === 0 && !prev) sides.push([lo[3]!, lo[0]!, hi[0]!, hi[3]!]);
+      if (k === slices - 1 && !next) sides.push([lo[1]!, lo[2]!, hi[2]!, hi[1]!]);
+      for (const face of sides) {
+        const mid = lerp(face[0]!, face[1]!, 0.5);
+        const outward = rot({ x: mid.x - centre.x, y: mid.y - centre.y, z: 0 });
+        if (outward.x + outward.y > 0.001) poly(face, "cap3d side slice", 1e9);
+      }
+      poly(hi, "cap3d top slice", 1e9 + 0.5);
+    }
+    // Outline the cap over its slices: the top, the bottom edge turned to the viewer, and square ends.
+    const line = (pts: P3[]) => {
+      const ps = pts.map(proj);
+      faces.push({ depth: 3e9, svg: `<polyline class="cap3d-edge" points="${ps.map((p) => `${n(p.sx)},${n(p.sy)}`).join(" ")}" />` });
+    };
+    line([up(o0, z1), up(o1, z1), up(i1, z1), up(i0, z1), up(o0, z1)]);
+    const midO = lerp(o0, o1, 0.5);
+    const midI = lerp(i0, i1, 0.5);
+    const outerSeen = (() => { const v = rot({ x: midO.x - midI.x, y: midO.y - midI.y, z: 0 }); return v.x + v.y > 0; })();
+    const [e0, e1] = outerSeen ? [o0, o1] : [i0, i1];
+    line([up(e0, z0), up(e1, z0)]);
+    if (!prev) { line([up(o0, z0), up(o0, z1)]); line([up(i0, z0), up(i0, z1)]); }
+    if (!next) { line([up(o1, z0), up(o1, z1)]); line([up(i1, z0), up(i1, z1)]); }
+  });
+  faces.sort((p, q) => p.depth - q.depth);
+  const all = runs.flatMap((r) => [r.a, r.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]);
+  const xs = all.map((p) => p.sx);
+  const ys = all.map((p) => p.sy);
+  const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1000);
+  const pad = size * 0.06;
+  const minX = Math.min(...xs) - pad;
+  const minY = Math.min(...ys) - pad;
+  const w = Math.max(...xs) - minX + pad;
+  const h = Math.max(...ys) - minY + pad;
+  const font = Math.max(18, Math.round(size / 40));
+  drawingCount += 1;
+  const id = `iso${drawingCount}`;
+  const stroke = n(Math.max(1, size / 1400));
+  return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="iso" viewBox="${n(minX)} ${n(minY)} ${n(w)} ${n(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="3D view of the run">
+  <style>${scoped(id, `
+    polygon { stroke-linejoin: round; }
+    .fascia { fill: #d8c7a8; stroke: #a08a6c; stroke-width: ${stroke}; }
+    .deck { fill: #eee3d0; fill-opacity: .82; stroke: #c9b79a; stroke-width: ${stroke}; }
+    .glass3d { fill: #bfe0ea; fill-opacity: .45; stroke: #6f97a8; stroke-width: ${stroke}; }
+    .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
+    .post3d.top, .metal3d.top, .cap3d.top { fill: ${mixWhite(coat, 0.35)}; }
+    .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
+    .cap3d.top.slice { stroke: ${mixWhite(coat, 0.35)}; }
+    .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
+    .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
+  </style>
+  <rect x="${n(minX)}" y="${n(minY)}" width="${n(w)}" height="${n(h)}" fill="#fbfaf7" />
+  <text class="label" x="${n(minX + font * 0.6)}" y="${n(minY + font * 1.2)}">3D view</text>
+  ${faces.map((f) => f.svg).join("\n  ")}
+</svg>`;
+}
+
+function mixWhite(hex: string, t: number): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return hex;
+  const v = parseInt(m[1]!, 16);
+  const ch = (shift: number) => Math.round(((v >> shift) & 255) * (1 - t) + 255 * t);
+  return `#${[16, 8, 0].map((s) => ch(s).toString(16).padStart(2, "0")).join("")}`;
 }

@@ -1,5 +1,5 @@
 import { FINISHES } from "../designer/form";
-import { pitchToRun, stepsToRun, TUBES, type HandrailEnd, type HandrailFamily, type HandrailInput, type HandrailResult, type HandrailRun, type TubeSize } from "../handrail/engine";
+import { HANDRAIL_DEFAULTS, pitchToRun, stepsToRun, TUBES, type HandrailEnd, type HandrailFamily, type HandrailInput, type HandrailResult, type HandrailRun, type TubeSize } from "../handrail/engine";
 import { runSvg } from "../handrail/svg";
 import type { PricedQuote } from "../pricing";
 import { esc, money } from "./html";
@@ -108,7 +108,7 @@ export function handrailPage(
       <div><label>Type</label><select name="family">${options(HANDRAIL_FAMILIES, input.family)}</select></div>
       <div><label>Tube (wall rail)</label><select name="tube">${options(TUBE_CHOICES, input.tube ?? "44")}</select><p class="help">Unex post-top connectors take 44.5 mm only.</p></div>
       <div><label>Finish</label><select name="finish">${options(FINISHES, input.finishGroup)}</select></div>
-      <div><label>Rail height, mm</label><input name="height" inputmode="numeric" value="${esc(String(input.heightMm))}"><p class="help">900 to 1000 above the floor or stair pitch line.</p></div>
+      <div><label>Top of rail, mm</label><input name="height" inputmode="numeric" value="${esc(String(input.heightMm))}"><p class="help">900 to 1000 above the floor or stair pitch line.</p></div>
       <div><label><input type="checkbox" name="install" value="1"${input.install ? " checked" : ""}> Supply and install</label><p class="help">Install is an estimate until measured.</p></div>
     </div>
     <div style="overflow-x:auto"><table><thead><tr><th></th><th>Entered as</th><th>Length, mm</th><th>Pitch, °</th><th>Risers</th><th>Rise each</th><th>Going each</th><th>Start</th><th>End</th><th>300 ext. (2 bends)</th></tr></thead>
@@ -144,7 +144,7 @@ export function handrailPage(
     ${warnings}
     <section class="card sketch">${result.runs.map((r, i) => runSvg(r, input.family, input.heightMm, `Run ${i + 1}`)).join("")}</section>
     <section class="card">
-      <p><strong>${(result.railMm / 1000).toFixed(2)} m</strong> of rail · ${result.posts} posts · ${result.brackets} brackets</p>
+      <p><strong>${(result.railMm / 1000).toFixed(2)} m</strong> of rail · ${result.posts} posts · ${result.brackets} brackets${input.family === "wall" ? ` · bracket holes at ${input.heightMm - HANDRAIL_DEFAULTS.bracketHoleDropMm} mm above the pitch line` : ""}</p>
       <table><thead><tr><th>Code</th><th>Part</th><th>Qty</th><th>Cut</th>${showCost ? "<th>Cost</th>" : ""}<th>Sell</th></tr></thead>
       <tbody>${rows}</tbody></table>
       ${missingNote}

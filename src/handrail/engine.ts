@@ -87,7 +87,7 @@ export interface HandrailInput {
   finishGroup: string;
   /** Round tube size. Wall rails only: Unex post-top connectors fit 44.5 mm. Omitted is 44.5. */
   tube?: TubeSize;
-  /** Rail height above the floor or stair pitch line, mm. */
+  /** Top of the rail above the floor or stair pitch line, mm. */
   heightMm: number;
   runs: HandrailRun[];
   /** Adds the install estimate lines. Online it is shown as "from" until measured. */
@@ -96,6 +96,11 @@ export interface HandrailInput {
 
 /** Codes and rules. Placeholders are marked; change them here when Paynes and China prices land. */
 export interface HandrailParams {
+  /**
+   * Wall bracket fixing holes sit this far below the top of the rail, so a 950 mm
+   * rail has its holes at 820 mm above the pitch line (Matt, 12 Dec 2026).
+   */
+  bracketHoleDropMm: number;
   /** Largest round rail that still counts as graspable (NZBC D1/AS1), mm. */
   maxGraspMm: number;
   /** Unex round rail used on posts. */
@@ -141,6 +146,7 @@ export interface HandrailParams {
 }
 
 export const HANDRAIL_DEFAULTS: HandrailParams = {
+  bracketHoleDropMm: 130,
   maxGraspMm: 50,
   postRoundRailCode: "LRR",
   stockMm: 6000,

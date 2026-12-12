@@ -643,7 +643,7 @@ export function jobFormHtml(opts: {
         ${field("Status", `<select name="status">${JOB_STATUSES.map((code) => `<option value="${code}" ${code === (job?.status || "lead") ? "selected" : ""}>${esc(statusLabel(code))}</option>`).join("")}</select>`)}
         ${field("Lead source", `<select name="lead_source">${options(LEAD_SOURCES.map(([code, label]) => [code, label || "—"]), job?.lead_source || "")}</select>`)}
         ${field("Salesperson", `<select name="assignee_id">${options(staffPairs, job?.assignee_id ? String(job.assignee_id) : "")}</select>`)}
-        ${field("Tags", text("tags", job?.tags ?? ""))}
+        <input type="hidden" name="tags" value="${esc(job?.tags ?? "")}"><input type="hidden" name="priority" value="${esc(job?.priority || "normal")}">
         ${field("Customer's own PO number", text("customer_ref", job?.customer_ref ?? "", 'placeholder="Optional, only if the customer gives you one"'))}
         ${field("Variation", text("variation_code", job?.variation_code ?? ""))}
         ${field("Region", text("region", region, 'placeholder="Leave blank to take it from the site"'))}

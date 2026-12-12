@@ -392,6 +392,7 @@
       { id: "avon-ang", scope: "run", group: "hardware", code: "ANG", description: "Lower rail connector", qty: "2 * panelCount", unit: "each", notes: "Unex AS.25.06T: ANG connector each end of the lower rail, 2 x FT10-32.T1 screws into the post." },
       { id: "avon-sbh", scope: "run", group: "hardware", code: "SBH", description: "Setting block, 30 mm from the lower rail ends", qty: "2 * panelCount", unit: "each" },
       { id: "avon-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
+      { id: "avon-end-rivet", scope: "run", group: "hardware", code: "FS4-6", description: "Rivet, end cap (one side of the top rail only)", qty: "endCaps", when: "endCaps > 0", unit: "each", notes: "Unex p191-192: 1 x FS4-6 per end cap, one side only, or glue." },
       ...glazingSeals("avon", "sumBottomRail / 1000", "lower rail"),
       { id: "avon-srd", scope: "run", group: "hardware", code: "SRD", description: "Retained double seal", qty: "2 * sumTopInner / 1000", unit: "m", notes: "V6 was about 4% under 2 \xD7 the PZT length on the worked example." },
       { id: "avon-edge", scope: "run", group: "edgework", code: "EWORK-FP", description: "Flat polish, two vertical edges", qty: "2 * (H - glassHeightDrop) * panelCount / 1000", unit: "m" },
@@ -487,6 +488,7 @@
       { id: "spectra-fv10", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "Screw, inner top rail to post (drill 5.5)", qty: "4 * posts", unit: "each", notes: "Unex AS.40.06T: 4 per post." },
       { id: "spectra-rivet", scope: "bay", group: "hardware", code: "FS4-4", description: "Rivet, inner rail to top rail (pair within 150 of each panel end, 1000 max between)", qty: "2 * (1 + max(1, ceil((bay - 300) / 1000)))", unit: "each", notes: "Unex AS.40.06T: FS4-4, drill 3.3. Add a pair either side of any top rail joint." },
       { id: "spectra-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
+      { id: "spectra-end-rivet", scope: "run", group: "hardware", code: "FS4-6", description: "Rivet, end cap (one side of the top rail only)", qty: "endCaps", when: "endCaps > 0", unit: "each", notes: "Unex p191-192: 1 x FS4-6 per end cap, one side only, or glue." },
       { id: "spectra-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "20 * panelCount", unit: "min" }
     ]
   };

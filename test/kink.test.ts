@@ -138,4 +138,18 @@ describe("deck edge, face fix", () => {
     const svg = renderElevation(result.drawing);
     expect((svg.match(/class="post-tag"/g) ?? []).length).toBe(11);
   });
+  it("mitres the top cap at each deck corner and adds a made-up inner rail corner", () => {
+    const siena = getSystem("siena")!;
+    const input: any = { ...siena.defaults, wallEnds: 0, plaMm: 0, glassLaminated: false, glassInterlayer: "none", occupancy: "housing", childrenPresent: true, edgework: "flat polish",
+      heightMm: 1000, fixing: "face", substrate: "timber", startEnd: "building", finishEnd: "post", posts: 11,
+      sections: [{ lengthMm: 1000, pitchDeg: 0, cornerAfter: true, bays: 1, measure: "deck_edge" }, { lengthMm: 3600, pitchDeg: 0, cornerAfter: true, bays: 4, measure: "deck_edge" }, { lengthMm: 2500, pitchDeg: 0, bays: 3, measure: "deck_edge" }] };
+    const lines = design(siena, input).lines;
+    const caps = lines.filter((line) => line.code === "PRR");
+    // Corner post centre to the cap's long point: 75 set-back + 25 off the fascia + 34 half the cap.
+    expect(caps.map((line) => line.lengthMm)).toEqual([830 + 134, 3450 + 268, 2330 + 134]);
+    expect(caps[1]!.endAngleDeg).toBe(45);
+    expect(caps[1]!.endAngle2Deg).toBe(45);
+    const corner = lines.find((line) => line.description.includes("corner made up on site"))!;
+    expect(corner.qty).toBe(2);
+  });
 });

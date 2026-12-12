@@ -2301,7 +2301,7 @@
       if (index === 0 && keepsEndPost(input.startEnd) && input.startEnd !== "wall") line2.endAngleDeg = 0;
       if (index === sections.length - 1 && keepsEndPost(input.finishEnd) && input.finishEnd !== "wall") line2.endAngle2Deg = 0;
     }
-    const raked = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
+    const raked = applyDeckCorners(applyTopRake(raw, tags, sections, bays, bayDraw, rakes), tags, sections, input, system);
     const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
     const drawing = toDrawing(input, sections, bayDraw, system);
     sections.forEach((section, i) => {
@@ -2487,6 +2487,59 @@
       out.set(bay.index, at);
       along.set(bay.sectionIndex, at + bay.widthMm);
     }
+    return out;
+  }
+  function applyDeckCorners(lines, tags, sections, input, system) {
+    const corner = (i) => sections[i]?.source.measure === "deck_edge" && !!sections[i]?.cornerAfter && !!sections[i + 1];
+    if (!sections.some((_, i) => corner(i))) return lines;
+    const cap = capSize(input.capProfile);
+    const offset = input.fixing === "face" ? postAlongMm(input.postProfile, 0) / 2 : 0;
+    const past = (inset) => (inset ?? 0) + offset + cap.widthMm / 2;
+    const out = [];
+    let innerCode = "";
+    let innerDescription = "";
+    for (const line2 of lines) {
+      const tag = tags.get(line2);
+      const i = tag?.section;
+      if (line2.role === "topInner" && !innerCode) {
+        innerCode = line2.code;
+        innerDescription = line2.description;
+      }
+      if (i == null || line2.role !== "cap" || !line2.lengthMm) {
+        out.push(line2);
+        continue;
+      }
+      const before = i > 0 && corner(i - 1);
+      const after = corner(i);
+      if (!before && !after) {
+        out.push(line2);
+        continue;
+      }
+      const half = (k) => roundAngle((sections[k]?.source.cornerDeg ?? 90) / 2);
+      out.push({
+        ...line2,
+        lengthMm: Math.round(line2.lengthMm + (before ? past(sections[i].source.insetStartMm) : 0) + (after ? past(sections[i].source.insetEndMm) : 0)),
+        ...before ? { endAngleDeg: half(i - 1) } : {},
+        ...after ? { endAngle2Deg: half(i) } : {},
+        notes: [line2.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" ")
+      });
+    }
+    const corners = sections.filter((_, i) => corner(i)).length;
+    if (innerCode && corners > 0) {
+      const legs = sections.flatMap((section, i) => corner(i) ? [past(section.source.insetEndMm) + past(sections[i + 1].source.insetStartMm)] : []);
+      out.push({
+        group: "cut",
+        code: innerCode,
+        description: `${innerDescription}, corner made up on site`,
+        qty: corners,
+        unit: "mm",
+        lengthMm: Math.round(Math.max(...legs)),
+        category: "aluminium",
+        role: "topInner",
+        notes: "Stock for each corner piece. The corner is made up on site and both legs are cut to fit."
+      });
+    }
+    void system;
     return out;
   }
   function applyTopRake(raw, tags, sections, bays, bayDraw, rakes) {

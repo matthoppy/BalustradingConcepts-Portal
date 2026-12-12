@@ -2,7 +2,7 @@ import { complianceWarnings } from "./checks";
 import { evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
 import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
-import { colourHex, infillWidthMm } from "./profiles";
+import { capSize, colourHex, infillWidthMm } from "./profiles";
 import { endCapFor, plateFootprintMm, resolvePlates } from "./plates";
 import { applySurface, paneOutline, postTopSchedule, resolveSegments, roundAngle, surfaceSteps, type ResolvedSegment } from "./stairs";
 import type {
@@ -411,7 +411,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     if (index === 0 && keepsEndPost(input.startEnd) && input.startEnd !== "wall") line.endAngleDeg = 0;
     if (index === sections.length - 1 && keepsEndPost(input.finishEnd) && input.finishEnd !== "wall") line.endAngle2Deg = 0;
   }
-  const raked = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
+  const raked = applyDeckCorners(applyTopRake(raw, tags, sections, bays, bayDraw, rakes), tags, sections, input, system);
   const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
   const drawing = toDrawing(input, sections, bayDraw, system);
   sections.forEach((section, i) => {
@@ -623,6 +623,66 @@ function bayOffsets(bays: BuiltBay[]): Map<number, number> {
  * rake, the landing cap joins the stair cap as one length, and each landing baluster is
  * lengthened by its own rise with its top cut to the rake. The bottom rail stays level.
  */
+/**
+ * A deck-edge corner with split posts (Matt, Dec 2026): the top cap runs on past the corner post
+ * and is mitred at the corner, and the inner top rail turns the corner on a made-up corner piece
+ * that is cut to size on site.
+ */
+function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, sections: BuiltSection[], input: DesignInput, system: SystemDef): BomLine[] {
+  const corner = (i: number) => sections[i]?.source.measure === "deck_edge" && !!sections[i]?.cornerAfter && !!sections[i + 1];
+  if (!sections.some((_, i) => corner(i))) return lines;
+  const cap = capSize(input.capProfile);
+  // Face fix: the post stands on the fascia, so the balustrade line is half a post outside the deck edge.
+  const offset = input.fixing === "face" ? postAlongMm(input.postProfile, 0) / 2 : 0;
+  const past = (inset: number | undefined) => (inset ?? 0) + offset + cap.widthMm / 2;
+  const out: BomLine[] = [];
+  let innerCode = "";
+  let innerDescription = "";
+  for (const line of lines) {
+    const tag = tags.get(line);
+    const i = tag?.section;
+    if (line.role === "topInner" && !innerCode) {
+      innerCode = line.code;
+      innerDescription = line.description;
+    }
+    if (i == null || line.role !== "cap" || !line.lengthMm) {
+      out.push(line);
+      continue;
+    }
+    const before = i > 0 && corner(i - 1);
+    const after = corner(i);
+    if (!before && !after) {
+      out.push(line);
+      continue;
+    }
+    const half = (k: number) => roundAngle((sections[k]?.source.cornerDeg ?? 90) / 2);
+    out.push({
+      ...line,
+      lengthMm: Math.round(line.lengthMm + (before ? past(sections[i]!.source.insetStartMm) : 0) + (after ? past(sections[i]!.source.insetEndMm) : 0)),
+      ...(before ? { endAngleDeg: half(i - 1) } : {}),
+      ...(after ? { endAngle2Deg: half(i) } : {}),
+      notes: [line.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
+    });
+  }
+  const corners = sections.filter((_, i) => corner(i)).length;
+  if (innerCode && corners > 0) {
+    const legs = sections.flatMap((section, i) => (corner(i) ? [past(section.source.insetEndMm) + past(sections[i + 1]!.source.insetStartMm)] : []));
+    out.push({
+      group: "cut",
+      code: innerCode,
+      description: `${innerDescription}, corner made up on site`,
+      qty: corners,
+      unit: "mm",
+      lengthMm: Math.round(Math.max(...legs)),
+      category: "aluminium",
+      role: "topInner",
+      notes: "Stock for each corner piece. The corner is made up on site and both legs are cut to fit.",
+    });
+  }
+  void system;
+  return out;
+}
+
 function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: BuiltSection[], bays: BuiltBay[], bayDraw: Map<number, BayDrawing>, rakes: Array<TopRake | null>): BomLine[] {
   if (!rakes.some(Boolean)) return raw;
   const offsets = bayOffsets(bays);

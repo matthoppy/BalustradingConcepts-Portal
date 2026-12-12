@@ -1,11 +1,12 @@
 import { FINISHES } from "../designer/form";
-import { HANDRAIL_DEFAULTS, pitchToRun, stepsToRun, TUBES, type HandrailEnd, type HandrailFamily, type HandrailInput, type HandrailResult, type HandrailRun, type TubeSize } from "../handrail/engine";
+import { HANDRAIL_DEFAULTS, isWallFamily, pitchToRun, stepsToRun, TUBES, type HandrailEnd, type HandrailFamily, type HandrailInput, type HandrailResult, type HandrailRun, type TubeSize } from "../handrail/engine";
 import { runSvg } from "../handrail/svg";
 import type { PricedQuote } from "../pricing";
 import { esc, money } from "./html";
 
 export const HANDRAIL_FAMILIES: Array<[HandrailFamily, string]> = [
   ["wall", "Wall rail: round tube on wall brackets"],
+  ["wall-vre", "Wall rail: Unex VRE flat-top rail on wall brackets"],
   ["post-vre", "Post rail: Unex APS2 posts, VRE top rail"],
   ["post-round", "Post rail: Unex APS2 posts, round LRR on top"],
 ];
@@ -144,7 +145,7 @@ export function handrailPage(
     ${warnings}
     <section class="card sketch">${result.runs.map((r, i) => runSvg(r, input.family, input.heightMm, `Run ${i + 1}`)).join("")}</section>
     <section class="card">
-      <p><strong>${(result.railMm / 1000).toFixed(2)} m</strong> of rail · ${result.posts} posts · ${result.brackets} brackets${input.family === "wall" ? ` · bracket holes at ${input.heightMm - HANDRAIL_DEFAULTS.bracketHoleDropMm} mm above the pitch line` : ""}</p>
+      <p><strong>${(result.railMm / 1000).toFixed(2)} m</strong> of rail · ${result.posts} posts · ${result.brackets} brackets${isWallFamily(input.family) ? ` · bracket holes at ${input.heightMm - HANDRAIL_DEFAULTS.bracketHoleDropMm} mm above the pitch line` : ""}</p>
       <table><thead><tr><th>Code</th><th>Part</th><th>Qty</th><th>Cut</th>${showCost ? "<th>Cost</th>" : ""}<th>Sell</th></tr></thead>
       <tbody>${rows}</tbody></table>
       ${missingNote}

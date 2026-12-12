@@ -1,5 +1,5 @@
 import type { HandrailFamily, HandrailParams, HandrailRunResult } from "./engine";
-import { HANDRAIL_DEFAULTS } from "./engine";
+import { HANDRAIL_DEFAULTS, isWallFamily, postPositions, runSteps } from "./engine";
 
 /**
  * Side view of one run: the floor or stair, the rail at height, and its posts or brackets.
@@ -49,26 +49,28 @@ export function runSvg(
 
   const rail = `<path d="M ${X(-ext)} ${Y(heightMm)} L ${X(0)} ${Y(heightMm)} L ${X(L)} ${Y(R + heightMm)} L ${X(L + ext)} ${Y(R + heightMm)}" fill="none" stroke="#111827" stroke-width="${sw * 2.2}" stroke-linecap="round" stroke-linejoin="round"/>`;
 
-  const n = Math.max(2, result.supports);
   let supports = "";
-  for (let i = 0; i < n; i++) {
-    const t = i / (n - 1);
-    if (family === "wall") {
+  if (isWallFamily(family)) {
+    const n = Math.max(2, result.supports);
+    for (let i = 0; i < n; i++) {
       // Brackets spread along the whole rail, extensions included.
-      const along = -ext + t * (L + 2 * ext);
-      const x = Math.min(Math.max(along, -ext), L + ext);
+      const x = -ext + (i / (n - 1)) * (L + 2 * ext);
       const y = (x <= 0 ? 0 : x >= L ? R : (R * x) / L) + heightMm;
       supports += `<circle cx="${X(x)}" cy="${Y(y - sw * 2.5)}" r="${sw * 2}" fill="#2563eb"/>`;
-    } else {
-      const x = t * L;
-      const y = (R * x) / (L || 1);
-      supports += `<line x1="${X(x)}" y1="${Y(y)}" x2="${X(x)}" y2="${Y(y + heightMm)}" stroke="#2563eb" stroke-width="${sw * 1.8}"/>
-        <rect x="${(Number(X(x)) - sw * 4).toFixed(0)}" y="${(Number(Y(y)) - sw).toFixed(0)}" width="${(sw * 8).toFixed(0)}" height="${(sw * 1.4).toFixed(0)}" fill="#2563eb"/>`;
+    }
+  } else {
+    const st = runSteps(run);
+    for (const x of postPositions(run, params)) {
+      // On a stair the post stands on its tread, in the centre of the going.
+      const foot = st ? Math.floor(x / st.goingMm) * st.riseMm : 0;
+      const top = (R * x) / (L || 1) + heightMm;
+      supports += `<line x1="${X(x)}" y1="${Y(foot)}" x2="${X(x)}" y2="${Y(top)}" stroke="#2563eb" stroke-width="${sw * 1.8}"/>
+        <rect x="${(Number(X(x)) - sw * 4).toFixed(0)}" y="${(Number(Y(foot)) - sw).toFixed(0)}" width="${(sw * 8).toFixed(0)}" height="${(sw * 1.4).toFixed(0)}" fill="#2563eb"/>`;
     }
   }
 
-  const pitch = R > 0 ? ` · ${result.pitchDeg.toFixed(1)}° pitch` : "";
-  const what = family === "wall" ? `${result.supports} brackets` : `${result.supports} posts`;
+  const pitch = R > 0 ? ` · ${result.pitchDeg.toFixed(1)}° pitch · slope ${Math.round(Math.hypot(L, R))} mm` : "";
+  const what = isWallFamily(family) ? `${result.supports} brackets` : `${result.supports} posts`;
   const caption = `${label}: ${(result.railMm / 1000).toFixed(2)} m rail${pitch} · ${what} · ${heightMm} high`;
 
   return `<svg class="elevation" viewBox="0 0 ${w.toFixed(0)} ${(h + fs * 1.6).toFixed(0)}" role="img" aria-label="${caption}">

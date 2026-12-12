@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { designHandrail, pitchToRun, railLengthMm, splitRail, stepsToRun, supportsFor, HANDRAIL_DEFAULTS, type HandrailInput } from "../src/handrail/engine";
+import { designHandrail, pitchToRun, postPositions, railLengthMm, splitRail, stepsToRun, supportsFor, HANDRAIL_DEFAULTS, type HandrailInput } from "../src/handrail/engine";
 import { parseHandrailQuery } from "../src/http/handrail";
 import { runSvg } from "../src/handrail/svg";
 import { priceBom } from "../src/pricing";
@@ -136,5 +136,41 @@ describe("stair entry and tube choice", () => {
     const r = designHandrail(job("post-vre", [{ ...stepsToRun({ risers: 13, riseMm: 175, goingMm: 280 }), startEnd: "cap", endEnd: "cap", extensions: true, steps: { risers: 13, riseMm: 175, goingMm: 280 } }]));
     expect(r.runs).toHaveLength(1);
     expect(runSvg(r.runs[0], "post-vre", 950, "Run 1")).toContain("<svg");
+  });
+});
+
+describe("post positions on a stair", () => {
+  const steps = { risers: 13, riseMm: 175, goingMm: 280 };
+  const run = { ...stepsToRun(steps), startEnd: "cap", endEnd: "cap", extensions: false, steps } as const;
+  it("centres each post on a tread, with the end posts the same distance in", () => {
+    const xs = postPositions(run);
+    expect(xs.every((x) => (x / 280) % 1 === 0.5)).toBe(true);
+    expect(xs[0]).toBe(420);
+    expect(run.lengthMm - xs[xs.length - 1]).toBe(420);
+    expect(Math.max(...xs.slice(1).map((x, i) => x - xs[i]))).toBeLessThanOrEqual(1500);
+  });
+  it("cuts stair posts half a rise longer than the rail height allowance", () => {
+    const r = designHandrail(job("post-vre", [run]));
+    expect(r.lines.find((l) => l.code === "APS2")?.lengthMm).toBe(950 + 88 - 33);
+  });
+});
+
+describe("VRE on wall brackets", () => {
+  it("uses VRE on a DRH inner rail with Unex flat wall connectors and no posts", () => {
+    const r = designHandrail(job("wall-vre", [{ ...flat, startEnd: "cap", endEnd: "wall" }]));
+    expect(r.posts).toBe(0);
+    expect(r.brackets).toBe(4);
+    expect(qty(r, "LBWC.P1")).toBe(4);
+    expect(qty(r, "HR-FIX-WALL")).toBe(4);
+    expect(r.lines.some((l) => l.code === "VRE" && l.lengthMm === 3000)).toBe(true);
+    expect(r.lines.some((l) => l.code === "DRH" && l.lengthMm === 3000)).toBe(true);
+    expect(qty(r, "VECT")).toBe(1);
+    expect(qty(r, "VEWC")).toBe(1);
+    expect(qty(r, "APS2")).toBe(0);
+    expect(qty(r, "HR-BRKT-WALL")).toBe(0);
+    expect(runSvg(r.runs[0], "wall-vre", 950, "Run 1")).toContain("4 brackets");
+  });
+  it("is offered on the staff form", () => {
+    expect(parseHandrailQuery({ family: "wall-vre", len1: "3000" }).family).toBe("wall-vre");
   });
 });

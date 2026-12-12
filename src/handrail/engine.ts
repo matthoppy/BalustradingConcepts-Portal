@@ -7,10 +7,16 @@ import type { BomLine } from "../designer/types";
  *
  * Families:
  *  - wall:       round rail on wall brackets (tube from Paynes, brackets from China later).
+ *  - wall-vre:   Unex VRE flat-top rail on DRH inner, on Unex flat wall connectors (LBWC).
  *  - post-vre:   Unex APS2 posts on baseplates, VRE elliptical top rail on DRH inner.
  *  - post-round: Unex APS2 posts, round rail on LRTT / LSST2 post-top connectors.
  */
-export type HandrailFamily = "wall" | "post-vre" | "post-round";
+export type HandrailFamily = "wall" | "wall-vre" | "post-vre" | "post-round";
+
+/** Rail carried on wall brackets (no posts). */
+export const isWallFamily = (family: HandrailFamily): boolean => family === "wall" || family === "wall-vre";
+/** Rail is the VRE flat-top cap on a DRH inner rail. */
+export const isVreFamily = (family: HandrailFamily): boolean => family === "post-vre" || family === "wall-vre";
 
 /** How a run finishes at each end. */
 export type HandrailEnd = "cap" | "return" | "wall";
@@ -119,6 +125,8 @@ export interface HandrailParams {
   roundTopAllowanceMm: number;
   /** Bracket along a wall rail. China import, estimated landed cost in migration 0013. */
   wallBracketCode: string;
+  /** Bracket along a VRE wall rail: Unex flat connector to wall. */
+  vreWallBracketCode: string;
   /** Connector where a rail runs into a wall (Unex). */
   wallEndCode: string;
   endCapRoundCode: string;
@@ -159,6 +167,7 @@ export const HANDRAIL_DEFAULTS: HandrailParams = {
   vreTopAllowanceMm: 33,
   roundTopAllowanceMm: 45,
   wallBracketCode: "HR-BRKT-WALL",
+  vreWallBracketCode: "LBWC.P1",
   wallEndCode: "LRWC.P1",
   endCapRoundCode: "LCS",
   endCapVreCode: "VECT",
@@ -225,6 +234,42 @@ export function supportsFor(lengthMm: number, maxMm: number): number {
   return Math.ceil(lengthMm / maxMm) + 1;
 }
 
+/** The stair as drawn: entered steps, or about 175 mm a rise when only the slope was given. */
+export function runSteps(run: HandrailRun): { risers: number; riseMm: number; goingMm: number } | null {
+  if (!(run.riseMm > 0 && run.lengthMm > 0)) return null;
+  const risers = run.steps ? Math.max(1, Math.round(run.steps.risers)) : Math.max(1, Math.round(run.riseMm / 175));
+  return { risers, riseMm: run.riseMm / risers, goingMm: run.lengthMm / risers };
+}
+
+/**
+ * Post positions along a run, plan distance from the start of the pitch line.
+ * On a stair each post stands in the centre of a tread, and the bottom and top
+ * posts sit the same distance in from the ends of the rail (Matt, 12 Dec 2026):
+ * the first tread up and the matching tread down from the top. Posts between
+ * go on the treads nearest to even spacing, never wider than postMaxMm.
+ */
+export function postPositions(run: HandrailRun, params: HandrailParams = HANDRAIL_DEFAULTS): number[] {
+  const L = run.lengthMm;
+  const steps = runSteps(run);
+  if (!steps) {
+    const inset = Math.min(60, L / 4);
+    const n = Math.max(2, supportsFor(L - 2 * inset, params.postMaxMm));
+    return Array.from({ length: n }, (_, i) => Math.round(inset + ((L - 2 * inset) * i) / (n - 1)));
+  }
+  const g = steps.goingMm;
+  const N = steps.risers;
+  if (N < 3) return [Math.round(L * 0.25), Math.round(L * 0.75)];
+  const lo = 1;
+  const hi = N - 2 > lo ? N - 2 : N - 1;
+  let n = Math.max(2, Math.ceil(((hi - lo) * g) / params.postMaxMm) + 1);
+  for (;;) {
+    const treads = [...new Set(Array.from({ length: n }, (_, i) => Math.round(lo + (i * (hi - lo)) / (n - 1))))];
+    const widest = Math.max(...treads.slice(1).map((t, i) => (t - treads[i]) * g));
+    if (widest <= params.postMaxMm + 1e-6 || treads.length >= hi - lo + 1) return treads.map((t) => Math.round((t + 0.5) * g));
+    n += 1;
+  }
+}
+
 export function designHandrail(input: HandrailInput, params: HandrailParams = HANDRAIL_DEFAULTS): HandrailResult {
   const lines: BomLine[] = [];
   const warnings: HandrailWarning[] = [];
@@ -255,7 +300,9 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
   const ends: Record<HandrailEnd, number> = { cap: 0, return: 0, wall: 0 };
   const postCuts = new Map<number, number>();
   const bends = new Map<string, number>();
-  const roundRail = input.family !== "post-vre";
+  const onWall = isWallFamily(input.family);
+  const vre = isVreFamily(input.family);
+  const roundRail = !vre;
   const stainless = input.family === "wall" && tube.material === "stainless";
   let slopeTops = 0;
   let flatTops = 0;
@@ -285,9 +332,9 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     }
 
     const railCode =
-      input.family === "wall" ? tube.code : input.family === "post-round" ? params.postRoundRailCode : "VRE";
+      input.family === "wall" ? tube.code : vre ? "VRE" : params.postRoundRailCode;
     const railDesc =
-      input.family === "wall" ? tube.label : input.family === "post-round" ? "Round handrail LRR" : "Elliptical top rail VRE";
+      input.family === "wall" ? tube.label : vre ? "Elliptical top rail VRE" : "Round handrail LRR";
     for (const cut of cuts) {
       add({
         group: "cut",
@@ -300,7 +347,7 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
         category: "aluminium",
         role: "rail",
       });
-      if (input.family === "post-vre") {
+      if (vre) {
         add({
           group: "cut",
           code: "DRH",
@@ -318,15 +365,17 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     ends[run.endEnd] += 1;
 
     let supports: number;
-    if (input.family === "wall") {
+    if (onWall) {
       supports = supportsFor(length, params.bracketMaxMm);
       brackets += supports;
     } else {
-      const runPosts = supportsFor(run.lengthMm, params.postMaxMm);
+      const runPosts = postPositions(run, params).length;
       supports = runPosts;
       posts += runPosts;
       const allowance = input.family === "post-vre" ? params.vreTopAllowanceMm : params.roundTopAllowanceMm;
-      const cut = Math.max(0, input.heightMm - allowance);
+      // A post in the centre of a tread stands half a rise below the pitch line.
+      const halfRise = Math.round((runSteps(run)?.riseMm ?? 0) / 2);
+      const cut = Math.max(0, input.heightMm + halfRise - allowance);
       postCuts.set(cut, (postCuts.get(cut) ?? 0) + runPosts);
       if (input.family === "post-round") {
         if (isStair) slopeTops += runPosts;
@@ -345,6 +394,9 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     if (tube.material === "aluminium") {
       add({ group: "hardware", code: params.coatCode, description: "Powder coat rail, per metre", qty: Math.ceil(railMm / 1000), unit: "m", category: "hardware" });
     }
+  } else if (input.family === "wall-vre") {
+    add({ group: "hardware", code: params.vreWallBracketCode, description: "Flat rail wall bracket", qty: brackets, unit: "each", category: "hardware" });
+    add({ group: "hardware", code: params.bracketFixingCode, description: "Bracket fixings (set per bracket)", qty: brackets, unit: "each", category: "hardware" });
   } else {
     for (const [cut, qty] of postCuts) {
       add({ group: "cut", code: params.postCode, description: "Post APS2", qty, unit: "mm", lengthMm: cut, category: "aluminium", role: "post" });
@@ -357,19 +409,19 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     }
   }
 
-  const capCode = input.family === "post-vre" ? params.endCapVreCode : params.endCapRoundCode;
+  const capCode = vre ? params.endCapVreCode : params.endCapRoundCode;
   add({ group: "hardware", code: capCode, description: "Rail end cap", qty: ends.cap + ends.return, unit: "each", category: "hardware" });
   for (const [code, qty] of bends) {
     add({ group: "hardware", code, description: "Bend in the rail for a level extension", qty, unit: "each", category: "hardware" });
   }
-  if (input.family !== "post-vre") {
+  if (!vre) {
     add({ group: "hardware", code: stainless ? params.stainlessBendCode : params.returnBendCode, description: "90° bend for a return to the wall", qty: ends.return, unit: "each", category: "hardware" });
     add({ group: "hardware", code: params.wallEndCode, description: "Wall connector at a wall end", qty: ends.wall, unit: "each", category: "hardware" });
   } else {
     add({ group: "hardware", code: params.vreWallPlateCode, description: "VRE wallplate at a wall end", qty: ends.wall, unit: "each", category: "hardware" });
     if (ends.return > 0) warnings.push({ code: "vre-return", message: "VRE has no return bend. Returns are priced as end caps." });
   }
-  add({ group: "hardware", code: params.joinerCode, description: "Rail joiner", qty: input.family === "post-vre" ? 0 : joiners, unit: "each", category: "hardware" });
+  add({ group: "hardware", code: params.joinerCode, description: "Rail joiner", qty: vre ? 0 : joiners, unit: "each", category: "hardware" });
 
   add({
     group: "labour",

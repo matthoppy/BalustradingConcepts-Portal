@@ -12,7 +12,7 @@ const types = (): JobTypeOption[] => [{ code: "residential", name: "Residential"
 
 function database() {
   const db = memoryDb();
-  for (const file of ["0001_schema.sql", "0002_seed.sql", "0005_auth.sql", "0006_roles_jobs.sql", "0008_schedule.sql", "0009_field.sql"]) {
+  for (const file of ["0001_schema.sql", "0002_seed.sql", "0005_auth.sql", "0006_roles_jobs.sql", "0008_schedule.sql", "0009_field.sql", "0011_quote_options_lock.sql"]) {
     db.exec(readFileSync(fileURLToPath(new URL(`../migrations/${file}`, import.meta.url).href), "utf8"));
   }
   return db;

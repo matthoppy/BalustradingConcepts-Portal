@@ -83,7 +83,7 @@ export interface PowderCoat {
  */
 export const POWDER_COATS: PowderCoat[] = [
   { name: "Appliance White", hex: "#f1f1ec", code: "9151274M", finish: "Matt, Duralloy", category: "PC1" },
-  { name: "Arctic White", hex: "#f5f5f2", code: "91558651", finish: "Satin, Duralloy", category: "PC1" },
+  { name: "Arctic White", hex: "#f5f5f2", code: "91558851", finish: "Satin, Duralloy", category: "PC1" },
   { name: "Black", hex: "#1d1d1d", code: "9159041M", finish: "Matt, Duralloy", category: "PC1" },
   { name: "Bond Rivergum", hex: "#8a8e7e", code: "91552027", finish: "Matt, Duralloy", category: "PC1" },
   { name: "Canvas Cloth", hex: "#cdc4b1", code: "9157327M", finish: "Matt, Duralloy", category: "PC1" },

@@ -1192,8 +1192,8 @@ export function render3d(model: DrawingModel): string {
     // The cap meets the next face at a corner, and overhangs the end posts elsewhere.
     const index = runs.indexOf(r);
     const cornerBefore = index > 0 && runs[index - 1]!.section.cornerAfter;
-    const capA = cornerBefore ? off(off(a, nx, ny, -shift), dirx, diry, -shift) : toPlan(-postW / 2);
-    const capB = section.cornerAfter ? off(off(b, nx, ny, -shift), dirx, diry, shift) : toPlan(slopeLen + postW / 2);
+    const capA = cornerBefore ? off(off(a, nx, ny, -shift), dirx, diry, -shift) : toPlan(-postW / 2 - 25);
+    const capB = section.cornerAfter ? off(off(b, nx, ny, -shift), dirx, diry, shift) : toPlan(slopeLen + postW / 2 + 25);
     box(capA, capB, capW, base + capTop - capH, base + capTop, "cap3d", 5);
   }
   faces.sort((p, q) => p.depth - q.depth);

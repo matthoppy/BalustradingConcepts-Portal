@@ -1582,12 +1582,6 @@
     if (measure === "post_face") return postAlong / 2;
     return plateAlong / 2;
   }
-  function railEndDeduct(kind, capDeduct, wallPlate) {
-    const end = kind ?? "post";
-    if (end === "wall") return wallPlate;
-    if (end === "open" || end === "existing") return 0;
-    return capDeduct / 2;
-  }
   function keepsEndPost(kind) {
     const end = kind ?? "post";
     return end === "post" || end === "building" || end === "edge";
@@ -2119,8 +2113,8 @@
       cornerPlate: plates2.corner,
       endCapCode: endCapFor(input.capProfile),
       endCaps: endCapCount(input),
-      capEndStart: railEndDeduct(input.startEnd, system.parameters.capDeduct ?? 0, wallPlateMm(system)),
-      capEndFinish: railEndDeduct(input.finishEnd, system.parameters.capDeduct ?? 0, wallPlateMm(system)),
+      capEndStart: capEndDeduct(input.startEnd, input, system),
+      capEndFinish: capEndDeduct(input.finishEnd, input, system),
       slatCode: input.slatCode || "SAF",
       slatAxis: input.slatAxis || "horizontal",
       slatFace: (input.slatCode === "STH" ? system.parameters.slatFaceSth : system.parameters.slatFaceSaf) ?? 50,
@@ -2488,6 +2482,19 @@
       along.set(bay.sectionIndex, at + bay.widthMm);
     }
     return out;
+  }
+  var CAP_END_OVERHANG_MM = 25;
+  function capEndDeduct(kind, input, system) {
+    const end = kind ?? "post";
+    if (end === "wall") return wallPlateMm(system);
+    if (end === "open" || end === "existing" || end === "corner") return 0;
+    const half = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2;
+    if (end === "building") {
+      const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
+      const setoff = deckEdge ? system.parameters.cornerSetbackMm ?? 50 : input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+      return -(half + Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system))));
+    }
+    return -(half + CAP_END_OVERHANG_MM);
   }
   function applyDeckCorners(lines, tags, sections, input, system) {
     const corner = (i) => sections[i]?.source.measure === "deck_edge" && !!sections[i]?.cornerAfter && !!sections[i + 1];
@@ -4271,8 +4278,8 @@
       }
       const index = runs.indexOf(r);
       const cornerBefore = index > 0 && runs[index - 1].section.cornerAfter;
-      const capA = cornerBefore ? off(off(a, nx, ny, -shift), dirx, diry, -shift) : toPlan(-postW / 2);
-      const capB = section.cornerAfter ? off(off(b, nx, ny, -shift), dirx, diry, shift) : toPlan(slopeLen + postW / 2);
+      const capA = cornerBefore ? off(off(a, nx, ny, -shift), dirx, diry, -shift) : toPlan(-postW / 2 - 25);
+      const capB = section.cornerAfter ? off(off(b, nx, ny, -shift), dirx, diry, shift) : toPlan(slopeLen + postW / 2 + 25);
       box(capA, capB, capW, base + capTop - capH, base + capTop, "cap3d", 5);
     }
     faces.sort((p, q) => p.depth - q.depth);

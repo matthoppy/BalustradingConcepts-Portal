@@ -82,7 +82,8 @@ describe("Avon worked example, item 242778", () => {
 
   it("matches the extrusion and glass predictions", () => {
     expect(qty(result, "VPH2", 962)).toBe(5);
-    expect(qty(result, "PRR", 3860)).toBe(1);
+    // V6 cut the cap 20 short of each end post centre; Matt (Dec 2026): the cap always overhangs the end post by 25.
+    expect(qty(result, "PRR", 4000)).toBe(1);
     expect(qty(result, "VRL3", 885)).toBe(4);
     expect(qty(result, "PZT", 933)).toBe(2);
     expect(qty(result, "PZT", 993)).toBe(2);
@@ -717,7 +718,7 @@ describe("Safa-Slat", () => {
     expect(qty(result, "SAF", 1180)).toBe(12);
     expect(qty(result, "AIAP", 960)).toBe(4);
     expect(qty(result, "VPH2", 1184)).toBe(3);
-    expect(qty(result, "PRR", 2360)).toBe(1);
+    expect(qty(result, "PRR", 2500)).toBe(1); // overhangs both end posts by 25
     expect(qty(result, "SSTHG12050T17")).toBe(24);
     expect(qty(result, "BCSM608165")).toBe(12);
     const holes = result.lines.find((item) => item.code === "MILL-SAFA-POST");

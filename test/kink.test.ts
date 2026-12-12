@@ -146,7 +146,7 @@ describe("deck edge, face fix", () => {
     const lines = design(siena, input).lines;
     const caps = lines.filter((line) => line.code === "PRR");
     // Corner post centre to the cap's long point: 75 set-back + 25 off the fascia + 34 half the cap.
-    expect(caps.map((line) => line.lengthMm)).toEqual([830 + 134, 3450 + 268, 2330 + 134]);
+    expect(caps.map((line) => line.lengthMm)).toEqual([830 + 134 + 70, 3450 + 268, 2330 + 134 + 70]);
     expect(caps[1]!.endAngleDeg).toBe(45);
     expect(caps[1]!.endAngle2Deg).toBe(45);
     const corner = lines.find((line) => line.description.includes("corner made up on site"))!;

@@ -220,8 +220,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     cornerPlate: plates.corner,
     endCapCode: endCapFor(input.capProfile),
     endCaps: endCapCount(input),
-    capEndStart: railEndDeduct(input.startEnd, system.parameters.capDeduct ?? 0, wallPlateMm(system)),
-    capEndFinish: railEndDeduct(input.finishEnd, system.parameters.capDeduct ?? 0, wallPlateMm(system)),
+    capEndStart: capEndDeduct(input.startEnd, input, system),
+    capEndFinish: capEndDeduct(input.finishEnd, input, system),
     slatCode: input.slatCode || "SAF",
     slatAxis: input.slatAxis || "horizontal",
     slatFace: (input.slatCode === "STH" ? system.parameters.slatFaceSth : system.parameters.slatFaceSaf) ?? 50,
@@ -435,7 +435,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     warnings.push({
       severity: "info",
       code: "building-overhang",
-      message: `A building end sets the post ${setoff} mm off the wall, to the outside face. The cap stops ${buildingClearanceMm(input, system)} mm off the wall and the top rail stops ${railBuildingClearanceMm(input, system)} mm off the wall.`,
+      message: `A building end sets the post ${setoff} mm off the wall, to the outside face. The cap overhangs the post by ${Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system)))} mm, stopping ${setoff - Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system)))} mm off the wall, and the top rail stops ${railBuildingClearanceMm(input, system)} mm off the wall.`,
     });
   }
   const freeEnd = (kind: DesignInput["startEnd"]) => {
@@ -623,6 +623,27 @@ function bayOffsets(bays: BuiltBay[]): Map<number, number> {
  * rake, the landing cap joins the stair cap as one length, and each landing baluster is
  * lengthened by its own rise with its top cut to the rake. The bottom rail stays level.
  */
+/** Default overhang of the top cap past the face of an end post (Matt, Dec 2026: the cap always overhangs). */
+const CAP_END_OVERHANG_MM = 25;
+
+/**
+ * What the top cap gives up at an outer end, from the end post centre. Negative runs it on past
+ * the post: by default the cap overhangs an end post, and at a building it runs to the clearance
+ * off the wall. A wall bracket end still stops at the bracket.
+ */
+function capEndDeduct(kind: DesignInput["startEnd"], input: DesignInput, system: SystemDef): number {
+  const end = kind ?? "post";
+  if (end === "wall") return wallPlateMm(system);
+  if (end === "open" || end === "existing" || end === "corner") return 0;
+  const half = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2;
+  if (end === "building") {
+    const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
+    const setoff = deckEdge ? (system.parameters.cornerSetbackMm ?? 50) : (input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55);
+    return -(half + Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system))));
+  }
+  return -(half + CAP_END_OVERHANG_MM);
+}
+
 /**
  * A deck-edge corner with split posts (Matt, Dec 2026): the top cap runs on past the corner post
  * and is mitred at the corner, and the inner top rail turns the corner on a made-up corner piece

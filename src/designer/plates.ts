@@ -39,7 +39,7 @@ const END_CAPS: Record<string, string> = {
   PRR: "PRCT",
   VRE: "VECT",
   VRR: "VRCT",
-  VRT: "VRCT",
+  VRT: "VCT",
   CRR: "PRCT",
   CRT: "CCL",
 };

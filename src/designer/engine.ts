@@ -172,7 +172,7 @@ function prepareInput(system: SystemDef, input: DesignInput): DesignInput {
     if (!next.slatAxis) next.slatAxis = "horizontal";
     if (!(next.gapMm > 0)) next.gapMm = 98;
     if (!next.postProfile) next.postProfile = "VPH2";
-    if (!next.capProfile) next.capProfile = "PRR";
+    if (!next.capProfile) next.capProfile = "VRR";
   }
   if (!system.sharedBlocks.includes("auto-posts") || next.posts >= 2 || next.sections.length !== 1) return next;
   const section = next.sections[0]!;

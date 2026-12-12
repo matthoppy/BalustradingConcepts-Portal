@@ -7,7 +7,7 @@ import type { CapProfile, SystemBuild, SystemDef } from "./types";
  */
 const CAPS: CapProfile[] = [
   { code: "ART", label: "ART square", stockMm: 10000, inserts: ["DRI2", "DRH", "PZT"] },
-  { code: "PRR", label: "PRR rectangular", stockMm: 6000, inserts: ["DRI2", "DRH", "PZT"] },
+  { code: "PRR", label: "PRR rectangular (phasing out, use VRR)", stockMm: 6000, inserts: ["DRI2", "DRH", "PZT"] },
   { code: "VRE", label: "VRE elliptical", stockMm: 6000, inserts: ["DRI2", "DRH", "PZT"] },
   { code: "VRR", label: "VRR rectangular", stockMm: 6000, inserts: ["DRI2", "DRH", "PZT", "CRF"] },
   { code: "VRT", label: "VRT outer", stockMm: 6000, inserts: ["DRI2", "DRH", "DZT3"] },

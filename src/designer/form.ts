@@ -21,7 +21,7 @@ export const FINISHES: Array<[string, string]> = [
   ["ANO3", "Anodised A3 (20 mic bronze, 25 mic black or champagne)"],
 ];
 
-export const CAPS = ["PRR", "VRE", "VRR", "VRT", "CRT", "CRR"];
+export const CAPS = ["VRR", "VRE", "VRT", "CRT", "CRR", "PRR"];
 export const POSTS = ["VPH2", "VPE", "VPM2", "APS", "APE", "APQ2"];
 
 export interface StyleShape {

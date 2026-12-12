@@ -3,7 +3,7 @@
   // src/designer/unex.ts
   var CAPS = [
     { code: "ART", label: "ART square", stockMm: 1e4, inserts: ["DRI2", "DRH", "PZT"] },
-    { code: "PRR", label: "PRR rectangular", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT"] },
+    { code: "PRR", label: "PRR rectangular (phasing out, use VRR)", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT"] },
     { code: "VRE", label: "VRE elliptical", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT"] },
     { code: "VRR", label: "VRR rectangular", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT", "CRF"] },
     { code: "VRT", label: "VRT outer", stockMm: 6e3, inserts: ["DRI2", "DRH", "DZT3"] },
@@ -315,7 +315,7 @@
     summary: "Square balusters in a punched rail between posts. 115 mm centres, pattern centred so both end gaps match.",
     decisionNotes: "Quote 13158 v2 is the workshop check. Bottom rail and the AIR clip are the clear gap between posts. The cap is one length, 20 mm off each building. The top rail is 19 mm off each building. The post is the FFL height, minus 26 mm for the cap, plus 210 mm below FFL on a face fix. Baluster length is height minus 68 mm, minus 24 mm, minus 23 mm. The 23 mm is the remainder on that sheet, not a labeled profile size.",
     sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
-    defaults: { heightMm: 1e3, gapMm: 115, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+    defaults: { heightMm: 1e3, gapMm: 115, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
     parameters: {
       ...POST_PARAMS,
       bottomDeduct: 130,
@@ -376,7 +376,7 @@
     summary: "Framed glass. Bottom rail and glazing bead between posts. Glass height depends on the top rail.",
     decisionNotes: "Glass height follows V6, not the supplier sheet: PRR is H \u2212 86, VRE H \u2212 105, VRR H \u2212 119. Bottom rail is bay \u2212 61 face fix and bay \u2212 90 top fix. PZT is bay \u2212 42 internal and bay + 18 at the run ends. On stairs the glass is a parallelogram: width along the slope, height vertical.",
     sharedBlocks: ["posted-cap-40", "post-family", "glazing-inner-end", "base-plate-matrix"],
-    defaults: { heightMm: 1e3, gapMm: 0, fixing: "face", posts: 5, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "06CLTGH", glassThicknessMm: 6, substrate: "concrete", finishGroup: "PC1" },
+    defaults: { heightMm: 1e3, gapMm: 0, fixing: "face", posts: 5, wallEnds: 0, plaMm: 200, capProfile: "VRR", postProfile: "VPH2", glassCode: "06CLTGH", glassThicknessMm: 6, substrate: "concrete", finishGroup: "PC1" },
     parameters: { ...POST_PARAMS, bottomDeductFace: 61, bottomDeductTop: 90, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 60, glassHeightDrop: 86 },
     glassHeightByCap: { PRR: 86, VRE: 105, VRR: 119 },
     rules: [
@@ -451,7 +451,7 @@
     summary: "Glass runs up into the top rail and is held by bubble rubber. Unex spelling is Siena; V6 said Sienna.",
     decisionNotes: "Glass height defaults to the V6 figure H \u2212 86, which includes the bite into the top rail. Width is bay \u2212 56. Bubble rubber (SRD) is 2 \xD7 the inner top rail. Post length for the recess posts is H + the post-length adjustment \u2014 confirm.",
     sharedBlocks: ["posted-cap-40", "glazing-inner-end", "base-plate-matrix"],
-    defaults: { heightMm: 1e3, gapMm: 0, fixing: "face", posts: 4, wallEnds: 0, plaMm: 0, capProfile: "PRR", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
+    defaults: { heightMm: 1e3, gapMm: 0, fixing: "face", posts: 4, wallEnds: 0, plaMm: 0, capProfile: "VRR", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
     parameters: { ...POST_PARAMS, innerDeduct: 42, innerEndAdd: 18, glassWidthDeduct: 56, glassHeightDrop: 86 },
     rules: [
       { id: "siena-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
@@ -506,7 +506,7 @@
     summary: "Balusters with a mid-rail adaptor. Punched at 115 mm like Ascot. Bottom rail defaults to bay \u2212 90.",
     decisionNotes: "Baluster length uses the Ascot H \u2212 117 figure and is marked partial. The three V6 Windsor checks did not match the punched-hole count (end gap 102 mm).",
     sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
-    defaults: { heightMm: 1100, gapMm: 115, fixing: "top", posts: 5, wallEnds: 0, plaMm: 0, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+    defaults: { heightMm: 1100, gapMm: 115, fixing: "top", posts: 5, wallEnds: 0, plaMm: 0, capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
     parameters: {
       ...POST_PARAMS,
       bottomDeduct: 90,
@@ -568,7 +568,7 @@
     summary: "40 \xD7 16 mm fins between posts, with a smaller gap under the bottom rail.",
     decisionNotes: "Fin count uses the equal-gap rule. Fin cut length is not confirmed, so no fin bars are generated \u2014 only the count, as a note.",
     sharedBlocks: ["posted-cap-40", "post-family", "equal-gap-count", "base-plate-matrix"],
-    defaults: { heightMm: 1030, gapMm: 100, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "PRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+    defaults: { heightMm: 1030, gapMm: 100, fixing: "face", posts: 3, wallEnds: 0, plaMm: 200, capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
     parameters: { ...POST_PARAMS, endGapMin: 55, endGapMax: 100, postWidthForCount: 50 },
     rules: [
       { id: "kes-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
@@ -645,7 +645,7 @@
       posts: 0,
       wallEnds: 0,
       plaMm: 0,
-      capProfile: "PRR",
+      capProfile: "VRR",
       postProfile: "VPH2",
       glassCode: "",
       glassThicknessMm: 0,
@@ -2166,7 +2166,7 @@
     PRR: "PRCT",
     VRE: "VECT",
     VRR: "VRCT",
-    VRT: "VRCT",
+    VRT: "VCT",
     CRR: "PRCT",
     CRT: "CCL"
   };
@@ -2739,7 +2739,7 @@
       if (!next.slatAxis) next.slatAxis = "horizontal";
       if (!(next.gapMm > 0)) next.gapMm = 98;
       if (!next.postProfile) next.postProfile = "VPH2";
-      if (!next.capProfile) next.capProfile = "PRR";
+      if (!next.capProfile) next.capProfile = "VRR";
     }
     if (!system.sharedBlocks.includes("auto-posts") || next.posts >= 2 || next.sections.length !== 1) return next;
     const section = next.sections[0];

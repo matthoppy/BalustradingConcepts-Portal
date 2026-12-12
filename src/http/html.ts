@@ -233,6 +233,13 @@ h2 { font-size:1rem; margin:0 0 .6rem; }
 .menu-pop { position:absolute; right:0; top:calc(100% + .35rem); background:#fff; border:1px solid var(--line); border-radius:10px; box-shadow:var(--shadow); min-width:11rem; padding:.3rem; z-index:40; }
 .menu-pop a { display:block; padding:.5rem .65rem; border-radius:8px; text-decoration:none; color:var(--ink); }
 .menu-pop a:hover { background:#f3f5f8; }
+.typeahead { position:relative; }
+.ta-list { position:absolute; left:0; right:0; top:calc(100% + .2rem); background:#fff; border:1px solid var(--line); border-radius:10px; box-shadow:var(--shadow); z-index:30; max-height:20rem; overflow:auto; padding:.25rem; }
+.ta-item { display:flex; flex-direction:column; padding:.45rem .6rem; border-radius:8px; cursor:pointer; }
+.ta-item span { font-size:.8rem; }
+.ta-item:hover, .ta-item.active { background:var(--brand-soft); }
+.ta-empty { padding:.45rem .6rem; }
+.ta-state { margin:.25rem 0 0; font-size:.8rem; }
 .orbit3d { margin:0 0 .9rem; padding:.6rem; }
 .orbit3d figcaption { display:flex; justify-content:space-between; align-items:center; font-weight:600; margin-bottom:.4rem; }
 .orbit-canvas { touch-action:none; cursor:grab; user-select:none; border-radius:10px; overflow:hidden; }

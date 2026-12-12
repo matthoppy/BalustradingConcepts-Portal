@@ -58,6 +58,7 @@ import { many, manyOrEmpty, nextNumber, one, run } from "./http/db";
 import { esc, JOB_STATUSES, money, nzWhen, page, statusLabel, statusPill } from "./http/html";
 import {
   contactsHtml,
+  type CustomerRecord,
   customerFieldsFromBody,
   customerFormHtml,
   emailProblem,
@@ -217,7 +218,11 @@ function barrierOfJob(value: string | null | undefined): BarrierRule {
 }
 
 async function jobEditor(c: Context<AppVars>, job: JobRecord | null, errors: string[]): Promise<string> {
-  const customers = await many<{ id: number; name: string }>(c.env.DB, "SELECT id, name FROM customers ORDER BY name");
+  const customers = await many<CustomerRecord>(
+    c.env.DB,
+    `SELECT id, code, name, kind, class_code, phone, mobile, email, address, main_contact, account_type, credit_limit,
+            tax_exempt, tax_exemption_code, salesperson_id, notes FROM customers ORDER BY name`,
+  );
   const customer = job ? await loadCustomer(c.env.DB, job.customer_id) : null;
   const parties = job ? await loadParties(c.env.DB, job.id) : {};
   return jobFormHtml({

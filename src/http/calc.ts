@@ -296,6 +296,8 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
     sides: body.sides === "2" ? 2 : 1,
     loadingClass: body.loading_class === "N07" || body.loading_class === "N03R" || body.loading_class === "NPF" ? body.loading_class : undefined,
     windSpeedMs: num(body.wind_speed) || undefined,
+    fixingSpec: (body.fixing_spec ?? "").trim() || undefined,
+    fixingDetail: (body.fixing_detail ?? "").trim() || undefined,
     heightDatum: body.height_to === "cap" ? "cap" : "post",
     baseAbovePitchMm: (body.base_above ?? "").trim() ? num(body.base_above) : 0,
     fixing: body.fixing === "top" ? "top" : "face",

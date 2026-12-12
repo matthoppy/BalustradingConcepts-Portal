@@ -104,6 +104,10 @@ export interface DesignInput {
   loadingClass?: LoadingClass;
   /** Design wind speed in m/s for the post-centre check. */
   windSpeedMs?: number;
+  /** Unex fixing specification id (FIXING_SPECS in fixings.ts). The post-centre check takes the lesser of the style and fixing S max. */
+  fixingSpec?: string;
+  /** The fixing's detail: t, joist depth, slab depth, embedment, studs or fastener, per FIXING_SPECS. */
+  fixingDetail?: string;
   /** 2 builds this run on both sides of a stair, as a mirror image: every quantity is doubled. Omitted is 1. */
   sides?: number;
   /** Omitted means the top of the post, which is the deck default. */

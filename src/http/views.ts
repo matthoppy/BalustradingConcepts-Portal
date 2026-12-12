@@ -6,6 +6,7 @@ import { capsForSystem } from "../designer/unex";
 import { render3d, renderElevation, renderPlan } from "../designer/svg";
 import { colourHex, POWDER_COATS } from "../designer/profiles";
 import { stepsText } from "../designer/stairs";
+import { FIXING_SPECS } from "../designer/fixings";
 import liveJs from "./live-draw.txt";
 import type { PricedLine, PricedQuote } from "../pricing";
 import { esc, money, statusLabel } from "./html";
@@ -99,6 +100,8 @@ export function designerView(opts: {
           ${box("Finish", `<select name="finish" ${lock}>${choices(FINISHES, input.finishGroup)}</select>`)}
           ${box("Loading class", `<select name="loading_class" ${lock}>${option("", "Don't check post centres", !input.loadingClass)}${option("N07", "N07C / N07R", input.loadingClass === "N07")}${option("N03R", "N03R", input.loadingClass === "N03R")}${option("NPF", "Not preventing falls", input.loadingClass === "NPF")}</select>`, "Checks the bay widths against the Unex maximum post centres (S max) where the style has a table.")}
           ${box("Design wind speed (m/s)", `<input name="wind_speed" value="${input.windSpeedMs ?? ""}" inputmode="decimal" ${lock}>`, "From the wind zone, manual pp63-64. Not needed for N03R.")}
+          ${box("Fixing (Unex spec)", `<select name="fixing_spec" ${lock}>${option("", "Don't check the fixing", !input.fixingSpec)}${FIXING_SPECS.map((f) => option(f.id, `${f.label} (${f.spec})`, input.fixingSpec === f.id)).join("")}</select>`, "The check takes the lesser of the style and fixing S max.")}
+          ${box("Fixing detail", `<input name="fixing_detail" value="${esc(input.fixingDetail ?? "")}" list="fixing-details" ${lock}><datalist id="fixing-details">${[...new Set(FIXING_SPECS.flatMap((f) => f.details ?? []))].map((d) => `<option value="${d}">`).join("")}</datalist>`, (FIXING_SPECS.find((f) => f.id === input.fixingSpec)?.detailLabel ?? "t, joist or slab depth, embedment, studs or fastener") + ". Sizes in between use the next size down.")}
           ${colourField(input, lock)}
         </div>
       </section>

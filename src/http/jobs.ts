@@ -613,7 +613,7 @@ function partyBlock(prefix: string, title: string, hint: string, party: PartyDra
 
 export function jobFormHtml(opts: {
   action: string;
-  customers: Array<{ id: number; name: string }>;
+  customers: CustomerRecord[];
   staff: StaffOption[];
   jobTypes: JobTypeOption[];
   job: JobRecord | null;
@@ -627,33 +627,34 @@ export function jobFormHtml(opts: {
   const region = job?.region ?? "";
   const staffPairs: Array<[string, string]> = [["", "—"], ...opts.staff.map((person) => [String(person.id), person.name] as [string, string])];
   const typePairs = opts.jobTypes.filter((row) => row.active || row.code === job?.job_type_code).map((row) => [row.code, row.name] as [string, string]);
-  const customerPairs: Array<[string, string]> = [["", "New customer"], ...opts.customers.map((row) => [String(row.id), row.name] as [string, string])];
   const consent = job?.consent_required == null ? "" : job.consent_required ? "yes" : "no";
   return `<form method="post" action="${esc(opts.action)}" enctype="multipart/form-data">
     ${opts.errors.length ? `<div class="warn">${opts.errors.map((error) => `<div>${esc(error)}</div>`).join("")}</div>` : ""}
     <fieldset>
       <legend>Job</legend>
       <div class="grid">
-        ${field("Customer", `<select name="customer_id">${options(customerPairs, customer ? String(customer.id) : "")}</select>`)}
-        ${field("Customer name", text("customer_name", customer?.name ?? "", 'placeholder="Required for a new customer"'))}
+        ${field("Customer", `<div class="typeahead">
+          <input name="customer_name" id="customer_search" value="${esc(customer?.name ?? "")}" placeholder="Start typing a name, phone, email or code" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="customer_list">
+          <input type="hidden" name="customer_id" id="customer_id" value="${customer ? customer.id : ""}">
+          <div class="ta-list" id="customer_list" role="listbox" hidden></div>
+        </div><p class="muted ta-state" id="customer_state">${customer ? `Existing customer${customer.code ? ` ${esc(customer.code)}` : ""}` : "New customer"}</p>`)}
         ${field("Job type", `<select name="job_type_code">${options(typePairs, job?.job_type_code || "residential")}</select>`)}
         ${field("Job name", text("title", job?.title ?? "", 'placeholder="Blank uses the customer name"'))}
         ${field("Status", `<select name="status">${JOB_STATUSES.map((code) => `<option value="${code}" ${code === (job?.status || "lead") ? "selected" : ""}>${esc(statusLabel(code))}</option>`).join("")}</select>`)}
         ${field("Lead source", `<select name="lead_source">${options(LEAD_SOURCES.map(([code, label]) => [code, label || "—"]), job?.lead_source || "")}</select>`)}
         ${field("Salesperson", `<select name="assignee_id">${options(staffPairs, job?.assignee_id ? String(job.assignee_id) : "")}</select>`)}
-        ${field("Priority", `<select name="priority">${options([["low", "Low"], ["normal", "Normal"], ["high", "High"]], job?.priority || "normal")}</select>`)}
-        ${field("Tags", text("tags", job?.tags ?? ""))}
-        ${field("Customer order number", text("customer_ref", job?.customer_ref ?? ""))}
+        <input type="hidden" name="tags" value="${esc(job?.tags ?? "")}"><input type="hidden" name="priority" value="${esc(job?.priority || "normal")}">
+        ${field("Customer's own PO number", text("customer_ref", job?.customer_ref ?? "", 'placeholder="Optional, only if the customer gives you one"'))}
         ${field("Variation", text("variation_code", job?.variation_code ?? ""))}
         ${field("Region", text("region", region, 'placeholder="Leave blank to take it from the site"'))}
       </div>
       ${region && derived && region !== derived ? `<p class="muted">From the address: ${esc(derived)}</p>` : ""}
-      ${job ? `<p class="muted">Job number ${esc(job.number)}</p>` : `<p class="muted">A job number is assigned when you save.</p>`}
+      ${job ? `<p class="muted">Job number ${esc(job.number)}</p>` : `<p class="muted">The job number (BC-00001 style) and customer code are given automatically when you save. Quote and purchase order numbers are given automatically too.</p>`}
     </fieldset>
     <fieldset>
       <legend>Customer</legend>
       <div class="grid">
-        ${field("Customer code", text("customer_code", customer?.code ?? "", 'placeholder="Blank assigns C00001 style"'))}
+        ${field("Customer code", text("customer_code", customer?.code ?? "", 'readonly class="readonly" placeholder="Assigned automatically" title="Given automatically when the customer is saved"'))}
         ${field("Company or person", `<select name="kind">${options([["person", "Person"], ["company", "Company"]], customer?.kind === "company" ? "company" : "person")}</select>`)}
         ${field("Class", `<select name="class_code">${options(CLASS_OPTIONS.map(([code, label]) => [code, label]), customer?.class_code || "retail")}</select>`)}
         ${field("Main contact", text("main_contact", customer?.main_contact ?? ""))}
@@ -734,8 +735,100 @@ export function jobFormHtml(opts: {
       }
       if (input && link) { input.addEventListener("input", refresh); refresh(); }
     })();
-  </script>`;
+  </script>
+  <script type="application/json" id="customers_json">${JSON.stringify(opts.customers).replaceAll("<", "\\u003c")}</script>
+  <script>${CUSTOMER_TYPEAHEAD}</script>`;
 }
+
+/**
+ * Customer type-ahead (Matt, 12 Dec): type a name, phone, email or code and matching customers come up.
+ * Picking one fills the Customer section with what is on file, so saving doesn't blank it.
+ * Typing a name that isn't picked makes a new customer.
+ */
+const CUSTOMER_TYPEAHEAD = `(function () {
+  var box = document.getElementById("customer_search");
+  var idField = document.getElementById("customer_id");
+  var list = document.getElementById("customer_list");
+  var state = document.getElementById("customer_state");
+  var data = document.getElementById("customers_json");
+  if (!box || !idField || !list || !data) return;
+  var customers = JSON.parse(data.textContent || "[]");
+  var picked = customers.find(function (c) { return String(c.id) === idField.value; }) || null;
+  var shown = [];
+  var active = -1;
+  var form = box.form;
+  var FIELDS = { customer_code: "code", kind: "kind", class_code: "class_code", main_contact: "main_contact", phone: "phone", mobile: "mobile",
+    email: "email", customer_address: "address", account_type: "account_type", credit_limit: "credit_limit",
+    tax_exemption_code: "tax_exemption_code", salesperson_id: "salesperson_id", customer_notes: "notes" };
+  function norm(v) { return String(v == null ? "" : v).toLowerCase(); }
+  function digits(v) { return String(v == null ? "" : v).replace(/\\D/g, ""); }
+  function esc(v) { return String(v == null ? "" : v).replace(/[&<>"]/g, function (ch) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]; }); }
+  function setState() {
+    if (picked) state.textContent = "Existing customer" + (picked.code ? " " + picked.code : "") + (picked.phone || picked.mobile ? " · " + (picked.phone || picked.mobile) : "");
+    else state.textContent = box.value.trim() ? "New customer: saving creates " + box.value.trim() : "New customer";
+  }
+  function fill(c) {
+    Object.keys(FIELDS).forEach(function (name) {
+      var el = form && form.elements.namedItem(name);
+      if (el && "value" in el) el.value = c[FIELDS[name]] == null ? "" : String(c[FIELDS[name]]);
+    });
+    var tax = form && form.elements.namedItem("tax_exempt");
+    if (tax && "checked" in tax) tax.checked = !!c.tax_exempt;
+  }
+  function close() { list.hidden = true; box.setAttribute("aria-expanded", "false"); active = -1; }
+  function render() {
+    list.innerHTML = shown.map(function (c, i) {
+      var extra = [c.code, c.phone || c.mobile, c.email].filter(Boolean).join(" · ");
+      return '<div class="ta-item' + (i === active ? " active" : "") + '" role="option" data-i="' + i + '"><strong>' + esc(c.name) + "</strong>" + (extra ? '<span class="muted">' + esc(extra) + "</span>" : "") + "</div>";
+    }).join("") || '<div class="ta-empty muted">No match. Saving creates a new customer.</div>';
+    list.hidden = false;
+    box.setAttribute("aria-expanded", "true");
+  }
+  function search() {
+    var q = norm(box.value).trim();
+    if (!q) { shown = []; close(); return; }
+    var words = q.split(/\\s+/);
+    var qd = digits(q);
+    shown = customers.filter(function (c) {
+      var hay = norm([c.name, c.code, c.email, c.main_contact].join(" "));
+      var phones = digits(c.phone) + " " + digits(c.mobile);
+      return words.every(function (w) { return hay.indexOf(w) >= 0; }) || (qd.length >= 3 && phones.indexOf(qd) >= 0);
+    }).sort(function (a, b) {
+      return (norm(a.name).indexOf(q) === 0 ? 0 : 1) - (norm(b.name).indexOf(q) === 0 ? 0 : 1) || norm(a.name).localeCompare(norm(b.name));
+    }).slice(0, 8);
+    active = shown.length ? 0 : -1;
+    render();
+  }
+  function choose(c) {
+    picked = c;
+    box.value = c.name;
+    idField.value = String(c.id);
+    fill(c);
+    close();
+    setState();
+  }
+  box.addEventListener("input", function () {
+    if (picked && box.value !== picked.name) { picked = null; idField.value = ""; fill({ kind: "person", class_code: "retail", account_type: "cash" }); }
+    search();
+    setState();
+  });
+  box.addEventListener("focus", function () { if (box.value.trim() && !picked) search(); });
+  box.addEventListener("keydown", function (e) {
+    if (list.hidden) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); active = Math.min(shown.length - 1, active + 1); render(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); active = Math.max(0, active - 1); render(); }
+    else if (e.key === "Enter" && active >= 0 && shown[active]) { e.preventDefault(); choose(shown[active]); }
+    else if (e.key === "Escape") close();
+  });
+  list.addEventListener("mousedown", function (e) {
+    var item = e.target.closest(".ta-item");
+    if (!item) return;
+    e.preventDefault();
+    choose(shown[Number(item.getAttribute("data-i"))]);
+  });
+  box.addEventListener("blur", function () { setTimeout(close, 120); });
+  setState();
+})();`;
 
 export function contactsHtml(customerId: number, contacts: ContactRecord[]): string {
   const rows = contacts
@@ -841,7 +934,7 @@ export function customerFormHtml(action: string, customer: CustomerRecord | null
   const staffPairs: Array<[string, string]> = [["", "—"], ...staff.map((person) => [String(person.id), person.name] as [string, string])];
   return `<form method="post" action="${esc(action)}" class="card grid">
     ${field("Name", text("name", customer?.name ?? "", "required"))}
-    ${field("Customer code", text("customer_code", customer?.code ?? ""))}
+    ${field("Customer code", text("customer_code", customer?.code ?? "", 'readonly class="readonly" placeholder="Assigned automatically"'))}
     ${field("Company or person", `<select name="kind">${options([["person", "Person"], ["company", "Company"]], customer?.kind === "company" ? "company" : "person")}</select>`)}
     ${field("Class", `<select name="class_code">${options(CLASS_OPTIONS.map(([code, label]) => [code, label]), customer?.class_code || "retail")}</select>`)}
     ${field("Main contact", text("main_contact", customer?.main_contact ?? ""))}

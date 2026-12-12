@@ -1140,7 +1140,8 @@ export function render3d(model: DrawingModel): string {
     // A run whose outside faces away is seen over the deck, so its fascia and post feet are hidden.
     const outward = rot({ x: -nx, y: -ny, z: 0 });
     const facing = outward.x + outward.y > 0;
-    if (facing) poly([a, b, up(b, -fascia), up(a, -fascia)], "fascia", -2e9);
+    // Face-fixed posts go down the fascia on every face; seen over the deck the fascia is drawn too, so they read as fixed.
+    if (facing || down > 0) poly([a, b, up(b, -fascia), up(a, -fascia)], "fascia", -2e9);
     if (!flat || runs.length < 2) poly([a, b, off(b, nx, ny, 900), off(a, nx, ny, 900)], "deck", -400);
     if (model.bare) continue;
     let along = 0;
@@ -1188,7 +1189,13 @@ export function render3d(model: DrawingModel): string {
       const c = toPlan(at);
       const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
       const p1 = { x: c.x + dirx * postW / 2, y: c.y + diry * postW / 2, z: c.z };
-      box(p0, p1, postW, facing ? -down : 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
+      if (facing || down <= 0) {
+        box(p0, p1, postW, -down, base + Math.min(postTop, capTop - capH), "post3d", 4);
+      } else {
+        // Seen over the deck: the foot is behind the deck edge, so it shows faintly through it.
+        box(p0, p1, postW, -down, 0, "post3d", -1.5e9);
+        box(p0, p1, postW, 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
+      }
     }
     capRuns.push({ index: runs.indexOf(r), nx, ny, dirx, diry, shift, start: toPlan(-postW / 2 - 25), end: toPlan(slopeLen + postW / 2 + 25) });
   }
@@ -1268,7 +1275,7 @@ export function render3d(model: DrawingModel): string {
   <style>${scoped(id, `
     polygon { stroke-linejoin: round; }
     .fascia { fill: #d8c7a8; stroke: #a08a6c; stroke-width: ${stroke}; }
-    .deck { fill: #eee3d0; stroke: #c9b79a; stroke-width: ${stroke}; }
+    .deck { fill: #eee3d0; fill-opacity: .82; stroke: #c9b79a; stroke-width: ${stroke}; }
     .glass3d { fill: #bfe0ea; fill-opacity: .45; stroke: #6f97a8; stroke-width: ${stroke}; }
     .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d.top, .metal3d.top, .cap3d.top { fill: ${mixWhite(coat, 0.35)}; }

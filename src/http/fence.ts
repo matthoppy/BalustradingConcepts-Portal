@@ -1,4 +1,4 @@
-import { FENCE_RANGES, type BarrierLoad, type FenceInput, type FenceResult, type FenceUse } from "../fence/engine";
+import { FENCE_COMPANIES, FENCE_RANGES, type BarrierLoad, type FenceInput, type FenceResult, type FenceUse } from "../fence/engine";
 import type { PricedQuote } from "../pricing";
 import { esc, money } from "./html";
 
@@ -22,14 +22,17 @@ function pick<T extends string>(value: string | undefined, allowed: Array<[T, st
   return allowed.some(([v]) => v === value) ? (value as T) : fallback;
 }
 
-export function parseFenceQuery(q: Record<string, string>): FenceInput {
+export function parseFenceQuery(q: Record<string, string>): FenceInput & { company: string } {
   const runs = [];
   for (let i = 0; i < RUN_ROWS; i++) {
     const lengthMm = num(q[`len${i}`], 0);
     if (lengthMm > 0) runs.push({ lengthMm: Math.min(lengthMm, 200000) });
   }
-  const rangeId = FENCE_RANGES.some((r) => r.id === q.range) ? q.range : "delta";
+  const company = (FENCE_COMPANIES as readonly string[]).includes(q.company) ? q.company : FENCE_COMPANIES[0];
+  const ofCompany = FENCE_RANGES.filter((r) => r.company === company);
+  const rangeId = ofCompany.some((r) => r.id === q.range) ? q.range : ofCompany[0].id;
   return {
+    company,
     rangeId,
     heightMm: num(q.height, 1200),
     use: pick(q.use, USES, "boundary"),
@@ -46,7 +49,7 @@ function options(pairs: Array<[string, string]>, current: string): string {
 
 export function fencePage(
   q: Record<string, string>,
-  input: FenceInput,
+  input: FenceInput & { company: string },
   result: FenceResult | null,
   priced: PricedQuote | null,
   showCost: boolean,
@@ -59,7 +62,14 @@ export function fencePage(
   ).join("");
   const form = `<form method="get" class="card">
     <div class="grid">
-      <div><label>Range</label><select name="range">${options(FENCE_RANGES.map((r) => [r.id, r.name]), input.rangeId)}</select></div>
+      <div><label>Company</label><select name="company" onchange="this.form.range.value='';this.form.submit()">${options(
+        FENCE_COMPANIES.map((c) => [c, c]),
+        input.company,
+      )}</select><p class="help">Unex balustrades are drawn in the <a href="/app/designer">Designer</a>.</p></div>
+      <div><label>Style</label><select name="range">${options(
+        FENCE_RANGES.filter((r) => r.company === input.company).map((r) => [r.id, r.name]),
+        input.rangeId,
+      )}</select></div>
       <div><label>Height, mm</label><select name="height">${options(heights.map((h) => [String(h), String(h)]), String(input.heightMm))}</select></div>
       <div><label>Use</label><select name="use">${options(USES, input.use)}</select></div>
       <div><label>As a balustrade, where?</label><select name="load">${options(LOADS, input.load)}</select></div>

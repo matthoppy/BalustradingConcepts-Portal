@@ -15,8 +15,13 @@ import type { BomLine } from "../designer/types";
 export type FenceUse = "boundary" | "pool" | "balustrade";
 export type BarrierLoad = "deck" | "path";
 
+/** Suppliers whose fence ranges the calculator prices. Unex balustrades are drawn in the Designer instead. */
+export const FENCE_COMPANIES = ["Boundaryline"] as const;
+export type FenceCompany = (typeof FENCE_COMPANIES)[number];
+
 export interface FenceRangeDef {
   id: string;
+  company: FenceCompany;
   /** Code used in BL-<code>-<height>-BAY / -POST. */
   code: string;
   name: string;
@@ -31,13 +36,14 @@ export interface FenceRangeDef {
 }
 
 export const FENCE_RANGES: FenceRangeDef[] = [
-  { id: "delta", code: "DELTA", name: "DuraPanel Delta", heights: [950, 1200], uses: ["boundary", "pool", "balustrade"], panelMm: 2300, deckCentresMm: 1175, pathCentresMm: 1175 },
-  { id: "vecta", code: "VECTA", name: "DuraPanel Vecta", heights: [1200, 1500], uses: ["boundary", "pool", "balustrade"], panelMm: 2300, deckCentresMm: 1175, pathCentresMm: 1175 },
-  { id: "polo", code: "POLO", name: "DuraPanel Polo", heights: [1200, 1500, 1800], uses: ["boundary", "pool", "balustrade"], panelMm: 2300, deckCentresMm: 1175, pathCentresMm: 1175 },
-  { id: "axis", code: "AXIS", name: "DuraPanel Axis", heights: [1200], uses: ["boundary", "pool", "balustrade"], panelMm: 2275, deckCentresMm: 1075, pathCentresMm: 1075 },
-  { id: "titan", code: "TITAN", name: "DuraPanel Titan", heights: [1200], uses: ["boundary", "balustrade"], panelMm: 2395, deckCentresMm: 2400, pathCentresMm: 2400 },
-  { id: "delta35", code: "DELTA35", name: "DuraPanel Delta 35", heights: [1200], uses: ["boundary", "pool", "balustrade"], panelMm: 2400, pathCentresMm: 2400 },
+  { company: "Boundaryline", id: "delta", code: "DELTA", name: "DuraPanel Delta", heights: [950, 1200], uses: ["boundary", "pool", "balustrade"], panelMm: 2300, deckCentresMm: 1175, pathCentresMm: 1175 },
+  { company: "Boundaryline", id: "vecta", code: "VECTA", name: "DuraPanel Vecta", heights: [1200, 1500], uses: ["boundary", "pool", "balustrade"], panelMm: 2300, deckCentresMm: 1175, pathCentresMm: 1175 },
+  { company: "Boundaryline", id: "polo", code: "POLO", name: "DuraPanel Polo", heights: [1200, 1500, 1800], uses: ["boundary", "pool", "balustrade"], panelMm: 2300, deckCentresMm: 1175, pathCentresMm: 1175 },
+  { company: "Boundaryline", id: "axis", code: "AXIS", name: "DuraPanel Axis", heights: [1200], uses: ["boundary", "pool", "balustrade"], panelMm: 2275, deckCentresMm: 1075, pathCentresMm: 1075 },
+  { company: "Boundaryline", id: "titan", code: "TITAN", name: "DuraPanel Titan", heights: [1200], uses: ["boundary", "balustrade"], panelMm: 2395, deckCentresMm: 2400, pathCentresMm: 2400 },
+  { company: "Boundaryline", id: "delta35", code: "DELTA35", name: "DuraPanel Delta 35", heights: [1200], uses: ["boundary", "pool", "balustrade"], panelMm: 2400, pathCentresMm: 2400 },
   {
+    company: "Boundaryline",
     id: "arc",
     code: "ARC",
     name: "ModePanel Arc",
@@ -48,6 +54,7 @@ export const FENCE_RANGES: FenceRangeDef[] = [
     pathCentresMm: 2435,
   },
   ...(["ATLAS", "JUNO", "OPUS", "RONDO", "FORTE"] as const).map((code) => ({
+    company: "Boundaryline" as const,
     id: code.toLowerCase(),
     code,
     name: `PicketPanel ${code[0]}${code.slice(1).toLowerCase()}`,
@@ -58,13 +65,13 @@ export const FENCE_RANGES: FenceRangeDef[] = [
     deckCentresMm: { 950: 2080, 1200: 2080, 1500: 2000, 1800: 1650 },
     pathCentresMm: { 950: 2490, 1200: 2490, 1500: 2000, 1800: 1650 },
   })),
-  { id: "swslat", code: "SWSLAT", name: "SleekWall Slat (horizontal)", heights: [1200, 1500, 1800], uses: ["boundary"], panelMm: 1865 },
-  { id: "swsolid", code: "SWSOLID", name: "SleekWall Solid", heights: [1800], uses: ["boundary"], panelMm: 1825 },
-  { id: "cp", code: "CP", name: "ColourPanel Classic", heights: [1200, 1500, 1800], uses: ["boundary"], panelMm: 2380 },
-  { id: "cpst", code: "CPST", name: "ColourPanel Slat Top", heights: [1500, 1800], uses: ["boundary"], panelMm: 2380 },
-  { id: "cslat", code: "CSLAT", name: "ColourSlat", heights: [1200, 1500, 1800], uses: ["boundary"], panelMm: 2380 },
-  { id: "smwh", code: "SMWH", name: "SmartWall Horizontal", heights: [1200, 1500, 1800], uses: ["boundary"], panelMm: 1830 },
-  { id: "smwv", code: "SMWV", name: "SmartWall Vertical", heights: [1800], uses: ["boundary"], panelMm: 2250 },
+  { company: "Boundaryline", id: "swslat", code: "SWSLAT", name: "SleekWall Slat (horizontal)", heights: [1200, 1500, 1800], uses: ["boundary"], panelMm: 1865 },
+  { company: "Boundaryline", id: "swsolid", code: "SWSOLID", name: "SleekWall Solid", heights: [1800], uses: ["boundary"], panelMm: 1825 },
+  { company: "Boundaryline", id: "cp", code: "CP", name: "ColourPanel Classic", heights: [1200, 1500, 1800], uses: ["boundary"], panelMm: 2380 },
+  { company: "Boundaryline", id: "cpst", code: "CPST", name: "ColourPanel Slat Top", heights: [1500, 1800], uses: ["boundary"], panelMm: 2380 },
+  { company: "Boundaryline", id: "cslat", code: "CSLAT", name: "ColourSlat", heights: [1200, 1500, 1800], uses: ["boundary"], panelMm: 2380 },
+  { company: "Boundaryline", id: "smwh", code: "SMWH", name: "SmartWall Horizontal", heights: [1200, 1500, 1800], uses: ["boundary"], panelMm: 1830 },
+  { company: "Boundaryline", id: "smwv", code: "SMWV", name: "SmartWall Vertical", heights: [1800], uses: ["boundary"], panelMm: 2250 },
 ];
 
 export interface FenceRun {

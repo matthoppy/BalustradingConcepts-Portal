@@ -296,9 +296,9 @@
       // Unex NZBAL-B12.0 side fixed post connections: the post foot is closed with a blank (5 mm drain hole).
       { id: "blank-vam", scope: "run", group: "hardware", code: "VAM", description: "Post blank (side fixed, 5 mm drain hole)", qty: "posts", when: 'fixing == "face" && inlinePlate == "NONE" && postProfile == "VPM2"', unit: "each", notes: "Unex side fixed post connections: VAM blank, 2 x FV10-19.T1." },
       { id: "blank-vap", scope: "run", group: "hardware", code: "VAP", description: "Post blank (side fixed, 5 mm drain hole)", qty: "posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "VPH2" || postProfile == "VPE")', unit: "each", notes: "Unex side fixed post connections and DKF page: VAP blank for VPH2 and VPE, 2 x FV10-19.T1." },
-      { id: "blank-vap-screw", scope: "run", group: "hardware", code: "FV10-19.T1", description: "Screw, post blank", qty: "2 * posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "VPM2" || postProfile == "VPH2" || postProfile == "VPE")', unit: "each" },
+      { id: "blank-vap-screw", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "10G x 1in CSK self tapper (Anzor), post blank", qty: "2 * posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "VPM2" || postProfile == "VPH2" || postProfile == "VPE")', unit: "each" },
       { id: "blank-aaps", scope: "run", group: "hardware", code: "AAPS", description: "Post blank (side mounted recess post, carries the AIA insert)", qty: "posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "APS" || postProfile == "APS2")', unit: "each", notes: "Unex p165: AAPS must be fixed with 4 screws. Mill two 5 x 5 drain slots in the post webbing at blank level." },
-      { id: "blank-aaps-screw", scope: "run", group: "hardware", code: "FV10-45.T1", description: "Screw, AAPS post blank (4 per blank)", qty: "4 * posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "APS" || postProfile == "APS2")', unit: "each" }
+      { id: "blank-aaps-screw", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "10G x 1in CSK self tapper (Anzor), AAPS post blank (4 per blank)", qty: "4 * posts", when: 'fixing == "face" && inlinePlate == "NONE" && (postProfile == "APS" || postProfile == "APS2")', unit: "each" }
     ];
   }
   var ascot = {
@@ -395,7 +395,7 @@
       ...glazingSeals("avon", "sumBottomRail / 1000", "lower rail"),
       { id: "avon-srd", scope: "run", group: "hardware", code: "SRD", description: "Retained double seal", qty: "2 * sumTopInner / 1000", unit: "m", notes: "V6 was about 4% under 2 \xD7 the PZT length on the worked example." },
       { id: "avon-edge", scope: "run", group: "edgework", code: "EWORK-FP", description: "Flat polish, two vertical edges", qty: "2 * (H - glassHeightDrop) * panelCount / 1000", unit: "m" },
-      { id: "avon-fv10", scope: "run", group: "hardware", code: "FV10-19.T1", description: "Screw, inner top rail to post (drill 5.5)", qty: "4 * posts", unit: "each", notes: "Unex AS.25.06T: 4 per post." },
+      { id: "avon-fv10", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "Screw, inner top rail to post (drill 5.5)", qty: "4 * posts", unit: "each", notes: "Unex AS.25.06T: 4 per post." },
       { id: "avon-rivet", scope: "bay", group: "hardware", code: "FS4-4", description: "Rivet, inner rail to top rail (pair within 150 of each panel end, 1000 max between)", qty: "2 * (1 + max(1, ceil((bay - 300) / 1000)))", unit: "each", notes: "Unex AS.25.06T: FS4-4, drill 3.3. Add a pair either side of any top rail joint." },
       { id: "avon-10g", scope: "run", group: "hardware", code: "SCREW-10G-PAN", description: "10G pan screw (FT10-32.T1, connectors to posts)", qty: "4 * panelCount", unit: "each" },
       { id: "avon-polish-l", scope: "run", group: "milling", code: "POLISH-L", description: "Polish left edge", qty: "panelCount", unit: "each" },
@@ -484,7 +484,7 @@
       { id: "spectra-aia", scope: "bay", group: "cut", code: "AIA", description: "Insert under the glass in the post recess, carries the glass to the base plate", qty: "2", length: "70", unit: "mm", notes: "Unex VD.40.06T: insert length lower ILL = U - 18 = 70 (underspace 88)." },
       { id: "spectra-aks", scope: "bay", group: "hardware", code: "AKS2", description: "Glass support bracket, press fit on the AIA insert", qty: "2", unit: "each" },
       ...glazingSeals("spectra", "2 * panelCount * (H - glassHeightDrop) / 1000", "post recess"),
-      { id: "spectra-fv10", scope: "run", group: "hardware", code: "FV10-19.T1", description: "Screw, inner top rail to post (drill 5.5)", qty: "4 * posts", unit: "each", notes: "Unex AS.40.06T: 4 per post." },
+      { id: "spectra-fv10", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "Screw, inner top rail to post (drill 5.5)", qty: "4 * posts", unit: "each", notes: "Unex AS.40.06T: 4 per post." },
       { id: "spectra-rivet", scope: "bay", group: "hardware", code: "FS4-4", description: "Rivet, inner rail to top rail (pair within 150 of each panel end, 1000 max between)", qty: "2 * (1 + max(1, ceil((bay - 300) / 1000)))", unit: "each", notes: "Unex AS.40.06T: FS4-4, drill 3.3. Add a pair either side of any top rail joint." },
       { id: "spectra-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
       { id: "spectra-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "20 * panelCount", unit: "min" }

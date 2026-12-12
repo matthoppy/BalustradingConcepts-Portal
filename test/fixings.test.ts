@@ -59,7 +59,7 @@ describe("side fixed post blanks (Unex NZBAL-B12.0)", () => {
     const sp = getSystem("spectra")!;
     const r = design(sp, { ...sp.defaults, wallEnds: 0, plaMm: 0, sections: [{ lengthMm: 2600 }], posts: 3, fixing: "face", substrate: "timber" } as any);
     expect(qty(r, "AAPS")).toBe(3);
-    expect(qty(r, "FV10-45.T1")).toBe(12);
+    expect(qty(r, "SCREW-10G-CSK-25")).toBe(12 + 12);
   });
   it("top fix gets no blank", () => {
     const sp = getSystem("spectra")!;

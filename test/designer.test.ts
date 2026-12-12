@@ -107,7 +107,7 @@ describe("Avon worked example, item 242778", () => {
     expect(qty(result, "SRD")).toBe(7.7);
     expect(qty(result, "EWORK-FP")).toBe(7.31);
     // Unex AS.25.06T: FV10-19.T1 inner rail screws, 4 per post; FS4-4 rivet pairs within 150 of each panel end.
-    expect(qty(result, "FV10-19.T1")).toBe(20);
+    expect(qty(result, "SCREW-10G-CSK-25")).toBe(20);
     expect(qty(result, "FS4-4")).toBe(16);
     expect(qty(result, "GLAZE")).toBe(40);
     expect(line(result, "FAB")?.qty).toBe(155);

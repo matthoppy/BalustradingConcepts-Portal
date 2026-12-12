@@ -12,7 +12,7 @@ export const HANDRAIL_FAMILIES: Array<[HandrailFamily, string]> = [
 
 const ENDS: Array<[HandrailEnd, string]> = [
   ["cap", "End cap"],
-  ["return", "Return to wall (commercial)"],
+  ["return", "Return to wall"],
   ["wall", "Into a wall"],
 ];
 

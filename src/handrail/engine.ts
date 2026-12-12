@@ -363,7 +363,7 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     add({ group: "hardware", code, description: "Bend in the rail for a level extension", qty, unit: "each", category: "hardware" });
   }
   if (input.family !== "post-vre") {
-    add({ group: "hardware", code: stainless ? params.stainlessBendCode : params.returnBendCode, description: "90° bend for a return to the wall (commercial)", qty: ends.return, unit: "each", category: "hardware" });
+    add({ group: "hardware", code: stainless ? params.stainlessBendCode : params.returnBendCode, description: "90° bend for a return to the wall", qty: ends.return, unit: "each", category: "hardware" });
     add({ group: "hardware", code: params.wallEndCode, description: "Wall connector at a wall end", qty: ends.wall, unit: "each", category: "hardware" });
   } else {
     add({ group: "hardware", code: params.vreWallPlateCode, description: "VRE wallplate at a wall end", qty: ends.wall, unit: "each", category: "hardware" });

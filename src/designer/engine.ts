@@ -213,6 +213,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     postProfile: input.postProfile,
     capProfile: input.capProfile,
     glassCode: input.glassCode,
+    glassT: input.glassThicknessMm || 0,
     glassHeightDrop,
     postAlong: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
     panelCount: bays.length,

@@ -84,7 +84,7 @@ describe("Avon worked example, item 242778", () => {
     expect(qty(result, "VPH2", 962)).toBe(5);
     // V6 cut the cap 20 short of each end post centre; Matt (Dec 2026): the cap always overhangs the end post by 25.
     expect(qty(result, "PRR", 4000)).toBe(1);
-    expect(qty(result, "VRL3", 885)).toBe(4);
+    expect(qty(result, "VRL2", 885)).toBe(4);
     expect(qty(result, "PZT", 933)).toBe(2);
     expect(qty(result, "PZT", 993)).toBe(2);
     expect(qty(result, "AIR")).toBe(8);
@@ -99,10 +99,11 @@ describe("Avon worked example, item 242778", () => {
     expect(qty(result, "SDSM610150")).toBe(10);
     expect(qty(result, "NTDM610")).toBe(10);
     expect(qty(result, "WASHER-M10")).toBe(10);
-    expect(qty(result, "ANGG")).toBe(8);
+    expect(qty(result, "ANG")).toBe(8);
+    expect(qty(result, "SBH")).toBe(8);
     expect(qty(result, "PRCT")).toBe(2);
-    expect(qty(result, "SWL6")).toBe(3.54);
-    expect(qty(result, "SRG40")).toBe(3.54);
+    expect(qty(result, "SWE70")).toBe(3.54);
+    expect(qty(result, "SRG70")).toBe(3.54);
     expect(qty(result, "SRD")).toBe(7.7);
     expect(qty(result, "EWORK-FP")).toBe(7.31);
     expect(qty(result, "SCREW-8G-PAN")).toBe(16);

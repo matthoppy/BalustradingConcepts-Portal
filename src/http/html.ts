@@ -179,6 +179,12 @@ function shell(user: SessionUser, body: string, notice?: string): string {
         localStorage.setItem("bcl-nav", document.body.classList.contains("collapsed") ? "1" : "0");
       });
       if (localStorage.getItem("bcl-nav") === "1") document.body.classList.add("collapsed");
+      // Drop-down menus (Create, user): close on a click outside, on Escape, and when another opens.
+      const menus = Array.from(document.querySelectorAll("details.menu"));
+      const closeMenus = (except) => menus.forEach((m) => { if (m !== except) m.open = false; });
+      menus.forEach((m) => m.addEventListener("toggle", () => { if (m.open) closeMenus(m); }));
+      document.addEventListener("click", (event) => closeMenus(menus.find((m) => m.contains(event.target))));
+      document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMenus(); });
     </script>`;
 }
 

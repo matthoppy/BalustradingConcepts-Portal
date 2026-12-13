@@ -46,8 +46,10 @@ import {
   type SessionUser,
 } from "./http/auth";
 import {
+  buildLookup,
   designItem,
   loadSettings,
+  markupsOf,
   loadSystem,
   parseDesignForm,
   priceDesign,
@@ -76,6 +78,9 @@ import {
 import { can, parsePermissions, permissionsFromForm, permissionsJson, PERMISSIONS, type PermissionKey } from "./http/permissions";
 import { createLead, leadAuthorised, leadRateLimited, leadTooLarge, readLead } from "./http/leads";
 import { cutScheduleHtml, designerView, quoteLinks } from "./http/views";
+import { fencePage, parseFenceQuery } from "./http/fence";
+import { designFence, FENCE_SUPPLY_MARKUP } from "./fence/engine";
+import { priceBom } from "./pricing";
 import type { BarrierRule, DesignInput, DesignResult } from "./designer/types";
 import type { PricedQuote } from "./pricing";
 import { buildXeroInvoice, depositLines, quoteLines, xeroAuthorizeUrl } from "./xero";
@@ -498,7 +503,7 @@ app.get("/app/designer", async (c) => {
             (SELECT v.id FROM quotes q JOIN quote_versions v ON v.quote_id = q.id WHERE q.job_id = j.id ORDER BY v.id DESC LIMIT 1) AS version_id
      FROM jobs j ORDER BY j.updated_at DESC LIMIT 12`,
   );
-  const systems = can(c.get("user"), "pricing_rules") ? `<p><a class="button ghost" href="/app/systems">System rules</a></p>` : "";
+  const systems = `<p>${can(c.get("user"), "pricing_rules") ? `<a class="button ghost" href="/app/systems">System rules</a> ` : ""}<a class="button ghost" href="/app/fencing">Fence calculator</a></p>`;
   return html(
     c,
     "Designer",
@@ -507,6 +512,16 @@ app.get("/app/designer", async (c) => {
     ${systems}
     <ul>${rows.map((row) => `<li><a href="${row.version_id ? `/app/jobs/${row.id}/quotes/${row.version_id}` : `/app/jobs/${row.id}`}">${esc(row.number)}</a> ${esc(row.title)}</li>`).join("") || "<li class='muted'>No jobs yet.</li>"}</ul>`,
   );
+});
+
+app.get("/app/fencing", async (c) => {
+  const q = c.req.query();
+  const input = parseFenceQuery(q);
+  if (!input.runs.length) return html(c, "Fence calculator", fencePage(q, input, null, null, false));
+  const result = designFence(input);
+  const [lookup, settings] = await Promise.all([buildLookup(c.env.DB), loadSettings(c.env.DB)]);
+  const priced = result.lines.length ? priceBom(result.lines, lookup, { ...markupsOf(settings), hardware: FENCE_SUPPLY_MARKUP }, 0, "PC1") : null;
+  return html(c, "Fence calculator", fencePage(q, input, result, priced, can(c.get("user"), "costs")));
 });
 
 app.get("/app/orders", async (c) => {

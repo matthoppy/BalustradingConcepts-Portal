@@ -505,6 +505,11 @@ export function cutScheduleHtml(lines: BomLine[]): string {
     <table><thead><tr><th>Code</th><th>Description</th><th>Length</th><th>Qty</th><th>Angle L</th><th>Angle R</th><th>Punch / drilling</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
+/** A Print button for the drawings and cutting list pages. Hidden on paper. */
+export function printBar(label: string): string {
+  return `<p class="noprint row print-bar"><button type="button" class="button" onclick="window.print()">Print ${esc(label)}</button><span class="muted">Or save as PDF from the print window.</span></p>`;
+}
+
 export function quoteLinks(jobId: number, versionId: number, status: string): string {
   return `<p class="noprint row">
     <a class="button quiet" href="/app/jobs/${jobId}/quotes/${versionId}/drawings">Drawings</a>

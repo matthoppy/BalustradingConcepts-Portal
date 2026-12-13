@@ -379,8 +379,12 @@ body.collapsed .side-nav a { justify-content:center; }
   .span-2 { grid-column:auto; }
   .logo { height:36px; }
 }
+.print-only { display:none; }
+.print-bar { gap:.6rem; align-items:center; }
 @media print {
   .side, .top, .bottom, form, .noprint, .toast { display:none !important; }
+  .print-only { display:block; }
+  a[href]::after { content:none; }
   .workspace { margin:0; }
   body, .card, table { background:#fff; box-shadow:none; }
 }

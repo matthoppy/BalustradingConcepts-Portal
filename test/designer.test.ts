@@ -1119,3 +1119,13 @@ describe("glass widths (Matt, 12 Dec 2026)", () => {
     expect(bay - Number(avon.lines.find((l) => l.group === "glass")?.widthMm)).toBe(55);
   });
 });
+
+describe("print bar", () => {
+  it("prints the page and hides itself on paper", async () => {
+    const { printBar } = await import("../src/http/views");
+    const html = printBar("cutting list");
+    expect(html).toContain('onclick="window.print()"');
+    expect(html).toContain("Print cutting list");
+    expect(html).toContain("noprint");
+  });
+});

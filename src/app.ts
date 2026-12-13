@@ -77,7 +77,7 @@ import {
 } from "./http/jobs";
 import { can, parsePermissions, permissionsFromForm, permissionsJson, PERMISSIONS, type PermissionKey } from "./http/permissions";
 import { createLead, leadAuthorised, leadRateLimited, leadTooLarge, readLead } from "./http/leads";
-import { cutScheduleHtml, designerView, quoteLinks } from "./http/views";
+import { cutScheduleHtml, designerView, printBar, quoteLinks } from "./http/views";
 import { handrailPage, parseHandrailQuery } from "./http/handrail";
 import { designHandrail } from "./handrail/engine";
 import { fencePage, parseFenceQuery } from "./http/fence";
@@ -1281,7 +1281,8 @@ app.get("/app/jobs/:jobId/quotes/:versionId/drawings", async (c) => {
     </style>
     <h1>${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)} drawings</h1>
     <p>${esc(ctx.customer.name)} · ${esc(ctx.job.number)}${ctx.job.title ? ` · ${esc(ctx.job.title)}` : ""}</p>
-    <p class="muted noprint">Use Print to save a PDF for the customer. Prices are not shown. Colours on screen are a guide only.</p>
+    ${printBar("drawings")}
+    <p class="muted noprint">Print or save a PDF for the customer. Prices are not shown. Colours on screen are a guide only.</p>
     ${sheets || "<p>No runs on this quote yet.</p>"}
     ${quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status)}`,
   );
@@ -1316,8 +1317,22 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
   return html(
     c,
     "Cutting list",
-    `<h1>Cutting list ${esc(ctx.job.number)}</h1>
-    <p class="muted">Offcuts of at least ${settings.min_offcut_mm} mm are offered back to the store and are used before a new bar. This page does not include a customer name so it can be printed for the workshop.</p>
+    `<style>
+      @media print {
+        @page { size: A4 portrait; margin: 10mm; }
+        body { font-size: 10pt; }
+        table { display: table; width: 100%; overflow: visible; font-size: 9pt; border-collapse: collapse; }
+        th, td { border: 1px solid #999; padding: 3px 5px; }
+        thead { display: table-header-group; }
+        tr, h2 { break-inside: avoid; page-break-inside: avoid; }
+        h2 { break-after: avoid; page-break-after: avoid; margin-top: 8mm; }
+        .cut-note { display: none; }
+      }
+    </style>
+    <h1>Cutting list ${esc(ctx.job.number)}</h1>
+    <p class="print-only">Quote ${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)} · printed ${esc(new Date().toLocaleDateString("en-NZ", { timeZone: "Pacific/Auckland" }))}</p>
+    ${printBar("cutting list")}
+    <p class="muted cut-note">Offcuts of at least ${settings.min_offcut_mm} mm are offered back to the store and are used before a new bar. This page does not include a customer name so it can be printed for the workshop.</p>
     ${schedule}
     ${blocks || "<p>No extrusion cuts on this quote.</p>"}
     <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/offcuts" class="noprint"><button type="submit">Save reusable offcuts and mark used ones</button></form>

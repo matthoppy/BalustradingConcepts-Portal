@@ -6,6 +6,7 @@ import { mapsUrl, regionFromAddress } from "./region";
 export const CLASS_OPTIONS = [
   ["retail", "Retail"],
   ["builder", "Builder"],
+  ["unex", "Unex"],
   ["construction", "Construction"],
   ["project", "Project"],
   ["special_project", "Special"],
@@ -18,6 +19,7 @@ export const LEAD_SOURCES = [
   ["website", "Website"],
   ["referral", "Referral"],
   ["builder", "Builder"],
+  ["unex", "Unex"],
   ["repeat", "Repeat"],
   ["other", "Other"],
 ] as const;

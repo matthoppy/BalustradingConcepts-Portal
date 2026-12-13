@@ -80,6 +80,8 @@ import { createLead, leadAuthorised, leadRateLimited, leadTooLarge, readLead } f
 import { cutScheduleHtml, designerView, quoteLinks } from "./http/views";
 import { handrailPage, parseHandrailQuery } from "./http/handrail";
 import { designHandrail } from "./handrail/engine";
+import { fencePage, parseFenceQuery } from "./http/fence";
+import { designFence, FENCE_SUPPLY_MARKUP } from "./fence/engine";
 import { priceBom } from "./pricing";
 import type { BarrierRule, DesignInput, DesignResult } from "./designer/types";
 import type { PricedQuote } from "./pricing";
@@ -503,7 +505,7 @@ app.get("/app/designer", async (c) => {
             (SELECT v.id FROM quotes q JOIN quote_versions v ON v.quote_id = q.id WHERE q.job_id = j.id ORDER BY v.id DESC LIMIT 1) AS version_id
      FROM jobs j ORDER BY j.updated_at DESC LIMIT 12`,
   );
-  const systems = `<p>${can(c.get("user"), "pricing_rules") ? `<a class="button ghost" href="/app/systems">System rules</a> ` : ""}<a class="button ghost" href="/app/handrail">Handrail calculator</a></p>`;
+  const systems = `<p>${can(c.get("user"), "pricing_rules") ? `<a class="button ghost" href="/app/systems">System rules</a> ` : ""}<a class="button ghost" href="/app/handrail">Handrail calculator</a> <a class="button ghost" href="/app/fencing">Fence calculator</a></p>`;
   return html(
     c,
     "Designer",
@@ -522,6 +524,16 @@ app.get("/app/handrail", async (c) => {
   const [lookup, settings] = await Promise.all([buildLookup(c.env.DB), loadSettings(c.env.DB)]);
   const priced = priceBom(result.lines, lookup, markupsOf(settings), 0, input.finishGroup);
   return html(c, "Handrail calculator", handrailPage(q, input, result, priced, can(c.get("user"), "costs")));
+});
+
+app.get("/app/fencing", async (c) => {
+  const q = c.req.query();
+  const input = parseFenceQuery(q);
+  if (!input.runs.length) return html(c, "Fence calculator", fencePage(q, input, null, null, false));
+  const result = designFence(input);
+  const [lookup, settings] = await Promise.all([buildLookup(c.env.DB), loadSettings(c.env.DB)]);
+  const priced = result.lines.length ? priceBom(result.lines, lookup, { ...markupsOf(settings), hardware: FENCE_SUPPLY_MARKUP }, 0, "PC1") : null;
+  return html(c, "Fence calculator", fencePage(q, input, result, priced, can(c.get("user"), "costs")));
 });
 
 app.get("/app/orders", async (c) => {

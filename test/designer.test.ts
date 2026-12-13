@@ -1145,6 +1145,8 @@ describe("workshop cutting list", () => {
     expect(groups[0]!.rows[1]!.holes).toBe("Cut so the 1st hole centre is 86 from the LEFT end. Punched 7 holes at 115 c/c.");
     expect(angleWord(0)).toBe("Square");
     expect(angleWord(18.75)).toBe("18.75°");
-    expect(sectionSvg("VRE", "Rail Elliptical Top Outer")).toContain("68 × 26");
+    const vre = sectionSvg("VRE", "Rail Elliptical Top Outer");
+    expect(vre).toContain(">68</text>");
+    expect(vre).toContain(">26</text>");
   });
 });

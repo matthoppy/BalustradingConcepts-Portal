@@ -181,15 +181,32 @@ function shapeFor(code: string, name: string): Shape | null {
 export function sectionSvg(code: string, name: string, colour = "#1d1d1d"): string {
   const shape = shapeFor(code, name);
   if (!shape) return `<div class="xsec xsec-none">${esc(code)}</div>`;
-  const pad = 3;
-  const box = 84;
-  const scale = Math.min((box - 2 * pad) / shape.w, (box * 0.62 - 2 * pad) / shape.h, 2.6);
-  const vw = shape.w + (2 * pad) / scale;
-  const vh = shape.h + (2 * pad) / scale;
-  const sw = 1.1 / scale;
-  return `<figure class="xsec"><svg viewBox="${-pad / scale} ${-pad / scale} ${vw} ${vh}" width="${n(vw * scale)}" height="${n(vh * scale)}" role="img" aria-label="${esc(code)} cross section">
-    <g fill="${colour}" fill-opacity=".18" stroke="${colour}" stroke-width="${sw}" fill-rule="evenodd"><path d="${shape.d}" />${(shape.extra ?? "").replace(/<circle /g, `<circle fill="none" stroke-width="${sw}" `)}</g>
-  </svg><figcaption>${n(shape.w)} × ${n(shape.h)}</figcaption></figure>`;
+  const maxW = 96;
+  const maxH = 54;
+  const s = Math.min(maxW / shape.w, maxH / shape.h, 3.2);
+  const w = shape.w * s;
+  const h = shape.h * s;
+  const ox = 4;
+  const oy = 16;
+  const W = ox + w + 22;
+  const H = oy + h + 4;
+  const sw = 1.2 / s;
+  const dim = "#c0392b";
+  return `<figure class="xsec"><svg viewBox="0 0 ${n(W)} ${n(H)}" width="${n(W)}" height="${n(H)}" role="img" aria-label="${esc(code)} cross section">
+    <g stroke="${dim}" stroke-width=".8" fill="none">
+      <line x1="${ox}" y1="8" x2="${n(ox + w)}" y2="8" /><line x1="${ox}" y1="4" x2="${ox}" y2="12" /><line x1="${n(ox + w)}" y1="4" x2="${n(ox + w)}" y2="12" />
+      <line x1="${n(ox + w + 9)}" y1="${oy}" x2="${n(ox + w + 9)}" y2="${n(oy + h)}" /><line x1="${n(ox + w + 5)}" y1="${oy}" x2="${n(ox + w + 13)}" y2="${oy}" /><line x1="${n(ox + w + 5)}" y1="${n(oy + h)}" x2="${n(ox + w + 13)}" y2="${n(oy + h)}" />
+    </g>
+    <g font-size="8" fill="${dim}" font-family="system-ui, sans-serif">
+      <text x="${n(ox + w / 2)}" y="6" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="3">${n(shape.w)}</text>
+      <text x="${n(ox + w + 12)}" y="${n(oy + h / 2 + 3)}" paint-order="stroke" stroke="#fff" stroke-width="3">${n(shape.h)}</text>
+    </g>
+    <g transform="translate(${ox} ${oy}) scale(${n4(s)})" fill="${colour}" fill-opacity=".3" stroke="${colour}" stroke-width="${n4(sw)}" fill-rule="evenodd" stroke-linejoin="round"><path d="${shape.d}" />${(shape.extra ?? "").replace(/<circle /g, `<circle fill="#fff" fill-opacity="1" stroke-width="${n4(sw)}" `)}</g>
+  </svg><figcaption>${esc(code)}</figcaption></figure>`;
+}
+
+function n4(value: number): string {
+  return String(Math.round(value * 10000) / 10000);
 }
 
 function n(value: number): string {
@@ -202,23 +219,51 @@ function barKey(bar: PlanBar): string {
   return `${bar.source}|${bar.stockMm}|${bar.pieces.map((p) => `${p.label ?? ""}:${p.lengthMm}`).join(",")}|${Math.round(bar.leftoverMm)}|${bar.reusable}`;
 }
 
-function barDiagram(bar: PlanBar, firstHole: Map<string, number>): string {
-  const segs = bar.pieces
-    .map((piece) => {
-      const pct = (piece.lengthMm / bar.stockMm) * 100;
-      const hole = firstHole.get(piece.label ?? "");
-      const tick = hole != null ? `<i class="cl-hole" style="left:${((hole / piece.lengthMm) * 100).toFixed(2)}%"></i>` : "";
-      const text = pct < 7 ? `<b>${esc(piece.label ?? "")}</b>` : `<b>${esc(piece.label ?? "")}</b> ${piece.lengthMm}`;
-      return `<span class="cl-seg" style="width:${pct.toFixed(2)}%" title="${esc(piece.label ?? "")} ${piece.lengthMm}">${tick}${text}</span>`;
-    })
-    .join("");
+function barDiagram(bar: PlanBar, rows: Map<string, CutRow>, kerfMm: number): string {
+  const W = 1000;
+  const top = 24;
+  const h = 40;
+  const k = W / bar.stockMm;
+  const out: string[] = [];
+  const gap = Math.max(kerfMm * k, 2.5);
+  // Very short pieces are drawn at a readable minimum width; shrink everything if that overruns the bar.
+  const drawn = bar.pieces.map((piece) => Math.max(piece.lengthMm * k, 56));
+  const used = drawn.reduce((sum, w) => sum + w + gap, 0);
+  const fit = used > W ? W / used : 1;
+  let x = 0;
+  for (const [index, piece] of bar.pieces.entries()) {
+    const row = rows.get(piece.label ?? "");
+    const len = drawn[index]! * fit;
+    const slant = (deg: number) => Math.min(h * Math.tan((Math.abs(deg) * Math.PI) / 180), len * 0.3);
+    const dl = slant(row?.leftDeg ?? 0);
+    const dr = slant(row?.rightDeg ?? 0);
+    const x0 = x;
+    const x1 = x + len;
+    out.push(`<polygon class="pc" points="${n(x0)},${top + h} ${n(x0 + dl)},${top} ${n(x1)},${top} ${n(x1 - dr)},${top + h}" />`);
+    const mid = (x0 + x1) / 2;
+    const wide = len > 70;
+    out.push(`<text class="mk" x="${n(mid)}" y="${top + h / 2 + 8}" text-anchor="middle">${esc(piece.label ?? "")}</text>`);
+    out.push(`<text class="ln" x="${n(mid)}" y="${top + h + 22}" text-anchor="middle">${len > 48 ? piece.lengthMm : ""}</text>`);
+    if (row?.firstHoleMm != null) {
+      const hx = x0 + (row.firstHoleMm / piece.lengthMm) * len;
+      out.push(`<line class="hole" x1="${n(hx)}" y1="${top - 5}" x2="${n(hx)}" y2="${top + h + 5}" />`);
+      if (wide) out.push(`<text class="hd" x="${n(hx + 4)}" y="${top - 7}">${row.firstHoleMm}</text>`);
+    }
+    x = x1 + gap * fit;
+  }
   const left = Math.round(bar.leftoverMm);
-  const leftPct = Math.max(0, (bar.leftoverMm / bar.stockMm) * 100);
-  const leftSeg = left > 0 ? `<span class="cl-seg rest${bar.reusable ? " keep" : ""}" style="width:${leftPct.toFixed(2)}%">${leftPct < 7 ? left : `${left} ${bar.reusable ? "keep" : "waste"}`}</span>` : "";
-  return `<div class="cl-bar">${segs}${leftSeg}</div>`;
+  if (x < W - 1) {
+    const rest = W - x;
+    out.push(`<rect class="rest${bar.reusable ? " keep" : ""}" x="${n(x)}" y="${top}" width="${n(rest)}" height="${h}" />`);
+    if (rest > 34) out.push(`<text class="rt" x="${n(x + rest / 2)}" y="${top + h / 2 + 7}" text-anchor="middle">${left}${rest > 120 ? ` ${bar.reusable ? "keep" : "waste"}` : ""}</text>`);
+  }
+  return `<svg class="cl-bar" viewBox="-4 0 1008 ${top + h + 28}" role="img" aria-label="Bar plan">
+    <defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#bbb" stroke-width="2" /></pattern></defs>
+    ${out.join("")}
+  </svg>`;
 }
 
-function barPlanHtml(plan: CutPlan, firstHole: Map<string, number>): string {
+function barPlanHtml(plan: CutPlan, rows: Map<string, CutRow>, kerfMm: number): string {
   const groups: Array<{ bar: PlanBar; count: number }> = [];
   for (const bar of plan.bars) {
     const key = barKey(bar);
@@ -232,7 +277,7 @@ function barPlanHtml(plan: CutPlan, firstHole: Map<string, number>): string {
       const label = count > 1 ? `Bars ${index}–${index + count - 1}` : `Bar ${index}`;
       index += count;
       const source = bar.source === "offcut" ? `offcut ${bar.stockMm}` : `new ${bar.stockMm}`;
-      return `<div class="cl-bar-row"><div class="cl-bar-label"><b>${label}</b>${count > 1 ? ` <span class="times">× ${count}</span>` : ""}<br><span class="muted">${source}</span></div>${barDiagram(bar, firstHole)}</div>`;
+      return `<div class="cl-bar-row"><div class="cl-bar-label"><b>${label}</b>${count > 1 ? ` <span class="times">× ${count}</span>` : ""}<br><span class="muted">${source}</span></div>${barDiagram(bar, rows, kerfMm)}</div>`;
     })
     .join("");
 }
@@ -273,7 +318,7 @@ export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], colour: st
           </div>
         </header>
         <table class="cuts"><thead><tr><th>Cut</th><th>Length mm</th><th>Qty</th><th>LEFT end</th><th>RIGHT end</th><th>Holes / notes</th></tr></thead><tbody>${rows}</tbody></table>
-        ${plan ? `<div class="cl-bars"><div class="cl-bars-head">Bar plan: cut these from each bar, left to right${group.rows.some((r) => r.firstHoleMm != null) ? '. <span class="cl-key"><i class="cl-hole-key"></i> red line = 1st hole centre, measured from the LEFT end of each piece</span>' : ""}</div>${barPlanHtml(plan.plan, new Map(group.rows.filter((r) => r.firstHoleMm != null).map((r) => [r.mark, r.firstHoleMm!])))}</div>` : ""}
+        ${plan ? `<div class="cl-bars"><div class="cl-bars-head">Bar plan: cut these from each bar, left to right${group.rows.some((r) => r.firstHoleMm != null) ? '. <span class="cl-key"><i class="cl-hole-key"></i> red line = 1st hole centre, measured from the LEFT end of the piece</span>' : ""}</div>${barPlanHtml(plan.plan, new Map(group.rows.map((r) => [r.mark, r])), kerfMm)}</div>` : ""}
         ${unplaced}
       </section>`;
     })
@@ -284,9 +329,9 @@ export const CUTLIST_CSS = `
   .profile { border:1px solid var(--line, #ddd); border-radius:10px; padding:.8rem 1rem; margin:0 0 1rem; break-inside:avoid; page-break-inside:avoid; background:#fff; }
   .profile-head { display:flex; gap:1rem; align-items:center; margin-bottom:.5rem; }
   .profile-title h2 { margin:0; font-size:1.35rem; letter-spacing:.02em; }
-  .xsec { margin:0; width:96px; text-align:center; flex:none; }
+  .xsec { margin:0; min-width:110px; text-align:center; flex:none; }
   .xsec svg { display:block; margin:0 auto; }
-  .xsec figcaption { font-size:.7rem; color:#666; }
+  .xsec figcaption { font-size:.7rem; color:#666; font-weight:700; }
   .xsec-none { width:96px; height:50px; border:1px dashed #bbb; border-radius:6px; display:flex; align-items:center; justify-content:center; font-size:.75rem; color:#888; }
   table.cuts { width:100%; border-collapse:collapse; display:table; }
   table.cuts th { text-align:left; font-size:.72rem; text-transform:uppercase; color:#666; border-bottom:2px solid #333; padding:.25rem .4rem; }
@@ -302,15 +347,18 @@ export const CUTLIST_CSS = `
   .cl-bar-row { display:flex; align-items:center; gap:.6rem; margin:.25rem 0; }
   .cl-bar-label { width:6.5rem; flex:none; font-size:.8rem; line-height:1.15; }
   .cl-bar-label .times { font-weight:800; }
-  .cl-bar { flex:1; display:flex; height:1.7rem; border:1.5px solid #333; border-radius:3px; overflow:hidden; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-  .cl-bar .cl-seg { flex:none; box-sizing:border-box; border-right:1.5px solid #333; display:flex; align-items:center; justify-content:center; font-size:.72rem; white-space:nowrap; overflow:hidden; background:#eef3fb; min-width:0; }
-  .cl-bar .cl-seg { position:relative; }
-  .cl-bar .cl-seg b { margin-right:.2rem; }
-  .cl-hole { position:absolute; top:0; bottom:0; width:0; border-left:2px solid #d32f2f; }
+  .cl-bar { flex:1; width:100%; min-width:0; height:auto; display:block; font-family:system-ui, sans-serif; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  .cl-bar .pc { fill:#e9eff9; stroke:#222; stroke-width:1.4; vector-effect:non-scaling-stroke; }
+  .cl-bar .mk { font-size:22px; font-weight:800; fill:#111; }
+  .cl-bar .ln { font-size:19px; fill:#333; }
+  .cl-bar .hole { stroke:#d32f2f; stroke-width:2; vector-effect:non-scaling-stroke; }
+  .cl-bar .hd { font-size:17px; font-weight:700; fill:#d32f2f; }
+  .cl-bar .rest { fill:url(#hatch); stroke:#999; stroke-width:1; stroke-dasharray:4 3; vector-effect:non-scaling-stroke; }
+  .cl-bar .rest.keep { fill:#e8f5e9; stroke:#2e7d32; }
+  .cl-bar .rt { font-size:19px; fill:#555; }
+  .cl-bar-row { align-items:center; }
   .cl-key { text-transform:none; color:#444; }
   .cl-hole-key { display:inline-block; width:0; height:.8em; border-left:2px solid #d32f2f; vertical-align:middle; margin:0 .2rem; }
-  .cl-bar .cl-seg.rest { background:repeating-linear-gradient(45deg,#f3f3f3 0 4px,#e2e2e2 4px 8px); color:#555; border-right:0; }
-  .cl-bar .cl-seg.rest.keep { background:#e8f5e9; color:#2e7d32; }
   @media print {
     @page { size: A4 portrait; margin: 10mm; }
     body { font-size: 10pt; }

@@ -1250,27 +1250,44 @@ app.get("/app/jobs/:jobId/quotes/:versionId/drawings", async (c) => {
     "SELECT id, description, result_json FROM quote_items WHERE version_id = ? ORDER BY sort_order, id",
     ctx.version.id,
   );
+  const printed = new Date().toLocaleDateString("en-NZ", { timeZone: "Pacific/Auckland" });
+  const titleBlock = (title: string) =>
+    `<header class="sheet-title"><h2>${esc(title)}</h2><div class="sheet-meta"><b>${esc(ctx.job.number)}</b>${ctx.job.title ? ` · ${esc(ctx.job.title)}` : ""} · ${esc(ctx.customer.name)}<br>${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)} · ${esc(printed)}</div></header>`;
   const sheets = items
     .map((item, index) => {
       const title = `${index + 1}. ${item.description || "Run"}`;
-      if (!item.result_json) return `<section class="sheet"><h2>${esc(title)}</h2><p class="muted">Open this run and press Calculate and save to draw it.</p></section>`;
+      if (!item.result_json) return `<section class="sheet">${titleBlock(title)}<p class="muted">Open this run and press Calculate and save to draw it.</p></section>`;
       const result = JSON.parse(item.result_json) as DesignResult;
       const plan = renderPlan(result.drawing) + render3d(result.drawing);
-      return `<section class="sheet"><h2>${esc(title)}</h2><div class="sheet-drawing">${renderElevation(result.drawing)}</div>${plan ? `<div class="sheet-plan">${plan}</div>` : ""}</section>`;
+      return `<section class="sheet">${titleBlock(title)}<div class="sheet-body"><div class="sheet-drawing">${renderElevation(result.drawing)}</div>${plan ? `<div class="sheet-plan">${plan}</div>` : ""}</div></section>`;
     })
     .join("");
   return html(
     c,
     `Drawings ${ctx.quote.number}`,
     `<style>
-      .sheet { break-inside:avoid; page-break-inside:avoid; margin:0 0 1.5rem; }
-      .sheet + .sheet { break-before:page; }
+      .sheet { margin:0 0 1.5rem; }
+      .sheet-title { display:flex; justify-content:space-between; align-items:flex-end; gap:1rem; border-bottom:2px solid #222; padding-bottom:.3rem; margin-bottom:.5rem; }
+      .sheet-title h2 { margin:0; }
+      .sheet-meta { text-align:right; font-size:.85rem; color:#444; }
       .sheet-drawing svg.elevation { width:100%; height:auto; max-height:none; border:1px solid var(--line); border-radius:10px; }
       .sheet-plan svg { width:49%; height:auto; vertical-align:top; margin-top:.6rem; border:1px solid var(--line); border-radius:10px; }
-      @media print { @page { size: A4 landscape; margin: 10mm; } .sheet-drawing svg.elevation { max-height:170mm; } .sheet .chip.edit rect { fill:#fff; } }
+      @media print {
+        @page { size: A4 landscape; margin: 8mm; }
+        .drawings-head { display:none; }
+        main, .workspace { padding:0 !important; margin:0 !important; }
+        .sheet { height:182mm; margin:0; display:flex; flex-direction:column; overflow:hidden; break-inside:avoid; page-break-inside:avoid; }
+        .sheet + .sheet { break-before:page; page-break-before:always; }
+        .sheet-body { flex:1; min-height:0; display:flex; gap:4mm; }
+        .sheet-drawing { flex:3; min-width:0; min-height:0; display:flex; }
+        .sheet-drawing svg.elevation { width:100%; height:100%; max-height:none; }
+        .sheet-plan { flex:2; min-width:0; min-height:0; display:flex; flex-direction:column; gap:4mm; }
+        .sheet-plan svg { width:100%; height:auto; flex:1; min-height:0; margin:0; }
+        .sheet .chip.edit rect { fill:#fff; }
+      }
     </style>
-    <h1>${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)} drawings</h1>
-    <p>${esc(ctx.customer.name)} · ${esc(ctx.job.number)}${ctx.job.title ? ` · ${esc(ctx.job.title)}` : ""}</p>
+    <div class="drawings-head"><h1>${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)} drawings</h1>
+    <p>${esc(ctx.customer.name)} · ${esc(ctx.job.number)}${ctx.job.title ? ` · ${esc(ctx.job.title)}` : ""}</p></div>
     ${printBar("drawings")}
     <p class="muted noprint">Print or save a PDF for the customer. Prices are not shown. Colours on screen are a guide only.</p>
     ${sheets || "<p>No runs on this quote yet.</p>"}

@@ -1142,7 +1142,7 @@ describe("workshop cutting list", () => {
     ]);
     expect(groups).toHaveLength(1);
     expect(groups[0]!.rows.map((r) => `${r.mark}${r.lengthMm}x${r.qty}`)).toEqual(["A1141x6", "B891x2"]);
-    expect(groups[0]!.rows[1]!.holes).toContain("1st hole is 86 from the L end and last hole is 115 from the R end");
+    expect(groups[0]!.rows[1]!.holes).toBe("Cut so the 1st hole centre is 86 from the LEFT end. Punched 7 holes at 115 c/c.");
     expect(angleWord(0)).toBe("Square");
     expect(angleWord(18.75)).toBe("18.75°");
     expect(sectionSvg("VRE", "Rail Elliptical Top Outer")).toContain("68 × 26");

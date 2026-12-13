@@ -19,6 +19,8 @@ export interface CutRow {
   leftDeg: number;
   rightDeg: number;
   holes: string;
+  /** From the LEFT end of the piece to the first hole centre. */
+  firstHoleMm?: number;
   note: string;
 }
 
@@ -40,13 +42,11 @@ function holesText(line: BomLine): string {
   if (line.wallEndCut) return "Wall bracket end";
   if (line.holeSpacingMm == null) return "";
   const punched = /punched/i.test(line.description) && !/unpunched/i.test(line.description);
-  const count = line.balusterQty != null ? `${line.balusterQty} holes` : "Holes";
-  const first = line.firstCutMm != null ? `1st hole is ${line.firstCutMm} from the L end` : "";
-  const last = line.firstCutEndMm != null ? `last hole is ${line.firstCutEndMm} from the R end` : "";
-  const ends = [first, last].filter(Boolean).join(" and ");
+  const count = line.balusterQty != null ? `${line.balusterQty} holes` : "holes";
+  const first = line.firstCutMm != null ? `1st hole centre ${line.firstCutMm} from the LEFT end` : "";
   return punched
-    ? `Punched ${line.holeSpacingMm} c/c. Cut so the ${ends}. ${count}.`
-    : `Drill ${count.toLowerCase()} at ${line.holeSpacingMm} c/c.${ends ? ` The ${ends}.` : ""}`;
+    ? `${line.firstCutMm != null ? `Cut so the 1st hole centre is ${line.firstCutMm} from the LEFT end. ` : ""}Punched ${count} at ${line.holeSpacingMm} c/c.`
+    : `Drill ${count} at ${line.holeSpacingMm} c/c${first ? `, ${first}` : ""}.`;
 }
 
 function markFor(index: number): string {
@@ -74,6 +74,7 @@ export function cutGroups(lines: BomLine[]): CutGroup[] {
       leftDeg: line.endAngleDeg ?? 0,
       rightDeg: line.endAngle2Deg ?? 0,
       holes: holesText(line),
+      firstHoleMm: line.holeSpacingMm != null ? line.firstCutMm : undefined,
       note,
     };
     const same = group.rows.find(
@@ -201,12 +202,14 @@ function barKey(bar: PlanBar): string {
   return `${bar.source}|${bar.stockMm}|${bar.pieces.map((p) => `${p.label ?? ""}:${p.lengthMm}`).join(",")}|${Math.round(bar.leftoverMm)}|${bar.reusable}`;
 }
 
-function barDiagram(bar: PlanBar): string {
+function barDiagram(bar: PlanBar, firstHole: Map<string, number>): string {
   const segs = bar.pieces
     .map((piece) => {
       const pct = (piece.lengthMm / bar.stockMm) * 100;
+      const hole = firstHole.get(piece.label ?? "");
+      const tick = hole != null ? `<i class="cl-hole" style="left:${((hole / piece.lengthMm) * 100).toFixed(2)}%"></i>` : "";
       const text = pct < 7 ? `<b>${esc(piece.label ?? "")}</b>` : `<b>${esc(piece.label ?? "")}</b> ${piece.lengthMm}`;
-      return `<span class="cl-seg" style="width:${pct.toFixed(2)}%" title="${esc(piece.label ?? "")} ${piece.lengthMm}">${text}</span>`;
+      return `<span class="cl-seg" style="width:${pct.toFixed(2)}%" title="${esc(piece.label ?? "")} ${piece.lengthMm}">${tick}${text}</span>`;
     })
     .join("");
   const left = Math.round(bar.leftoverMm);
@@ -215,7 +218,7 @@ function barDiagram(bar: PlanBar): string {
   return `<div class="cl-bar">${segs}${leftSeg}</div>`;
 }
 
-function barPlanHtml(plan: CutPlan): string {
+function barPlanHtml(plan: CutPlan, firstHole: Map<string, number>): string {
   const groups: Array<{ bar: PlanBar; count: number }> = [];
   for (const bar of plan.bars) {
     const key = barKey(bar);
@@ -229,7 +232,7 @@ function barPlanHtml(plan: CutPlan): string {
       const label = count > 1 ? `Bars ${index}–${index + count - 1}` : `Bar ${index}`;
       index += count;
       const source = bar.source === "offcut" ? `offcut ${bar.stockMm}` : `new ${bar.stockMm}`;
-      return `<div class="cl-bar-row"><div class="cl-bar-label"><b>${label}</b>${count > 1 ? ` <span class="times">× ${count}</span>` : ""}<br><span class="muted">${source}</span></div>${barDiagram(bar)}</div>`;
+      return `<div class="cl-bar-row"><div class="cl-bar-label"><b>${label}</b>${count > 1 ? ` <span class="times">× ${count}</span>` : ""}<br><span class="muted">${source}</span></div>${barDiagram(bar, firstHole)}</div>`;
     })
     .join("");
 }
@@ -269,8 +272,8 @@ export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], colour: st
             <div class="muted">${pieces} pieces · ${newBars} new bar${newBars === 1 ? "" : "s"} of ${plan?.stock ?? "?"}${offcutBars ? ` + ${offcutBars} offcut${offcutBars === 1 ? "" : "s"}` : ""} · kerf ${kerfMm}</div>
           </div>
         </header>
-        <table class="cuts"><thead><tr><th>Cut</th><th>Length mm</th><th>Qty</th><th>Left end</th><th>Right end</th><th>Holes / notes</th></tr></thead><tbody>${rows}</tbody></table>
-        ${plan ? `<div class="cl-bars"><div class="cl-bars-head">Bar plan: cut these from each bar</div>${barPlanHtml(plan.plan)}</div>` : ""}
+        <table class="cuts"><thead><tr><th>Cut</th><th>Length mm</th><th>Qty</th><th>LEFT end</th><th>RIGHT end</th><th>Holes / notes</th></tr></thead><tbody>${rows}</tbody></table>
+        ${plan ? `<div class="cl-bars"><div class="cl-bars-head">Bar plan: cut these from each bar, left to right${group.rows.some((r) => r.firstHoleMm != null) ? '. <span class="cl-key"><i class="cl-hole-key"></i> red line = 1st hole centre, measured from the LEFT end of each piece</span>' : ""}</div>${barPlanHtml(plan.plan, new Map(group.rows.filter((r) => r.firstHoleMm != null).map((r) => [r.mark, r.firstHoleMm!])))}</div>` : ""}
         ${unplaced}
       </section>`;
     })
@@ -301,7 +304,11 @@ export const CUTLIST_CSS = `
   .cl-bar-label .times { font-weight:800; }
   .cl-bar { flex:1; display:flex; height:1.7rem; border:1.5px solid #333; border-radius:3px; overflow:hidden; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
   .cl-bar .cl-seg { flex:none; box-sizing:border-box; border-right:1.5px solid #333; display:flex; align-items:center; justify-content:center; font-size:.72rem; white-space:nowrap; overflow:hidden; background:#eef3fb; min-width:0; }
+  .cl-bar .cl-seg { position:relative; }
   .cl-bar .cl-seg b { margin-right:.2rem; }
+  .cl-hole { position:absolute; top:0; bottom:0; width:0; border-left:2px solid #d32f2f; }
+  .cl-key { text-transform:none; color:#444; }
+  .cl-hole-key { display:inline-block; width:0; height:.8em; border-left:2px solid #d32f2f; vertical-align:middle; margin:0 .2rem; }
   .cl-bar .cl-seg.rest { background:repeating-linear-gradient(45deg,#f3f3f3 0 4px,#e2e2e2 4px 8px); color:#555; border-right:0; }
   .cl-bar .cl-seg.rest.keep { background:#e8f5e9; color:#2e7d32; }
   @media print {

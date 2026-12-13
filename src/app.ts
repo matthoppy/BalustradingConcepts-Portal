@@ -77,7 +77,9 @@ import {
 } from "./http/jobs";
 import { can, parsePermissions, permissionsFromForm, permissionsJson, PERMISSIONS, type PermissionKey } from "./http/permissions";
 import { createLead, leadAuthorised, leadRateLimited, leadTooLarge, readLead } from "./http/leads";
-import { cutScheduleHtml, designerView, printBar, quoteLinks } from "./http/views";
+import { designerView, printBar, quoteLinks } from "./http/views";
+import { cutGroups, cutListHtml, CUTLIST_CSS } from "./http/cutlist";
+import { colourHex } from "./designer/profiles";
 import { fencePage, parseFenceQuery } from "./http/fence";
 import { designFence, FENCE_SUPPLY_MARKUP } from "./fence/engine";
 import { priceBom } from "./pricing";
@@ -1284,45 +1286,23 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
   const plans = await cutPlans(c.env.DB, ctx.version.id, settings);
   const scheduled = await many<{ result_json: string }>(
     c.env.DB,
-    "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL",
+    "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL ORDER BY sort_order, id",
     ctx.version.id,
   );
-  const schedule = scheduled.map((item) => cutScheduleHtml((JSON.parse(item.result_json) as DesignResult).lines)).join("");
-  const blocks = plans
-    .map((plan) => {
-      const rows = plan.plan.bars
-        .map(
-          (bar, index) =>
-            `<tr><td>${index + 1}</td><td>${bar.source === "offcut" ? "offcut" : "new bar"}</td><td>${bar.stockMm}</td><td>${bar.pieces.map((piece) => `${piece.lengthMm} mm${piece.endAngleDeg ? ` @ ${piece.endAngleDeg}°` : ""}`).join(", ")}</td><td>${Math.round(bar.leftoverMm)}${bar.reusable ? " reusable" : ""}</td></tr>`,
-        )
-        .join("");
-      return `<h2>${esc(plan.code)} · stock ${plan.stock} mm</h2>
-        <p>${plan.plan.bars.filter((bar) => bar.source === "bar").length} new bars · waste ${plan.plan.wasteMm.toFixed(0)} mm (${plan.plan.wastePercent.toFixed(1)}%) · kerf ${settings.kerf_mm} mm</p>
-        <table><thead><tr><th>#</th><th>Source</th><th>Stock</th><th>Cuts</th><th>Left</th></tr></thead><tbody>${rows}</tbody></table>
-        ${plan.plan.unplaced.length ? `<div class="warn">${plan.plan.unplaced.length} pieces longer than the stock and the offcuts.</div>` : ""}`;
-    })
-    .join("");
+  const results = scheduled.map((item) => JSON.parse(item.result_json) as DesignResult);
+  const groups = cutGroups(results.flatMap((result) => result.lines));
+  const first = results[0]?.drawing;
+  const colour = colourHex(first?.colourName, first?.finishGroup);
+  const colourName = first?.colourName ? ` · ${esc(first.colourName)}` : "";
   return html(
     c,
     "Cutting list",
-    `<style>
-      @media print {
-        @page { size: A4 portrait; margin: 10mm; }
-        body { font-size: 10pt; }
-        table { display: table; width: 100%; overflow: visible; font-size: 9pt; border-collapse: collapse; }
-        th, td { border: 1px solid #999; padding: 3px 5px; }
-        thead { display: table-header-group; }
-        tr, h2 { break-inside: avoid; page-break-inside: avoid; }
-        h2 { break-after: avoid; page-break-after: avoid; margin-top: 8mm; }
-        .cut-note { display: none; }
-      }
-    </style>
-    <h1>Cutting list ${esc(ctx.job.number)}</h1>
-    <p class="print-only">Quote ${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)} · printed ${esc(new Date().toLocaleDateString("en-NZ", { timeZone: "Pacific/Auckland" }))}</p>
+    `<style>${CUTLIST_CSS}</style>
+    <h1>Cutting list ${esc(ctx.job.number)}${colourName}</h1>
+    <p>Quote ${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)}<span class="print-only"> · printed ${esc(new Date().toLocaleDateString("en-NZ", { timeZone: "Pacific/Auckland" }))}</span></p>
     ${printBar("cutting list")}
-    <p class="muted cut-note">Offcuts of at least ${settings.min_offcut_mm} mm are offered back to the store and are used before a new bar. This page does not include a customer name so it can be printed for the workshop.</p>
-    ${schedule}
-    ${blocks || "<p>No extrusion cuts on this quote.</p>"}
+    <p class="muted noprint">Each profile has its own block. Cuts are lettered longest first, and the bar plan shows which lettered cuts come out of each bar. Angles are saw angles from square. Offcuts of at least ${settings.min_offcut_mm} mm are kept and used before a new bar.</p>
+    ${cutListHtml(groups, plans, colour, settings.kerf_mm)}
     <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/offcuts" class="noprint"><button type="submit">Save reusable offcuts and mark used ones</button></form>
     ${quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status)}`,
   );
@@ -2370,16 +2350,14 @@ async function renderItem(c: Context<AppVars>, saving: boolean): Promise<Respons
 }
 
 async function cutPlans(db: D1Database, versionId: number, settings: SettingsRow) {
-  const items = await many<{ result_json: string }>(db, "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL", versionId);
-  const groups = new Map<string, { description: string; pieces: Array<{ lengthMm: number; qty: number; endAngleDeg?: number }> }>();
-  for (const item of items) {
-    const result = JSON.parse(item.result_json) as DesignResult;
-    for (const line of result.lines) {
-      if (line.category !== "aluminium" || !line.lengthMm) continue;
-      const group = groups.get(line.code) ?? { description: line.description, pieces: [] };
-      group.pieces.push({ lengthMm: line.lengthMm, qty: line.qty, endAngleDeg: line.endAngle2Deg || line.endAngleDeg });
-      groups.set(line.code, group);
-    }
+  const items = await many<{ result_json: string }>(db, "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL ORDER BY sort_order, id", versionId);
+  const lines = items.flatMap((item) => (JSON.parse(item.result_json) as DesignResult).lines);
+  const groups = new Map<string, { description: string; pieces: Array<{ lengthMm: number; qty: number; label?: string; endAngleDeg?: number }> }>();
+  for (const group of cutGroups(lines)) {
+    groups.set(group.code, {
+      description: group.name,
+      pieces: group.rows.map((row) => ({ lengthMm: row.lengthMm, qty: row.qty, label: row.mark, endAngleDeg: row.rightDeg || row.leftDeg })),
+    });
   }
   const plans = [];
   for (const [code, group] of groups) {

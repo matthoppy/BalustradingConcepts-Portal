@@ -1129,3 +1129,22 @@ describe("print bar", () => {
     expect(html).toContain("noprint");
   });
 });
+
+describe("workshop cutting list", () => {
+  it("groups by profile, letters cuts longest first and merges identical cuts", async () => {
+    const { cutGroups, angleWord, sectionSvg } = await import("../src/http/cutlist");
+    const line = (code: string, lengthMm: number, qty: number, extra: Record<string, unknown> = {}) =>
+      ({ group: "cut", code, description: "Rail Lower Punched 115mm Centres", qty, unit: "mm", category: "aluminium", lengthMm, ...extra }) as never;
+    const groups = cutGroups([
+      line("VRL3 PU", 891, 2, { endAngleDeg: 18.75, endAngle2Deg: 37.5, firstCutMm: 86, firstCutEndMm: 115, holeSpacingMm: 115, balusterQty: 7 }),
+      line("VRL3 PU", 1141, 2, { endAngleDeg: 37.5, endAngle2Deg: 37.5 }),
+      line("VRL3 PU", 1141, 4, { endAngleDeg: 37.5, endAngle2Deg: 37.5 }),
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.rows.map((r) => `${r.mark}${r.lengthMm}x${r.qty}`)).toEqual(["A1141x6", "B891x2"]);
+    expect(groups[0]!.rows[1]!.holes).toContain("1st hole is 86 from the L end and last hole is 115 from the R end");
+    expect(angleWord(0)).toBe("Square");
+    expect(angleWord(18.75)).toBe("18.75°");
+    expect(sectionSvg("VRE", "Rail Elliptical Top Outer")).toContain("68 × 26");
+  });
+});

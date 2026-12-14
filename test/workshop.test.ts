@@ -42,8 +42,25 @@ test("BCL Ascot clamp matches the actual straight baluster, angled work uses the
   expect(setupSheet(run,"Test",1,"ascot")).toContain("Slide a 900 mm");
   expect(jigData(run,"windsor").spacer).toBeNull();
   run.drawing.sections[0].pitchDeg=25;
+  expect(setupSheet(run,"Test",1,"ascot")).toContain("HOLD");
+  run.lines[2].endAngleDeg = 25;
   const sheet = setupSheet(run,"Test",1,"ascot");
   expect(sheet).toContain("Mark from the spigot");
   expect(sheet).not.toContain("20 centres");
   expect(jigData(run,"ascot").spacer).toBeNull();
+});
+
+test("hold mixed runs and incomplete angled work",()=>{
+  const run = example("VRL3 PU");
+  run.lines[2].endAngleDeg = 25;
+  run.drawing.sections[0].pitchDeg = 25;
+  run.drawing.sections.push({...run.drawing.sections[0],pitchDeg:0});
+  expect(setupSheet(run,"Test",1,"ascot")).toContain("HOLD");
+  run.drawing.sections.pop();
+  run.lines[2].lengthMm = 0;
+  expect(setupSheet(run,"Test",1,"ascot")).toContain("HOLD");
+});
+test("punched stock needs manual trim before each piece",()=>{
+  const groups = cutGroups([cut("DRI2 P","topInner")]);
+  expect(cutListHtml(groups,[],"Test","White",3)).toContain("Manual layout");
 });

@@ -34,7 +34,7 @@ export function jigData(result: DesignResult, system = "") {
 }
 
 // Oblique views are identification sketches, independent of cutting dimensions.
-function workshopView(post: string, inner: string, bottom: string, bal: string, length: string, inclined: boolean, rake: boolean) {
+export function workshopView(post: string, inner: string, bottom: string, bal: string, length: string, inclined: boolean, rake: boolean) {
   const steel = ["#e3ebee","#fff","#a4b8c3"];
   const teal = ["#17776f","#68b7ac","#105953"];
   const brass = ["#f5b250","#ffda95","#c07724"];

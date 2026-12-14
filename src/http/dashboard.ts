@@ -304,7 +304,7 @@ function winSection(
     }${seeCosts ? `<td>${margin}</td>` : ""}</tr>`;
   });
   return `<h2>Won work</h2>
-    <p class="muted">Win rate is won jobs divided by won plus lost, using the job's last update in the period. Quoted value is the latest quote written in the period.</p>
+    <p class="muted">Win rate is won jobs divided by won plus lost, using the job's last update in the period. Quoted value uses the selected revision dated in the period. Accepted prices take priority, followed by sent quotes and drafts.</p>
     <table><thead><tr><th></th><th>Win rate</th><th>Jobs</th>${seeMoney ? "<th>Quoted</th><th>Won</th>" : ""}${seeCosts ? "<th>Margin</th>" : ""}</tr></thead>
     <tbody>${rows.join("")}</tbody></table>`;
 }
@@ -348,7 +348,7 @@ function overdueSection(jobs: JobMoney[], today: string): string {
   const lines: string[] = [];
   for (const job of jobs) {
     if (job.status === "quote_sent" && job.quote_due && job.quote_due.slice(0, 10) < today) {
-      lines.push(`<li><a href="/app/jobs/${job.id}">${esc(job.number)}</a> quote follow-up was due ${esc(job.quote_due)}</li>`);
+      lines.push(`<li><a href="/app/jobs/${job.id}">${esc(job.number)}</a> · Follow-up due ${esc(nzDate(job.quote_due))}</li>`);
     }
     if ((job.status === "lead" || job.status === "measure") && job.measure_date && job.measure_date.slice(0, 10) < today) {
       lines.push(`<li><a href="/app/jobs/${job.id}">${esc(job.number)}</a> measure date ${esc(job.measure_date)} has passed</li>`);

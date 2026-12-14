@@ -478,10 +478,11 @@ describe("stairs", () => {
     expect(qty(result, "VRL3 PU", 1150)).toBe(2);
     expect(qty(result, "VRL3 PU", 838)).toBe(2);
     expect(line(result, "VRL3 PU", 838)?.endAngleDeg).toBeCloseTo(36.87, 2);
-    expect(qty(result, "DTS3")).toBe(34);
-    expect(qty(result, "DTS3", 785)).toBe(34);
+    // A projected 62.5 mm post leaves 837.5 along the rake. Six at 115 leave 97 mm clear at each end horizontally.
+    expect(qty(result, "DTS3")).toBe(32);
+    expect(qty(result, "DTS3", 785)).toBe(32);
     const rakedFins = result.lines.find((item) => item.code === "DTS3" && item.endAngleDeg && item.endAngleDeg > 1);
-    expect(rakedFins?.qty).toBe(14);
+    expect(rakedFins?.qty).toBe(12);
     expect(rakedFins?.lengthMm).toBe(785);
     const squarePosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("square"));
     const rakedPosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("top cut"));

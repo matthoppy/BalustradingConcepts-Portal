@@ -638,6 +638,19 @@ export function jobFormHtml(opts: {
         ${field("Customer name", text("customer_name", customer?.name ?? "", 'placeholder="Required for a new customer"'))}
         ${field("Job type", `<select name="job_type_code">${options(typePairs, job?.job_type_code || "residential")}</select>`)}
         ${field("Job name", text("title", job?.title ?? "", 'placeholder="Blank uses the customer name"'))}
+        ${field("Phone", text("phone", customer?.phone ?? ""))}
+        ${field("Mobile", text("mobile", customer?.mobile ?? ""))}
+        ${field("Email", text("email", customer?.email ?? "", 'type="email"'))}
+        ${field("Site address", text("site_address", job?.site_address ?? "", 'id="site_address"'), true)}
+        <div class="span-2"><a id="maps_link" href="#" target="_blank" rel="noopener">Open this address in Google Maps</a></div>
+        ${field("Description of works", `<textarea name="scope">${esc(job?.scope ?? "")}</textarea>`, true)}
+      </div>
+    </fieldset>
+    <details ${job || opts.errors.length ? "open" : ""}>
+      <summary class="button ghost">More details · customer, site, dates and billing</summary>
+      <fieldset>
+        <legend>Job details</legend>
+        <div class="grid">
         ${field("Status", `<select name="status">${JOB_STATUSES.map((code) => `<option value="${code}" ${code === (job?.status || "lead") ? "selected" : ""}>${esc(statusLabel(code))}</option>`).join("")}</select>`)}
         ${field("Lead source", `<select name="lead_source">${options(LEAD_SOURCES.map(([code, label]) => [code, label || "—"]), job?.lead_source || "")}</select>`)}
         ${field("Salesperson", `<select name="assignee_id">${options(staffPairs, job?.assignee_id ? String(job.assignee_id) : "")}</select>`)}
@@ -657,9 +670,7 @@ export function jobFormHtml(opts: {
         ${field("Company or person", `<select name="kind">${options([["person", "Person"], ["company", "Company"]], customer?.kind === "company" ? "company" : "person")}</select>`)}
         ${field("Class", `<select name="class_code">${options(CLASS_OPTIONS.map(([code, label]) => [code, label]), customer?.class_code || "retail")}</select>`)}
         ${field("Main contact", text("main_contact", customer?.main_contact ?? ""))}
-        ${field("Phone", text("phone", customer?.phone ?? ""))}
-        ${field("Mobile", text("mobile", customer?.mobile ?? ""))}
-        ${field("Email", text("email", customer?.email ?? "", 'type="email"'))}
+
         ${field("Address", text("customer_address", customer?.address ?? ""), true)}
         ${field("Account", `<select name="account_type">${options([["cash", "Cash"], ["account", "Account"]], customer?.account_type === "account" ? "account" : "cash")}</select>`)}
         ${field("Credit limit", text("credit_limit", customer?.credit_limit == null ? "" : String(customer.credit_limit), 'inputmode="decimal"'))}
@@ -673,8 +684,7 @@ export function jobFormHtml(opts: {
     <fieldset>
       <legend>Site</legend>
       <div class="grid">
-        ${field("Site address", text("site_address", job?.site_address ?? "", 'id="site_address"'), true)}
-        <div class="span-2"><a id="maps_link" href="#" target="_blank" rel="noopener">Open this address in Google Maps</a></div>
+
         ${field("Access notes", `<textarea name="access_notes" placeholder="Parking, stairs, gate codes, dogs">${esc(job?.access_notes ?? "")}</textarea>`, true)}
         ${field("Floor", text("floor_level", job?.floor_level ?? ""))}
         ${field("Substrate", `<select name="substrate">${options(SUBSTRATES.map((name) => [name, name || "—"]), job?.substrate || "")}</select>`)}
@@ -697,7 +707,7 @@ export function jobFormHtml(opts: {
         ${field("Approximate metres", text("approx_metres", job?.approx_metres == null ? "" : String(job.approx_metres), 'inputmode="decimal"'))}
         ${field("Glass", text("glass_spec", job?.glass_spec ?? ""))}
         ${field("Finish or powdercoat", text("finish_colour", job?.finish_colour ?? ""))}
-        ${field("Description of works", `<textarea name="scope">${esc(job?.scope ?? "")}</textarea>`, true)}
+
       </div>
     </fieldset>
     <fieldset>
@@ -707,12 +717,13 @@ export function jobFormHtml(opts: {
         ${field("RFQ received", `<input type="date" name="rfq_date" value="${esc(job?.rfq_date ?? "")}">`)}
         ${field("Measure booked", `<input type="date" name="measure_date" value="${esc(job?.measure_date ?? "")}">`)}
         ${field("Quote date", `<input type="date" name="quote_date" value="${esc(job?.quote_date ?? "")}">`)}
-        ${field("Quote due", `<input type="date" name="quote_due" value="${esc(job?.quote_due ?? "")}">`)}
+        ${field(job?.status === "quote_sent" ? "Follow-up date" : "Quote due", `<input type="date" name="quote_due" value="${esc(job?.quote_due ?? "")}">`)}
         ${field("Quote closed", `<input type="date" name="quote_closed" value="${esc(job?.quote_closed ?? "")}">`)}
         ${field("Delivery or install", `<input type="date" name="install_date" value="${esc(job?.install_date ?? "")}">`)}
         ${field("Lead time, days", text("lead_time_days", job?.lead_time_days == null ? "" : String(job.lead_time_days), 'inputmode="numeric"'))}
       </div>
     </fieldset>
+    </details>
     <fieldset>
       <legend>Notes</legend>
       <div class="grid">

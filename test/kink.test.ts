@@ -1,3 +1,4 @@
+import { complianceWarnings } from "../src/designer/checks";
 import { workshopSheet } from "../src/http/workshop";
 import { describe, expect, it } from "vitest";
 import { getSystem } from "../src/designer/catalogue";
@@ -161,6 +162,7 @@ describe("deck edge, face fix", () => {
 it("renders the same drilling reference on the cut list and the second A4 sheet",()=>{
   const result=design(getSystem("ascot")!,input);
   const sheet=workshopSheet(result,"DRAFT <check>");
+  expect(result.warnings.filter(w=>["f4-gap","f4-end-gap"].includes(w.code))).toEqual([]);
   expect(sheet).toContain("VRL3 · Unpunched · new holes");
   expect(sheet).toContain("Hole centres in mm from P1: 101, 210");
   expect(sheet).toContain("Hole centres in mm from P1: 186, 295");
@@ -173,4 +175,15 @@ it("renders the same drilling reference on the cut list and the second A4 sheet"
   expect(sheet).not.toContain("undefined");
   const double=workshopSheet(design(getSystem("ascot")!,{...input,sides:2}),"DRAFT");
   expect(double).toContain("8 down · 6 up");
+});
+
+it("checks horizontal openings including post ends and the exact workshop limit",()=>{
+  const check = (x:number, widthMm=280, pitchDeg=0) => complianceWarnings(getSystem("ascot")!,input,[
+    {sectionIndex:0,widthMm,pitchDeg,postAtStart:true,postAtEnd:true,infill:[{xMm:80,widthMm:16},{xMm:x,widthMm:16}]}
+  ]).map(w=>w.code);
+  expect(check(195)).not.toContain("f4-gap");
+  expect(check(196)).toContain("f4-check-gap");
+  expect(check(196.01)).toContain("f4-gap");
+  expect(check(197,280,37.5)).not.toContain("f4-gap");
+  expect(check(195,340)).toContain("f4-end-gap");
 });

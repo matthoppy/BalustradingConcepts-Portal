@@ -235,12 +235,12 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
     });
     const along = raked.lines.filter((item) => item.code === "DRI2 P");
     expect(along).toHaveLength(2);
-    expect(along.every((item) => item.lengthMm === 1000 + 25 + 25 - 3)).toBe(true);
+    expect(along.every((item) => item.lengthMm === Math.round(1000 + 25 / Math.cos(37.5 * Math.PI / 180) + 35 - 3))).toBe(true);
     expect(along.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 7)).toBe(true);
     expect(along.every((item) => (item.firstCutMm ?? 0) > 0 && (item.firstCutEndMm ?? 0) > 0)).toBe(true);
-    expect(along.some((item) => (item.endAngleDeg ?? 0) > 30)).toBe(true);
+    expect(along.every(item => item.endAngleDeg === 0 && item.endAngle2Deg === 0)).toBe(true);
     const rakedBottom = raked.lines.find((item) => item.code === "VRL3 PU");
-    expect(rakedBottom?.lengthMm).toBe(950);
+    expect(rakedBottom?.lengthMm).toBe(937);
 
     const walled = design(getSystem("ascot")!, {
       ...base,
@@ -323,9 +323,9 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
       sections: [{ lengthMm: 1050, bays: 1 }],
     });
     const both = open.lines.find((item) => item.code === "DRI2 P");
-    expect(both).toMatchObject({ lengthMm: 1050 + 50 + 50, firstCutMm: 172, firstCutEndMm: 173 });
+    expect(both).toMatchObject({ lengthMm: 1050 + 60 + 60, firstCutMm: 182, firstCutEndMm: 183 });
     const schedule = cutScheduleHtml(open.lines);
-    expect(schedule).toContain("First cut 172");
+    expect(schedule).toContain("First cut 182");
     expect(schedule).toContain("Baluster qty");
     expect(schedule).toContain("Hole spacing");
     expect(schedule).toContain("Angle L");
@@ -470,18 +470,19 @@ describe("stairs", () => {
     const result = design(getSystem("ascot")!, stair);
     expect(result.drawing.sections.map((section) => Math.round(section.lengthMm))).toEqual([1200, 1800, 1200]);
     expect(result.drawing.sections[1]?.pitchDeg).toBeCloseTo(36.87, 1);
-    expect(qty(result, "VRE", 1247)).toBe(2);
+    expect(qty(result, "VRE", 1257)).toBe(2);
     expect(qty(result, "VRE", 1794)).toBe(1);
     const flightRail = line(result, "VRE", 1794);
     expect(flightRail?.endAngleDeg).toBeCloseTo(36.87, 2);
     expect(flightRail?.endAngle2Deg).toBeCloseTo(36.87, 2);
     expect(qty(result, "VRL3 PU", 1150)).toBe(2);
-    expect(qty(result, "VRL3 PU", 850)).toBe(2);
-    expect(line(result, "VRL3 PU", 850)?.endAngleDeg).toBeCloseTo(36.87, 2);
-    expect(qty(result, "DTS3")).toBe(34);
-    expect(qty(result, "DTS3", 785)).toBe(34);
+    expect(qty(result, "VRL3 PU", 838)).toBe(2);
+    expect(line(result, "VRL3 PU", 838)?.endAngleDeg).toBeCloseTo(36.87, 2);
+    // A projected 62.5 mm post leaves 837.5 along the rake. Six at 115 leave 97 mm clear at each end horizontally.
+    expect(qty(result, "DTS3")).toBe(32);
+    expect(qty(result, "DTS3", 785)).toBe(32);
     const rakedFins = result.lines.find((item) => item.code === "DTS3" && item.endAngleDeg && item.endAngleDeg > 1);
-    expect(rakedFins?.qty).toBe(14);
+    expect(rakedFins?.qty).toBe(12);
     expect(rakedFins?.lengthMm).toBe(785);
     const squarePosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("square"));
     const rakedPosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("top cut"));
@@ -1004,14 +1005,17 @@ describe("flat landing then a raked flight", () => {
     expect(square?.qty).toBe(1);
     expect(raked?.qty).toBe(4);
     expect(raked?.endAngle2Deg).toBeCloseTo(37.5, 1);
-    expect(qty(suntory, "VRE", 325)).toBe(1);
-    expect(qty(suntory, "VRE", 4540)).toBe(1);
+    expect(qty(suntory, "VRE", 335)).toBe(1);
+    expect(qty(suntory, "VRE", 4557)).toBe(1);
     expect(suntory.lines.filter((item) => item.code === "VRE")).toHaveLength(2);
     expect(qty(suntory, "DTS3", 739)).toBeGreaterThan(0);
     expect(suntory.warnings.some((warning) => warning.code === "height-datum" && warning.message.includes("vertical"))).toBe(true);
     expect(suntory.warnings.some((warning) => warning.code === "plate-on-edge" && warning.message.includes("90"))).toBe(true);
     expect(suntory.warnings.some((warning) => warning.code === "straight-rake")).toBe(true);
     expect(suntory.warnings.some((warning) => warning.message.includes("no post"))).toBe(true);
+    expect(line(suntory,"DRI2 P",1248)).toMatchObject({ bendMm:335,endAngleDeg:0,endAngle2Deg:0 });
+    expect(line(suntory,"VRL3",250)?.landingCentres).toHaveLength(2);
+    expect(suntory.drawing.freeRailOverhangMm).toBe(35);
     const svg = renderElevation(suntory.drawing);
     expect(svg).toContain("950 mm to top of cap");
     expect(svg).toContain("70 mm stringer");

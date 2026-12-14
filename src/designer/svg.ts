@@ -836,19 +836,20 @@ function pointAlong(x0: number, y0: number, x1: number, y1: number, slope: numbe
 
 function capExtend(section: SectionDrawing, model: DrawingModel, side: "start" | "end", index: number): number {
   const postW = model.postWidthMm ?? 50;
-  const overhang = 25;
+  const free = (side === "start" ? model.startEnd : model.finishEnd) !== "building" && model.freeRailOverhangMm != null;
+  const overhang = free ? model.freeRailOverhangMm ?? 35 : 25;
   const last = index === model.sections.length - 1;
   const first = index === 0;
   if (side === "start") {
     if (!first) return 0;
     if (model.startEnd === "wall" || model.startEnd === "existing" || model.startEnd === "corner") return 0;
     if (model.startPost === false) return 0;
-    return postW / 2 + overhang;
+    return postW / 2 / (free ? cosOf(section) : 1) + overhang;
   }
   if (!last) return 0;
   if (model.finishEnd === "wall" || model.finishEnd === "existing" || model.finishEnd === "corner") return 0;
   if (model.finishPost === false) return 0;
-  return postW / 2 + overhang;
+  return postW / 2 / (free ? cosOf(section) : 1) + overhang;
 }
 
 function sectionDim(ctx: Ctx, section: SectionDrawing, index: number, x0: number, x1: number, dimY: number): string {
@@ -1211,7 +1212,7 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
         box(p0, p1, postW, 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
       }
     }
-    capRuns.push({ index: runs.indexOf(r), nx, ny, dirx, diry, shift, start: toPlan(-postW / 2 - 25), end: toPlan(slopeLen + postW / 2 + 25) });
+    capRuns.push({ index: runs.indexOf(r), nx, ny, dirx, diry, shift, start: toPlan(-capExtend(section, model, "start", model.sections.indexOf(section))), end: toPlan(slopeLen + capExtend(section, model, "end", model.sections.indexOf(section))) });
   }
   // The cap: mitred where two faces meet, overhanging the end posts elsewhere. It is drawn in
   // short slices so it sorts correctly against the posts under it.

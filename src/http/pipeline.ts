@@ -1,3 +1,4 @@
+import { needsReview, reportVersion } from "./quote-review";
 import type { SessionUser } from "./auth";
 import { many, one, run } from "./db";
 import { can } from "./permissions";
@@ -21,6 +22,8 @@ export async function moveJobStage(db: D1Database, jobId: number, status: string
 }
 
 interface ListQuery {
+  scope: string;
+  search: string;
   status: string;
   type: string;
   salesperson: string;
@@ -40,6 +43,8 @@ function readQuery(params: URLSearchParams, user: SessionUser): ListQuery {
   let salesperson = params.get("salesperson") || "";
   if (salesperson === "me") salesperson = String(user.id);
   return {
+    scope: ["review", "active", "v6"].includes(params.get("scope") || "") ? params.get("scope")! : "",
+    search: (params.get("search") || "").trim(),
     status: params.get("status") || "",
     type: params.get("type") || "",
     salesperson,
@@ -55,6 +60,13 @@ function readQuery(params: URLSearchParams, user: SessionUser): ListQuery {
 function where(query: ListQuery, user: SessionUser): { sql: string; binds: Array<string | number> } {
   const binds: Array<string | number> = [];
   const parts = ["1 = 1"];
+  if (query.scope === "review") parts.push(needsReview);
+  if (query.scope === "active") parts.push("NOT " + needsReview);
+  if (query.scope === "v6") parts.push("j.number LIKE 'V6-%'");
+  if (query.search) {
+    parts.push("(instr(lower(j.number), lower(?)) OR instr(lower(j.title), lower(?)) OR EXISTS (SELECT 1 FROM customers sc WHERE sc.id = j.customer_id AND instr(lower(sc.name),lower(?))))");
+    binds.push(query.search, query.search, query.search);
+  }
   if (user.installer) {
     parts.push(`EXISTS (SELECT 1 FROM schedule_bookings b JOIN schedule_assignees a ON a.booking_id = b.id WHERE b.job_id = j.id AND a.staff_id = ?)`);
     binds.push(user.id);
@@ -94,20 +106,24 @@ export async function jobsPage(db: D1Database, user: SessionUser, params: URLSea
     ...filter.binds,
   );
   const views = `<p class="row noprint">
-    <a class="button ${query.view === "table" && !query.status ? "" : "ghost"}" href="/app/jobs">All</a>
-    <a class="button ${query.status === "quote_sent" ? "" : "ghost"}" href="/app/jobs?status=quote_sent">Open quotes</a>
+    <a class="button ${query.view === "table" && !query.status && !query.scope ? "" : "ghost"}" href="/app/jobs">All</a>
+    <a class="button ${query.scope === "review" ? "" : "ghost"}" href="/app/jobs?scope=review">Review V6 quotes</a>
+    <a class="button ${query.scope === "v6" ? "" : "ghost"}" href="/app/jobs?scope=v6">V6 history</a>
+    <a class="button ${query.status === "quote_sent" ? "" : "ghost"}" href="/app/jobs?status=quote_sent&scope=active">Open quotes</a>
     <a class="button ${query.status === "in_production" ? "" : "ghost"}" href="/app/jobs?status=in_production">In production</a>
     ${user.installer ? "" : `<a class="button ghost" href="/app/jobs?salesperson=me">Mine</a>`}
-    <a class="button ${query.view === "board" ? "" : "ghost"}" href="/app/jobs?view=board">Board</a>
-    <a class="button ${query.view === "table" ? "" : "ghost"}" href="/app/jobs?view=table">Table</a>
+    <a class="button ${query.view === "board" ? "" : "ghost"}" href="/app/jobs?view=board&scope=${query.scope}">Board</a>
+    <a class="button ${query.view === "table" ? "" : "ghost"}" href="/app/jobs?view=table&scope=${query.scope}">Table</a>
     ${user.installer ? "" : `<a class="button" href="/app/jobs/new">New job</a>`}
   </p>
   <p class="row">${JOB_STATUSES.map((status) => {
     const n = counts.find((row) => row.status === status)?.n ?? 0;
-    return `<a class="status status-${status}" href="/app/jobs?status=${status}&view=${query.view}">${esc(statusLabel(status))} ${n}</a>`;
+    return `<a class="status status-${status}" href="/app/jobs?status=${status}&view=${query.view}&scope=${query.scope}">${esc(statusLabel(status))} ${n}</a>`;
   }).join("")}</p>`;
   const form = `<form method="get" class="card grid noprint">
     <input type="hidden" name="view" value="${query.view}">
+    <input type="hidden" name="scope" value="${query.scope}">
+    <div><label>Job number, title or customer<input name="search" value="${esc(query.search)}"></label></div>
     <div><label>Stage</label><select name="status"><option value="">Any</option>${JOB_STATUSES.map((status) => `<option value="${status}" ${query.status === status ? "selected" : ""}>${esc(statusLabel(status))}</option>`).join("")}</select></div>
     <div><label>Type</label><select name="type"><option value="">Any</option>${types.map((type) => `<option value="${esc(type.code)}" ${query.type === type.code ? "selected" : ""}>${esc(type.name)}</option>`).join("")}</select></div>
     ${people.length ? `<div><label>Salesperson</label><select name="salesperson"><option value="">Anyone</option>${people.map((person) => `<option value="${person.id}" ${query.salesperson === String(person.id) ? "selected" : ""}>${esc(person.name)}</option>`).join("")}</select></div>` : ""}
@@ -119,7 +135,7 @@ export async function jobsPage(db: D1Database, user: SessionUser, params: URLSea
   const body = query.view === "board"
     ? await board(db, filter, seeMoney, !user.installer)
     : await table(db, query, filter, seeMoney, !user.installer);
-  return `<h1>Jobs</h1>${views}${form}${body}${query.view === "board" && !user.installer ? BOARD_SCRIPT : ""}`;
+  return `<h1>Jobs</h1>${views}${query.scope === "review" ? "<p>Imported sent quotes without a follow-up date. Open a job and set its follow-up date to return it to Open quotes.</p>" : ""}${form}${body}${query.view === "board" && !user.installer ? BOARD_SCRIPT : ""}`;
 }
 
 async function table(
@@ -138,7 +154,7 @@ async function table(
   const rows = await many<{ id: number; number: string; title: string; status: string; customer: string; updated_at: string; sell_total: number | null }>(
     db,
     `SELECT j.id, j.number, j.title, j.status, j.updated_at, c.name AS customer,
-            (SELECT v.sell_total FROM quotes q JOIN quote_versions v ON v.quote_id = q.id WHERE q.job_id = j.id ORDER BY v.id DESC LIMIT 1) AS sell_total
+            (SELECT v.sell_total FROM quote_versions v WHERE v.id = ${reportVersion}) AS sell_total
      FROM jobs j JOIN customers c ON c.id = j.customer_id
      WHERE ${filter.sql}
      ORDER BY ${order}
@@ -150,6 +166,8 @@ async function table(
   if (!rows.length) return emptyState("No jobs", "Nothing matches these filters.");
   const queryString = new URLSearchParams({
     view: "table",
+    scope: query.scope,
+    search: query.search,
     status: query.status,
     type: query.type,
     salesperson: query.salesperson,
@@ -205,7 +223,7 @@ async function board(db: D1Database, filter: { sql: string; binds: Array<string 
     db,
     `SELECT id, number, title, status, customer, sell_total FROM (
        SELECT j.id, j.number, j.title, j.status, c.name AS customer, j.updated_at,
-              (SELECT v.sell_total FROM quotes q JOIN quote_versions v ON v.quote_id = q.id WHERE q.job_id = j.id ORDER BY v.id DESC LIMIT 1) AS sell_total,
+              (SELECT v.sell_total FROM quote_versions v WHERE v.id = ${reportVersion}) AS sell_total,
               ROW_NUMBER() OVER (PARTITION BY j.status ORDER BY j.updated_at DESC) AS rn
        FROM jobs j JOIN customers c ON c.id = j.customer_id
        WHERE ${filter.sql}

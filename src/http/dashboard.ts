@@ -37,6 +37,7 @@ interface LatestQuote {
 
 interface JobMoney {
   review: number;
+  measure_handled: number;
   id: number;
   number: string;
   title: string;
@@ -72,10 +73,14 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
   const seeCosts = can(user, "costs");
   const allJobs = await many<JobMoney>(
     db,
-    `SELECT ${needsReview} AS review, j.id, j.number, j.title, j.status, j.updated_at, j.quote_due, j.quote_date, j.measure_date, j.install_date, j.glass_spec,
+    `SELECT ${needsReview} AS review,
+            EXISTS (SELECT 1 FROM schedule_bookings mb WHERE mb.job_id = j.id AND mb.kind = 'measure'
+              AND (mb.completed_at IS NOT NULL OR substr(mb.starts_at, 1, 10) >= ?)) AS measure_handled,
+            j.id, j.number, j.title, j.status, j.updated_at, j.quote_due, j.quote_date, j.measure_date, j.install_date, j.glass_spec,
             v.sell_total, v.cost_total, v.nett_total, v.created_at AS quote_created, v.status AS quote_status
      FROM jobs j
      LEFT JOIN quote_versions v ON v.id = ${reportVersion}`,
+    today,
   );
   const jobs = allJobs.filter((job) => !job.review);
   const reviewCount = allJobs.length - jobs.length;
@@ -136,6 +141,7 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
   const overdue = overdueSection(jobs, today);
   return `<h1>Dashboard</h1>
     ${websiteLeadSection(websiteLeads)}
+    ${measureQueue(jobs, today)}
     ${reviewCount ? `<p class="card"><a href="/app/jobs?scope=review">Review ${reviewCount} imported quotes</a> · No follow-up date. These are excluded from the active pipeline. Set a follow-up date to bring a quote back.</p>` : ""}
     ${kpiRow(jobs, bookings, today, seeMoney)}
     ${trendChart(jobs, today)}
@@ -144,6 +150,22 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
     ${wins}
     <div class="split">${snagSection(snags)}${waiting}</div>
     ${overdue}`;
+}
+
+function measureQueue(jobs: JobMoney[], today: string): string {
+  const pending = jobs.filter((job) => ["accepted", "deposit_paid"].includes(job.status)
+    && !job.measure_handled && (!job.measure_date || job.measure_date.slice(0, 10) < today));
+  if (!pending.length) return "";
+  const list = (rows: JobMoney[]) => rows.map((j) =>
+    `<li><a href="/app/jobs/${j.id}">${esc(j.number)} · ${esc(j.title)}</a> · <a href="/app/schedule/new?job=${j.id}">Book site measure</a></li>`
+  ).join("");
+  const local = pending.filter((j) => !j.number.startsWith("V6-"));
+  const imports = pending.filter((j) => j.number.startsWith("V6-"));
+  return `<section class="card"><h2>Site measures after acceptance</h2>
+    ${local.length ? `<ul>${list(local)}</ul>` : ""}
+    ${imports.length ? `<details><summary>Check previous site measures · ${imports.length} V6 jobs</summary>
+    <p>Check the original job before booking a visit. Measurement history may be missing.</p>
+    <ul>${list(imports)}</ul></details>` : ""}</section>`;
 }
 
 async function installerHome(db: D1Database, user: SessionUser, today: string): Promise<string> {

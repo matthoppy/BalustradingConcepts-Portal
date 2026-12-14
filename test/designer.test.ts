@@ -476,8 +476,8 @@ describe("stairs", () => {
     expect(flightRail?.endAngleDeg).toBeCloseTo(36.87, 2);
     expect(flightRail?.endAngle2Deg).toBeCloseTo(36.87, 2);
     expect(qty(result, "VRL3 PU", 1150)).toBe(2);
-    expect(qty(result, "VRL3 PU", 850)).toBe(2);
-    expect(line(result, "VRL3 PU", 850)?.endAngleDeg).toBeCloseTo(36.87, 2);
+    expect(qty(result, "VRL3 PU", 838)).toBe(2);
+    expect(line(result, "VRL3 PU", 838)?.endAngleDeg).toBeCloseTo(36.87, 2);
     expect(qty(result, "DTS3")).toBe(34);
     expect(qty(result, "DTS3", 785)).toBe(34);
     const rakedFins = result.lines.find((item) => item.code === "DTS3" && item.endAngleDeg && item.endAngleDeg > 1);

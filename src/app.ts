@@ -1,3 +1,4 @@
+import { reportVersion, designCheck, measureAction, missingDesign } from "./http/quote-review";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { optimiseCuts } from "./cutting";
@@ -500,7 +501,7 @@ app.get("/app/designer", async (c) => {
   const rows = await many<{ id: number; number: string; title: string; version_id: number | null }>(
     c.env.DB,
     `SELECT j.id, j.number, j.title,
-            (SELECT v.id FROM quotes q JOIN quote_versions v ON v.quote_id = q.id WHERE q.job_id = j.id ORDER BY v.id DESC LIMIT 1) AS version_id
+            ${reportVersion} AS version_id
      FROM jobs j ORDER BY j.updated_at DESC LIMIT 12`,
   );
   const systems = `<p>${can(c.get("user"), "pricing_rules") ? `<a class="button ghost" href="/app/systems">System rules</a> ` : ""}<a class="button ghost" href="/app/fencing">Fence calculator</a></p>`;
@@ -880,20 +881,28 @@ app.get("/app/jobs/:id", async (c) => {
     job.id,
   );
   const files = await many<{ id: number; filename: string }>(c.env.DB, "SELECT id, filename FROM job_files WHERE job_id = ? ORDER BY id", job.id);
-  const bookings = await many<{ id: number; kind: string; starts_at: string; address: string | null }>(
+  const bookings = await many<{ id: number; kind: string; starts_at: string; completed_at: string | null; address: string | null }>(
     c.env.DB,
-    "SELECT id, kind, starts_at, address FROM schedule_bookings WHERE job_id = ? ORDER BY starts_at",
+    "SELECT id, kind, starts_at, completed_at, address FROM schedule_bookings WHERE job_id = ? ORDER BY starts_at",
     job.id,
   );
   const contacts = await loadContacts(c.env.DB, job.customer_id);
   const user = c.get("user");
   const seeMoney = can(user, "financials") && !user.installer;
+  const selected = await one<{ version_id: number | null }>(c.env.DB,
+    `SELECT ${reportVersion} AS version_id FROM jobs j WHERE j.id = ?`, job.id);
+  const latest = quotes.find((row) => row.version_id === selected?.version_id);
+  const measure = ["accepted", "deposit_paid"].includes(job.status)
+    ? measureAction(bookings.some((b) => b.kind === "measure" && b.completed_at),
+        bookings.some((b) => b.kind === "measure" && !b.completed_at && b.starts_at.slice(0, 10) >= aucklandToday())
+          || !!(job.measure_date && job.measure_date >= aucklandToday()), job.number.startsWith("V6-"))
+    : "";
   const items = await many<{ description: string | null; system_code: string | null }>(
     c.env.DB,
     `SELECT i.description, i.system_code FROM quote_items i
      JOIN quote_versions v ON v.id = i.version_id JOIN quotes q ON q.id = v.quote_id
-     WHERE q.job_id = ? ORDER BY v.id DESC, i.sort_order, i.id LIMIT 40`,
-    job.id,
+     WHERE v.id = ? ORDER BY i.sort_order, i.id LIMIT 40`,
+    latest?.version_id ?? -1,
   );
   const snags = await manyOrEmpty<{ id: number; job_id: number; number: string; category: string; severity: string; description: string; created_at: string; reported_name: string | null; status: string; resolution_note: string | null }>(
     c.env.DB,
@@ -902,13 +911,15 @@ app.get("/app/jobs/:id", async (c) => {
     job.id,
   );
   const orders = await many<{ id: number; number: string; status: string }>(c.env.DB, "SELECT id, number, status FROM purchase_orders WHERE job_id = ? ORDER BY id DESC", job.id);
-  const latest = quotes[quotes.length - 1];
+
   const value = seeMoney && latest ? money(latest.sell_total) : "";
   const header = `<header class="card"><p class="muted">${esc(job.number)}</p><h1>${esc(job.title)}</h1>
     <p>${user.installer ? esc(job.customer) : `<a href="/app/customers/${job.customer_id}">${esc(job.customer)}</a>`} · ${statusPill(job.status)} · ${esc(job.job_type_name)}${value ? ` · ${value} incl GST` : ""}</p>
+    ${measure ? `<p><strong>${measure}</strong></p>` : ""}
+    ${latest?.status === "accepted" && !items.length ? `<div class="warn">${missingDesign}</div>` : ""}
     <p class="row noprint">${user.installer ? "" : `<a class="button" href="/app/schedule/new?job=${job.id}">Book</a>`}${latest && !user.installer ? `<a class="button ghost" href="/app/jobs/${job.id}/quotes/${latest.version_id}">Open design</a>` : ""}</p></header>`;
   const schedule = `<h2>Schedule</h2><ul>${bookings.map((booking) => `<li><a href="/app/schedule/${booking.id}">${esc(kindMeta(booking.kind).label)}</a> ${esc(nzWhen(booking.starts_at))} ${esc(booking.address ?? "")}</li>`).join("") || "<li class='muted'>No bookings yet</li>"}</ul>`;
-  const view3d = await jobOrbit(c.env.DB, job.id);
+  const view3d = latest ? await jobOrbit(c.env.DB, job.id, latest.version_id) : "";
   const design = `<h2>Design</h2>${view3d}${items.length ? `<ul>${items.map((item) => `<li>${esc(item.system_code ?? "")} ${esc(item.description ?? "")}</li>`).join("")}</ul>` : `<div class="empty"><strong>No design yet</strong><p>Lines appear here after a quote is drawn.</p></div>`}`;
   const pricing = user.installer
     ? ""
@@ -1008,10 +1019,12 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
   const seeMoney = can(c.get("user"), "financials");
   const seeCost = can(c.get("user"), "costs");
   const canInvoice = can(c.get("user"), "invoicing");
+  const ready = await hasDesign(c.env.DB, ctx.version.id);
   return html(
     c,
     ctx.quote.number,
     `<h1>${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)}${ctx.quote.option_name ? ` · ${esc(ctx.quote.option_name)}` : ""}</h1>
+    ${ready ? "" : `<div class="warn">${items.length || ctx.version.status !== "draft" ? missingDesign : "Add a run to prepare drawings, a cutting list and orders."}</div>`}
     ${ctx.version.locked_by_name ? `<div class="warn">Design locked by ${esc(ctx.version.locked_by_name)}${ctx.version.locked_at ? ` on ${esc(new Date(ctx.version.locked_at.replace(" ", "T") + "Z").toLocaleString("en-NZ", { timeZone: "Pacific/Auckland", day: "2-digit", month: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit" }))}` : ""}. ${designBlocked(ctx, c.get("user")) ? "Only they or an admin can unlock it." : "You can still edit it."}</div>` : ""}
     <p><a href="/app/jobs/${ctx.job.id}">${esc(ctx.job.number)}</a> · ${esc(ctx.customer.name)}${seeMoney ? ` · class discount ${(ctx.classPct * 100).toFixed(0)}%` : ""} · <span class="status">${esc(statusLabel(ctx.version.status))}</span></p>
     ${seeMoney ? (discount.error ? `<div class="warn">${esc(discount.error)}</div>` : `<p>Discount applied: ${(discount.pct * 100).toFixed(1)}%${ctx.version.manual_discount ? " (manual, replaces the class discount)" : " (customer class)"}</p>`) : ""}
@@ -1035,9 +1048,9 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
       ${ctx.version.status !== "accepted" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/accept"><button type="submit">Accept</button></form>` : ""}
       ${canInvoice ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="invoice"><button class="quiet" type="submit">Draft Xero invoice</button></form>
       <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="deposit"><button class="quiet" type="submit">Deposit invoice</button></form>` : ""}
-      <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/po"><button class="quiet" type="submit">Purchase order</button></form>
+      ${ready ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/po"><button class="quiet" type="submit">Purchase order</button></form>` : ""}
     </p>
-    ${quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status)}
+    ${ready ? quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status) : ""}
     <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/option" class="card noprint">
       <label>Quote another style as a separate option</label>
       <p class="muted">Copies these runs into a new quote with its own number and revisions, so you can change the style and the customer can compare.</p>
@@ -1118,7 +1131,11 @@ app.post("/app/jobs/:jobId/quotes/:versionId/discount", async (c) => {
 app.post("/app/jobs/:jobId/quotes/:versionId/send", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
+  if (ctx.version.status !== "draft") return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Only drafts can be marked sent."));
   await recalcVersion(c.env.DB, ctx.version.id);
+  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
+  const priced = await one<{ sell_total: number | null }>(c.env.DB, "SELECT sell_total FROM quote_versions WHERE id = ?", ctx.version.id);
+  if (!(Number(priced?.sell_total) > 0)) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Review pricing before sending or accepting a zero-value quote."));
   await run(c.env.DB, "UPDATE quote_versions SET status = 'sent' WHERE id = ?", ctx.version.id);
   if (ctx.job.status === "lead" || ctx.job.status === "measure") {
     await run(c.env.DB, "UPDATE jobs SET status = 'quote_sent', updated_at = datetime('now') WHERE id = ?", ctx.job.id);
@@ -1131,6 +1148,9 @@ app.post("/app/jobs/:jobId/quotes/:versionId/accept", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
+  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
+  const priced = await one<{ sell_total: number | null }>(c.env.DB, "SELECT sell_total FROM quote_versions WHERE id = ?", ctx.version.id);
+  if (!(Number(priced?.sell_total) > 0)) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Review pricing before sending or accepting a zero-value quote."));
   await run(c.env.DB, "UPDATE quote_versions SET status = 'superseded' WHERE quote_id = ? AND id != ? AND status != 'superseded'", ctx.quote.id, ctx.version.id);
   await run(c.env.DB, "UPDATE quote_versions SET status = 'accepted' WHERE id = ?", ctx.version.id);
   await run(c.env.DB, "UPDATE jobs SET status = 'accepted', updated_at = datetime('now') WHERE id = ?", ctx.job.id);
@@ -1243,6 +1263,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId/drawings", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
+  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
   const items = await many<{ id: number; description: string | null; result_json: string | null }>(
     c.env.DB,
     "SELECT id, description, result_json FROM quote_items WHERE version_id = ? ORDER BY sort_order, id",
@@ -1297,6 +1318,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
+  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
   const settings = await loadSettings(c.env.DB);
   const plans = await cutPlans(c.env.DB, ctx.version.id, settings);
   const scheduled = await many<{ result_json: string }>(
@@ -1348,6 +1370,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
 app.post("/app/jobs/:jobId/quotes/:versionId/offcuts", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
+  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
   const settings = await loadSettings(c.env.DB);
   const plans = await cutPlans(c.env.DB, ctx.version.id, settings);
   for (const plan of plans) {
@@ -1364,7 +1387,7 @@ app.post("/app/jobs/:jobId/quotes/:versionId/offcuts", async (c) => {
 app.get("/app/jobs/:jobId/quotes/:versionId/glass.pdf", async (c) => {
   const file = await glassFile(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!file) return c.notFound();
-  if (file.panes.length === 0) return c.redirect(go(`/app/jobs/${file.jobId}/quotes/${file.versionId}`, "This quote has no glass panes."));
+  if (file.panes.length === 0) return c.redirect(go(`/app/jobs/${file.jobId}/quotes/${file.versionId}`, file.incomplete ? missingDesign : "This quote has no glass panes."));
   const date = new Date().toISOString().slice(0, 10);
   const bytes = glassOrderPdf({ jobNumber: file.jobNumber, orderDate: date, panes: file.panes });
   return new Response(bytes, {
@@ -1378,7 +1401,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId/glass.pdf", async (c) => {
 app.get("/app/jobs/:jobId/quotes/:versionId/glass.zip", async (c) => {
   const file = await glassFile(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!file) return c.notFound();
-  if (file.panes.length === 0) return c.redirect(go(`/app/jobs/${file.jobId}/quotes/${file.versionId}`, "This quote has no glass panes."));
+  if (file.panes.length === 0) return c.redirect(go(`/app/jobs/${file.jobId}/quotes/${file.versionId}`, file.incomplete ? missingDesign : "This quote has no glass panes."));
   const zip = zipStore(file.panes.map((pane) => ({ name: dxfFilename(file.jobNumber, pane), data: paneToDxf(pane, `${file.jobNumber}_${pane.id}`) })));
   return new Response(zip, {
     headers: {
@@ -1392,6 +1415,7 @@ app.post("/app/jobs/:jobId/quotes/:versionId/po", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
+  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
   const settings = await loadSettings(c.env.DB);
   const plans = await cutPlans(c.env.DB, ctx.version.id, settings);
   const number = await nextNumber(c.env.DB, "po_counter", "PO-");
@@ -2205,6 +2229,11 @@ interface VersionCtx {
   classPct: number;
 }
 
+async function hasDesign(db: D1Database, versionId: number): Promise<boolean> {
+  const counts = await one<{ runs: number; ready: number }>(db, designCheck, versionId);
+  return !!counts && counts.runs > 0 && counts.ready === counts.runs;
+}
+
 async function loadVersion(db: D1Database, jobId: number, versionId: number): Promise<VersionCtx | null> {
   const job = await loadJob(db, jobId);
   if (!job) return null;
@@ -2422,6 +2451,7 @@ async function glassFile(db: D1Database, jobId: number, versionId: number) {
   const ctx = await loadVersion(db, jobId, versionId);
   if (!ctx) return null;
   if (ctx.version.status === "draft") await recalcVersion(db, versionId);
+  if (!(await hasDesign(db, versionId))) return { jobNumber: ctx.job.number, jobId, versionId, panes: [], incomplete: true };
   const items = await many<{ result_json: string | null }>(db, "SELECT result_json FROM quote_items WHERE version_id = ? ORDER BY sort_order, id", versionId);
   const panes = [];
   let n = 1;
@@ -2432,7 +2462,7 @@ async function glassFile(db: D1Database, jobId: number, versionId: number) {
       n += 1;
     }
   }
-  return { jobNumber: ctx.job.number, jobId, versionId, panes };
+  return { jobNumber: ctx.job.number, jobId, versionId, panes, incomplete: false };
 }
 
 function xeroHeaders(token: string, tenant: string): Record<string, string> {
@@ -2494,12 +2524,12 @@ function designBlocked(ctx: VersionCtx, user: SessionUser): boolean {
  * The job page 3D view (Matt, 12 Dec): the accepted quote's runs, else the latest revision's,
  * each drawn in 3D that you can drag round, tilt and zoom.
  */
-async function jobOrbit(db: D1Database, jobId: number): Promise<string> {
+async function jobOrbit(db: D1Database, jobId: number, versionId: number): Promise<string> {
   const version = await one<{ id: number; number: string; version_no: number; option_name: string | null }>(
     db,
     `SELECT v.id, q.number, v.version_no, q.option_name FROM quote_versions v JOIN quotes q ON q.id = v.quote_id
-     WHERE q.job_id = ? ORDER BY (v.status = 'accepted') DESC, v.id DESC LIMIT 1`,
-    jobId,
+     WHERE q.job_id = ? AND v.id = ?`,
+    jobId, versionId,
   );
   if (!version) return "";
   const items = await many<{ description: string | null; result_json: string | null }>(

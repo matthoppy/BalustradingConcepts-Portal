@@ -1,3 +1,6 @@
+import { profileImages } from "./http/section-assets";
+import { workshopSheet } from "./http/workshop";
+import { WORKSHOP_CSS } from "./http/workshop-style";
 import { reportVersion, designCheck, measureAction, missingDesign } from "./http/quote-review";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -489,6 +492,11 @@ app.post("/invite/:token", async (c) => {
   );
   await run(c.env.DB, "UPDATE staff_invites SET accepted_at = datetime('now') WHERE id = ? AND accepted_at IS NULL", invite.id);
   return c.redirect(go("/app/login", "Password saved. Sign in with your email."));
+});
+
+app.get("/app/workshop/profile/:code", (c) => {
+  const code = c.req.param("code");
+  return Object.prototype.hasOwnProperty.call(profileImages,code) ? pngBytes(profileImages[code]!) : c.notFound();
 });
 
 app.get("/app", async (c) => {
@@ -1340,6 +1348,17 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
     ...(mixed ? ["HOLD · Multiple finishes. Separate the runs by finish before planning stock."] : []),
     ...Array.from(new Set(results.flatMap(r => (r.warnings ?? []).filter(w => w.severity === "warning").map(w => w.message)))),
   ];
+  const workshop = results.map((r,i)=>workshopSheet(r,ref,i+1));
+  if (!mixed && workshop.length && workshop.every(Boolean)) {
+    return html(c,"Cutting list",`<style>${WORKSHOP_CSS}</style>
+      ${printBar("cutting list")}
+      ${workshop.join("")}
+      <div class="noprint"><details><summary>Stock and offcuts</summary>
+        <style>@media screen {${CUTLIST_CSS}}</style>
+        <div class="sheet">${cutListHtml(groups,plans,ref,finish,settings.kerf_mm)}</div></details>
+    ${!mixed && plans.length && !plans.some(p => p.plan.unplaced.length) ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/offcuts" class="noprint"><button type="submit">Save reusable offcuts and mark used ones</button></form>` : ""}
+      ${quoteLinks(ctx.job.id,ctx.version.id,ctx.version.status)}</div>`);
+  }
   return html(c, "Cutting list", `<style>${CUTLIST_CSS}</style>
     ${printBar("cutting list")}
     <div class="sheet">

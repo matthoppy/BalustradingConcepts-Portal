@@ -268,6 +268,9 @@ export interface SystemDef {
 }
 
 export interface BomLine {
+  landingCentres?: number[];
+  bendMm?: number;
+  rakeFirstMm?: number;
   group: RuleGroup;
   code: string;
   description: string;
@@ -354,6 +357,7 @@ export interface SectionDrawing {
 }
 
 export interface DrawingModel {
+  freeRailOverhangMm?: number;
   heightMm: number;
   /** False for a style with no bottom rail (glass held in the posts, such as Siena). */
   bottomRail?: boolean;

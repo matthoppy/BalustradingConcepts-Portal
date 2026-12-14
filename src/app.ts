@@ -1325,8 +1325,8 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
   if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
   const settings = await loadSettings(c.env.DB);
-  const scheduled = await many<{ result_json: string }>(
-    c.env.DB, "SELECT result_json FROM quote_items WHERE version_id = ? ORDER BY sort_order, id", ctx.version.id,
+  const scheduled = await many<{ result_json: string; system_code: string }>(
+    c.env.DB, "SELECT result_json, system_code FROM quote_items WHERE version_id = ? ORDER BY sort_order, id", ctx.version.id,
   );
   const results = scheduled.map(item => JSON.parse(item.result_json) as DesignResult);
   const finishes = Array.from(new Set(results.map(r => [r.drawing?.colourName, r.drawing?.finishGroup].filter(Boolean).join(" / ") || "Finish unconfirmed")));
@@ -1350,7 +1350,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
       <p>Sections are schematic. Match the stock code before cutting. Use the table for dimensions.</p>
       ${holds.map(message => `<div class="hold">${esc(message)}</div>`).join("")}</div>
       ${mixed ? "" : cutListHtml(groups, plans, ref, finish, settings.kerf_mm)}
-      ${mixed ? "" : results.map((r,i) => setupSheet(r,ref,i+1)).join("")}
+      ${mixed ? "" : results.map((r,i) => setupSheet(r,ref,i+1,scheduled[i]?.system_code ?? "")).join("")}
     </div>
     ${!mixed && plans.length && !plans.some(p => p.plan.unplaced.length) ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/offcuts" class="noprint"><button type="submit">Save reusable offcuts and mark used ones</button></form>` : ""}
     ${quoteLinks(ctx.job.id,ctx.version.id,ctx.version.status)}`);

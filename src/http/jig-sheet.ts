@@ -25,9 +25,11 @@ export function jigData(result: DesignResult, system = "") {
   const manual = lower[0] === "VRL2" && result.lines.some(l => l.code === "ANG" && l.qty > 0);
   const level = straight && !lines.some(l => l.endAngleDeg || l.endAngle2Deg);
   // BCL workshop clamp: matching offcut already fitted, straight Ascot only.
-  const spacer = single && level && (manual || ascot) && length && length > 0 ? length : null;
-  const angle = result.drawing?.sections?.some(s => s.pitchDeg || s.riseMm || s.cornerDeg || s.topLiftPerMm || s.cutStartDeg || s.cutEndDeg)
-    || lines.some(l => l.endAngleDeg || l.endAngle2Deg);
+  const spacer = single && level && (manual || ascot) && length && Number.isFinite(length) && length > 0 ? length : null;
+  const sections = result.drawing?.sections;
+  const angle = sections?.length === 1 && sections.some(s => s.pitchDeg || s.riseMm || s.cutStartDeg || s.cutEndDeg)
+    && lines.filter(l => l.role === "bottomRail").every(l => l.endAngleDeg || l.endAngle2Deg)
+    && lines.filter(l => l.role === "bottomRail" || balusters.includes(l)).every(l => Number.isFinite(l.lengthMm) && (l.lengthMm ?? 0) > 0);
   return { posts, inner, lower, lengths, balusters, spacer, top, straight, ascot, angle, single };
 }
 
@@ -69,7 +71,7 @@ export function setupSheet(result: DesignResult, ref: string, run: number, syste
           <text x="390" y="266">Mark from face</text><text x="572" y="242">Spigot in rail</text>
           <text x="54" y="170" transform="rotate(-90 54 170)" text-anchor="middle">${post}</text>
           <text x="10" y="301">Use the parts for the same bay and end.</text>
-          <text x="386" y="301">Schematic only · no hole positions implied</text>
+          <text x="386" y="301">Illustration only · confirm slope and hand</text>
         </g>
       </svg>
       <p><b>1.</b> Match the bay and end to the job drawing. Cut the actual baluster and VRL3 rail to the scheduled lengths and angles.</p>
@@ -84,7 +86,7 @@ export function setupSheet(result: DesignResult, ref: string, run: number, syste
     <h2>Post &amp; rail setup · check required</h2>
     <p>${post} · ${inner} · ${bottom} · ${bal} · ${cuts}</p>
     <div class="decision">HOLD · No confirmed spacer for this combination. Check each bay against the job drawing and applicable system detail.</div></section>`;
-  const stop = d.top === "DRI2" ? "DRI2 · 4 mm above post" : d.top === "DRH" ? "DRH · 1 mm above post" : "Check stop profile";
+  const stop = d.top === "DRI2" ? "Baluster projects 4 mm above the post with DRI2" : d.top === "DRH" ? "Baluster projects 1 mm above the post with DRH" : "Check stop profile";
   const spacer = d.spacer ? d.spacer + " mm" : "CHECK";
   const decision = d.ascot ? "Slide a " + spacer + " finished baluster into the preset clamp. Leave the matching inner rail offcut fitted. No extra deduction."
     : "Spacer " + spacer + " · Single top rail, matching inner rail offcut and perpendicular ANG connection only.";
@@ -111,7 +113,7 @@ export function setupSheet(result: DesignResult, ref: string, run: number, syste
           ${d.ascot ? "" : `<circle cx="431" cy="328" r="4" fill="#fff"/><circle cx="493" cy="328" r="4" fill="#fff"/>
           <path d="M431 336V367 M493 336V367 M431 360H493" stroke-width="1.1" fill="none"/>`}
           <path d="M541 83V314 M534 83H548 M534 314H548 M182 86V317 M176 86H188 M176 317H188" fill="none" stroke-width="1.1"/>
-          <path d="M63 90V55H121 M99 331L121 366H134 M515 80L545 54H561 M473 157H564 M527 329H564" fill="none" stroke-width="1.2"/>
+          <path d="M63 87V55H121 M99 331L121 366H134 M515 80L545 54H561 M473 157H564 M527 329H564" fill="none" stroke-width="1.2"/>
         </g>
         <text x="126" y="58">${inner}</text>
         <text x="61" y="236" transform="rotate(-90 61 236)" text-anchor="middle" font-weight="bold">${post} · POST</text>

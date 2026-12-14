@@ -331,7 +331,7 @@
       endGapMax: 100,
       postWidthForCount: 50,
       /** Past the outside face of an end post. The top rail passes the post centre by half the post plus this. */
-      railEndOverhangMm: 25,
+      railEndOverhangMm: 25, vreFreeOverhangMm: 35,
       /** Each top rail stops this far short of a joining-post centre. Two rails leave twice this, centred on the post. */
       railJointGapMm: 3,
       /** Unex DRI2. Overall width, inner width, screw-pipe centres, overall height. */
@@ -352,7 +352,7 @@
     sMaxMm: S_MAX_ASCOT,
     rules: [
       { id: "ascot-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Rail Elliptical Top Outer", qty: "1", length: "capLength", unit: "mm", role: "cap", notes: "One length over a straight section. Split only when it is longer than the bar. A building end stops 20 mm off the wall." },
-      { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Rail Inner Top Punched 115mm Centres", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "A building end stops 19 mm off the wall. A free end still overhangs the post by 25 mm, and that is waiting on Matt. A joining post stops short by the joint gap." },
+      { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Rail Inner Top Punched 115mm Centres", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "A building end stops 19 mm off the wall. Free ends follow the cap overhang. A joining post stops short by the joint gap." },
       { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Rail Lower Punched 115mm Centres", qty: "1", length: "bottomRailCentres ? bay : bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "The clear gap between the posts. A mitre end has no post, so that end is not deducted. Joined by spigots. Set bottomRailCentres to 1 for a centre-to-centre bay. The old bay minus 130 figure was not stable across the fleet." },
       { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Infill Clip Concealed", qty: "1", length: "bottomRail", unit: "mm" },
       { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster Standard", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap)", length: "H - underspace - vrl3AboveGapMm - balusterHeadroomMm", unit: "mm", role: "infill", draw: "punched", notes: "885 mm on quote 13158 is 1000 minus 68 minus 24 minus 23. H is the top of the post above the fixing surface. The 23 mm is not a labeled profile size." },
@@ -1943,35 +1943,40 @@
         });
       }
     }
-    const pitch = system.parameters.punchedPitch;
-    const balW = system.parameters.balusterWidth;
-    const maxClear = system.parameters.maxClearGap ?? 100;
-    const gapLimit = rule === "none" ? null : rule === "pool" ? 100 : 98;
-    if (gapLimit != null && pitch && balW && system.sharedBlocks.includes("punched-115")) {
-      const clear = pitch - balW;
-      const code = rule === "pool" ? "f9-gap" : "f4-gap";
-      if (clear > gapLimit) {
+      // Project actual plumb balusters onto the horizontal, including redrilled
+  // landings. Carry the last edge across a mitre only when there is no post.
+  if (rule !== "none" && system.parameters.punchedPitch && system.parameters.balusterWidth && system.sharedBlocks.includes("punched-115")) {
+    const half = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2;
+    let carry;
+    for (const [index,bay] of bays.entries()) {
+      const cos = Math.cos(bay.pitchDeg * Math.PI / 180);
+      let edge = bay.postAtStart !== false ? half : -(carry ?? 0);
+      let end = 0, inside = 0;
+      for (const [i,mark] of bay.infill.entries()) {
+        const centre = mark.xMm * cos;
+        const gap = centre - mark.widthMm / 2 - edge;
+        if (!i && (bay.postAtStart !== false || carry == null)) end = gap;
+        else inside = Math.max(inside, gap);
+        edge = centre + mark.widthMm / 2;
+      }
+      const tail = bay.widthMm * cos - edge;
+      carry = bay.postAtEnd === false && index + 1 < bays.length ? tail : undefined;
+      if (carry == null) end = Math.max(end, tail - (bay.postAtEnd === false ? 0 : half));
+      for (const [kind,value] of [["gap",inside],["end-gap",end]]) {
+        if (value < 100 - 1e-9) continue;
+        const over = value > 100 + 1e-9;
         warnings.push({
-          severity: "warning",
-          code,
-          message: rule === "pool" ? `Clear gap between balusters is ${clear} mm. F9 pool openings should not pass a 100 mm sphere.` : `Clear gap between balusters is ${clear} mm. ${barrierLabel(rule)} wants 98 mm or less so a 100 mm sphere cannot pass.`
+          severity: over ? "warning" : "info",
+          code: (rule === "pool" ? "f9-" : "f4-") + (over ? kind : "check-" + kind),
+          message: "Bay " + (index+1) + (kind === "gap" ? " between balusters" : " at end") + " · " +
+            (over ? (Math.ceil(value*100)/100) + " mm exceeds the 100 mm workshop limit." : "100 mm at the workshop limit.") +
+            " Check that a 100 mm sphere cannot pass."
         });
       }
-      for (const bay of bays) {
-        const cos = Math.cos((bay.pitchDeg ?? 0) * Math.PI / 180);
-        const opening = (bay.bottomRailMm ?? bay.widthMm) * cos;
-        const n2 = punchedCount(opening, pitch * cos, balW, maxClear);
-        const endGap = punchedEndGap(opening, n2, pitch * cos, balW);
-        if (n2 > 0 && endGap > gapLimit + 0.05) {
-          warnings.push({
-            severity: "warning",
-            code: rule === "pool" ? "f9-end-gap" : "f4-end-gap",
-            message: `End gap about ${endGap.toFixed(0)} mm on a ${Math.round(opening)} mm opening is over ${gapLimit} mm.`
-          });
-        }
-      }
     }
-    const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + (input.baseAbovePitchMm ?? 0);
+  }
+
+const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + (input.baseAbovePitchMm ?? 0);
     let triangleNoted = false;
     if (rule !== "none") for (const segment of segments) {
       if (Math.abs(segment.pitchDeg) <= 0.5) continue;
@@ -2762,6 +2767,9 @@
     input = prepareMeasuredInput(system, prepareInput(system, input));
     const { sections, bays } = layout(system, input);
     const plates2 = resolvePlates(system.code, input);
+  const ascotVre = system.code === "ascot" && input.capProfile === "VRE";
+  const projection = (pitch) => ascotVre ? 1 / Math.max(.2, Math.cos(pitch * Math.PI / 180)) : 1;
+  const freeOverhang = ascotVre ? (system.parameters.vreFreeOverhangMm ?? 35) : (system.parameters.railEndOverhangMm ?? 25);
     const corners = sections.filter((s) => s.cornerAfter).length;
     const extrusionPosts = system.postless ? Math.max(0, input.posts - (input.wallEnds || 0)) : input.posts;
     const lengthMm = sections.reduce((s, section) => s + section.slopeMm, 0);
@@ -2827,7 +2835,7 @@
       });
       const workshop = system.parameters.railEndOverhangMm != null ? 1 : 0;
       const alongBay = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
-      const halfBay = alongBay / 2;
+      const halfBay = alongBay / 2 * projection(bay.pitchDeg);
       const previous = bay.sectionIndex > 0 ? sections[bay.sectionIndex - 1] : void 0;
       const startMitre = bay.isFirstInSection && !bay.postAtStart && previous?.transitionAfter === "mitre";
       const endMitre = bay.isLastInSection && !bay.postAtEnd && sections[bay.sectionIndex]?.transitionAfter === "mitre";
@@ -2841,7 +2849,7 @@
         startEnd: input.startEnd,
         finishEnd: input.finishEnd,
         postAlongMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
-        overhangMm: system.parameters.railEndOverhangMm ?? 25,
+        overhangMm: freeOverhang + alongBay / 2 * (projection(bay.pitchDeg) - 1),
         jointGapMm: system.parameters.railJointGapMm ?? 3,
         innerDeductMm: Number(base.innerDeduct ?? 0),
         wallSetoffMm: input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55,
@@ -2851,8 +2859,8 @@
       const rakeCos = Math.cos(bay.pitchDeg * Math.PI / 180);
       const matchRake = topRakeOf(sections, bay.sectionIndex);
       const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
-      return {
-        ...base,
+    return {
+      ...base,
         bay: bay.widthMm,
         bayPostDeduct,
         bayInfillOffset: startMitre ? 0 : halfBay,
@@ -2889,8 +2897,8 @@
     const capClear = buildingClearanceMm(input, system);
     const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
     const joint = system.parameters.railJointGapMm ?? 3;
-    const overhang = system.parameters.railEndOverhangMm ?? 25;
-    const capExt = (atRunEnd, mitre, kind) => {
+    const overhang = freeOverhang;
+    const capExt = (atRunEnd, mitre, kind, pitch) => {
       if (mitre) return 0;
       if (!atRunEnd) return -joint;
       const end = kind ?? "post";
@@ -2898,7 +2906,7 @@
       if (end === "building") return setoffMm + half - capClear;
       if (end === "wall") return -wallPlateMm(system);
       if (end === "corner" || end === "existing") return -joint;
-      return half + overhang;
+      return half * projection(pitch) + overhang;
     };
     const sectionContexts = sections.map((section, index) => {
       const previous = index > 0 ? sections[index - 1] : void 0;
@@ -2913,7 +2921,7 @@
         isFirst: section.isFirst,
         isLast: section.isLast,
         isEnd: section.isFirst || section.isLast,
-        capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd) + capExt(section.isLast, endMitre, input.finishEnd)
+        capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg)
       };
     });
     const syncAggregates = () => {
@@ -2978,6 +2986,7 @@
     const raked = applyDeckCorners(applyTopRake(raw, tags, sections, bays, bayDraw, rakes), tags, sections, input, system);
     const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
     const drawing = toDrawing(input, sections, bayDraw, system);
+  if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
     sections.forEach((section, i) => {
       const drawn = drawing.sections[i];
       if (!drawn || Math.abs(section.pitchDeg) > 0.5) return;
@@ -2991,7 +3000,14 @@
       drawn.topLiftPerMm = rake.tan;
       drawn.topKinkAtEnd = rake.kinkAtEnd;
     });
-    const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
+    const landingHold = ascotVre ? landingDetail(drawing,lines) : undefined;
+  if (system.code === "ascot") {
+    for (const rail of lines) {
+      if (rail.code === "DRI2 P") rail.endAngleDeg = rail.endAngle2Deg = 0;
+    }
+  }
+  const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
+  if (landingHold) warnings.push({severity:"warning",code:"landing-review",message:landingHold});
     const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
     const setoff = deckEdge ? system.parameters.cornerSetbackMm ?? 50 : input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
     if (input.startEnd === "building" || input.finishEnd === "building") {
@@ -3009,7 +3025,7 @@
       warnings.push({
         severity: "info",
         code: "free-overhang",
-        message: `A free end overhangs the post by ${system.parameters.railEndOverhangMm} mm. That is waiting on Matt.`
+        message: `Free ends extend ${freeOverhang} mm along the rail beyond the outside post face.`
       });
     }
     if (input.heightDatum === "cap" || (input.baseAbovePitchMm ?? 0) > 0) {
@@ -3038,12 +3054,12 @@
       const acrossPlate = footprint?.across ?? alongPlate;
       const clearance = input.plateClearanceMm ?? 0;
       const back = alongPlate / 2 + clearance;
-      const past = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2 + (system.parameters.railEndOverhangMm ?? 25) - back;
+      const past = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2 * projection((input.finishEnd === "edge" ? sections[sections.length - 1] : sections[0])?.pitchDeg ?? 0) + freeOverhang - back;
       const code = plates2.inline === "NONE" ? "the post" : plates2.inline;
       warnings.push({
         severity: clearance < -0.5 ? "warning" : "info",
         code: "plate-on-edge",
-        message: clearance < -0.5 ? `${code} is ${alongPlate} \xD7 ${acrossPlate} mm. Clearance is ${clearance} mm, so the plate hangs past the edge by ${Math.abs(clearance).toFixed(0)} mm.` : `${code} is ${alongPlate} \xD7 ${acrossPlate} mm and ${topPlateMm(input, system)} mm thick. The post centre is ${back} mm back from the stringer end along the rail. Clearance past the plate is ${clearance} mm, so the plate sits fully on the stringer and does not oversail. The fixing holes are inside the plate, so no extra setback is added. The free-end rail overhang passes the stringer end by about ${Math.round(past)} mm, and that overhang is still waiting on Matt.`
+        message: clearance < -0.5 ? `${code} is ${alongPlate} \xD7 ${acrossPlate} mm. Clearance is ${clearance} mm, so the plate hangs past the edge by ${Math.abs(clearance).toFixed(0)} mm.` : `${code} is ${alongPlate} \xD7 ${acrossPlate} mm and ${topPlateMm(input, system)} mm thick. The post centre is ${back} mm back from the stringer end along the rail. Clearance past the plate is ${clearance} mm, so the plate sits fully on the stringer and does not oversail. The fixing holes are inside the plate, so no extra setback is added. The free-end rail overhang passes the stringer end by about ${Math.round(past)} mm. Confirm the plate footprint before cutting.`
       });
     }
     if (sections.some((section) => Math.abs(section.pitchDeg) > 0.5)) {
@@ -3073,7 +3089,7 @@
       warnings.push({
         severity: "info",
         code: "wall-rail",
-        message: `A wall end keeps the wall-bracket deduction on that top rail. The ${system.parameters.railEndOverhangMm ?? 25} mm end overhang and the ${system.parameters.railJointGapMm ?? 3} mm joint gap are not applied there, and First cut is omitted on that piece.`
+        message: `A wall end keeps the wall-bracket deduction on that top rail. The ${freeOverhang} mm end overhang and the ${system.parameters.railJointGapMm ?? 3} mm joint gap are not applied there, and First cut is omitted on that piece.`
       });
     }
     if (system.parameters.railEndOverhangMm != null) {
@@ -3101,7 +3117,7 @@
       warnings.push({
         severity: "info",
         code: "pitch-change",
-        message: left.transitionAfter === "mitre" ? `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. Rails are mitred at ${left.cutEndDeg.toFixed(2)}\xB0 each side. ${left.source.jointPost ? "A post lands on the bend." : "The bend has no post: the span between the posts either side stays inside the limit, and the rake continues as one straight line."}` : `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. A plumb post is assumed: the landing rail is cut square and the stair rail at its own pitch. Include that post in the post count.`
+        message: left.transitionAfter === "mitre" ? `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. Cap and lower rail are mitred at ${left.cutEndDeg.toFixed(2)}\xB0 each side. ${left.source.jointPost ? "A post lands on the bend." : "The bend has no post: the span between the posts either side stays inside the limit, and the rake continues as one straight line."}` : `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. A plumb post is assumed: the landing rail is cut square and the stair rail at its own pitch. Include that post in the post count.`
       });
     }
     if (sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
@@ -4650,19 +4666,20 @@
   }
   function capExtend(section, model, side, index) {
     const postW = model.postWidthMm ?? 50;
-    const overhang = 25;
+    const free = (side === "start" ? model.startEnd : model.finishEnd) !== "building" && model.freeRailOverhangMm != null;
+  const overhang = free ? model.freeRailOverhangMm ?? 35 : 25;
     const last = index === model.sections.length - 1;
     const first = index === 0;
     if (side === "start") {
       if (!first) return 0;
       if (model.startEnd === "wall" || model.startEnd === "existing" || model.startEnd === "corner") return 0;
       if (model.startPost === false) return 0;
-      return postW / 2 + overhang;
+      return postW / 2 / (free ? cosOf(section) : 1) + overhang;
     }
     if (!last) return 0;
     if (model.finishEnd === "wall" || model.finishEnd === "existing" || model.finishEnd === "corner") return 0;
     if (model.finishPost === false) return 0;
-    return postW / 2 + overhang;
+    return postW / 2 / (free ? cosOf(section) : 1) + overhang;
   }
   function sectionDim(ctx, section, index, x0, x1, dimY) {
     const { model, font } = ctx;
@@ -4968,7 +4985,7 @@
           box(p0, p1, postW, 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
         }
       }
-      capRuns.push({ index: runs.indexOf(r2), nx, ny, dirx, diry, shift, start: toPlan(-postW / 2 - 25), end: toPlan(slopeLen + postW / 2 + 25) });
+      capRuns.push({ index: runs.indexOf(r2), nx, ny, dirx, diry, shift, start: toPlan(-capExtend(section, model, "start", model.sections.indexOf(section))), end: toPlan(slopeLen + capExtend(section, model, "end", model.sections.indexOf(section))) });
     }
     const meet = (p, d, q, e) => {
       const cross = d.x * e.y - d.y * e.x;
@@ -5107,6 +5124,250 @@
     return `#${[16, 8, 0].map((s) => ch(s).toString(16).padStart(2, "0")).join("")}`;
   }
 
+function landingDetail(model, lines) {
+    const [level, rake] = model.sections;
+    if (!level || !rake || model.sections.length !== 2 || level.pitchDeg !== 0 || !(rake.pitchDeg < 0) || level.transitionAfter !== "mitre" || level.bays.length !== 1 || level.bays[0]?.postAtEnd !== false || rake.bays[0]?.postAtStart !== false || level.topLiftPerMm || level.cornerAfter || model.startPost === false || model.finishPost === false) return;
+    const landing = level.bays[0], flight = rake.bays[0];
+    const select = (role, flat)=>{
+        const matches = lines.filter((l)=>l.role === role && l.qty === 1 && (flat ? !l.endAngleDeg && !!l.endAngle2Deg : !!l.endAngleDeg && Math.abs(l.endAngleDeg - Math.abs(level.cutEndDeg ?? 0)) < .05));
+        return matches.length === 1 ? matches[0] : undefined;
+    };
+    const a = select("topInner", true), b = select("topInner", false);
+    const lower = select("bottomRail", true), next = select("bottomRail", false);
+    const hold = "Check the landing transition manually. No automatic bend or redrill schedule for this combination.";
+    if (!a?.lengthMm || !b?.lengthMm || a.code !== "DRI2 P" || b.code !== a.code || !lower?.lengthMm || lower.code !== "VRL3 PU" || !next?.firstCutMm || !landing.infill.length || !flight.infill.length || !model.postWidthMm || a.wallEndCut || b.wallEndCut || !flight.postAtEnd || !landing.postAtStart) return hold;
+    const width = landing.infill[0].widthMm;
+    const near = lower.lengthMm + next.firstCutMm * Math.cos(rake.pitchDeg * Math.PI / 180) - width / 2;
+    const gap = (near - landing.infill.length * width) / (landing.infill.length + 1);
+    if (!(gap > 0 && gap <= 100)) return hold;
+    const bend = a.lengthMm;
+    const centres = landing.infill.map((_, i)=>{
+        const centre = Math.round(gap + width / 2 + i * (gap + width));
+        return centre;
+    });
+    if (centres.some((x)=>x <= width / 2 || x >= lower.lengthMm - width / 2)) return hold;
+    landing.infill.forEach((mark, i)=>{
+        mark.xMm = model.postWidthMm / 2 + centres[i];
+    });
+    lower.code = "VRL3";
+    lower.description = "Unpunched landing rail";
+    lower.landingCentres = centres;
+    lower.firstCutMm = lower.firstCutEndMm = lower.holeSpacingMm = undefined;
+    a.landingCentres = centres.map((x)=>x + bend - lower.lengthMm);
+    a.bendMm = bend;
+    a.lengthMm = bend + b.lengthMm;
+    a.endAngle2Deg = b.endAngle2Deg;
+    a.firstCutMm = undefined;
+    a.firstCutEndMm = b.firstCutEndMm;
+    a.holeSpacingMm = undefined;
+    a.rakeFirstMm = next.firstCutMm;
+    a.balusterQty = landing.infill.length + flight.infill.length;
+    a.description = "Continuous inner rail • partial cut at bend";
+    lines.splice(lines.indexOf(b), 1);
+    return "Review only. Confirm the bend allowance, relief cut, redrill clearance, angled hole datums, stair plates and baluster allowance against the issued sheet.";
+}
+function drillStrip(label, length, centres, end) {
+    if (!Number.isFinite(length) || length <= 0 || !centres.length || centres.some((x, i)=>!(x > 0 && x < length && x > (centres[i - 1] ?? 0)))) return "<b>HOLD · Verify hole centres.</b>";
+    const at = (x)=>28 + 644 * x / length;
+    const stops = [
+        0,
+        ...centres,
+        length
+    ];
+    const gaps = stops.slice(1).map((x, i)=>Math.round((x - stops[i]) * 10) / 10);
+    return `<div class="ws-strip"><b>${wsText(label)} · ${length} mm</b>
+  <svg viewBox="0 0 700 104" role="img" aria-label="${wsText(label)}. Hole centres in mm from P1: ${centres.join(", ")}">
+    <g fill="#14334d" font-family="Arial" font-size="14"><text x="28" y="17">P1 end</text><text text-anchor="end" x="672" y="17">${wsText(end)}</text>
+    <rect x="28" y="29" width="644" height="29" fill="#edf4f8" stroke="#21384a"/>
+    <path d="M28 75H672" stroke="#61758b"/>
+    ${stops.map((x, i)=>`<path d="M${at(x)} 24V81" stroke="#7a8e9e" stroke-dasharray="3 2"/>
+      ${i && i < stops.length - 1 ? `<circle cx="${at(x)}" cy="43.5" r="6" stroke="#005e9e" stroke-width="2" fill="white"/><path d="M${at(x) - 9} 43.5h18 M${at(x)} 35v17" stroke="#005e9e"/>` : ""}
+      ${i && gaps.length <= 10 && at(x) - at(stops[i - 1]) > 38 ? `<text x="${(at(x) + at(stops[i - 1])) / 2}" y="95" text-anchor="middle">${gaps[i - 1]}</text>` : ""}`).join("")}
+    </g></svg><div>Centres from P1 end &nbsp; <b>${centres.join(" &nbsp; / &nbsp; ")} mm</b> &nbsp; · &nbsp; End gaps and pitches &nbsp; ${gaps.join(" / ")} mm</div></div>`;
+}
+function landingStrips(lines) {
+    const bottom = lines.find((l)=>l.code === "VRL3" && l.lengthMm);
+    const top = lines.find((l)=>l.bendMm);
+    if (!bottom?.lengthMm) return "";
+    const centres = bottom.landingCentres ?? (bottom.firstCutMm != null && bottom.holeSpacingMm && bottom.balusterQty ? Array.from({
+        length: bottom.balusterQty
+    }, (_, i)=>Math.round((bottom.firstCutMm + i * bottom.holeSpacingMm) * 10) / 10) : []);
+    return drillStrip("VRL3 · Unpunched · new holes", bottom.lengthMm, centres, "Mitre reference") + (top?.bendMm && top.landingCentres ? drillStrip("DRI2 P · Landing redrill only", top.bendMm, top.landingCentres, "A · bend, not an end cut") : "");
+}
+function wsText(value) {
+    return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+function profilePicture(code) {
+    const base = code.split(" ")[0];
+    return [
+        "VRE",
+        "DRI2",
+        "VRL3",
+        "DTS3",
+        "VPH2",
+        "VECT"
+    ].includes(base) ? `<img class="ws-section" alt="${base} section" src="/app/workshop/profile/${base}">` : "";
+}
+function wsAngle(value) {
+    return value ? Number(value.toFixed(2)) + "°" : "Sq";
+}
+function wsOffset(v, p) {
+    if (v == null || v < 0) return "Check";
+    if (!p || v < p) return String(v);
+    return v % p === 0 ? "Check" : v % p + "*";
+}
+function pairKey(l) {
+    return [
+        l.lengthMm,
+        l.endAngleDeg || 0,
+        l.endAngle2Deg || 0
+    ].join("/");
+}
+function workshopSheet(result, ref, run = 1) {
+    const d = result.drawing;
+    if (!d || !d.systemName?.toLowerCase().includes("ascot") || !result.lines.some((l)=>l.code === "DRI2 P") || !result.lines.some((l)=>l.code.startsWith("VRL3"))) return "";
+    const lines = result.lines.filter((l)=>l.qty > 0);
+    const aluminium = lines.filter((l)=>l.category === "aluminium" && l.lengthMm);
+    const air = new Map();
+    for (const l of aluminium.filter((x)=>x.code === "AIR"))air.set(pairKey(l), (air.get(pairKey(l)) || 0) + l.qty);
+    const paired = new Set();
+    for (const l of aluminium.filter((x)=>/^VRL3( PU)?$/.test(x.code))){
+        const k = pairKey(l), avail = air.get(k) || 0;
+        if (avail >= l.qty) {
+            paired.add(l);
+            air.set(k, avail - l.qty);
+        }
+    }
+    const rank = [
+        "post",
+        "cap",
+        "topInner",
+        "bottomRail",
+        "infill"
+    ];
+    const rows = aluminium.filter((l)=>l.code !== "AIR").sort((a, b)=>(rank.indexOf(a.role || "") + 1 || 10) - (rank.indexOf(b.role || "") + 1 || 10));
+    for (const [key, qty] of air)if (qty) rows.push({
+        ...aluminium.find((l)=>l.code === "AIR" && pairKey(l) === key),
+        qty
+    });
+    const angled = d.sections.some((s)=>Math.abs(s.pitchDeg) > .05);
+    const bend = lines.find((l)=>l.bendMm);
+    const sides = result.meta?.sides || 1;
+    const bal = lines.filter((l)=>l.code === "DTS3");
+    const level = !angled && d.sections.length === 1 && !d.sections[0]?.cornerAfter && !d.sections[0]?.topLiftPerMm && !aluminium.some((l)=>l.endAngleDeg || l.endAngle2Deg || /mid[ -]?rail/i.test(l.description + " " + l.role));
+    const spacer = level && bal.length && bal.every((l)=>l.lengthMm === bal[0]?.lengthMm) && d.postProfile === "VPH2" ? bal[0]?.lengthMm : undefined;
+    const table = rows.map((l, i)=>{
+        const punched = l.code === "DRI2 P" || l.code === "VRL3 PU";
+        const same = rows[i - 1]?.code === l.code;
+        const drill = l.landingCentres ? `<td colspan="2">${l.bendMm ? "Redrill" : "Drill"} ${l.landingCentres.join(", ")}</td>` : punched ? `<td class="ws-offset">${wsOffset(l.firstCutMm, l.holeSpacingMm)}</td><td>${wsOffset(l.firstCutEndMm, l.holeSpacingMm)}</td>` : '<td>–</td><td>–</td>';
+        return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}</td>
+      <td>${l.qty}</td><td><strong>${l.lengthMm}${l.bendMm ? "†" : ""}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
+    }).join("");
+    const hardware = lines.filter((l)=>l.category === "hardware" && l.code !== d.plateCode);
+    const plates = lines.filter((l)=>l.code === d.plateCode).reduce((n, l)=>n + l.qty, 0);
+    const flight = d.sections[1];
+    const n = flight?.bays.length || 0;
+    const stair = !!bend && flight && n > 0 && flight.pitchDeg < 0 && d.sections.length === 2 && result.meta.posts === n + 1;
+    const endCap = hardware.find((l)=>l.code === "VECT");
+    const svg = renderElevation(d).replace(/data-edit=/g, "data-reference=");
+    const platePoints = Array.from(svg.matchAll(/<polygon class="plate" points="([^"]+)"/g));
+    const index = Math.min(2, platePoints.length - 1);
+    const values = platePoints[index]?.[1]?.split(" ").map((s)=>s.split(",").map(Number));
+    let detail = "";
+    if (values?.length === 4) {
+        const x = values.reduce((sum, v)=>sum + v[0], 0) / 4, y = values.reduce((sum, v)=>sum + v[1], 0) / 4;
+        const focus = svg.replace(/viewBox="[^"]+"/, `viewBox="${x - 170} ${y - 130} 340 220"`).replace(/aspect-ratio:[^"]+/, "aspect-ratio:340 / 220").replaceAll(/elev(\d+)/g, "wsDetail$1");
+        detail = `<div class="ws-detail">${focus}<b>P${index + 1} · ${wsText(d.fixing)} fix / ${wsText(d.substrate)}</b></div>`;
+    }
+    const checks = (result.warnings || []).filter((w)=>w.severity === "warning").map((w)=>wsText(w.message));
+    const pitch = lines.find((l)=>l.code === "VRL3 PU")?.holeSpacingMm;
+    return `<section class="ws-page">
+    <header><img src="/brand/logo.png" alt="Balustrading Concepts"><div><strong>${wsText(d.systemName)} · ${angled ? "Stair" : "Balustrade"} / Run ${run}</strong><br>${wsText(ref)} · ${wsText(d.colourName || d.finishGroup || "Confirm finish")}${d.colourName ? "" : " (sample shade)"}</div>
+    <b>${checks.length || angled || ref.includes("DRAFT") ? "REVIEW ONLY · DO NOT CUT" : "Workshop review"}<br>${sides === 2 ? "Both sides · totals shown" : "All lengths in mm"}</b></header>
+    <div class="ws-columns"><div><h3>Elevation</h3><div class="ws-elev">${svg}</div>
+      ${detail}
+      <p>${d.freeRailOverhangMm != null ? `VRE + DRI2 · ${d.freeRailOverhangMm} mm past free post faces along rail. ` : ""}${angled ? "Verify treads and plate footprints." : ""}</p>
+    </div><div><h3>Cut list</h3>
+      <table><thead><tr><th>Section</th><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Right</th><th>L °</th><th>R °</th></tr></thead><tbody>${table}</tbody></table>
+      <p>VRL3 + AIR · Cut together per pair. First cut to hole centre from the top long point on VRL3 and square end on DRI2. Right offset from opposite end. ${pitch ? "* Continuous punching assumed at " + pitch + " mm centres." : ""}</p>
+      <h3>Components</h3><div class="ws-parts">
+      ${plates ? `<span>${plates} × ${wsText(d.plateCode)} plates${stair && plates === (n + 1) * sides ? ` · ${sides} standard P1, ${n * sides} angled holes P2–P${n + 1}` : ""}</span>` : ""}
+      ${hardware.map((l)=>`<span>${l.qty} × ${wsText(l.code)} · ${wsText(l.description)}</span>`).join("")}
+      ${endCap ? profilePicture("VECT") : ""}</div>
+      ${stair ? `<p><b>VRL3 spigots</b> · ${sides} standard P1 · ${n * sides} down · ${(n - 1) * sides} up · ${sides} welded at ${wsAngle(d.sections[0]?.cutEndDeg)} on the top panel’s bottom rail. Check supplier codes before ordering.</p>` : ""}
+    </div></div>
+    <small>UNEX NZBAL-A13.1 · Profile references pp. 17–21, 32 · Do not scale. See setup sheet for checks.</small>
+  </section><section class="ws-setup">
+    <header><img src="/brand/logo.png" alt="Balustrading Concepts"><div><strong>Drilling &amp; assembly · Run ${run}</strong><br>${wsText(ref)}</div><b>REVIEW ONLY · Dimensions in mm</b></header>
+    ${landingStrips(lines)}
+    ${bend ? `<aside><b>DRI2 P · P1–P2 · One piece</b> · Partial cut at ${bend.bendMm} mm from P1 rail end. Keep continuous. † Confirm blank and bend allowance. Landing centres from each rail’s P1 end. Match the unpunched VRL3, redrill DRI2 on the landing only and check for overlap. Model first stair centre ${bend.rakeFirstMm} mm along rake from bend.</aside>` : ""}
+    <div class="ws-method">${angled || spacer ? workshopView(wsText(d.postProfile), "DRI2 P", "VRL3", "DTS3", spacer ? spacer + " mm" : "", angled, angled).replace('viewBox="0 0 720 450"', 'viewBox="355 0 365 450" style="width:165px;flex:none;overflow:hidden"') : ""}<div>
+    <h3>${angled ? "Spigot setup · schematic" : "Straight setup"}</h3>
+    ${spacer ? `<aside><b>TJN-AL · ${spacer} mm</b> · Slide a matching finished baluster into the preset clamp with its fitted offcut. No deduction.</aside>` : ""}
+    ${angled ? `<aside><b>Angled posts</b> · Match the cut baluster and VRL3 for each bay. Fit the spigot and mark on the post. Verify the hand, top long point, angle and all offsets before drilling. Do not use the straight jig.</aside>` : ""}
+    ${!spacer && !angled ? "<p>HOLD · No verified spacer for this combination.</p>" : ""}
+    <p>VRL3 · Measure from the long point on the top face to the first hole centre. DRI2 · Square ends. Cut VRL3 and matching AIR together.</p>
+    ${stair ? "<p>Check the VRL3 mitre against the actual long point before using model offsets. Confirm stair plates against the drawing. The raked illustration uses a 115 mm minimum plate length. Check edge setback and baluster allowance.</p>" : ""}
+    </div></div>
+    ${checks.length ? `<div class="ws-hold">HOLD · ${checks.join(" ")}</div>` : ""}
+    <p>Checked by ____________________ &nbsp; Date ____________________</p>
+  </section>`;
+}
+function workshopView(post, inner, bottom, bal, length, inclined, rake) {
+    const steel = [
+        "#e3ebee",
+        "#fff",
+        "#a4b8c3"
+    ];
+    const teal = [
+        "#17776f",
+        "#68b7ac",
+        "#105953"
+    ];
+    const brass = [
+        "#f5b250",
+        "#ffda95",
+        "#c07724"
+    ];
+    const solid = (x, y, w, h, z, col = steel, s = 0)=>`<g stroke="#183748" stroke-width="1.35" stroke-linejoin="round" transform="translate(${x} ${y})">
+      <path fill="${col[1]}" d="M0 0l${z} ${-z * .52} ${w} ${s} ${-z} ${z * .52}Z"/>
+      <path fill="${col[2]}" d="M${w} ${s}l${z} ${-z * .52}v${h}l${-z} ${z * .52}Z"/>
+      <path fill="${col[0]}" d="M0 0l${w} ${s}v${h}l${-w} ${-s}Z"/></g>`;
+    const tag = (x, y, dx, dy, label)=>`<g transform="translate(${x} ${y})"><path stroke="#31556a" fill="none" d="M0 0l${dx} ${dy}h${dx > 0 ? 16 : -16}"/><circle r="3" fill="#163548" stroke="white"/>
+      <text x="${dx + (dx > 0 ? 21 : -21)}" y="${dy + 5}" text-anchor="${dx > 0 ? 'start' : 'end'}">${label}</text></g>`;
+    const slope = rake ? -55 : 0;
+    const bay = solid(68, 114, 50, 300, 26) + solid(118, 342, 177, 25, 16, steel, slope) + solid(118, 346, 22, 17, 0, brass, slope * 22 / 177) + [
+        0,
+        1,
+        2
+    ].map((i)=>solid(157 + i * 53, 110 + slope * (39 + i * 53) / 177, 13, 232, 8, i === 0 ? teal : steel, slope * 13 / 177)).join("") + solid(118, 103, 177, 11, 16, steel, slope) + solid(64, 83, 54, 20, 24) + solid(118, 83, 177, 20, 24, steel, slope) + solid(64, 103, 54, 11, 20) + tag(90, 108, -12, -48, inner) + tag(248, 356 + slope * .74, 12, 48, bottom) + `<text transform="translate(98 252) rotate(-90)" text-anchor="middle">${post}</text>
+       <path d="M147 116v221m-5 -221h10m-10 221h10" stroke="#106c64" fill="none" transform="translate(0 ${slope * .22})"/>
+       <text transform="translate(194 ${230 + slope * .22}) rotate(-90)" text-anchor="middle" fill="#105953">${bal} ${inclined ? "" : length}</text>`;
+    const bench = `<g transform="matrix(.70 -.39 .66 .39 392 293)" stroke="#153346" stroke-width="1.7" stroke-linejoin="round">
+    <path fill="#a6b9c4" d="M0 104H333l-100 105H-100Z"/>
+    <path fill="#d8e4ea" d="M0 0V104L-100 209V105Z"/>
+    <path fill="#304c5b" d="M-7 15V101L-93 191V105Z"/>
+    <rect width="333" height="104" fill="#edf3f5"/>
+    <path d="M8 7H328M8 97H328" stroke="white" stroke-width="4"/>
+    <path fill="#547485" d="M330 -20v146l-9 9V-11Z"/>
+    <path fill="#c2d2db" d="M321 -11v146l-42 44V33Z"/>
+    <path fill="#105953" d="M51 41H281l-18 19H33Z"/>
+    <path fill="#17776f" d="M33 60H263V85H33Z"/>
+    <path fill="#6cc2b5" d="M33 60H263l18 -19H51Z"/>
+    <path fill="#bc7527" d="M55 91h44l-43 46H12Z"/>
+    <path fill="#ffda95" d="M55 -12h44V91H55Z"/>
+    <path fill="#f5b250" d="M55 91h44l-22 23H33Z"/>
+    </g>` + tag(641, 189, -22, -105, "Fitted offcut") + tag(551, 245, -54, -68, bal + " spacer") + tag(505, 301, 55, 70, "TJN-AL jig") + tag(429, 353, 48, 74, post);
+    const joint = solid(397, 98, 74, 272, 33) + solid(471, 245, 182, 60, 31, steel, rake ? -43 : 0) + solid(471, 254, 76, 40, 0, brass, rake ? -18 : 0) + solid(585, rake ? 106 : 133, 23, 110, 15, teal, rake ? -5 : 0) + `<path d="M471 241v71" stroke="#a54d12" stroke-width="4" stroke-dasharray="5 3"/>` + tag(474, 274, 24, 148, "Post face") + tag(529, 264, 13, 48, "Spigot") + tag(599, rake ? 152 : 172, 20, -65, bal) + tag(646, rake ? 240 : 276, -8, 130, bottom);
+    return `<svg viewBox="0 0 720 450" role="img" aria-label="Bay elevation and ${inclined ? "spigot cutaway" : "clamp on post"}">
+    <g font-family="Arial,sans-serif" font-size="14" font-weight="bold" fill="#183748">
+      <path d="M350 0V445" stroke="#afc3cc"/>
+      <text x="8" y="20">01  /  ${rake ? "RAKED BAY" : "BAY ASSEMBLY"}</text>
+      <text x="370" y="20">02  /  ${inclined ? "SPIGOT CUTAWAY" : "BENCH SETUP"}</text>
+      ${bay}${inclined ? joint : bench}
+    </g></svg>`;
+}
+
   // client/live.ts
   function fields(form2) {
     const body = {};
@@ -5227,13 +5488,13 @@
         if (planHost) planHost.innerHTML = renderPlan(result.drawing) + render3d(result.drawing);
       }
     } catch {
-      host.innerHTML = bare(parsed.input.heightMm);
+      if (cuts) cuts.innerHTML = ""; host.innerHTML = bare(parsed.input.heightMm);
       lastDrawing = "";
       return;
     }
     applyZoom();
     jumps();
-    if (cuts) cuts.innerHTML = sheet(result.lines);
+    if (cuts) cuts.innerHTML = workshopSheet(result, "Designer · DRAFT") || sheet(result.lines);
     patchBom(result.lines);
     const undoButton = document.getElementById("elev-undo");
     if (undoButton instanceof HTMLButtonElement) undoButton.disabled = !undo;

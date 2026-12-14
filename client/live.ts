@@ -1,3 +1,4 @@
+import { workshopSheet } from "../src/http/workshop";
 import { parseDesignForm } from "../src/http/calc";
 import { design } from "../src/designer/engine";
 import { render3d, renderElevation, renderPlan } from "../src/designer/svg";
@@ -138,13 +139,14 @@ function draw(): void {
       if (planHost) planHost.innerHTML = renderPlan(result.drawing) + render3d(result.drawing);
     }
   } catch {
+    if (cuts) cuts.innerHTML = "";
     host.innerHTML = bare(parsed.input.heightMm);
     lastDrawing = "";
     return;
   }
   applyZoom();
   jumps();
-  if (cuts) cuts.innerHTML = sheet(result.lines);
+  if (cuts) cuts.innerHTML = workshopSheet(result, 'Designer · DRAFT') || sheet(result.lines);
   patchBom(result.lines);
   const undoButton = document.getElementById("elev-undo");
   if (undoButton instanceof HTMLButtonElement) undoButton.disabled = !undo;

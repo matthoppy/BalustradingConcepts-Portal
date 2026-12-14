@@ -1,3 +1,5 @@
+import { complianceWarnings } from "../src/designer/checks";
+import { workshopSheet } from "../src/http/workshop";
 import { describe, expect, it } from "vitest";
 import { getSystem } from "../src/designer/catalogue";
 import { design } from "../src/designer/engine";
@@ -17,18 +19,21 @@ const input: any = {
 
 describe("mitre kink", () => {
   const result = design(getSystem("ascot")!, input);
-  it("keeps balusters at the punch pitch across the kink", () => {
+  it("spaces the unpunched landing horizontally up to the first stair baluster", () => {
     const [landing, stair] = result.drawing.sections;
     const lastBay = landing!.bays[landing!.bays.length - 1]!;
     const before = lastBay.widthMm - lastBay.infill[lastBay.infill.length - 1]!.xMm;
     const after = stair!.bays[0]!.infill[0]!.xMm;
-    expect(before + after).toBeLessThanOrEqual(115.5);
+    const lastGap = before + after * Math.cos(37.5*Math.PI/180) - 16;
+    const firstGap=lastBay.infill[0]!.xMm - 25 - 8;
+    expect(Math.abs(lastGap-firstGap)).toBeLessThan(1);
+    expect(result.lines.find(l=>l.code==="VRL3")?.landingCentres).toEqual([101,210]);
     expect(Math.min(before, after)).toBeGreaterThanOrEqual(23);
   });
   it("cuts the rail pieces to match the drawing", () => {
     const pieces = result.lines.filter((line) => line.code.startsWith("DRI2"));
-    const landingPiece = pieces.find((line) => line.lengthMm === 325)!;
-    expect(landingPiece.balusterQty).toBe(result.drawing.sections[0]!.bays[0]!.infill.length);
+    const landingPiece = pieces.find((line) => line.bendMm === 335)!;
+    expect(landingPiece).toMatchObject({lengthMm:1248,balusterQty:9,landingCentres:[186,295],endAngleDeg:0,endAngle2Deg:0});
   });
   it("cuts raked post feet to sit flush on the stringer plate", () => {
     const svg = renderElevation(result.drawing);
@@ -55,7 +60,7 @@ describe("landing top follows the stair rake", () => {
   it("runs one cap over the landing and the stair", () => {
     const caps = cut("VRE");
     expect(caps).toHaveLength(1);
-    expect(caps[0]!.lengthMm).toBe(4540 + Math.round(325 / Math.cos((37.5 * Math.PI) / 180)));
+    expect(caps[0]!.lengthMm).toBe(4557 + Math.round(335 / Math.cos((37.5 * Math.PI) / 180)));
   });
   it("lengthens each landing baluster to the rake and keeps the bottom rail level", () => {
     const landingBalusters = cut("DTS3").filter((line) => line.description.includes("top cut"));
@@ -67,8 +72,8 @@ describe("landing top follows the stair rake", () => {
   });
   it("sets the top panel so the balusters sit evenly either side of P2", () => {
     const cos = Math.cos((37.5 * Math.PI) / 180);
-    const top = cut("VRL3 PU").find((line) => line.lengthMm === 891)!;
-    const next = cut("VRL3 PU").find((line) => line.lengthMm === 1141)!;
+    const top = cut("VRL3 PU").find((line) => line.lengthMm === 885)!;
+    const next = cut("VRL3 PU").find((line) => line.lengthMm === 1128)!;
     const left = top.firstCutEndMm! * cos - 8;
     const right = next.firstCutMm! * cos - 8;
     expect(Math.abs(left - right)).toBeLessThan(10);
@@ -152,4 +157,33 @@ describe("deck edge, face fix", () => {
     const corner = lines.find((line) => line.description.includes("corner made up on site"))!;
     expect(corner.qty).toBe(2);
   });
+});
+
+it("renders the same drilling reference on the cut list and the second A4 sheet",()=>{
+  const result=design(getSystem("ascot")!,input);
+  const sheet=workshopSheet(result,"DRAFT <check>");
+  expect(result.warnings.filter(w=>["f4-gap","f4-end-gap"].includes(w.code))).toEqual([]);
+  expect(sheet).toContain("VRL3 · Unpunched · new holes");
+  expect(sheet).toContain("Hole centres in mm from P1: 101, 210");
+  expect(sheet).toContain("Hole centres in mm from P1: 186, 295");
+  expect(sheet).toContain("Partial cut at 335 mm");
+  expect(sheet).toContain("4 down · 3 up");
+  expect(sheet).toContain("4 angled holes");
+  expect(sheet).toContain("VRL3 + AIR");
+  expect(sheet).toContain("DRAFT &lt;check&gt;");
+  expect(sheet).toContain("REVIEW ONLY");
+  expect(sheet).not.toContain("undefined");
+  const double=workshopSheet(design(getSystem("ascot")!,{...input,sides:2}),"DRAFT");
+  expect(double).toContain("8 down · 6 up");
+});
+
+it("checks horizontal openings including post ends and the exact workshop limit",()=>{
+  const check = (x:number, widthMm=280, pitchDeg=0) => complianceWarnings(getSystem("ascot")!,input,[
+    {sectionIndex:0,widthMm,pitchDeg,postAtStart:true,postAtEnd:true,infill:[{xMm:80,widthMm:16},{xMm:x,widthMm:16}]}
+  ]).map(w=>w.code);
+  expect(check(195)).not.toContain("f4-gap");
+  expect(check(196)).toContain("f4-check-gap");
+  expect(check(196.01)).toContain("f4-gap");
+  expect(check(197,280,37.5)).not.toContain("f4-gap");
+  expect(check(195,340)).toContain("f4-end-gap");
 });

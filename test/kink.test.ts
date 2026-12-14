@@ -1,3 +1,4 @@
+import { workshopSheet } from "../src/http/workshop";
 import { describe, expect, it } from "vitest";
 import { getSystem } from "../src/designer/catalogue";
 import { design } from "../src/designer/engine";
@@ -155,4 +156,21 @@ describe("deck edge, face fix", () => {
     const corner = lines.find((line) => line.description.includes("corner made up on site"))!;
     expect(corner.qty).toBe(2);
   });
+});
+
+it("renders the same drilling reference on the cut list and the second A4 sheet",()=>{
+  const result=design(getSystem("ascot")!,input);
+  const sheet=workshopSheet(result,"DRAFT <check>");
+  expect(sheet).toContain("VRL3 · Unpunched · new holes");
+  expect(sheet).toContain("Hole centres in mm from P1: 101, 210");
+  expect(sheet).toContain("Hole centres in mm from P1: 186, 295");
+  expect(sheet).toContain("Partial cut at 335 mm");
+  expect(sheet).toContain("4 down · 3 up");
+  expect(sheet).toContain("4 angled holes");
+  expect(sheet).toContain("VRL3 + AIR");
+  expect(sheet).toContain("DRAFT &lt;check&gt;");
+  expect(sheet).toContain("REVIEW ONLY");
+  expect(sheet).not.toContain("undefined");
+  const double=workshopSheet(design(getSystem("ascot")!,{...input,sides:2}),"DRAFT");
+  expect(double).toContain("8 down · 6 up");
 });

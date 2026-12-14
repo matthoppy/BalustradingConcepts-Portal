@@ -1,3 +1,5 @@
+import { design as workshopDesign } from "./designer/engine";
+import { getSystem as workshopSystem } from "./designer/catalogue";
 import { profileImages } from "./http/section-assets";
 import { workshopSheet } from "./http/workshop";
 import { WORKSHOP_CSS } from "./http/workshop-style";
@@ -492,6 +494,25 @@ app.post("/invite/:token", async (c) => {
   );
   await run(c.env.DB, "UPDATE staff_invites SET accepted_at = datetime('now') WHERE id = ? AND accepted_at IS NULL", invite.id);
   return c.redirect(go("/app/login", "Password saved. Sign in with your email."));
+});
+
+// Read-only review snapshot. Never creates an approved run or modifies the quote.
+app.get("/app/workshop/suntory", (c) => {
+  if (c.get("user").installer) return c.text("Not allowed", 403);
+  const sample: DesignInput = {
+  wallEnds: 0, gapMm: 115, plaMm: 200, glassLaminated: false, glassInterlayer: "none", finishGroup: "PC1", occupancy: "housing",
+  childrenPresent: true, edgework: "flat polish", posts: 3, glassCode: "", glassThicknessMm: 0,
+  heightMm: 950, heightDatum: "cap", baseAbovePitchMm: 70, fixing: "top", substrate: "timber", capProfile: "VRE", postProfile: "VPH2",
+  colourName: "Black", startEnd: "post", finishEnd: "edge", plateClearanceMm: 0,
+  sections: [
+    { lengthMm: 275, lengthKind: "horizontal", pitchDeg: 0, transitionAfter: "mitre", measure: "centres" },
+    { lengthMm: 4535, lengthKind: "slope", pitchDeg: -37.5, measure: "centres" },
+  ],
+};
+  const sheet = workshopSheet(workshopDesign(workshopSystem("ascot")!, sample), "Suntory · V6-13094 · Review");
+  return html(c, "Suntory stair", `<style>${WORKSHOP_CSS}</style>
+    <p class="noprint">Suntory stair · Review example with black finish. Separate from the saved job.</p>
+    ${printBar("cutting list")}${sheet}`);
 });
 
 app.get("/app/workshop/profile/:code", (c) => {

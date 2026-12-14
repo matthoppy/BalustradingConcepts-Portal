@@ -289,6 +289,16 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     // A landing whose top follows the stair: its bottom rail is unpunched and drilled at the stair's level spacing.
     const matchRake = topRakeOf(sections, bay.sectionIndex);
     const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
+    // Do not leave unused punches at both ends of a short, raked VRL3 bay.
+    const fillEnds = ascotVre && !startMitre && !endMitre && rakeCos < .99999 &&
+      holes.count > 0 && holes.spacingMm > 0 && !holes.derivedPitch &&
+      Math.min(holes.firstCutMm, holes.firstCutEndMm) >= holes.spacingMm;
+    if (fillEnds) {
+      holes.count++;
+      const remainder = opening - (holes.count - 1) * holes.spacingMm;
+      holes.firstCutMm = Math.floor(remainder / 2);
+      holes.firstCutEndMm = remainder - holes.firstCutMm;
+    }
     return {
       ...base,
       bay: bay.widthMm,
@@ -311,6 +321,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       railStartExt: cut.startExtMm,
       railEndExt: cut.endExtMm,
       railWall: cut.wall ? 1 : 0,
+      holeChain: fillEnds ? 1 : 0,
       holeCount: holes.count,
       holeSpacing: holes.spacingMm,
       holeFirst: holes.firstCutMm,

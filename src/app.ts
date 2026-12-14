@@ -881,9 +881,9 @@ app.get("/app/jobs/:id", async (c) => {
     job.id,
   );
   const files = await many<{ id: number; filename: string }>(c.env.DB, "SELECT id, filename FROM job_files WHERE job_id = ? ORDER BY id", job.id);
-  const bookings = await many<{ id: number; kind: string; starts_at: string; completed_at: string | null; address: string | null }>(
+  const bookings = await many<{ id: number; kind: string; starts_at: string; completed_at?: string | null; address: string | null }>(
     c.env.DB,
-    "SELECT id, kind, starts_at, completed_at, address FROM schedule_bookings WHERE job_id = ? ORDER BY starts_at",
+    "SELECT * FROM schedule_bookings WHERE job_id = ? ORDER BY starts_at",
     job.id,
   );
   const contacts = await loadContacts(c.env.DB, job.customer_id);
@@ -1020,10 +1020,12 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
   const seeCost = can(c.get("user"), "costs");
   const canInvoice = can(c.get("user"), "invoicing");
   const ready = await hasDesign(c.env.DB, ctx.version.id);
+  const canIssue = ready && Number(ctx.version.sell_total) > 0;
   return html(
     c,
     ctx.quote.number,
     `<h1>${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)}${ctx.quote.option_name ? ` · ${esc(ctx.quote.option_name)}` : ""}</h1>
+    ${ready && !canIssue ? `<div class="warn">Review the price before sending or accepting this quote.</div>` : ""}
     ${ready ? "" : `<div class="warn">${items.length || ctx.version.status !== "draft" ? missingDesign : "Add a run to prepare drawings, a cutting list and orders."}</div>`}
     ${ctx.version.locked_by_name ? `<div class="warn">Design locked by ${esc(ctx.version.locked_by_name)}${ctx.version.locked_at ? ` on ${esc(new Date(ctx.version.locked_at.replace(" ", "T") + "Z").toLocaleString("en-NZ", { timeZone: "Pacific/Auckland", day: "2-digit", month: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit" }))}` : ""}. ${designBlocked(ctx, c.get("user")) ? "Only they or an admin can unlock it." : "You can still edit it."}</div>` : ""}
     <p><a href="/app/jobs/${ctx.job.id}">${esc(ctx.job.number)}</a> · ${esc(ctx.customer.name)}${seeMoney ? ` · class discount ${(ctx.classPct * 100).toFixed(0)}%` : ""} · <span class="status">${esc(statusLabel(ctx.version.status))}</span></p>
@@ -1040,12 +1042,12 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
     ${seeMoney || seeCost ? `<p class="card">${seeCost ? `Cost ${money(ctx.version.cost_total)} · ` : ""}${seeMoney ? `Sell ${money(ctx.version.gross_total)} · Nett ${money(ctx.version.nett_total)} · GST ${money(ctx.version.gst_total)} · <strong>Total ${money(ctx.version.sell_total)}</strong>` : ""}</p>` : ""}
     ${ctx.version.status === "draft" && !designBlocked(ctx, c.get("user")) ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items" class="row noprint"><select name="system">${systems.map((row) => `<option value="${esc(row.code)}">${esc(row.name)}</option>`).join("")}</select><button type="submit">Add run</button></form>` : ""}
     <p class="noprint row">
-      ${ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/send"><button type="submit">Mark sent</button></form>` : ""}
+      ${canIssue && ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/send"><button type="submit">Mark sent</button></form>` : ""}
       ${designBlocked(ctx, c.get("user")) ? "" : `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/copy"><button class="quiet" type="submit">New revision</button></form>`}
       ${ctx.version.locked_by_name
         ? (designBlocked(ctx, c.get("user")) ? "" : `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/unlock"><button class="quiet" type="submit">Unlock design</button></form>`)
         : `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/lock"><button class="quiet" type="submit" title="Only you (or an admin) can change it until you unlock it">Lock design</button></form>`}
-      ${ctx.version.status !== "accepted" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/accept"><button type="submit">Accept</button></form>` : ""}
+      ${canIssue && (ctx.version.status === "draft" || ctx.version.status === "sent") ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/accept"><button type="submit">Accept</button></form>` : ""}
       ${canInvoice ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="invoice"><button class="quiet" type="submit">Draft Xero invoice</button></form>
       <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="deposit"><button class="quiet" type="submit">Deposit invoice</button></form>` : ""}
       ${ready ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/po"><button class="quiet" type="submit">Purchase order</button></form>` : ""}
@@ -1147,6 +1149,7 @@ app.post("/app/jobs/:jobId/quotes/:versionId/send", async (c) => {
 app.post("/app/jobs/:jobId/quotes/:versionId/accept", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
+  if (!["draft", "sent"].includes(ctx.version.status)) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Choose a draft or sent revision."));
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
   if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
   const priced = await one<{ sell_total: number | null }>(c.env.DB, "SELECT sell_total FROM quote_versions WHERE id = ?", ctx.version.id);

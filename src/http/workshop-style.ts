@@ -27,6 +27,9 @@ export const WORKSHOP_CSS = `.ws-page,.ws-setup{font:13px/1.32 Arial,sans-serif;
 @media screen and (max-width:900px){.ws-columns{display:block}.ws-page,.ws-setup{overflow:auto}.ws-page header,.ws-setup header{flex-wrap:wrap;gap:8px}}
 @media print{
  @page{size:A4 landscape;margin:9mm}
+ main:has(.ws-page){padding:0!important;margin:0!important;max-width:none!important}
+ body:has(#live-cuts .ws-page) main>*:not(#live-cuts):not(:has(#live-cuts)){display:none!important}
+ body:has(.ws-page) .workspace{min-height:0}
  .ws-page,.ws-setup{max-width:none;margin:0;padding:0;font-size:11.8px;print-color-adjust:exact;-webkit-print-color-adjust:exact}
  .ws-page+.ws-setup,.ws-setup+.ws-page{break-before:page}
  .ws-page table td,.ws-page table th{padding:3px}

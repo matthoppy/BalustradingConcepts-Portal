@@ -232,6 +232,7 @@ export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference:
   return groups.map((group,index) => {
     const plan = plans.find(p => p.code === group.code);
     const pieces = group.rows.reduce((sum,row) => sum + row.qty,0);
+    const trim = /\sP(U)?$/.test(group.code) || group.rows.some(r => r.holes.includes("Pre-punched") || r.leftDeg || r.rightDeg);
     const newBars = plan?.plan.bars.filter(b => b.source === "bar").length ?? 0;
     const offcuts = (plan?.plan.bars.length ?? 0) - newBars;
     const missing = new Set(plan?.plan.unplaced.map(p => p.label));
@@ -244,12 +245,12 @@ export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference:
       <div class="profile-id">${sectionSvg(group.code,group.name)}
         <div><div class="sheet-ref">${esc(reference)} · Profile ${index+1} of ${groups.length}</div>
         <h2>${esc(group.code)} <span>${esc(group.name)}</span></h2>
-        <div>${esc(finish)} · ${pieces} pcs · ${newBars} new bars · ${offcuts} offcuts · Kerf ${kerf} mm</div>
+        <div>${esc(finish)} · ${pieces} pcs · ${trim ? "Allow for trim · check stock manually" : `${newBars} new bars · ${offcuts} offcuts`} · Kerf ${kerf} mm</div>
         ${plan?.assumed ? "<b>Check stock · 6000 mm assumed</b>" : ""}
         ${missing.size ? "<b>HOLD · Some cuts do not fit stock</b>" : ""}</div>
       </div></th></tr><tr><th>Mark</th><th>Length mm</th><th>Qty</th><th>Left</th><th>Right</th><th>Holes &amp; notes · mm</th><th>Done</th></tr></thead>
       <tbody>${rows}</tbody></table>
-      ${plan?.plan.bars.length ? `<table class="stock-plan"><thead><tr><th>${esc(group.code)} · Bar plan &nbsp; / &nbsp; ${esc(reference)} · ${esc(finish)}</th></tr></thead>
+      ${trim ? `<p><b>Manual layout</b> · Allow for each end cut. On punched stock, locate the first hole and check both end offsets for every piece.</p>` : plan?.plan.bars.length ? `<table class="stock-plan"><thead><tr><th>${esc(group.code)} · Bar plan &nbsp; / &nbsp; ${esc(reference)} · ${esc(finish)}</th></tr></thead>
       <tbody>${barsHtml(plan.plan.bars)}</tbody></table>` : ""}</section>`;
   }).join("");
 }

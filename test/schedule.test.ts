@@ -211,3 +211,25 @@ describe("dashboard", () => {
     expect(officeHtml.includes("12 Takapuna Road")).toBe(true);
   });
 });
+
+describe("site measure handover", () => {
+  it("keeps accepted work visible until a visit is booked or completed", async () => {
+    const db = database();
+    const id = await makeJob(db, "Sample site");
+    const office = { id: 1, email: "office@example.com", name: "Office", role: "Office", admin: false, permissions: officePermissions() };
+    const show = () => dashboardHtml(asD1(db), office, "2026-12-14");
+    const link = `/app/schedule/new?job=${id}`;
+    db.prepare("UPDATE jobs SET status='quote_sent' WHERE id=?").run(id);
+    expect(await show()).not.toContain(link);
+    db.prepare("UPDATE jobs SET status='accepted' WHERE id=?").run(id);
+    expect(await show()).toContain(link);
+    db.prepare("INSERT INTO schedule_bookings (job_id,kind,starts_at,ends_at) VALUES (?,'measure','2026-12-15 09:00','2026-12-15 10:00')").run(id);
+    expect(await show()).not.toContain(link);
+    db.exec("UPDATE schedule_bookings SET starts_at='2026-12-13 09:00', ends_at='2026-12-13 10:00'");
+    expect(await show()).toContain(link);
+    db.exec("UPDATE schedule_bookings SET completed_at='2026-12-13 10:00'");
+    expect(await show()).not.toContain(link);
+    db.exec("UPDATE jobs SET status='deposit_paid'");
+    expect(await show()).not.toContain(link);
+  });
+});

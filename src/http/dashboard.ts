@@ -1,3 +1,4 @@
+import { reportVersion, needsReview, followUp } from "./quote-review";
 import type { SessionUser } from "./auth";
 import { many, manyOrEmpty } from "./db";
 import { esc, money, nzDate, statusLabel } from "./html";
@@ -35,6 +36,7 @@ interface LatestQuote {
 }
 
 interface JobMoney {
+  review: number;
   id: number;
   number: string;
   title: string;
@@ -68,16 +70,22 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
   if (user.installer) return installerHome(db, user, today);
   const seeMoney = can(user, "financials");
   const seeCosts = can(user, "costs");
-  const jobs = await many<JobMoney>(
+  const allJobs = await many<JobMoney>(
     db,
-    `SELECT j.id, j.number, j.title, j.status, j.updated_at, j.quote_due, j.quote_date, j.measure_date, j.install_date, j.glass_spec,
+    `SELECT ${needsReview} AS review,
+            j.id, j.number, j.title, j.status, j.updated_at, j.quote_due, j.quote_date, j.measure_date, j.install_date, j.glass_spec,
             v.sell_total, v.cost_total, v.nett_total, v.created_at AS quote_created, v.status AS quote_status
      FROM jobs j
-     LEFT JOIN quotes q ON q.id = (SELECT id FROM quotes WHERE job_id = j.id ORDER BY id DESC LIMIT 1)
-     LEFT JOIN quote_versions v ON v.id = (
-       SELECT id FROM quote_versions WHERE quote_id = q.id ORDER BY version_no DESC LIMIT 1
-     )`,
+     LEFT JOIN quote_versions v ON v.id = ${reportVersion}`,
   );
+  // Older calendars have no completed_at column. In that case only a future booking is known.
+  const measures = await many<{ job_id: number; starts_at: string; completed_at?: string | null }>(
+    db, `SELECT mb.* FROM schedule_bookings mb JOIN jobs j ON j.id = mb.job_id
+         WHERE mb.kind = 'measure' AND j.status IN ('accepted','deposit_paid')`,
+  );
+  const handled = new Set(measures.filter((m) => m.completed_at || m.starts_at.slice(0, 10) >= today).map((m) => m.job_id));
+  const jobs = allJobs.filter((job) => !job.review);
+  const reviewCount = allJobs.length - jobs.length;
   const sent = await many<{ job_id: number; created_at: string; sell_total: number | null }>(
     db,
     `SELECT q.job_id, v.created_at, v.sell_total
@@ -130,11 +138,13 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
   const pipeline = pipelineSection(jobs, seeMoney, seeCosts);
   const quotes = quotesSection(jobs, sent, today, seeMoney);
   const wins = winSection(jobs, bounds, seeMoney, seeCosts);
-  const week = weekSection(jobs, bookings, today);
+  const week = weekSection(allJobs, bookings, today);
   const waiting = waitingSection(glassJobs, pos);
   const overdue = overdueSection(jobs, today);
   return `<h1>Dashboard</h1>
     ${websiteLeadSection(websiteLeads)}
+    ${measureQueue(jobs, today, handled)}
+    ${reviewCount ? `<p class="card"><a href="/app/jobs?scope=review">Review ${reviewCount} imported quotes</a> · No follow-up date. These are excluded from the active pipeline. Set a follow-up date to bring a quote back.</p>` : ""}
     ${kpiRow(jobs, bookings, today, seeMoney)}
     ${trendChart(jobs, today)}
     ${pipeline}
@@ -142,6 +152,22 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
     ${wins}
     <div class="split">${snagSection(snags)}${waiting}</div>
     ${overdue}`;
+}
+
+function measureQueue(jobs: JobMoney[], today: string, handled: Set<number>): string {
+  const pending = jobs.filter((job) => ["accepted", "deposit_paid"].includes(job.status)
+    && !handled.has(job.id) && (!job.measure_date || job.measure_date.slice(0, 10) < today));
+  if (!pending.length) return "";
+  const list = (rows: JobMoney[]) => rows.map((j) =>
+    `<li><a href="/app/jobs/${j.id}">${esc(j.number)} · ${esc(j.title)}</a> · <a href="/app/schedule/new?job=${j.id}">Book site measure</a></li>`
+  ).join("");
+  const local = pending.filter((j) => !j.number.startsWith("V6-"));
+  const imports = pending.filter((j) => j.number.startsWith("V6-"));
+  return `<section class="card"><h2>Site measures after acceptance</h2>
+    ${local.length ? `<ul>${list(local)}</ul>` : ""}
+    ${imports.length ? `<details><summary>Check previous site measures · ${imports.length} V6 jobs</summary>
+    <p>Check the original job before booking a visit. Measurement history may be missing.</p>
+    <ul>${list(imports)}</ul></details>` : ""}</section>`;
 }
 
 async function installerHome(db: D1Database, user: SessionUser, today: string): Promise<string> {
@@ -248,7 +274,7 @@ function pipelineSection(jobs: JobMoney[], seeMoney: boolean, seeCosts: boolean)
     const cost = group.reduce((sum, job) => sum + (job.cost_total ?? 0), 0);
     const nett = group.reduce((sum, job) => sum + (job.nett_total ?? 0), 0);
     const margin = nett > 0 ? `${Math.round(((nett - cost) / nett) * 100)}%` : "—";
-    return `<tr><td><a href="/app/jobs?status=${status}">${esc(statusLabel(status))}</a></td><td>${group.length}</td>${
+    return `<tr><td><a href="/app/jobs?status=${status}&scope=active">${esc(statusLabel(status))}</a></td><td>${group.length}</td>${
       seeMoney ? `<td>${money(sell)}</td>` : ""
     }${seeCosts ? `<td>${money(cost)}</td><td>${margin}</td>` : ""}</tr>`;
   });
@@ -264,18 +290,18 @@ function quotesSection(
   seeMoney: boolean,
 ): string {
   const open = jobs.filter((job) => job.status === "quote_sent");
-  const shown = open.slice(0, 12);
+  const shown = open.sort((a, b) => (a.quote_due || "9999").localeCompare(b.quote_due || "9999")).slice(0, 12);
   const lines = shown.map((job) => {
-    const version = sent.filter((row) => row.job_id === job.id).sort((a, b) => a.created_at.localeCompare(b.created_at))[0];
+    const version = sent.filter((row) => row.job_id === job.id).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
     const from = version?.created_at || job.quote_date || job.updated_at;
     const age = daysBetween(from, today);
-    const due = !job.quote_due || job.quote_due.slice(0, 10) <= today;
-    return `<tr><td><a href="/app/jobs/${job.id}">${esc(job.number)}</a></td><td>${esc(job.title)}</td><td>${age} days</td><td>${due ? "Follow-up due" : esc(job.quote_due ?? "")}</td>${
-      seeMoney ? `<td>${money(version?.sell_total ?? job.sell_total)}</td>` : ""
+    const due = followUp(job.quote_due, today);
+    return `<tr><td><a href="/app/jobs/${job.id}">${esc(job.number)}</a></td><td>${esc(job.title)}</td><td>${age} days</td><td>${esc(due)}</td>${
+      seeMoney ? `<td>${money(job.sell_total ?? version?.sell_total ?? null)}</td>` : ""
     }</tr>`;
   });
   return `<h2>Quotes out</h2>
-    ${lines.length ? `<table><thead><tr><th>Job</th><th>Title</th><th>Age</th><th>Follow-up</th>${seeMoney ? "<th>Sell incl GST</th>" : ""}</tr></thead><tbody>${lines.join("")}</tbody></table>${open.length > shown.length ? `<p class="muted">Showing ${shown.length} of ${open.length}. <a href="/app/jobs?status=quote_sent">All open quotes</a></p>` : ""}` : `<p class="muted">No quotes are out.</p>`}`;
+    ${lines.length ? `<table><thead><tr><th>Job</th><th>Title</th><th>Age</th><th>Follow-up</th>${seeMoney ? "<th>Sell incl GST</th>" : ""}</tr></thead><tbody>${lines.join("")}</tbody></table>${open.length > shown.length ? `<p class="muted">Showing ${shown.length} of ${open.length}. <a href="/app/jobs?status=quote_sent&scope=active">All open quotes</a></p>` : ""}` : `<p class="muted">No quotes are out.</p>`}`;
 }
 
 function winSection(
@@ -302,7 +328,7 @@ function winSection(
     }${seeCosts ? `<td>${margin}</td>` : ""}</tr>`;
   });
   return `<h2>Won work</h2>
-    <p class="muted">Win rate is won jobs divided by won plus lost, using the job's last update in the period. Quoted value is the latest quote written in the period.</p>
+    <p class="muted">Win rate is won jobs divided by won plus lost, using the job's last update in the period. Quoted value uses the selected revision dated in the period. Accepted prices take priority, followed by sent quotes and drafts.</p>
     <table><thead><tr><th></th><th>Win rate</th><th>Jobs</th>${seeMoney ? "<th>Quoted</th><th>Won</th>" : ""}${seeCosts ? "<th>Margin</th>" : ""}</tr></thead>
     <tbody>${rows.join("")}</tbody></table>`;
 }
@@ -346,7 +372,7 @@ function overdueSection(jobs: JobMoney[], today: string): string {
   const lines: string[] = [];
   for (const job of jobs) {
     if (job.status === "quote_sent" && job.quote_due && job.quote_due.slice(0, 10) < today) {
-      lines.push(`<li><a href="/app/jobs/${job.id}">${esc(job.number)}</a> quote follow-up was due ${esc(job.quote_due)}</li>`);
+      lines.push(`<li><a href="/app/jobs/${job.id}">${esc(job.number)}</a> · Follow-up due ${esc(nzDate(job.quote_due))}</li>`);
     }
     if ((job.status === "lead" || job.status === "measure") && job.measure_date && job.measure_date.slice(0, 10) < today) {
       lines.push(`<li><a href="/app/jobs/${job.id}">${esc(job.number)}</a> measure date ${esc(job.measure_date)} has passed</li>`);

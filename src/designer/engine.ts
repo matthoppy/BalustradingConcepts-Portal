@@ -1,3 +1,4 @@
+import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
 import { evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
 import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
@@ -190,6 +191,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   input = prepareMeasuredInput(system, prepareInput(system, input));
   const { sections, bays } = layout(system, input);
   const plates = resolvePlates(system.code, input);
+  const ascotVre = system.code === "ascot" && input.capProfile === "VRE";
+  const projection = (pitch: number) => ascotVre ? 1 / Math.max(.2, Math.cos(pitch * Math.PI / 180)) : 1;
+  const freeOverhang = ascotVre ? (system.parameters.vreFreeOverhangMm ?? 35) : (system.parameters.railEndOverhangMm ?? 25);
   const corners = sections.filter((s) => s.cornerAfter).length;
   const extrusionPosts = system.postless ? Math.max(0, input.posts - (input.wallEnds || 0)) : input.posts;
   const lengthMm = sections.reduce((s, section) => s + section.slopeMm, 0);
@@ -260,7 +264,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     });
     const workshop = system.parameters.railEndOverhangMm != null ? 1 : 0;
     const alongBay = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
-    const halfBay = alongBay / 2;
+    const halfBay = alongBay / 2 * projection(bay.pitchDeg);
     const previous = bay.sectionIndex > 0 ? sections[bay.sectionIndex - 1] : undefined;
     const startMitre = bay.isFirstInSection && !bay.postAtStart && previous?.transitionAfter === "mitre";
     const endMitre = bay.isLastInSection && !bay.postAtEnd && sections[bay.sectionIndex]?.transitionAfter === "mitre";
@@ -274,7 +278,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       startEnd: input.startEnd,
       finishEnd: input.finishEnd,
       postAlongMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
-      overhangMm: system.parameters.railEndOverhangMm ?? 25,
+      overhangMm: freeOverhang + alongBay / 2 * (projection(bay.pitchDeg) - 1),
       jointGapMm: system.parameters.railJointGapMm ?? 3,
       innerDeductMm: Number(base.innerDeduct ?? 0),
       wallSetoffMm: input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55,
@@ -323,8 +327,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const capClear = buildingClearanceMm(input, system);
   const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
   const joint = system.parameters.railJointGapMm ?? 3;
-  const overhang = system.parameters.railEndOverhangMm ?? 25;
-  const capExt = (atRunEnd: boolean, mitre: boolean, kind: DesignInput["startEnd"]) => {
+  const overhang = freeOverhang;
+  const capExt = (atRunEnd: boolean, mitre: boolean, kind: DesignInput["startEnd"], pitch: number) => {
     if (mitre) return 0;
     if (!atRunEnd) return -joint;
     const end = kind ?? "post";
@@ -332,7 +336,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     if (end === "building") return setoffMm + half - capClear;
     if (end === "wall") return -wallPlateMm(system);
     if (end === "corner" || end === "existing") return -joint;
-    return half + overhang;
+    return half * projection(pitch) + overhang;
   };
   const sectionContexts: FormulaContext[] = sections.map((section, index) => {
     const previous = index > 0 ? sections[index - 1] : undefined;
@@ -347,7 +351,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       isFirst: section.isFirst,
       isLast: section.isLast,
       isEnd: section.isFirst || section.isLast,
-      capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd) + capExt(section.isLast, endMitre, input.finishEnd),
+      capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg),
     };
   });
 
@@ -417,6 +421,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const raked = applyDeckCorners(applyTopRake(raw, tags, sections, bays, bayDraw, rakes), tags, sections, input, system);
   const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
   const drawing = toDrawing(input, sections, bayDraw, system);
+  if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
   sections.forEach((section, i) => {
     const drawn = drawing.sections[i];
     if (!drawn || Math.abs(section.pitchDeg) > 0.5) return;
@@ -431,7 +436,14 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     drawn.topKinkAtEnd = rake.kinkAtEnd;
   });
 
+  const landingHold = ascotVre ? landingDetail(drawing,lines) : undefined;
+  if (system.code === "ascot") {
+    for (const rail of lines) {
+      if (rail.code === "DRI2 P") rail.endAngleDeg = rail.endAngle2Deg = 0;
+    }
+  }
   const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
+  if (landingHold) warnings.push({severity:"warning",code:"landing-review",message:landingHold});
   const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
   const setoff = deckEdge ? (system.parameters.cornerSetbackMm ?? 50) : (input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55);
   if (input.startEnd === "building" || input.finishEnd === "building") {
@@ -449,7 +461,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     warnings.push({
       severity: "info",
       code: "free-overhang",
-      message: `A free end overhangs the post by ${system.parameters.railEndOverhangMm} mm. That is waiting on Matt.`,
+      message: `Free ends extend ${freeOverhang} mm along the rail beyond the outside post face.`,
     });
   }
   if (input.heightDatum === "cap" || (input.baseAbovePitchMm ?? 0) > 0) {
@@ -478,7 +490,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const acrossPlate = footprint?.across ?? alongPlate;
     const clearance = input.plateClearanceMm ?? 0;
     const back = alongPlate / 2 + clearance;
-    const past = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2 + (system.parameters.railEndOverhangMm ?? 25) - back;
+    const past = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2 * projection((input.finishEnd === "edge" ? sections[sections.length - 1] : sections[0])?.pitchDeg ?? 0) + freeOverhang - back;
     const code = plates.inline === "NONE" ? "the post" : plates.inline;
     warnings.push({
       severity: clearance < -0.5 ? "warning" : "info",
@@ -486,7 +498,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       message:
         clearance < -0.5
           ? `${code} is ${alongPlate} × ${acrossPlate} mm. Clearance is ${clearance} mm, so the plate hangs past the edge by ${Math.abs(clearance).toFixed(0)} mm.`
-          : `${code} is ${alongPlate} × ${acrossPlate} mm and ${topPlateMm(input, system)} mm thick. The post centre is ${back} mm back from the stringer end along the rail. Clearance past the plate is ${clearance} mm, so the plate sits fully on the stringer and does not oversail. The fixing holes are inside the plate, so no extra setback is added. The free-end rail overhang passes the stringer end by about ${Math.round(past)} mm, and that overhang is still waiting on Matt.`,
+          : `${code} is ${alongPlate} × ${acrossPlate} mm and ${topPlateMm(input, system)} mm thick. The post centre is ${back} mm back from the stringer end along the rail. Clearance past the plate is ${clearance} mm, so the plate sits fully on the stringer and does not oversail. The fixing holes are inside the plate, so no extra setback is added. The free-end rail overhang passes the stringer end by about ${Math.round(past)} mm. Confirm the plate footprint before cutting.`,
     });
   }
   if (sections.some((section) => Math.abs(section.pitchDeg) > 0.5)) {
@@ -516,7 +528,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     warnings.push({
       severity: "info",
       code: "wall-rail",
-      message: `A wall end keeps the wall-bracket deduction on that top rail. The ${system.parameters.railEndOverhangMm ?? 25} mm end overhang and the ${system.parameters.railJointGapMm ?? 3} mm joint gap are not applied there, and First cut is omitted on that piece.`,
+      message: `A wall end keeps the wall-bracket deduction on that top rail. The ${freeOverhang} mm end overhang and the ${system.parameters.railJointGapMm ?? 3} mm joint gap are not applied there, and First cut is omitted on that piece.`,
     });
   }
   if (system.parameters.railEndOverhangMm != null) {
@@ -546,7 +558,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       code: "pitch-change",
       message:
         left.transitionAfter === "mitre"
-          ? `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. Rails are mitred at ${left.cutEndDeg.toFixed(2)}° each side. ${left.source.jointPost ? "A post lands on the bend." : "The bend has no post: the span between the posts either side stays inside the limit, and the rake continues as one straight line."}`
+          ? `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. Cap and lower rail are mitred at ${left.cutEndDeg.toFixed(2)}° each side. ${left.source.jointPost ? "A post lands on the bend." : "The bend has no post: the span between the posts either side stays inside the limit, and the rake continues as one straight line."}`
           : `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. A plumb post is assumed: the landing rail is cut square and the stair rail at its own pitch. Include that post in the post count.`,
     });
   }

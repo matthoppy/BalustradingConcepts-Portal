@@ -1,3 +1,5 @@
+import { workshopSheet } from "./workshop";
+import { WORKSHOP_CSS } from "./workshop-style";
 import type { BomLine, DesignInput, DesignResult, SectionInput, SystemDef } from "../designer/types";
 import { design } from "../designer/engine";
 import { spanLimitMm } from "../designer/ends";
@@ -68,7 +70,7 @@ export function designerView(opts: {
       <div class="elev-viewport" id="elev-viewport"><div id="live-svg">${drawing}</div><div id="live-plan">${plan}</div></div>
       <p class="help">Tap a blue figure to change it: lengths, steps, rise and going, angles and corners. The balustrade is rebuilt on the surface, and the cutting list and the bill update with it. ${limit ? `Posts stay inside ${limit} mm.` : ""} A rake is one straight line.</p>
     </div>
-    <div id="live-cuts"></div>
+    <style>${WORKSHOP_CSS}</style><div id="live-cuts">${opts.result ? workshopSheet(opts.result,"Designer · Review") : ""}</div>
     <p class="muted">${esc(system.summary)}</p>
     ${system.completeness !== "complete" ? `<div class="warn">${esc(system.name)} is not fully set up, so some lines may be missing. A manual price can be added under Advanced.</div>` : ""}
     ${opts.error ? `<div class="warn">${esc(opts.error)}</div>` : ""}

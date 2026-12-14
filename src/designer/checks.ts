@@ -1,4 +1,5 @@
-import { evenSlatCount, evenSlatGap, punchedCount, punchedEndGap } from "./formula";
+import { postAlongMm } from "./ends";
+import { evenSlatCount, evenSlatGap } from "./formula";
 import { spanMax } from "./spans";
 import { fixingMax } from "./fixings";
 import { stairOpening, type ResolvedSegment } from "./stairs";
@@ -107,40 +108,40 @@ export function complianceWarnings(
     }
   }
 
-  const pitch = system.parameters.punchedPitch;
-  const balW = system.parameters.balusterWidth;
-  const maxClear = system.parameters.maxClearGap ?? 100;
-  const gapLimit = rule === "none" ? null : rule === "pool" ? 100 : 98;
-  if (gapLimit != null && pitch && balW && system.sharedBlocks.includes("punched-115")) {
-    const clear = pitch - balW;
-    const code = rule === "pool" ? "f9-gap" : "f4-gap";
-    if (clear > gapLimit) {
-      warnings.push({
-        severity: "warning",
-        code,
-        message:
-          rule === "pool"
-            ? `Clear gap between balusters is ${clear} mm. F9 pool openings should not pass a 100 mm sphere.`
-            : `Clear gap between balusters is ${clear} mm. ${barrierLabel(rule)} wants 98 mm or less so a 100 mm sphere cannot pass.`,
-      });
-    }
-    for (const bay of bays) {
-      // Plumb balusters on a rake: the gap is measured level.
-      const cos = Math.cos(((bay.pitchDeg ?? 0) * Math.PI) / 180);
-      const opening = (bay.bottomRailMm ?? bay.widthMm) * cos;
-      const n = punchedCount(opening, pitch * cos, balW, maxClear);
-      const endGap = punchedEndGap(opening, n, pitch * cos, balW);
-      if (n > 0 && endGap > gapLimit + 0.05) {
+    // Project actual plumb balusters onto the horizontal, including redrilled
+  // landings. Carry the last edge across a mitre only when there is no post.
+  if (rule !== "none" && system.parameters.punchedPitch && system.parameters.balusterWidth && system.sharedBlocks.includes("punched-115")) {
+    const half = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2;
+    let carry: number | undefined;
+    for (const [index,bay] of bays.entries()) {
+      const cos = Math.cos(bay.pitchDeg * Math.PI / 180);
+      let edge: number = bay.postAtStart !== false ? half : -(carry ?? 0);
+      let end = 0, inside = 0;
+      for (const [i,mark] of bay.infill.entries()) {
+        const centre = mark.xMm * cos;
+        const gap = centre - mark.widthMm / 2 - edge;
+        if (!i && (bay.postAtStart !== false || carry == null)) end = gap;
+        else inside = Math.max(inside, gap);
+        edge = centre + mark.widthMm / 2;
+      }
+      const tail = bay.widthMm * cos - edge;
+      carry = bay.postAtEnd === false && index + 1 < bays.length ? tail : undefined;
+      if (carry == null) end = Math.max(end, tail - (bay.postAtEnd === false ? 0 : half));
+      for (const [kind,value] of [["gap",inside],["end-gap",end]] as const) {
+        if (value < 100 - 1e-9) continue;
+        const over = value > 100 + 1e-9;
         warnings.push({
-          severity: "warning",
-          code: rule === "pool" ? "f9-end-gap" : "f4-end-gap",
-          message: `End gap about ${endGap.toFixed(0)} mm on a ${Math.round(opening)} mm opening is over ${gapLimit} mm.`,
+          severity: over ? "warning" : "info",
+          code: (rule === "pool" ? "f9-" : "f4-") + (over ? kind : "check-" + kind),
+          message: "Bay " + (index+1) + (kind === "gap" ? " between balusters" : " at end") + " · " +
+            (over ? (Math.ceil(value*100)/100) + " mm exceeds the 100 mm workshop limit." : "100 mm at the workshop limit.") +
+            " Check that a 100 mm sphere cannot pass."
         });
       }
     }
   }
 
-  const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + (input.baseAbovePitchMm ?? 0);
+const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + (input.baseAbovePitchMm ?? 0);
   let triangleNoted = false;
   if (rule !== "none") for (const segment of segments) {
     if (Math.abs(segment.pitchDeg) <= 0.5) continue;

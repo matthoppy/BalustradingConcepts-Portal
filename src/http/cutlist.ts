@@ -21,6 +21,8 @@ export interface CutRow {
   holes: string;
   /** From the LEFT end of the piece to the first hole centre. */
   firstHoleMm?: number;
+  lastHoleMm?: number;
+  holeCount?: number;
   note: string;
 }
 
@@ -76,6 +78,8 @@ export function cutGroups(lines: BomLine[]): CutGroup[] {
       leftDeg: line.endAngleDeg ?? 0,
       rightDeg: line.endAngle2Deg ?? 0,
       holes: holesText(line),
+      lastHoleMm: line.firstCutEndMm,
+      holeCount: line.balusterQty,
       firstHoleMm: line.holeSpacingMm != null ? line.firstCutMm : undefined,
       note,
     };
@@ -227,6 +231,16 @@ function barsHtml(bars: PlanBar[]): string {
   }).join("");
 }
 
+function endDetail(row: CutRow): string {
+  const {firstHoleMm:left,lastHoleMm:right,holeCount:n,lengthMm:len} = row;
+  if (left == null || right == null || !n || n < 2 || n > 48 || !Number.isInteger(n) || left < 0 || right < 0 || len <= left+right) return "";
+  const holes = Array.from({length:n},(_,i) => {
+    const x = 5 + 290 * (left + (len-left-right)*i/(n-1))/len;
+    return `<circle cx="${x}" cy="11" r="${i===0||i===n-1?3.6:2.4}" fill="${i===0||i===n-1?"#0d645d":"#546f7b"}"/>`;
+  }).join("");
+  return `<svg viewBox="0 0 300 22" style="display:block;width:100%;max-width:320px" role="img" aria-label="Schematic punch layout, end holes highlighted"><rect x="5" y="3" width="290" height="16" fill="#f2f6f6" stroke="#5d747d"/>${holes}</svg>`;
+}
+
 export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference: string, finish: string, kerf: number): string {
   if (!groups.length) return "<p>No aluminium cuts on this revision.</p>";
   return groups.map((group,index) => {
@@ -239,13 +253,13 @@ export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference:
     const rows = group.rows.map(r => `<tr>
       <td><b>${r.mark}</b></td><td class="mm">${r.lengthMm}</td><td class="qty">${r.qty}</td>
       <td>${angleWord(r.leftDeg)}</td><td>${angleWord(r.rightDeg)}</td>
-      <td class="detail">${missing.has(r.mark) ? "<b>HOLD · Check stock length</b><br>" : ""}${esc(r.holes)}${r.holes && r.note ? "<br>" : ""}${esc(r.note) || (r.holes ? "" : "—")}</td>
+      <td class="detail">${missing.has(r.mark) ? "<b>HOLD · Check stock length</b><br>" : ""}${endDetail(r)}${esc(r.holes)}${r.holes && r.note ? "<br>" : ""}${esc(r.note) || (r.holes ? "" : "—")}</td>
       <td><span class="tick"></span></td></tr>`).join("");
     return `<section class="cut-profile"><table class="work-cuts"><thead><tr><th colspan="7">
       <div class="profile-id">${sectionSvg(group.code,group.name)}
         <div><div class="sheet-ref">${esc(reference)} · Profile ${index+1} of ${groups.length}</div>
         <h2>${esc(group.code)} <span>${esc(group.name)}</span></h2>
-        <div>${esc(finish)} · ${pieces} pcs · ${trim ? "Allow for trim · check stock manually" : `${newBars} new bars · ${offcuts} offcuts`} · Kerf ${kerf} mm</div>
+        <div>${esc(finish)} · ${pieces} pcs · ${trim ? "Allow for trim · check stock manually" : `${newBars} new bar${newBars===1?"":"s"} · ${offcuts} offcut${offcuts===1?"":"s"}`} · Kerf ${kerf} mm</div>
         ${plan?.assumed ? "<b>Check stock · 6000 mm assumed</b>" : ""}
         ${missing.size ? "<b>HOLD · Some cuts do not fit stock</b>" : ""}</div>
       </div></th></tr><tr><th>Mark</th><th>Length mm</th><th>Qty</th><th>Left</th><th>Right</th><th>Holes &amp; notes · mm</th><th>Done</th></tr></thead>
@@ -285,6 +299,28 @@ export const CUTLIST_CSS = `
 .setup p {margin:6px 0}
 .setup .decision,.sheet .hold {border:2px solid #714014;padding:9px;font-weight:bold;color:#5b320d;margin:10px 0}
 .sheet .sign {border-top:1px solid #8496a3;padding-top:12px;break-inside:avoid}
+.sheet {color:#162f40;max-width:880px;margin:auto}
+.sheet-head,.setup {border:0;border-top:6px solid #17384a;padding:14px 0 0}
+.sheet-head p{margin:4px 0}
+.sheet-head h1,.sheet .setup h2{font-size:30px;letter-spacing:-.025em;margin:6px 0 10px}
+.sheet-ref,.sheet-head small {color:#10675f;letter-spacing:.09em;font-size:11px}
+.cut-profile{border:0;border-top:3px solid #16394b}
+.sheet .work-cuts thead tr:first-child th{border:0;padding:10px 0}
+.section-id{background:#f1f6f6;padding:6px;box-sizing:border-box;border-left:4px solid #18766d}
+.sheet .work-cuts thead tr:last-child th,.sheet .setup th{background:#17394a;color:white;white-space:nowrap}
+.sheet .work-cuts td.mm,.sheet .work-cuts td.qty {font-size:21px;color:#0a615a;background:#eef7f5}
+.sheet .work-cuts td.qty,.sheet .work-cuts th:nth-child(3){text-align:center}
+.sheet .work-cuts td.detail{line-height:1.5}
+.sheet .stock-plan th{color:#34515f;background:#edf3f5;font-size:11px}
+.sheet .cut-profile p{margin:0;background:#f5f7f7;padding:8px 10px;font-size:13px}
+.strip span{background:#b6dcd6}
+.setup .decision{border:0;border-left:5px solid #13756b;background:#e9f4f1;color:#143b40;font-size:15px;padding:14px;display:flex;gap:18px;align-items:center}
+.setup .decision strong{font-size:30px;white-space:nowrap}
+.setup svg{margin:16px 0;border-block:1px solid #bacbd1;padding:12px 0}
+.setup p{line-height:1.45;margin:9px 0}
+.setup p b{color:#085d58}
+.setup .sign{margin-top:20px}
+.setup h3{margin:15px 0 6px}
 @media screen and (max-width:850px){.cut-profile{overflow:auto}.sheet table{min-width:655px}}
 @media print{
  @page{size:A4 portrait;margin:12mm 10mm 13mm;@bottom-right{content:counter(page) " / " counter(pages);font:9pt Arial}}

@@ -78,7 +78,9 @@ import {
 } from "./http/jobs";
 import { can, parsePermissions, permissionsFromForm, permissionsJson, PERMISSIONS, type PermissionKey } from "./http/permissions";
 import { createLead, leadAuthorised, leadRateLimited, leadTooLarge, readLead } from "./http/leads";
-import { cutScheduleHtml, designerView, printBar, quoteLinks } from "./http/views";
+import { cutGroups, cutListHtml, CUTLIST_CSS } from "./http/cutlist";
+import { setupSheet } from "./http/jig-sheet";
+import { designerView, printBar, quoteLinks } from "./http/views";
 import { fencePage, parseFenceQuery } from "./http/fence";
 import { designFence, FENCE_SUPPLY_MARKUP } from "./fence/engine";
 import { priceBom } from "./pricing";
@@ -1323,51 +1325,35 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
   if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
   const settings = await loadSettings(c.env.DB);
-  const plans = await cutPlans(c.env.DB, ctx.version.id, settings);
   const scheduled = await many<{ result_json: string }>(
-    c.env.DB,
-    "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL",
-    ctx.version.id,
+    c.env.DB, "SELECT result_json FROM quote_items WHERE version_id = ? ORDER BY sort_order, id", ctx.version.id,
   );
-  const schedule = scheduled.map((item) => cutScheduleHtml((JSON.parse(item.result_json) as DesignResult).lines)).join("");
-  const blocks = plans
-    .map((plan) => {
-      const rows = plan.plan.bars
-        .map(
-          (bar, index) =>
-            `<tr><td>${index + 1}</td><td>${bar.source === "offcut" ? "offcut" : "new bar"}</td><td>${bar.stockMm}</td><td>${bar.pieces.map((piece) => `${piece.lengthMm} mm${piece.endAngleDeg ? ` @ ${piece.endAngleDeg}°` : ""}`).join(", ")}</td><td>${Math.round(bar.leftoverMm)}${bar.reusable ? " reusable" : ""}</td></tr>`,
-        )
-        .join("");
-      return `<h2>${esc(plan.code)} · stock ${plan.stock} mm</h2>
-        <p>${plan.plan.bars.filter((bar) => bar.source === "bar").length} new bars · waste ${plan.plan.wasteMm.toFixed(0)} mm (${plan.plan.wastePercent.toFixed(1)}%) · kerf ${settings.kerf_mm} mm</p>
-        <table><thead><tr><th>#</th><th>Source</th><th>Stock</th><th>Cuts</th><th>Left</th></tr></thead><tbody>${rows}</tbody></table>
-        ${plan.plan.unplaced.length ? `<div class="warn">${plan.plan.unplaced.length} pieces longer than the stock and the offcuts.</div>` : ""}`;
-    })
-    .join("");
-  return html(
-    c,
-    "Cutting list",
-    `<style>
-      @media print {
-        @page { size: A4 portrait; margin: 10mm; }
-        body { font-size: 10pt; }
-        table { display: table; width: 100%; overflow: visible; font-size: 9pt; border-collapse: collapse; }
-        th, td { border: 1px solid #999; padding: 3px 5px; }
-        thead { display: table-header-group; }
-        tr, h2 { break-inside: avoid; page-break-inside: avoid; }
-        h2 { break-after: avoid; page-break-after: avoid; margin-top: 8mm; }
-        .cut-note { display: none; }
-      }
-    </style>
-    <h1>Cutting list ${esc(ctx.job.number)}</h1>
-    <p class="print-only">Quote ${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)} · printed ${esc(new Date().toLocaleDateString("en-NZ", { timeZone: "Pacific/Auckland" }))}</p>
+  const results = scheduled.map(item => JSON.parse(item.result_json) as DesignResult);
+  const finishes = Array.from(new Set(results.map(r => [r.drawing?.colourName, r.drawing?.finishGroup].filter(Boolean).join(" / ") || "Finish unconfirmed")));
+  const mixed = finishes.length > 1;
+  const finish = finishes.join(" · ");
+  const groups = cutGroups(results.flatMap(result => result.lines));
+  const plans = mixed ? [] : await cutPlans(c.env.DB, ctx.version.id, settings);
+  const ref = [ctx.job.number, ctx.quote.number, revLabel(ctx.version.version_no), ctx.version.status.toUpperCase()].join(" · ");
+  const holds = [
+    ...(ctx.version.status !== "accepted" ? ["Review copy only · This revision has not been accepted for cutting."] : []),
+    ...(mixed ? ["HOLD · Multiple finishes. Separate the runs by finish before planning stock."] : []),
+    ...Array.from(new Set(results.flatMap(r => (r.warnings ?? []).filter(w => w.severity === "warning").map(w => w.message)))),
+  ];
+  return html(c, "Cutting list", `<style>${CUTLIST_CSS}</style>
     ${printBar("cutting list")}
-    <p class="muted cut-note">Offcuts of at least ${settings.min_offcut_mm} mm are offered back to the store and are used before a new bar. This page does not include a customer name so it can be printed for the workshop.</p>
-    ${schedule}
-    ${blocks || "<p>No extrusion cuts on this quote.</p>"}
-    <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/offcuts" class="noprint"><button type="submit">Save reusable offcuts and mark used ones</button></form>
-    ${quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status)}`,
-  );
+    <div class="sheet">
+      <div class="sheet-head"><small>Balustrading Concepts &nbsp; / &nbsp; Workshop &nbsp; · &nbsp; ${esc(new Date().toLocaleDateString("en-NZ",{timeZone:"Pacific/Auckland"}))}</small>
+      <h1>Cutting list &nbsp; ${esc(ctx.job.number)}</h1>
+      <b>${esc(ref)} · ${esc(finish)}</b>
+      <p>All lengths in mm · Saw angles from square · Keep offcuts ≥ ${settings.min_offcut_mm} mm</p>
+      <p>Sections are schematic. Match the stock code before cutting. Use the table for dimensions.</p>
+      ${holds.map(message => `<div class="hold">${esc(message)}</div>`).join("")}</div>
+      ${mixed ? "" : cutListHtml(groups, plans, ref, finish, settings.kerf_mm)}
+      ${mixed ? "" : results.map((r,i) => setupSheet(r,ref,i+1)).join("")}
+    </div>
+    ${!mixed && plans.length && !plans.some(p => p.plan.unplaced.length) ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/offcuts" class="noprint"><button type="submit">Save reusable offcuts and mark used ones</button></form>` : ""}
+    ${quoteLinks(ctx.job.id,ctx.version.id,ctx.version.status)}`);
 });
 
 app.post("/app/jobs/:jobId/quotes/:versionId/offcuts", async (c) => {
@@ -2419,16 +2405,14 @@ async function renderItem(c: Context<AppVars>, saving: boolean): Promise<Respons
 }
 
 async function cutPlans(db: D1Database, versionId: number, settings: SettingsRow) {
-  const items = await many<{ result_json: string }>(db, "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL", versionId);
-  const groups = new Map<string, { description: string; pieces: Array<{ lengthMm: number; qty: number; endAngleDeg?: number }> }>();
-  for (const item of items) {
-    const result = JSON.parse(item.result_json) as DesignResult;
-    for (const line of result.lines) {
-      if (line.category !== "aluminium" || !line.lengthMm) continue;
-      const group = groups.get(line.code) ?? { description: line.description, pieces: [] };
-      group.pieces.push({ lengthMm: line.lengthMm, qty: line.qty, endAngleDeg: line.endAngle2Deg || line.endAngleDeg });
-      groups.set(line.code, group);
-    }
+  const items = await many<{ result_json: string }>(db, "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL ORDER BY sort_order, id", versionId);
+  const lines = items.flatMap((item) => (JSON.parse(item.result_json) as DesignResult).lines);
+  const groups = new Map<string, { description: string; pieces: Array<{ lengthMm: number; qty: number; label?: string; endAngleDeg?: number }> }>();
+  for (const group of cutGroups(lines)) {
+    groups.set(group.code, {
+      description: group.name,
+      pieces: group.rows.map((row) => ({ lengthMm: row.lengthMm, qty: row.qty, label: row.mark, endAngleDeg: row.rightDeg || row.leftDeg })),
+    });
   }
   const plans = [];
   for (const [code, group] of groups) {
@@ -2445,7 +2429,7 @@ async function cutPlans(db: D1Database, versionId: number, settings: SettingsRow
       offcuts: offcuts.map((row) => ({ id: row.id, lengthMm: row.length_mm })),
       pieces: group.pieces,
     });
-    plans.push({ code, description: profile?.description || group.description, stock: profile?.stock_length_mm ?? 6000, plan });
+    plans.push({ code, assumed: !profile?.stock_length_mm, description: profile?.description || group.description, stock: profile?.stock_length_mm ?? 6000, plan });
   }
   return plans;
 }

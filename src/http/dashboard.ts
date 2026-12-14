@@ -37,7 +37,6 @@ interface LatestQuote {
 
 interface JobMoney {
   review: number;
-  measure_handled: number;
   id: number;
   number: string;
   title: string;
@@ -74,14 +73,17 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
   const allJobs = await many<JobMoney>(
     db,
     `SELECT ${needsReview} AS review,
-            EXISTS (SELECT 1 FROM schedule_bookings mb WHERE mb.job_id = j.id AND mb.kind = 'measure'
-              AND (mb.completed_at IS NOT NULL OR substr(mb.starts_at, 1, 10) >= ?)) AS measure_handled,
             j.id, j.number, j.title, j.status, j.updated_at, j.quote_due, j.quote_date, j.measure_date, j.install_date, j.glass_spec,
             v.sell_total, v.cost_total, v.nett_total, v.created_at AS quote_created, v.status AS quote_status
      FROM jobs j
      LEFT JOIN quote_versions v ON v.id = ${reportVersion}`,
-    today,
   );
+  // Older calendars have no completed_at column. In that case only a future booking is known.
+  const measures = await many<{ job_id: number; starts_at: string; completed_at?: string | null }>(
+    db, `SELECT mb.* FROM schedule_bookings mb JOIN jobs j ON j.id = mb.job_id
+         WHERE mb.kind = 'measure' AND j.status IN ('accepted','deposit_paid')`,
+  );
+  const handled = new Set(measures.filter((m) => m.completed_at || m.starts_at.slice(0, 10) >= today).map((m) => m.job_id));
   const jobs = allJobs.filter((job) => !job.review);
   const reviewCount = allJobs.length - jobs.length;
   const sent = await many<{ job_id: number; created_at: string; sell_total: number | null }>(
@@ -141,7 +143,7 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
   const overdue = overdueSection(jobs, today);
   return `<h1>Dashboard</h1>
     ${websiteLeadSection(websiteLeads)}
-    ${measureQueue(jobs, today)}
+    ${measureQueue(jobs, today, handled)}
     ${reviewCount ? `<p class="card"><a href="/app/jobs?scope=review">Review ${reviewCount} imported quotes</a> · No follow-up date. These are excluded from the active pipeline. Set a follow-up date to bring a quote back.</p>` : ""}
     ${kpiRow(jobs, bookings, today, seeMoney)}
     ${trendChart(jobs, today)}
@@ -152,9 +154,9 @@ export async function dashboardHtml(db: D1Database, user: SessionUser, today: st
     ${overdue}`;
 }
 
-function measureQueue(jobs: JobMoney[], today: string): string {
+function measureQueue(jobs: JobMoney[], today: string, handled: Set<number>): string {
   const pending = jobs.filter((job) => ["accepted", "deposit_paid"].includes(job.status)
-    && !job.measure_handled && (!job.measure_date || job.measure_date.slice(0, 10) < today));
+    && !handled.has(job.id) && (!job.measure_date || job.measure_date.slice(0, 10) < today));
   if (!pending.length) return "";
   const list = (rows: JobMoney[]) => rows.map((j) =>
     `<li><a href="/app/jobs/${j.id}">${esc(j.number)} · ${esc(j.title)}</a> · <a href="/app/schedule/new?job=${j.id}">Book site measure</a></li>`

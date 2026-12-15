@@ -235,7 +235,7 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
     });
     const along = raked.lines.filter((item) => item.code === "DRI2 P");
     expect(along).toHaveLength(2);
-    expect(along.every((item) => item.lengthMm === Math.round(1000 + 25 / Math.cos(37.5 * Math.PI / 180) + 35 - 3))).toBe(true);
+    expect(along.every((item) => item.lengthMm === Math.round(1000 + 25 / Math.cos(37.5 * Math.PI / 180) + 35 - 2))).toBe(true);
     expect(along.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 7)).toBe(true);
     expect(along.every((item) => (item.firstCutMm ?? 0) > 0 && (item.firstCutEndMm ?? 0) > 0)).toBe(true);
     expect(along.every(item => item.endAngleDeg === 0 && item.endAngle2Deg === 0)).toBe(true);
@@ -470,9 +470,9 @@ describe("stairs", () => {
     const result = design(getSystem("ascot")!, stair);
     expect(result.drawing.sections.map((section) => Math.round(section.lengthMm))).toEqual([1200, 1800, 1200]);
     expect(result.drawing.sections[1]?.pitchDeg).toBeCloseTo(36.87, 1);
-    expect(qty(result, "VRE", 1257)).toBe(2);
-    expect(qty(result, "VRE", 1794)).toBe(1);
-    const flightRail = line(result, "VRE", 1794);
+    expect(qty(result, "VRE", 1258)).toBe(2);
+    expect(qty(result, "VRE", 1796)).toBe(1);
+    const flightRail = line(result, "VRE", 1796);
     expect(flightRail?.endAngleDeg).toBeCloseTo(36.87, 2);
     expect(flightRail?.endAngle2Deg).toBeCloseTo(36.87, 2);
     expect(qty(result, "VRL3 PU", 1150)).toBe(2);

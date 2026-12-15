@@ -23,3 +23,9 @@ Keep this checklist with the code. Update it whenever a supplier rule or worksho
 ## Scope of this preview
 
 Example bay counts assume the declared post width and fixing. A copied Ascot drawing retains its calculated bar positions and compares them with the minimum for an ideal fixed-pitch pattern. Alternative stock patterns, custom holes and moving posts are not optimised here. A trial layout does not replace a workshop cut sheet.
+
+## Ascot DRI2 end references
+
+Centres is a joining post. Each square end finishes 2 mm short of the centre along the rail, leaving 4 mm between collinear ends. A 50 mm post on a level run adds 23 mm from its inside face. OH denotes an overhanging free end, 35 mm past the outer face for Ascot VRE. Project the post width onto the sloping rail, keeping the 35 and 2 distances along the rail. A joint without a post has no centre setback. Keep construction joints, walls and building allowances separate.
+
+Round once from the start hole and derive the far offset from the finished rail and punch count. Sheet offsets marked * reference the nearest punched centre on continuous stock. Occupied offsets are for the installed balusters. Confirm actual stock and end orientation before cutting.

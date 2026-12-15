@@ -73,7 +73,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
     const same=rows[i-1]?.code===l.code;
     const drill=l.landingCentres ? `<td colspan="2">${l.bendMm?"Redrill":"Drill"} ${l.landingCentres.join(", ")}</td>` :
       punched ? `<td class="ws-offset">${wsOffset(l.firstCutMm,l.holeSpacingMm)}</td><td>${wsOffset(l.firstCutEndMm,l.holeSpacingMm)}</td>` : '<td>–</td><td>–</td>';
-    return `<tr><td>${same?"":profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l)?" + AIR":""}</b>${l.code==="VRL3"?"<br>Unpunched":""}</td>
+    return `<tr><td>${same?"":profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l)?" + AIR":""}</b>${ends}${l.code==="VRL3"?"<br>Unpunched":""}</td>
       <td>${l.qty}</td><td><strong>${l.lengthMm}${l.bendMm?"†":""}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
   }).join("");
   const hardware=lines.filter(l=>l.category==="hardware" && l.code!==d.plateCode);
@@ -119,7 +119,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
     ${spacer?`<aside><b>TJN-AL · ${spacer} mm</b> · Slide a matching finished baluster into the preset clamp with its fitted offcut. No deduction.</aside>`:""}
     ${angled?`<aside><b>Angled posts</b> · Match the cut baluster and VRL3 for each bay. Fit the spigot and mark on the post. Verify the hand, top long point, angle and all offsets before drilling. Do not use the straight jig.</aside>`:""}
     ${!spacer&&!angled?"<p>HOLD · No verified spacer for this combination.</p>":""}
-    <p>VRL3 · Measure from the long point on the top face to the first hole centre. DRI2 · Square ends. Cut VRL3 and matching AIR together.</p>
+    <p>VRL3 · Measure from the long point on the top face to the first hole centre. DRI2 · Square ends. ${lines.some(l=>l.topStartRef)?"Centres = 2 mm short each end (4 mm joint). OH = overhang past outer post face. Joint = no post.":"Check saved rail end allowances before use."} Cut VRL3 and matching AIR together.</p>
     ${stair?"<p>Check the VRL3 mitre against the actual long point before using model offsets. Confirm stair plates against the drawing. The raked illustration uses a 115 mm minimum plate length. Check edge setback and baluster allowance.</p>":""}
     </div></div>
     ${checks.length?`<div class="ws-hold">HOLD · ${checks.join(" ")}</div>`:""}

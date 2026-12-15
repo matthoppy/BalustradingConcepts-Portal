@@ -39,6 +39,7 @@ export function landingDetail(model: DrawingModel, lines: BomLine[]): string | u
   lower.firstCutMm = lower.firstCutEndMm = lower.holeSpacingMm = undefined;
   a.landingCentres = centres.map(x => x + bend - lower.lengthMm!);
   a.bendMm = bend;
+  a.topEndRef = b.topEndRef;
   a.lengthMm = bend + b.lengthMm;
   a.endAngle2Deg = b.endAngle2Deg;
   a.firstCutMm = undefined;

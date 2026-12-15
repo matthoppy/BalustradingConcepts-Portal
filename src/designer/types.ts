@@ -268,6 +268,9 @@ export interface SystemDef {
 }
 
 export interface BomLine {
+  topStartRef?: string;
+  topEndRef?: string;
+  railOH?: number;
   landingCentres?: number[];
   bendMm?: number;
   rakeFirstMm?: number;

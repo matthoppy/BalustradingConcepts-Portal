@@ -2,6 +2,8 @@
 
 Keep this checklist with the code. Update it whenever a supplier rule or workshop measurement changes. The comparison view is separate from approved manufacturing output.
 
+See the [UNEX system reference](unex-reference.md) for manual editions, style and fixing references, sample dimensions, conflicts and review limits. Keep the manual revision alongside each rule change.
+
 ## Recorded decisions
 
 * Prefer fewer Ascot balusters for the selected bay layout. Keep punched centres at 115 mm and use the horizontal clear distance between plumb 16 mm faces. The workshop ceiling is 100 mm. Flag equality for a physical check. A 55 mm end gap is an advisory target. It does not justify an extra bar.

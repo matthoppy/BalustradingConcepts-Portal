@@ -2809,11 +2809,21 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
       slatAxis: input.slatAxis || "horizontal",
       slatFace: (input.slatCode === "STH" ? system.parameters.slatFaceSth : system.parameters.slatFaceSaf) ?? 50,
       screwsPerSlat: (input.slatCode === "STH" ? system.parameters.screwsPerSlatSth : system.parameters.screwsPerSlatSaf) ?? 2,
-      infillCount: 0,
+      finLimit: system.code === "finline" ? (system.finCentresMax?.find(([h]) => input.heightMm <= h)?.[1] ?? 0) : 0,
+    infillCount: 0,
       sumBottomRail: 0,
       sumTopInner: 0
     };
-    const railGap = input.underspaceMm ?? system.parameters.underspace ?? 68;
+    // An explicit survey datum takes precedence over the historical V6 allowance.
+  // NZBAL-E13.0 VD.75.15T, CRT/CRH: 180 mm channel, 16 mm inset at the rail.
+  const measuredFin = system.code === "finline" && input.fixing === "face" && input.capProfile === "CRT"
+    && input.finChannelDropMm != null && Number.isFinite(input.finChannelDropMm)
+    && input.finChannelDropMm >= 0 && input.finChannelDropMm <= 1000 && sections.every(s=>s.pitchDeg===0);
+  if (measuredFin) {
+    base.H = input.heightMm;
+    base.finAddFace = 180 + Number(input.finChannelDropMm) - 16;
+  }
+  const railGap = input.underspaceMm ?? system.parameters.underspace ?? 68;
     base.underspace = railGap;
     if (input.bottomDeductMm != null) {
       base.bottomDeduct = input.bottomDeductMm;
@@ -2825,7 +2835,12 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
     let infillCount = 0;
     const raw = [];
     const bayDraw = /* @__PURE__ */ new Map();
-    const bayContexts = bays.map((bay) => {
+    const trialInset = Number(input.finCornerInsetMm);
+  const finCorner = system.code === "finline" && input.fixing === "face" &&
+    sections.length === 2 && sections[0].cornerAfter && (sections[0].source.cornerDeg ?? 90) === 90 &&
+    sections.every(s=>s.pitchDeg === 0) && bays.length === 2 &&
+    trialInset >= 6 && trialInset < Math.min(100,...bays.map(b=>b.widthMm/2)) ? trialInset : 0;
+  const bayContexts = bays.map((bay) => {
       bayDraw.set(bay.index, {
         sectionIndex: bay.sectionIndex,
         widthMm: bay.widthMm,
@@ -2864,6 +2879,8 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
     return {
       ...base,
         bay: bay.widthMm,
+      finAtStart: bay.sectionIndex === 1 ? finCorner : 0,
+      finAtEnd: bay.sectionIndex === 0 ? finCorner : 0,
         bayPostDeduct,
         bayInfillOffset: startMitre ? 0 : halfBay,
         holeInsetStart: startMitre ? 0 : halfBay,
@@ -2991,6 +3008,9 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
     const raked = applyDeckCorners(applyTopRake(raw, tags, sections, bays, bayDraw, rakes), tags, sections, input, system);
     const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
     const drawing = toDrawing(input, sections, bayDraw, system);
+  if (finCorner) drawing.finCornerInsetMm = finCorner;
+  if (measuredFin) drawing.finChannelDropMm = input.finChannelDropMm;
+  if (system.code === "panorama") drawing.panoramaSgp = !!input.glassLaminated && input.glassInterlayer === "SGP";
   if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
     sections.forEach((section, i) => {
       const drawn = drawing.sections[i];
@@ -3024,6 +3044,30 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
     }
   }
   const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
+  if (system.code === "finline" || system.code === "panorama") {
+    const fins = system.code === "finline";
+    warnings.push({severity:"warning", code:"postless-review", message:fins
+      ? "Layout review only. Confirm fin length allowance and the free-end detail before cutting."
+      : "Layout review only. Confirm channel, glass allowance, panel limits and clamp layout before ordering."});
+    if (input.fixing !== "face" || sections.some(s => s.pitchDeg !== 0)) {
+      warnings.push({severity:"warning",code:"postless-fixing",message:"Only level face-fixed layouts are modelled here. This setup needs a separate detail."});
+    }
+    if (fins && corners) warnings.push({severity:"warning",code:"fin-corner",message:finCorner
+      ? "Trial corner centres. Confirm the actual outside projection, clear opening and corner joint."
+      : "Corner fin positions are unresolved. Check the diagonal opening and the face-channel projection."});
+    if (fins && (!system.finCentresMax?.some(([h]) => input.heightMm <= h) || !(input.gapMm >= (system.parameters.finWidth ?? 12)))) {
+      warnings.push({severity:"warning",code:"fin-range",message:"Check the fin height range and centre spacing against the selected system."});
+    }
+    if (!fins && [...bayDraw.values()].some(k => !k.glass)) {
+      warnings.push({severity:"warning",code:"panorama-size",message:"Missing or invalid glass size. Check every panel before ordering."});
+    }
+    if (!fins && !drawing.panoramaSgp) {
+      warnings.push({severity:"warning",code:"panorama-rail",message:"The continuous rail shown for this glass needs a separate schedule. Check the glass and rail specification."});
+    }
+    if (!fins && input.sections.some(s => !s.bays && !s.bayWidthsMm?.length)) {
+      warnings.push({severity:"warning",code:"panorama-bays",message:"One pane has been assumed for each undivided length. Confirm the panel split."});
+    }
+  }
   if (landingHold) warnings.push({severity:"warning",code:"landing-review",message:landingHold});
     const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
     const setoff = deckEdge ? system.parameters.cornerSetbackMm ?? 50 : input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
@@ -3137,14 +3181,14 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
         message: left.transitionAfter === "mitre" ? `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. Cap and lower rail are mitred at ${left.cutEndDeg.toFixed(2)}\xB0 each side. ${left.source.jointPost ? "A post lands on the bend." : "The bend has no post: the span between the posts either side stays inside the limit, and the rake continues as one straight line."}` : `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. A plumb post is assumed: the landing rail is cut square and the stair rail at its own pitch. Include that post in the post count.`
       });
     }
-    if (sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
+    if (!system.postless && sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
       warnings.push({
         severity: "info",
         code: "section-bays",
         message: "A section without a bay count was treated as one bay. Set bays per section when the posts are not evenly the whole run."
       });
     }
-    if (corners > 0) {
+    if (corners > 0 && !system.postless) {
       warnings.push({
         severity: "info",
         code: "corner-posts",
@@ -3563,7 +3607,15 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
     const code = rule.code ?? String(ctx[rule.productFrom ?? ""] ?? "");
     if (!code || code === "NONE" || code === "undefined") return;
     const chained = rule.draw === "punched" && Number(ctx.holeChain) === 1;
-    const qty = chained ? Math.round(Number(ctx.holeCount)) : roundQty(rule.unit, evalNumber(rule.qty, ctx, label));
+    let qty = chained ? Math.round(Number(ctx.holeCount)) : roundQty(rule.unit, evalNumber(rule.qty, ctx, label));
+  // The legacy count is an estimate. The drawing uses n + 1 equal centre intervals.
+  if (rule.id === "fin-ctl" && Number(ctx.finLimit) > 0) {
+    const limit = Number(ctx.finLimit);
+    const target = Number(ctx.gap) >= Number(ctx.finWidth ?? 12) ? Math.min(limit, Number(ctx.gap)) : limit;
+    const corner = Number(ctx.finAtStart) || Number(ctx.finAtEnd);
+    const intervals = Math.ceil((Number(ctx.bay) - corner) / target - 1e-9);
+    qty = Math.max(qty, intervals - (corner ? 0 : 1));
+  }
     if (!(qty > 0)) return;
     const line2 = {
       group: rule.group,
@@ -3615,7 +3667,8 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
       line2.endAngle2Deg = roundAngle(pitchEnd);
       if (rule.group === "cut" && (!line2.lengthMm || line2.lengthMm <= 0)) return;
     }
-    if (rule.exportAs && rule.length) ctx[rule.exportAs] = line2.lengthMm ?? 0;
+    if (rule.group === "glass" && (Number(line2.widthMm) <= 0 || Number(line2.heightMm) <= 0)) return;
+  if (rule.exportAs && rule.length) ctx[rule.exportAs] = line2.lengthMm ?? 0;
     push(line2, ctx);
   }
   function drawBay(bay, rule, line2, ctx, bayWidth) {
@@ -3656,9 +3709,12 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
     if (rule.draw === "even" && line2.qty > 0) {
       const n2 = Math.round(line2.qty);
       const width = Number(ctx.finWidth ?? 12);
-      const lights = n2 + 1;
+      const first = Number(ctx.finAtStart) || 0;
+    const last = Number(ctx.finAtEnd) || 0;
+    const lights = first || last ? n2 : n2 + 1;
+    const step = (bayWidth - first - last) / lights;
       bay.infill = Array.from({ length: n2 }, (_, i) => ({
-        xMm: (i + 1) * bayWidth / lights,
+        xMm: first ? first + i * step : (i + 1) * step,
         widthMm: width
       }));
     }
@@ -4023,7 +4079,192 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
     });
   }
   var BOTTOM_RAIL_MM = 28;
+  
+
+// Developed elevations use the model's actual bays. Disc positions are symbols only.
+// All profile sections are diagrammatic. No drilling data is derived from this view.
+function postlessSheet(d, discs = false) {
+  const fin = d.systemName === "Finline";
+  if ((!fin && d.systemName !== "Panorama") || !d.postless || (discs && fin)) return "";
+  const [a,b] = d.sections;
+  const H = d.heightMm;
+  const ink="#132f43", blue="#0075b4", muted="#4a6578", rule="#c9d8e0", glass="#b8e2ec", edge="#327e90";
+  const metal = /^#[0-9a-f]{6}$/i.test(d.colourHex || "") ? d.colourHex : "#222a2e";
+  const title=fin?"Finline":discs?"Standoffs":"Panorama";
+  const n=(v)=>Math.round(v*100)/100;
+  const mm=(v)=>String(Math.round(v*10)/10);
+  const rect=(x,y,w,h,c,stroke="none",o=1)=>
+    '<rect x="'+n(x)+'" y="'+n(y)+'" width="'+n(w)+'" height="'+n(h)+'" fill="'+c+'" stroke="'+stroke+'" fill-opacity="'+o+'"/>';
+  const line=(x,y,u,v,c=rule,w=1,dash="")=>
+    '<path d="M'+n(x)+' '+n(y)+' L'+n(u)+' '+n(v)+'" fill="none" stroke="'+c+'" stroke-width="'+w+'" stroke-dasharray="'+(dash||"none")+'"/>';
+  const txt=(x,y,t,size=15,c=ink,weight=500,align="start")=>
+    '<text x="'+n(x)+'" y="'+n(y)+'" text-anchor="'+align+'" font-size="'+size+'" font-weight="'+weight+'" fill="'+c+'">'+t+'</text>';
+  const label=(x,y,t)=>txt(x,y,t,14,blue,700);
+  const dot=(x,y,r,c,s="none")=>'<circle cx="'+n(x)+'" cy="'+n(y)+'" r="'+n(r)+'" fill="'+c+'" stroke="'+s+'"/>';
+  const hdim=(x,x1,y,t)=>line(x,y,x1,y,muted)+line(x-4,y+4,x+4,y-4,muted,1.6)+line(x1-4,y+4,x1+4,y-4,muted,1.6)+txt((x+x1)/2,y-7,t,15,ink,700,"middle");
+  const vdim=(x,y,y1,t)=>line(x,y,x,y1,muted)+line(x-4,y+4,x+4,y-4,muted,1.6)+line(x-4,y1+4,x+4,y1-4,muted,1.6)+'<g transform="translate('+n(x-9)+' '+n((y+y1)/2)+') rotate(-90)">'+txt(0,0,t,15,ink,700,"middle")+'</g>';
+  const svg=(h,s)=>'<svg xmlns="http://www.w3.org/2000/svg" class="elevation postless-sheet" width="100%" viewBox="0 0 1200 '+h+'" role="img" aria-label="'+title+' layout review" style="font-family:Arial,sans-serif;display:block;background:white;aspect-ratio:1200/'+h+'">'+s+'</svg>';
+  if (!a || d.bare) return "";
+  const unsupported = d.fixing!=="face" || !(H>0) || d.sections.length>2 ||
+    (b && (!a.cornerAfter || a.cornerDeg!==90)) ||
+    d.sections.some(s=>s.pitchDeg!==0 || s.topLiftPerMm || s.lengthMm<=0 || !s.bays.length ||
+      s.bays.some(k=>fin?!k.infill.length:!(k.glass && k.glass.widthMm>0)));
+  if(unsupported) return svg(120,txt(26,45,title+"   /   Layout review",25,ink,700)+txt(26,85,"This view needs a level, face-fixed run with positive bays and an optional 90° return. Check the fixing and panel layout.",18,muted));
+  const L=a.lengthMm, R=b?.lengthMm || 0;
+  const drop=fin && Number.isFinite(d.finChannelDropMm)?d.finChannelDropMm:0;
+  const band=fin?180:discs?0:150;
+  const rail=fin || (!discs && !d.panoramaSgp);
+  const low=fin?-drop-180:discs?-210:-150;
+  const members=(s)=>{
+    let off=0;
+    return s.bays.flatMap(k=>{
+      const start=off;
+      off+=k.widthMm;
+      // For a disc concept, use bay boundaries only. No Panorama allowances apply.
+      return fin?k.infill.map(f=>({x:start+f.xMm-f.widthMm/2,w:f.widthMm})):
+        [{x:start+(discs?0:k.glass.xMm),w:discs?k.widthMm:k.glass.widthMm}];
+    });
+  };
+  const rows=d.sections.map(members);
+  const total=rows.reduce((sum,r)=>sum+r.length,0);
+  const face=d.substrate==="double_joist"?"Double joist":d.substrate==="concrete"?"Concrete edge":"Deck edge";
+  const postEnd=fin && d.finishEnd==="post";
+  const wall=fin && d.startEnd==="wall";
+  const pad=fin?40:12;
+  
+  let out=rect(0,0,1200,810,"#fff")+rect(0,0,1200,5,blue);
+  out+='<image href="/brand/logo.png" x="30" y="23" width="195" height="56"/>';
+  out+=line(251,22,251,80)+txt(278,49,title,30,ink,700)+txt(279,75,discs?"Face-fixed glass   /   Ø50 discs":fin?"Face-fixed fins   /   CRT top rail":"UNEX   /   Side-mounted glass channel",16,muted);
+  out+=txt(1168,42,discs?"CONCEPT   /   03":fin?"LAYOUT REVIEW   /   01":"LAYOUT REVIEW   /   02",15,blue,700,"end");
+  out+=txt(1168,71,"All dimensions in mm     ·     "+(R?"90° return":"Straight run"),15,ink,500,"end");
+  out+=line(30,97,1170,97,ink,1.5)+line(810,113,810,525)+label(32,128,"01    ASSEMBLY")+label(838,128,"02    PLAN");
+  // Axonometric projection. Fit the full envelope, including the return and deck edge.
+  const depth=R||Math.min(L*.27,850);
+  const scale=Math.min(690/(L+.62*depth+140),349/(H-low+Math.max(.226*L,.455*depth)+180));
+  const ox=410-(L+.62*depth)*scale/2;
+  const oy=333+(H+low+Math.max(.455*depth-.226*L,0)-.226*L)*scale/2;
+  const xy=(x,y,z)=>[ox+(x+.62*y)*scale,oy+(.226*x-.455*y-z)*scale];
+  const facePoly=(points,fill,stroke="none",opa=1)=>'<polygon points="'+points.map(p=>n(p[0])+","+n(p[1])).join(" ")+'" fill="'+fill+'" fill-opacity="'+opa+'" stroke="'+stroke+'" stroke-width="0.85" stroke-linejoin="round"/>';
+  const seg=(p,q,c,w=1)=>line(p[0],p[1],q[0],q[1],c,w);
+  const ground=fin?"#eee4d6":"#edf2f5", fascia=fin?"#d1b48e":"#c8d2d9", border=fin?"#b89e7b":"#aabbc7";
+  out+=facePoly([xy(0,0,0),xy(L,0,0),xy(L,depth,0),xy(0,depth,0)],ground,border);
+  if(fin) for(let j=1;j<Math.min(90,depth/136);j++) out+=seg(xy(0,j*136,0),xy(L,j*136,0),"#cbb599",.8);
+  out+=facePoly([xy(0,0,0),xy(L,0,0),xy(L,0,-245),xy(0,0,-245)],fascia,border);
+  out+=facePoly([xy(L,0,0),xy(L,depth,0),xy(L,depth,-245),xy(L,0,-245)],fin?"#a98b67":"#aabac6",border);
+  if(wall) out+=facePoly([xy(0,0,0),xy(0,250,0),xy(0,250,H+55),xy(0,0,H+55)],"#e1e8ed","#b0c2cb");
+  function assembly(j) {
+    const len=d.sections[j].lengthMm;
+    const pt=(s,z,dist=0)=>j?xy(L+dist,s,z):xy(s,-dist,z);
+    const strip=(x,x1,lo,hi,dist,thick,c)=>{
+      out+=facePoly([pt(x,lo,dist),pt(x1,lo,dist),pt(x1,hi,dist),pt(x,hi,dist)],c);
+      const end=j?x:x1;
+      out+=facePoly([pt(end,lo,dist-thick),pt(end,hi,dist-thick),pt(end,hi,dist),pt(end,lo,dist)],"#43525a");
+      out+=facePoly([pt(x,hi,dist-thick),pt(x1,hi,dist-thick),pt(x1,hi,dist),pt(x,hi,dist)],"#58676e");
+    };
+    if(fin) strip(0,len+(R && !j?39:0),low,-drop,39,39,metal);
+    const ordered=j?rows[j]:[...rows[j]].reverse();
+    for(const {x,w} of ordered) {
+      if(fin){strip(x,x+w,low,H-16,79,pad,metal);continue;}
+      const lo=discs?low:-Math.max(0,d.sections[j].bays[0].glass.heightMm-H);
+      const u=pt(x,lo,22),v=pt(x+w,lo,22),t=pt(x+w,H,22),r=pt(x,H,22);
+      out+=facePoly([u,v,t,r],glass,edge,.44);
+      out+=facePoly([r,t,pt(x+w,H,10),pt(x,H,10)],"#9acbd6",edge);
+      out+=facePoly([pt(x+w*.10,H*.18,22),pt(x+w*.19,H*.18,22),pt(x+w*.73,H*.92,22),pt(x+w*.64,H*.92,22)],"#ffffff","none",.52);
+      if(discs) for(const f of [.17,.83]) for(const z of [-60,-155]){
+        const [cx,cy]=pt(x+w*f,z,22);
+        out+='<g transform="translate('+n(cx)+' '+n(cy)+') scale('+(j?.62:1)+' 1)">'+dot(0,0,25*scale,"#263740","#667a81")+dot(-scale*3,-scale*4,16*scale,"#52656d")+'</g>';
+      }
+    }
+    if(!fin && !discs) strip(0,len+(R && !j?42:0),-band,0,42,42,metal);
+    if(postEnd && j===rows.length-1)strip(len-25,len+25,0,H-16,84,50,metal);
+    if(rail){
+      const dist=fin?86:37;
+      strip(j?-dist+50:0,len+(!j && R?dist:0),H-30,H,dist,50,metal);
+      if(j)out+=seg(pt(50-dist,H,dist-50),pt(-dist,H,dist),ink);
+    }
+  }
+  if(R) assembly(1);
+  assembly(0);
+  const headerNote=fin?(postEnd?"APQ2 end post  ·  ":"")+"CBC / CFC  ·  "+face:
+    discs?"Ø50 discs  ·  "+face:"UNEX  ·  "+(rail?"Continuous rail":"SGP laminate")+"  ·  "+face;
+  out+=txt(783,128,headerNote,14,muted,600,"end");
+  const tag=(x,y,s)=>dot(x,y,13,blue)+txt(x,y+5,s,14,"#fff",700,"middle");
+  const markA=xy(L*.48,0,-245);
+  out+=tag(markA[0],markA[1]+23,"A");
+  if(b){const markB=xy(L,R*.62,-245);out+=tag(markB[0]+20,markB[1]+17,"B");}
+  const p=Math.min(232/L,R?112/R:1);
+  const pw=p*L,ph=R?R*p:60,x0=858,y0=274;
+  out+=rect(x0,y0-ph,pw,ph,ground)+line(x0,y0,x0+pw,y0,metal,5);
+  if(R){
+    out+=line(x0+pw,y0,x0+pw,y0-ph,metal,5)+vdim(x0+pw+39,y0-ph,y0,mm(R));
+    out+=line(x0+pw-15,y0,x0+pw-15,y0-15,blue,1.6)+line(x0+pw-15,y0-15,x0+pw,y0-15,blue,1.6);
+    if(pw>65)out+=txt(x0+pw-23,y0-21,"90°",15,blue,700,"end");
+    if(pw>100 && ph>52)out+=tag(x0+pw-34,y0-ph+22,"B");
+  }
+  if(pw>90)out+=tag(x0+28,y0-25,"A");
+  if(fin && d.finCornerInsetMm && pw>180 && ph>80){
+    out+=txt(x0+12,y0-78,"Trial corner",14,ink,600)+txt(x0+12,y0-58,mm(d.finCornerInsetMm)+" to fin centres",14,muted);
+  }
+  out+=hdim(x0,x0+pw,y0+34,mm(L))+line(837,330,1168,330);
+  out+=label(838,358,fin?"03    FIN SPACING":discs?"03    DISC FACE":"03    CHANNEL SECTION");
+  if(fin){
+    const pitch=rows[0].length>1 ? rows[0][1].x-rows[0][0].x : a.bays[0].widthMm/2;
+    const width=rows[0][0].w;
+    const fw=136*width/pitch;
+    const regular=rows.every(row=>row.every((m,i)=>!i || Math.abs(m.x-row[i-1].x-pitch)<.01));
+    for(const x of [873,1009,1145]) out+=rect(x-fw/2,403,fw,55,metal)+line(x,372,x,468,muted,.9,"4 3");
+    out+=hdim(873,1009,394,mm(pitch)+" c/c")+hdim(1009+fw/2,1145-fw/2,486,mm(pitch-width)+" clear");
+    out+=txt(840,514,d.finCornerInsetMm && b && rows[1].length>1?"A above    /    B    "+mm(rows[1][1].x-rows[1][0].x)+" c/c   ·   "+mm(rows[1][1].x-rows[1][0].x-width)+" clear":regular?mm(width)+" mm face   ·   "+total+" fin positions":"First bay shown   ·   "+total+" fin positions",16,ink,600);
+  } else if(discs){
+    out+=dot(905,429,47,"#bccad2","#6f858e")+dot(905,429,43,"#344955")+dot(905,429,38,"#435c69");
+    out+=line(845,429,965,429,"#96afbc",1,"6 4")+line(905,373,905,484,"#96afbc",1,"6 4");
+    out+=hdim(858,952,505,"Ø50")+txt(988,409,"50 mm disc",21,ink,700)+txt(988,440,"Front view",15,muted);
+    out+=txt(988,472,"Positions are",15,muted)+txt(988,492,"illustrative only.",15,muted);
+  } else {
+    out+=rect(842,417,86,81,"#dfe6ea","#a5b6c1")+line(838,417,1010,417,blue,1.2,"5 4");
+    out+=rect(928,417,36,81,metal)+rect(938,375,14,95,glass,edge)+rect(929,469,34,4,"#728894");
+    out+=line(951,388,992,388,muted)+txt(1000,394,"Glass",16,ink,600)+txt(1000,422,"Floor level",15,blue,600);
+    out+=line(964,456,992,456,muted)+txt(1000,461,"Side channel",16,ink,600)+txt(1000,486,"150 high",15,muted);
+    out+=txt(841,518,face+"   ·   Schematic section",15,muted);
+  }
+  out+=line(30,535,1170,535,ink,1.2);
+  const elevation=(j,left,col)=>{
+    const s=d.sections[j],len=s.lengthMm;
+    const k=Math.min((col-105)/len,151/(H-low)), w=len*k;
+    const x=left+62+(col-80-w)/2, y=576+H*k;
+    const title=j?"B    RETURN":"A    FRONT";
+    out+=label(left,561,title+"    /    "+rows[j].length+(fin?" FINS":rows[j].length===1?" PANE":" PANES"));
+    out+=rect(x,y,w,Math.max(2,-low*k),fascia,border);
+    if(fin)out+=rect(x,y+drop*k,w,band*k,"#4d5d66");
+    for(const f of rows[j]){
+      const s0=x+f.x*k,sw=f.w*k;
+      if(fin)out+=rect(s0,576,sw,(H-low)*k,metal);
+      else{
+        out+=rect(s0,576,sw,(H-(discs?low:0))*k,glass,edge,.43);
+        if(!discs && sw>52)out+=txt(s0+sw/2,(y+576)/2+6,mm(f.w),16,ink,600,"middle");
+        if(discs) for(const q of [.17,.83])for(const z of [60,155])out+=dot(s0+sw*q,y+z*k,25*k,metal);
+      }
+    }
+    if(!fin && !discs)out+=rect(x,y,w,band*k,metal);
+    if(rail)out+=rect(x,576,w,30*k,metal);
+    if(wall && j===0)out+=rect(x-6,576,6,H*k,"#b2c1ca");
+    if(postEnd && j===rows.length-1)out+=rect(x+w-25*k,576,50*k,H*k,metal);
+    out+=line(x-26,y,x+w+11,y,blue,1.1,"4 3")+vdim(x-29,576,y,mm(H));
+    out+=line(x,y-low*k+2,x,755)+line(x+w,y-low*k+2,x+w,755)+hdim(x,x+w,752,mm(len));
+  };
+  elevation(0,32,b?674:1135);
+  if(b){out+=line(719,548,719,758);elevation(1,741,424);}
+  out+=rect(0,772,1200,38,"#eaf3f8");
+  const note=fin?(d.finChannelDropMm!=null?"Fin length   "+mm(H)+" + "+mm(drop)+" drop + 180 channel − 16 top = "+mm(H+drop+164)+" mm.   Confirm end restraint and solid fins.":"Confirm channel position below finished floor, end restraint and solid fins."):
+    discs?"Ø50 is the outside disc diameter. Disc positions and quantities are illustrative. Glass holes and fixings are unresolved.":
+    (rail?"Continuous top rail shown.":"SGP laminate shown.")+"   Confirm glass build-up, channel allowance, corner clearances and clamps.";
+  out+=txt(30,797,note,15,ink,600)+txt(1170,797,"REVIEW ONLY",14,blue,700,"end");
+  return svg(810,out);
+}
+
   function renderElevation(model) {
+  const specialSheet = postlessSheet(model);
+  if (specialSheet) return specialSheet;
     const postTop = model.postTopMm ?? model.heightMm;
     const capTop = model.capTopMm ?? postTop + (model.capAboveMm ?? 0);
     const base = model.bare ? 0 : model.baseAboveMm ?? 0;
@@ -4269,6 +4510,7 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
 </svg>`;
   }
   function renderPlan(model) {
+  if (model.postless && (model.systemName === "Finline" || model.systemName === "Panorama")) return "";
     if (model.bare || !model.sections.some((section) => section.cornerAfter)) return "";
     const pts = [{ x: 0, y: 0 }];
     let heading = 0;

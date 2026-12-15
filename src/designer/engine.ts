@@ -235,11 +235,21 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     slatAxis: input.slatAxis || "horizontal",
     slatFace: (input.slatCode === "STH" ? system.parameters.slatFaceSth : system.parameters.slatFaceSaf) ?? 50,
     screwsPerSlat: (input.slatCode === "STH" ? system.parameters.screwsPerSlatSth : system.parameters.screwsPerSlatSaf) ?? 2,
+    finLimit: system.code === "finline" ? (system.finCentresMax?.find(([h]) => input.heightMm <= h)?.[1] ?? 0) : 0,
     infillCount: 0,
     sumBottomRail: 0,
     sumTopInner: 0,
   };
 
+  // An explicit survey datum takes precedence over the historical V6 allowance.
+  // NZBAL-E13.0 VD.75.15T, CRT/CRH: 180 mm channel, 16 mm inset at the rail.
+  const measuredFin = system.code === "finline" && input.fixing === "face" && input.capProfile === "CRT"
+    && input.finChannelDropMm != null && Number.isFinite(input.finChannelDropMm)
+    && input.finChannelDropMm >= 0 && input.finChannelDropMm <= 1000 && sections.every(s=>s.pitchDeg===0);
+  if (measuredFin) {
+    base.H = input.heightMm;
+    base.finAddFace = 180 + Number(input.finChannelDropMm) - 16;
+  }
   const railGap = input.underspaceMm ?? system.parameters.underspace ?? 68;
   base.underspace = railGap;
 
@@ -254,6 +264,11 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   let infillCount = 0;
   const raw: BomLine[] = [];
   const bayDraw = new Map<number, BayDrawing>();
+  const trialInset = Number(input.finCornerInsetMm);
+  const finCorner = system.code === "finline" && input.fixing === "face" &&
+    sections.length === 2 && sections[0].cornerAfter && (sections[0].source.cornerDeg ?? 90) === 90 &&
+    sections.every(s=>s.pitchDeg === 0) && bays.length === 2 &&
+    trialInset >= 6 && trialInset < Math.min(100,...bays.map(b=>b.widthMm/2)) ? trialInset : 0;
   const bayContexts: FormulaContext[] = bays.map((bay) => {
     bayDraw.set(bay.index, {
       sectionIndex: bay.sectionIndex,
@@ -294,6 +309,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     return {
       ...base,
       bay: bay.widthMm,
+      finAtStart: bay.sectionIndex === 1 ? finCorner : 0,
+      finAtEnd: bay.sectionIndex === 0 ? finCorner : 0,
       bayPostDeduct,
       bayInfillOffset: startMitre ? 0 : halfBay,
       holeInsetStart: startMitre ? 0 : halfBay,
@@ -426,6 +443,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const raked = applyDeckCorners(applyTopRake(raw, tags, sections, bays, bayDraw, rakes), tags, sections, input, system);
   const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
   const drawing = toDrawing(input, sections, bayDraw, system);
+  if (finCorner) drawing.finCornerInsetMm = finCorner;
+  if (measuredFin) drawing.finChannelDropMm = input.finChannelDropMm;
+  if (system.code === "panorama") drawing.panoramaSgp = !!input.glassLaminated && input.glassInterlayer === "SGP";
   if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
   sections.forEach((section, i) => {
     const drawn = drawing.sections[i];
@@ -460,6 +480,30 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     }
   }
   const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
+  if (system.code === "finline" || system.code === "panorama") {
+    const fins = system.code === "finline";
+    warnings.push({severity:"warning", code:"postless-review", message:fins
+      ? "Layout review only. Confirm fin length allowance and the free-end detail before cutting."
+      : "Layout review only. Confirm channel, glass allowance, panel limits and clamp layout before ordering."});
+    if (input.fixing !== "face" || sections.some(s => s.pitchDeg !== 0)) {
+      warnings.push({severity:"warning",code:"postless-fixing",message:"Only level face-fixed layouts are modelled here. This setup needs a separate detail."});
+    }
+    if (fins && corners) warnings.push({severity:"warning",code:"fin-corner",message:finCorner
+      ? "Trial corner centres. Confirm the actual outside projection, clear opening and corner joint."
+      : "Corner fin positions are unresolved. Check the diagonal opening and the face-channel projection."});
+    if (fins && (!system.finCentresMax?.some(([h]) => input.heightMm <= h) || !(input.gapMm >= (system.parameters.finWidth ?? 12)))) {
+      warnings.push({severity:"warning",code:"fin-range",message:"Check the fin height range and centre spacing against the selected system."});
+    }
+    if (!fins && [...bayDraw.values()].some(k => !k.glass)) {
+      warnings.push({severity:"warning",code:"panorama-size",message:"Missing or invalid glass size. Check every panel before ordering."});
+    }
+    if (!fins && !drawing.panoramaSgp) {
+      warnings.push({severity:"warning",code:"panorama-rail",message:"The continuous rail shown for this glass needs a separate schedule. Check the glass and rail specification."});
+    }
+    if (!fins && input.sections.some(s => !s.bays && !s.bayWidthsMm?.length)) {
+      warnings.push({severity:"warning",code:"panorama-bays",message:"One pane has been assumed for each undivided length. Confirm the panel split."});
+    }
+  }
   if (landingHold) warnings.push({severity:"warning",code:"landing-review",message:landingHold});
   const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
   const setoff = deckEdge ? (system.parameters.cornerSetbackMm ?? 50) : (input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55);
@@ -579,14 +623,14 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
           : `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. A plumb post is assumed: the landing rail is cut square and the stair rail at its own pitch. Include that post in the post count.`,
     });
   }
-  if (sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
+  if (!system.postless && sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
     warnings.push({
       severity: "info",
       code: "section-bays",
       message: "A section without a bay count was treated as one bay. Set bays per section when the posts are not evenly the whole run.",
     });
   }
-  if (corners > 0) {
+  if (corners > 0 && !system.postless) {
     warnings.push({
       severity: "info",
       code: "corner-posts",
@@ -1077,7 +1121,15 @@ function emit(
   const code = rule.code ?? String(ctx[rule.productFrom ?? ""] ?? "");
   if (!code || code === "NONE" || code === "undefined") return;
   const chained = rule.draw === "punched" && Number(ctx.holeChain) === 1;
-  const qty = chained ? Math.round(Number(ctx.holeCount)) : roundQty(rule.unit, evalNumber(rule.qty, ctx, label));
+  let qty = chained ? Math.round(Number(ctx.holeCount)) : roundQty(rule.unit, evalNumber(rule.qty, ctx, label));
+  // The legacy count is an estimate. The drawing uses n + 1 equal centre intervals.
+  if (rule.id === "fin-ctl" && Number(ctx.finLimit) > 0) {
+    const limit = Number(ctx.finLimit);
+    const target = Number(ctx.gap) >= Number(ctx.finWidth ?? 12) ? Math.min(limit, Number(ctx.gap)) : limit;
+    const corner = Number(ctx.finAtStart) || Number(ctx.finAtEnd);
+    const intervals = Math.ceil((Number(ctx.bay) - corner) / target - 1e-9);
+    qty = Math.max(qty, intervals - (corner ? 0 : 1));
+  }
   if (!(qty > 0)) return;
   const line: BomLine = {
     group: rule.group,
@@ -1129,6 +1181,7 @@ function emit(
     line.endAngle2Deg = roundAngle(pitchEnd);
     if (rule.group === "cut" && (!line.lengthMm || line.lengthMm <= 0)) return;
   }
+  if (rule.group === "glass" && (Number(line.widthMm) <= 0 || Number(line.heightMm) <= 0)) return;
   if (rule.exportAs && rule.length) ctx[rule.exportAs] = line.lengthMm ?? 0;
   push(line, ctx);
 }
@@ -1174,9 +1227,12 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
   if (rule.draw === "even" && line.qty > 0) {
     const n = Math.round(line.qty);
     const width = Number(ctx.finWidth ?? 12);
-    const lights = n + 1;
+    const first = Number(ctx.finAtStart) || 0;
+    const last = Number(ctx.finAtEnd) || 0;
+    const lights = first || last ? n : n + 1;
+    const step = (bayWidth - first - last) / lights;
     bay.infill = Array.from({ length: n }, (_, i) => ({
-      xMm: ((i + 1) * bayWidth) / lights,
+      xMm: first ? first + i * step : (i + 1) * step,
       widthMm: width,
     }));
   }

@@ -5471,6 +5471,7 @@ function workshopView(post, inner, bottom, bal, length, inclined, rake) {
     const parsed = parseDesignForm(fields(form2));
     const cuts = document.getElementById("live-cuts");
     if (parsed.error) {
+      document.dispatchEvent(new CustomEvent("bcl:layout", {detail:null}));
       const height = Number(form2.querySelector('[name="height"]')?.value);
       host.innerHTML = bare(height);
       lastDrawing = "";
@@ -5480,6 +5481,7 @@ function workshopView(post, inner, bottom, bal, length, inclined, rake) {
     let result;
     try {
       result = design(system, parsed.input);
+      document.dispatchEvent(new CustomEvent("bcl:layout", {detail:{drawing:result.drawing,input:parsed.input}}));
       const key = JSON.stringify(result.drawing);
       if (key !== lastDrawing || !host.querySelector("svg")) {
         lastDrawing = key;
@@ -5488,7 +5490,8 @@ function workshopView(post, inner, bottom, bal, length, inclined, rake) {
         if (planHost) planHost.innerHTML = renderPlan(result.drawing) + render3d(result.drawing);
       }
     } catch {
-      if (cuts) cuts.innerHTML = ""; host.innerHTML = bare(parsed.input.heightMm);
+      if (cuts) cuts.innerHTML = ""; document.dispatchEvent(new CustomEvent("bcl:layout", {detail:null}));
+ host.innerHTML = bare(parsed.input.heightMm);
       lastDrawing = "";
       return;
     }

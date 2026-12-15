@@ -43,7 +43,7 @@ describe("Job designer",()=>{
     expect(()=>calc({...fence(),w:NaN})).toThrow();
   });
   it("adds the sell for a missing part without changing the cost price or other sizes",()=>{
-    const q:PricedQuote={lines:[{line:{group:"hardware",code:"A",description:"Cap",unit:"each",qty:2},
+    const q:PricedQuote={lines:[{line:{group:"hardware",category:"hardware",code:"A",description:"Cap",unit:"each",qty:2},
       category:"hardware",unitCost:null,cost:0,sell:0,missingPrice:true}],
       gross:0,cost:0,nett:0,total:0,discountPct:.1,discountAmount:0,gst:0};
     const values=readExtras(q,{line_sell_0:"40"},"ascot","PC1");

@@ -107,7 +107,7 @@
       return {...r,X:x,Y:y,Z:z,U:u,a:r.z+h,b:z+h};
     });
     const checks=[];
-    if(postless&&runs.some((r,i)=>r[5]&&i<runs.length-1))checks.push('Channel system: joint positions only. Posts are omitted.');
+    if(kind==='channel'&&runs.some((r,i)=>r[5]&&i<runs.length-1))checks.push('Channel system: joint positions only. Posts are omitted.');
     if(model.some(r=>r.follow))checks.push('Check the landing and stair mounting levels separately.');
     
     for(const [i,r] of model.entries()){

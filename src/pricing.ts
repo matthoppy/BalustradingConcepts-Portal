@@ -24,6 +24,7 @@ export interface PricedLine {
   cost: number;
   sell: number;
   missingPrice: boolean;
+  manualLine?: boolean;
 }
 
 export interface PricedQuote {

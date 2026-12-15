@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en-NZ"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Job designer | Balustrading Concepts</title>
+<style>
+
+*{box-sizing:border-box}body{margin:0;font:16px/1.4 "Segoe UI",Arial,sans-serif;color:#173247;background:#f0f5f8}header,main{max-width:1440px;margin:auto;padding:18px 26px}header,.row,.tabs,.tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}header img{width:175px}body>div{background:white;border-top:4px solid #057bb7;border-bottom:1px solid #cddce7}h1,h2,h3,p{margin:0}h1{font-size:25px;letter-spacing:-.6px}h2{font-size:20px}h3{font-size:16px}.muted,small{color:#506c7f;font-size:14px}.between{justify-content:space-between}button,input,select{font:inherit;background:white;color:#18364a;border:1px solid #b5cad8;padding:10px 14px;border-radius:7px;min-height:44px}button{cursor:pointer;font-weight:600}button:hover{border-color:#0877b8;background:#edf7ff}button:disabled{opacity:.4;cursor:default}button.sel,button.primary{color:white;background:#036da7;border-color:#036da7}button.light{background:#e4f3ff;border-color:#057abb;color:#005f97}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ec933f;outline-offset:2px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 327px;gap:18px;margin:16px 0}.card{background:white;border-radius:12px;border:1px solid #cfdde6;overflow:hidden}.tools{padding:14px 18px;justify-content:space-between;border-bottom:1px solid #dce7ef}.opts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.opts button{font-size:15px;padding:9px 5px}.stage{display:flex;flex-direction:column}#scene{flex:1;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#f5fafc,#fff);min-height:280px}#scene svg{width:100%;display:block;max-height:580px}svg text{font-family:"Segoe UI",Arial,sans-serif;pointer-events:none}.edge{cursor:pointer}.edge:hover line{stroke-opacity:.35}aside{padding:18px;display:flex;flex-direction:column;gap:12px}hr{border:0;border-top:1px solid #dce7ee;width:100%;margin:2px 0}label{display:block;color:#506a7b;font-size:14px;font-weight:600}input,select{display:block;margin-top:4px;width:100%;font-weight:500;font-size:16px;min-width:0}details summary{cursor:pointer;color:#075f93;font-weight:600}details>div{margin-top:10px}.foot{padding:13px 18px;border-top:1px solid #dce7ef;color:#39596f;font-size:15px}.totals{padding:16px 20px}.total{font-size:22px;color:#006797}table{border-collapse:collapse;width:100%;margin:10px 0;text-align:left}th{font-size:14px;color:#4b6578;font-weight:600}th,td{padding:10px 10px 10px 0;border-bottom:1px solid #e0e8ed}th:last-child,td:last-child{text-align:right;white-space:nowrap}td:first-child{font-weight:600}.kicker{font-weight:700;color:#006ea8;font-size:13px;letter-spacing:1px;text-transform:uppercase}.sp{margin-bottom:14px}.customer .editor,.customer aside{display:none}.customer .layout{display:block}.customer #scene svg{max-height:490px}.note{padding:14px 2px;font-size:14px;color:#4a6375}.subtle{color:#046796;border-color:transparent;background:transparent}.tag{color:#315970;font-weight:600;background:#e6f1f7;border-radius:4px;padding:5px 9px;font-size:13px}.hide{display:none!important}
+
+:root{--accent:#006fa5}body{font-size:15px}header{padding:14px 24px}header img{width:162px}main{padding-top:15px}.editor-bar{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-top:12px}.editor-bar button{padding:8px 12px;min-height:41px}button,a{touch-action:manipulation}a{color:#006da1}#summary{font-weight:500;font-size:15px}.status{color:#76500d;background:#fff1ce;font-size:14px;padding:7px 12px;border-radius:6px}.ok{color:#145940;background:#e6f5ea}
+.layout{grid-template-columns:minmax(0,1fr) 354px;align-items:start;gap:15px}.stage{position:sticky;top:6px}
+aside{padding:15px;gap:10px}button,input,select{padding:9px 11px;min-height:42px}label{min-width:0}
+.tools{padding:10px 14px}.tools button{min-height:38px;padding:7px 13px}.opts{grid-template-columns:repeat(2,minmax(0,1fr))}
+#scene{min-height:335px;background-color:#fff;background-image:radial-gradient(#e0ebf1 1px,transparent 1px);background-size:21px 21px}
+#scene svg{width:100%;max-height:540px}
+#areas{display:flex;flex-wrap:wrap;gap:6px;padding:12px 13px;border-top:1px solid #dce7ef}
+#areas button{max-width:100%;overflow-wrap:anywhere;padding:7px 12px;min-height:36px;font-size:14px}
+#sides{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}#sides button{padding:6px 0;font-size:14px}
+#forms{display:grid;gap:10px}#forms hr{margin:1px 0}#forms details summary{font-size:14px}
+#forms label:has(input[type=color]){display:flex;align-items:center;gap:7px}input[type=color]{padding:1px;width:44px;flex-shrink:0;cursor:pointer}
+input.blank{border:1px solid #cc8c30;background:#fffaf0}input.blank::placeholder{color:#845c1d}
+#saveState{max-width:320px}.muted{line-height:1.5}.foot{font-size:14px}.rateRow{display:grid;gap:8px;grid-template-columns:1fr 1fr}
+.danger{color:#a83331}.link{border:0;padding:2px 0;min-height:31px;background:none;color:#006595;font-weight:600;text-align:left}
+#lines td{vertical-align:middle;padding:9px 6px;overflow-wrap:anywhere}#lines input{max-width:135px;min-width:105px;margin:0;min-height:39px}
+#lines small{display:block;font-weight:400}th:first-child{width:24%}.totals{overflow-x:auto}#lines tr:last-child td{border-bottom:0}
+#lines tr{break-inside:avoid}#result{font-size:18px}#priceNote{text-align:right;padding-top:4px;font-size:14px;color:#466277}
+#mix{padding-top:6px}.hide,.customer .editor,.customer aside,.customer .private,.frozen .write{display:none!important}
+.customer .stage{position:static}.customer .layout{display:block}.customer #scene svg{max-height:440px}.customer #scene{background:white}.customer #lines td{padding:6px}
+#hint{color:#516878}#notice{font-weight:600;color:#924600}#notice:empty{display:none}#notice{padding:8px 0}
+@media(max-width:940px){header,main{padding:12px}.layout{grid-template-columns:1fr}.stage{position:static}header img{width:134px}header h1{font-size:20px}.tools{padding:10px}.tools .row{gap:4px}.tools button{font-size:14px;padding:7px 10px}#scene{min-height:180px}.totals{padding:12px}#lines td{font-size:14px}.editor-bar button{padding:6px 9px;font-size:14px}#areas{padding:9px}#saveState{max-width:170px}.foot{padding:10px}.row{gap:8px}.tag{font-size:12px}}
+@media(max-width:600px){.editor-bar{display:grid;grid-template-columns:1fr 1fr}.editor-bar button{font-size:15px}.totals table,.totals tr,.totals td,.totals tbody{display:block}.totals thead{display:none}.totals tr{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid #ccd7dd;padding:6px 0}.totals td{border:0}.totals td:nth-child(-n+2){grid-column:1/-1}.totals td:nth-child(3){align-self:center}.totals td:last-child{text-align:left}#lines td{padding:3px}#lines input{width:100%;max-width:100%}#priceNote{text-align:left}#areas button{font-size:13px}#scene{min-height:156px}}
+@page{size:A4 portrait;margin:12mm}
+@media print{body{background:white;font-size:10pt}header,main{padding:6px 0}.editor,.tools,aside,.private,#notice,.noPrint{display:none!important}#scene{background:white;min-height:0}#scene svg{max-height:88mm!important}.stage{position:static}.layout{display:block;margin:8px 0}.card{overflow:visible;border-radius:2px}.totals{padding:10px}.foot{padding:6px}.totals td{font-size:9pt}#lines td{padding:4px!important}small,th,.note,.muted,.foot{font-size:9pt}.note{padding:6px}#summary{font-size:10pt}h1,h2{font-size:14pt}header img{width:120px}#lines tr{page-break-inside:avoid}}
+</style></head>
+<body>
+<div><header><div class="row"><img src="/brand/logo.png" alt="Balustrading Concepts"><div><h1 id="heading">Job designer</h1><p id="ref" class="muted"></p></div></div>
+<div class="row noPrint"><a class="editor" id="back" href="#">Back to quote</a><button id="preview">Customer view</button><button id="print">Print layout</button><button id="save" class="primary editor write">Save to quote</button></div></header></div>
+<main>
+<div class="row between"><h2 id="summary"></h2><div class="row editor"><span id="saveState" role="status" class="muted"></span><span id="pending" class="status"></span></div></div>
+<div class="editor write editor-bar" id="addbar"></div><p id="notice" role="alert"></p>
+<div class="layout"><section class="stage card">
+<div class="tools"><div class="row"><button id="iso">3D</button><button id="plan">Plan</button><button id="rotate">Rotate ↻</button><button id="focus" class="editor">Isolate</button></div>
+<div class="row editor write"><button id="undo">Undo</button><button id="reset" class="offline">New layout</button></div></div>
+<div id="scene"></div><div id="areas" class="editor"></div><div class="foot" id="hint"></div></section>
+<aside class="card"><div class="row between"><b class="kicker" id="kind"></b><div class="row write"><button class="link" id="duplicate">Duplicate</button><button class="link danger" id="remove">Remove</button></div></div><div id="forms"></div></aside></div>
+<section class="card totals"><div class="row between"><h2 id="linesTitle">Quote items</h2><b id="result" class="total private"></b></div><div id="mix" class="muted"></div>
+<table><thead><tr><th>Area</th><th>Product or service</th><th>Quantity</th><th class="private">Rate ex GST</th><th class="private">Sell ex GST</th></tr></thead><tbody id="lines"></tbody></table>
+<div id="priceNote" class="private"></div></section>
+<p class="note" id="foot"></p>
+</main>
+<script>
+'use strict';
+const cfg = __BOOT__;
+const {catalogue,coverSizes,sideNames}=cfg, families=Object.keys(catalogue);
+const $=id=>document.getElementById(id), esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const m=n=>+(n/1000).toFixed(3)+' m',round=n=>Math.round((n+Number.EPSILON)*100)/100;
+const money=n=>n.toLocaleString('en-NZ',{style:'currency',currency:'NZD'});
+const kinds={deck:'Deck',pool:'Pool',run:'Fence',stairs:'Stairs',gate:'Gate',cover:'Heat pump cover',extra:'Service or item'};
+const options=(arr,v)=>arr.map(s=>'<option '+(s===v?'selected':'')+'>'+esc(s)+'</option>').join('');
+const edge=(n,s=catalogue[families[n]][0])=>({family:families[n],style:s,unit:[6,7,8].includes(n)?'each':'m',rate:null,gate:'',width:900,gateRate:null});
+function make(kind,name,x=0,y=0,z=0){
+  const w={deck:4800,pool:5200,stairs:2600,gate:1000,cover:1100,extra:1000,run:4000}[kind];
+  const d={deck:2400,pool:2600,cover:500,stairs:1000}[kind]||160;
+  const h={pool:1200,run:1200,cover:875,gate:1200}[kind]||1000;
+  const a={kind,name,x,y,z,w,d,h,rise:kind==='stairs'?1400:0,angle:0,qty:1,note:'',finish:'Black',colour:'#28333a',edges:[]};
+  if(kind==='deck')a.edges=[edge(1),edge(1),edge(9),edge(1)];
+  else if(kind==='pool')a.edges=[edge(3),edge(3),edge(3),edge(3)];
+  else a.edges=[edge({run:2,stairs:0,gate:6,cover:7,extra:8}[kind])];
+  return a;
+}
+function example(){
+  const top=make('deck','Upper deck',0,0,900), lower=make('deck','Lower deck',6050,0);
+  lower.w=3200;lower.d=1800;lower.edges=[edge(0),edge(0),edge(9),edge(0)];
+  const f=make('run','Boundary fence',0,4450);f.w=7400;f.edges[0].gate='Pedestrian gate';f.edges[0].width=1000;
+  const cover=make('cover','AirScreen',8000,4350);return [top,lower,f,cover];
+}
+const localKey='bc-whole-job-v1';
+let areas=cfg.layout.areas,active=0,side=0,iso=true,turn=0,customer=false,focusOnly=false,historyList=[],dirty=false,saving=false;
+if(!cfg.portal){
+  $('back').className='hide';$('save').textContent='Save on device';
+  try{const old=localStorage.getItem(localKey);areas=old?JSON.parse(old):example()}catch{areas=example()}
+}else{$('reset').className='hide';$('back').href=cfg.back}
+$('ref').textContent=cfg.label;
+document.body.classList.toggle('frozen',!cfg.edit);
+const span=(a,i)=>a.kind==='stairs'?Math.round(Math.hypot(a.w,a.rise)):i%2?a.d:a.w;
+function lines(){
+  const list=[];
+  areas.forEach((a,id)=>a.edges.forEach((e,i)=>{
+    if(e.family==='No product')return;
+    const len=span(a,i)-(e.gate?e.width:0),piece=['cover','gate','extra'].includes(a.kind);
+    const q=e.unit==='job'?1:piece?a.qty:e.unit==='m²'?len*a.h/1e6:len/1000;
+    const place=a.name+(a.edges.length>1?' / '+sideNames[i]:'');
+    const size=a.kind==='cover'?[a.w,a.d,a.h].join(' × ')+' mm':a.kind==='extra'?'':len+' × '+a.h+' mm';
+    list.push({id,i,place,style:e.style,detail:[size,a.kind==='extra'?'':a.finish,a.note].filter(Boolean).join(' · '),q,unit:e.unit,key:'rate',rate:e.rate});
+    if(e.gate)list.push({id,i,place,style:e.gate,detail:e.width+' mm opening · '+e.style,q:1,unit:'each',key:'gateRate',rate:e.gateRate});
+  }));
+  return list;
+}
+function before(){
+  historyList.push(JSON.stringify([areas,active,side]));if(historyList.length>60)historyList.shift();
+  dirty=true;$('notice').textContent='';
+}
+function changeArea(id,i=0){active=id;side=i;redraw()}
+function nextX(){return Math.max(-950,...areas.filter(a=>a.kind!=='extra').map(a=>a.x+a.w))+950}
+function add(kind,index){
+  if(areas.length>=60){$('notice').textContent='This layout already has 60 areas.';return}
+  const n=areas.filter(a=>a.kind===kind).length+1;
+  let a=make(kind,(index===4?'Handrail':index===5?'Screen':index===0?'Balustrade':kinds[kind])+' '+n,Math.min(500000,nextX()));
+  if(index!=null){a.edges=[edge(index)];a.h=index===5?1800:1000}
+  before();areas.push(a);focusOnly=false;changeArea(areas.length-1);
+}
+for(const [k,label,n] of [['deck','Deck'],['run','Balustrade',0],['stairs','Stairs'],['run','Fence'],['pool','Pool fence'],['gate','Gate'],['run','Handrail',4],['run','Screen',5],['cover','Heat pump cover'],['extra','Service or item']]){
+  const b=document.createElement('button');b.textContent='+ '+label;b.onclick=()=>add(k,n);$('addbar').append(b)
+}
+function view(){
+  const W=940,H=506,ink='#19384b',blue='#087db1';
+  const visible=areas.map((a,id)=>({a,id})).filter(({a,id})=>a.kind!=='extra'&&(customer||!focusOnly||active===id));
+  if(!visible.length)return '<div style="padding:40px;text-align:center"><h2>'+(areas.length?'Services & items':'Start with the site')+'</h2><p class="muted">'+(areas.length?'See the list below.':'Choose a deck, a single run or a product above.')+'</p></div>';
+  function project([x,y,z]){for(let i=0;i<(iso?turn:0);i++) [x,y]=[-y,x];return iso?[x*.88+y*.5,x*.22-y*.52-z*.86]:[x,-y]}
+  function world(a,x,y,z){
+    let r=a.angle*Math.PI/180;return [a.x+x*Math.cos(r)-y*Math.sin(r),a.y+x*Math.sin(r)+y*Math.cos(r),a.z+z]
+  }
+  let pts=visible.flatMap(({a})=>[0,a.w].flatMap(x=>[0,a.d].flatMap(y=>[-230,a.h+40].map(z=>project(world(a,x,y,z+(a.kind==='stairs'?a.rise*x/a.w:0)))))));
+  let xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),x1=Math.min(...xs),x2=Math.max(...xs),y1=Math.min(...ys),y2=Math.max(...ys);
+  const scale=Math.min((W-180)/Math.max(1,x2-x1),(H-136)/Math.max(1,y2-y1));
+  const pos=p=>{const [x,y]=project(p);return [W/2+(x-(x1+x2)/2)*scale,H/2+(y-(y1+y2)/2)*scale]};
+  let art='',labels='',hits='';
+  const point=p=>p.map(n=>n.toFixed(2)).join(','),ln=(a,b,col,w=1,o=1)=>'<line x1="'+a[0]+'" y1="'+a[1]+'" x2="'+b[0]+'" y2="'+b[1]+'" stroke="'+col+'" stroke-width="'+w+'" stroke-linecap="round" stroke-opacity="'+o+'"/>',poly=(ps,c,stroke='none',o=1)=>'<polygon points="'+ps.map(point).join(' ')+'" fill="'+c+'" fill-opacity="'+o+'" stroke="'+stroke+'" stroke-linejoin="round"/>',txt=(x,y,v,size=15,c=ink)=>'<text x="'+x+'" y="'+y+'" text-anchor="middle" font-size="'+size+'" fill="'+c+'" font-weight="600">'+esc(v)+'</text>';
+const badge=(x,y,t,bg,color,w,h=30)=>'<rect x="'+(x-w/2)+'" y="'+(y-h/2)+'" width="'+w+'" height="'+h+'" rx="5" fill="'+bg+'" stroke="#ccdae3"/>'+txt(x,y+5,t,15,color);
+
+  const depth=a=>project(world(a,a.w/2,a.d/2,0))[1];
+  const boxes=[];
+  function label(x,y,s,w,bg,fg){
+    x=Math.max(w/2+4,Math.min(W-4-w/2,x));y=Math.max(19,y);
+    for(let step=0;step<12;step++){
+      const yy=y+(step%2===1?-1:1)*Math.ceil(step/2)*35;
+      if(yy<17||yy>H-17||boxes.some(t=>Math.abs(t.x-x)<(t.w+w)/2+5&&Math.abs(t.y-yy)<34))continue;
+      labels+=badge(x,yy,s,bg,fg,w,31);boxes.push({x,y:yy,w});return
+    }
+  }
+  for(const {a,id} of visible.sort((p,q)=>depth(p.a)-depth(q.a))){
+    const P=(x,y,z=0)=>pos(world(a,x,y,z)),c=[[0,0],[a.w,0],[a.w,a.d],[0,a.d]];
+    const stair=a.kind==='stairs',cover=a.kind==='cover',deck=a.kind==='deck',pool=a.kind==='pool',metal=a.colour;
+    const selected=id===active&&!customer;
+    const at=(i,t,z=0)=>{const [x,y]=c[i],[u,v]=c[(i+1)%4];return P(x+(u-x)*t,y+(v-y)*t,z+(stair?t*a.rise:0))};
+    let order=[0,1,2,3].sort((i,j)=>at(i,.5)[1]-at(j,.5)[1]);
+    art+='<g data-area="'+id+'" style="cursor:pointer"><title>'+esc(a.name)+'</title>';
+    if(deck||pool||cover){
+      if(iso&&deck)for(const i of order)art+=poly([at(i,0),at(i,1),at(i,1,-205),at(i,0,-205)],i%2?'#a78361':'#be9d79','#91765d');
+      art+=poly(c.map(([x,y])=>P(x,y)),pool?'#abdeec':deck?'#f1dfc6':metal,pool?'#3993ad':'#b59776');
+      if(!cover)for(let f=140;f<a.d;f+=Math.max(140,a.d/70))art+=ln(P(0,f),P(a.w,f),pool?'#d6f8ff':'#c8a77d',.85);
+      if(!iso&&!cover)art+=txt(...P(a.w/2,a.d/2),a.w+' × '+a.d);
+    }
+    if(stair){
+      const n=Math.max(1,Math.ceil(Math.abs(a.rise)/175)),s=a.w/n;
+      for(let j=n-1;j>=0;j--){
+        let z=a.rise*j/n,x=s*j;
+        art+=poly([P(x,0,z),P(x+s,0,z),P(x+s,a.d,z),P(x,a.d,z)],'#ead6ba','#b19573');
+        if(iso)art+=poly([P(x+s,0,z),P(x+s,0,z+a.rise/n),P(x+s,a.d,z+a.rise/n),P(x+s,a.d,z)],'#ac8764','#997354')
+      }
+    }
+    for(let i of order){
+      if(!cover&&!a.edges[i])continue;
+      const e=cover?a.edges[0]:a.edges[i],s=e.style,h=a.h,L=span(a,i),sel=selected&&(cover||i===side);
+      const line=(f,t,h1,h2,col,w)=>ln(at(i,f,h1),at(i,t,h2),col,w);
+      const band=(f,t,h1,h2,col,b='none',o=1)=>poly([at(i,f,h1),at(i,t,h1),at(i,t,h2),at(i,f,h2)],col,b,o);
+      const gate=a.kind==='gate',glass=/glass|Panorama|Arena|Siena|Spectra|Avon|Vetro|mini posts/i.test(s)||e.family==='Glass balustrades';
+      const gap=e.gate?e.width/L:0,lo=(1-gap)/2,hi=(1+gap)/2;
+      if(cover){
+        if(iso&&i!==2){
+          art+=band(0,1,0,h,metal,'#51626e');
+          const vert=s.includes('Slat'),n=Math.min(120,Math.ceil((vert?L:h)/(vert?65:90)));
+          for(let j=1;j<n;j++)art+=vert?line(j/n,j/n,0,h,'#a7b2b7',1.3):line(0,1,h*j/n,h*j/n,'#adb8be',1.4);
+        }
+      }else if(e.family==='No product'){
+        if(s==='House wall')art+=iso?band(0,1,0,325,'#e7eef1','#aac0cc'):line(0,1,0,0,'#97b1bd',9);
+        else art+=line(0,1,0,0,'#b39070',2)
+      }else{
+        const sections=gap?[[0,lo],[hi,1]]:[[0,1]];
+        for(const [f,t] of sections){
+          if(!iso){art+=line(f,t,0,0,glass?'#2d97b3':metal,8);continue}
+          const len=(t-f)*L,n=Math.min(60,Math.max(1,Math.ceil(len/(glass?1500:1800))));
+          const posts=(z,k)=>{for(let j=0;j<=n;j++){let r=f+(t-f)*j/n;art+=line(r,r,z,k,metal,Math.max(2.8,scale*48))+line(r-.008,r+.008,z,z,metal,3)}};
+          if(e.family==='Handrails'){
+            if(s!=='Wall mounted')posts(0,h);else for(let j=0;j<=n;j++){let r=f+(t-f)*j/n;art+=line(r,r,h-145,h,metal,3)}
+            art+=line(f,t,h,h,metal,5);if(s==='Double handrail')art+=line(f,t,h*.65,h*.65,metal,4)
+          }else if(glass){
+            const arena=s.includes('Arena'),mini=/mini post/i.test(s);
+            for(let j=0;j<n;j++){
+              let A=f+(t-f)*j/n,B=A+(t-f)/n;
+              art+=band(A,B,arena?-195:mini?70:0,h,'#94daeb','#367e98',.47);
+              art+=poly([at(i,A+.08*(B-A),h*.2),at(i,A+.17*(B-A),h*.2),at(i,A+.73*(B-A),h*.86),at(i,A+.64*(B-A),h*.86)],'#fff','none',.46);
+              if(mini)for(let p of [.22,.78])art+=line(A+(B-A)*p,A+(B-A)*p,0,230,metal,5);
+              if(arena)for(let p of [.15,.5,.85])for(let z of [-45,-155]){let pt=at(i,A+(B-A)*p,z);art+='<circle cx="'+pt[0]+'" cy="'+pt[1]+'" r="'+Math.max(1.6,scale*25)+'" fill="'+metal+'"/>'}
+            }
+            if(s==='Panorama')art+=band(f,t,-160,0,metal);
+            if(/Siena|Spectra|Avon|Semi|^Framed/.test(s)){posts(0,h);art+=line(f,t,h,h,metal,4);if(s!=='Spectra')art+=line(f,t,60,60,metal,3)}
+          }else if(/horizontal|Solid|SmartWall|Louvre|ColourPanel|ColourSlat/i.test(s)&&!s.includes('Vertical')){
+            art+=band(f,t,0,h,metal,'#50606a',.92);posts(0,h);
+            if(!s.includes('Solid'))for(let j=100;j<h;j+=Math.max(100,h/60))art+=line(f,t,j,j,'#adb9bf',1.5)
+          }else{
+            const fin=s==='Finline'||s==='Topline',slat=/Picket|Slat|Vertical|Keston/.test(s);
+            if(!fin)posts(0,h);else art+=band(f,t,-150,0,metal);
+            const bars=Math.min(260,Math.max(1,Math.floor(len/(slat?93:115))));
+            const top=/Vecta|Polo/.test(s)?.89*h:h;
+            for(let j=1;j<=bars;j++){let r=f+(t-f)*j/(bars+1);let high=s==='ModePanel Arc'?h-70*(1+Math.cos(j/bars*2*Math.PI)):h;
+              art+=line(r,r,fin?-120:80,high,metal,Math.max(slat?2.8:fin?2:1.2,scale*(slat?52:fin?28:16)))}
+            if(!fin)art+=line(f,t,80,80,metal,3);
+            if(s!=='ModePanel Arc')art+=line(f,t,top,top,metal,4);
+            if(/Windsor|Axis|Titan/.test(s))art+=line(f,t,h-180,h-180,metal,3)
+          }
+        }
+        if(gap||gate){
+          const f=gate?0:lo,t=gate?1:hi;
+          if(iso)art+=line(f,t,80,h,metal,2)+line(f,t,h,h,metal,3)+line(f,t,80,80,metal,3)+line(f,f,0,h,metal,4)+line(t,t,0,h,metal,4)+line(t-.04,t-.04,h*.45,h*.61,'#db962f',4);
+          else {const p=at(i,f),q=at(i,t),u=[p[0]+q[1]-p[1],p[1]-q[0]+p[0]],r=Math.hypot(q[1]-p[1],q[0]-p[0]);art+=ln(p,u,metal,4)+'<path d="M '+point(q)+' A '+r+' '+r+' 0 0 0 '+point(u)+'" stroke="#516c80" stroke-dasharray="4 3" fill="none"/>'}
+        }
+      }
+      if(sel)art+=line(0,1,0,0,blue,4);
+      if(!customer&&!cover)hits+='<g class="edge" data-edge="'+id+'-'+i+'"><title>'+esc(a.name+' · '+s)+'</title>'+ln(at(i,0),at(i,1),blue,24,0)+(iso?ln(at(i,0,h),at(i,1,h),blue,23,0):'')+'</g>';
+    }
+    if(cover)art+=poly(c.map(([x,y])=>P(x,y,a.h)),metal,'#8da2ae');
+    art+='</g>';
+    const maxH=iso?a.h:0;
+    const minY=Math.min(...c.map(([x,y])=>P(x,y,maxH+(stair?x/a.w*a.rise:0))[1]));
+    const name=a.name.length>21?a.name.slice(0,19)+'…':a.name,center=P(a.w/2,a.d/2);
+    const cap=name+' · '+(cover?a.w+' mm':m(span(a,0)));
+    label(center[0],minY-26,cap,Math.max(140,cap.length*8.3+17),selected?ink:'white',selected?'white':ink);
+    if(selected&&!cover&&a.edges.length>1){let p=at(side,.5);label(p[0],p[1]+29,sideNames[side]+' · '+m(span(a,side)),146,blue,'white')}
+  }
+  return '<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Proposed job layout" xmlns="http://www.w3.org/2000/svg">'+art+labels+hits+'</svg>';
+}
+const priceField=(key,rate,what='Rate',data='')=>'<input type="number" min="0.01" max="9999999" step="0.01" inputmode="decimal" class="'+(rate===null?'blank':'')+'" placeholder="Add price" value="'+(rate??'')+'" aria-label="'+esc(what)+'" data-key="'+key+'" '+data+'>';
+function controls(){
+  const a=areas[active],box=$('forms');
+  $('kind').textContent=a?(a.kind==='run'?'Single run':kinds[a.kind]):'New layout';
+  $('remove').disabled=$('duplicate').disabled=!a;
+  if(!a){box.innerHTML='<p>Add any combination of products or services. You can enter rates now or come back to them.</p>';return}
+  const e=a.edges[side],per=a.edges.length>1,cover=a.kind==='cover',extra=a.kind==='extra',gate=a.kind==='gate',stairs=a.kind==='stairs',product=e.family!=='No product',piece=cover||gate||extra;
+  const text=(label,k,n=160)=>'<label>'+label+'<input data-key="'+k+'" value="'+esc(a[k])+'" maxlength="'+n+'"></label>';
+  const sel=(label,key,arr,v)=>'<label>'+label+'<select data-key="'+key+'">'+options(arr,v)+'</select></label>';
+  const num=(label,key,min=100,max=100000,val=a[key])=>'<label>'+label+'<input type="number" step="1" inputmode="'+(min<0?'decimal':'numeric')+'" min="'+min+'" max="'+max+'" data-key="'+key+'" value="'+val+'" required></label>';
+  const row=s=>'<div class="opts">'+s+'</div>';
+  let out=text(extra?'Line description':'Area name','name',60);
+  if(per)out+='<div id="sides">'+sideNames.map((s,i)=>'<button data-side="'+i+'" class="'+(i===side?'sel':'')+'">'+s+'</button>').join('')+'</div>';
+  if(!piece)out+=sel('Service','family',[...families.slice(0,6),...(per?[families[9]]:[])],e.family);
+  out+=sel(extra?'Service or item':gate?'Gate type':cover?'Cover style':'Style','style',catalogue[e.family],e.style);
+  if(cover){
+    const which=Object.keys(coverSizes).find(k=>coverSizes[k].join()===[a.w,a.d,a.h].join());
+    out+=sel('Size · width × depth × height','size',[...Object.keys(coverSizes),'Made to measure'],which||'Made to measure');
+  }
+  if(!extra)out+=row(num(stairs?'Going (mm)':per||cover||gate?'Width (mm)':'Length (mm)','w')+(per||cover||stairs?num('Depth (mm)','d'):'')+num('Height (mm)','h')+(stairs?num('Total rise (mm)','rise',-20000,20000):''));
+  if(stairs)out+='<small>'+m(span(a,0))+' along slope · '+(Math.atan2(a.rise,a.w)*180/Math.PI).toFixed(1)+'°</small>';
+  if(piece&&e.unit!=='job')out+=num('Quantity','qty',1,999);
+  if(product){
+    const units=extra?['each','hour','job','m','m²']:piece?['each','job']:['m','m²','job'];
+    out+=row(sel('Price per','unit',units,e.unit)+'<label>Rate ex GST'+priceField('rate',e.rate,'Rate ex GST')+'</label>');
+    if(per)out+='<button id="apply" class="light write">Apply style &amp; rate to fitted sides</button>';
+    if(!piece&&!stairs&&e.family!=='Handrails'){
+      let list=['No gate',...catalogue.Gates];
+      out+=sel('Gate in this run','gate',list,e.gate||list[0]);
+      if(e.gate)out+=row(num('Opening (mm)','width',100,Math.min(span(a,side)-1,20000),e.width)+'<label>Gate ex GST'+priceField('gateRate',e.gateRate,'Gate price')+'</label>')+'<small>'+m(span(a,side)-e.width)+' remaining after the opening</small>';
+    }
+  }
+  if(!extra)out+='<details id="position" '+($('position')?.open?'open':'')+'><summary>Position, angle &amp; finish</summary>'+row(num('Across (mm)','x',-500000,500000)+num('Back (mm)','y',-500000,500000)+num('Level (mm)','z',-500000,500000)+num('Angle (°)','angle',-360,360)+text('Finish','finish')+'<label>Colour<input type="color" data-key="colour" value="'+a.colour+'"></label>')+'</details>';
+  out+=text('Details for customer','note');
+  box.innerHTML=out;
+  if(!cfg.edit)box.querySelectorAll('input,select').forEach(el=>el.disabled=true);
+}
+function costs(){
+  const list=lines(),missing=list.filter(l=>l.rate===null).length;
+  let nett=0,gross=0,vat=0;
+  $('lines').innerHTML=list.map(l=>{
+    const price=l.rate===null?null:round(l.q*l.rate);
+    const net=price===null?0:round(price-round(price*cfg.discount));nett+=net;gross+=price||0;vat+=round(net*cfg.tax);
+    const unit=l.unit==='job'?'lot':l.unit;
+    const data='data-id="'+l.id+'" data-i="'+l.i+'"';
+    return '<tr><td>'+(customer?esc(l.place):'<button class="link" '+data+'>'+esc(l.place)+'</button>')+'</td><td>'+esc(l.style)+'<small>'+esc(l.detail)+'</small></td><td>'+l.q+' '+unit+'</td><td class="private">'+(cfg.edit?priceField(l.key,l.rate,l.place+' · '+l.style,data):l.rate===null?'Pending':money(l.rate))+'</td><td class="private">'+(price===null?'Pending':money(price))+'</td></tr>'
+  }).join('');
+  $('pending').className='status '+(missing?'':'ok');
+  $('pending').textContent=missing?missing+' price'+(missing===1?'':'s')+' missing':list.length?'All rates entered':'No priced items';
+  $('result').textContent=!list.length?'':missing?'Pricing incomplete':money(round(nett+vat))+' incl GST';
+  $('priceNote').textContent=missing?'Save the draft and enter the missing rates later.':list.length?'Ex GST '+money(gross)+'   ·   Discount '+money(gross-nett)+'   ·   GST '+money(vat):'';
+  $('mix').textContent=customer?'':cfg.portal?'Planner items only. Other workshop runs are listed separately on the quote.':'Rates apply to this layout only. Enter a rate beside any item or in the design panel.';
+  $('linesTitle').textContent=customer?'Scope of work':'Quote items';
+}
+function redraw(){
+  document.body.classList.toggle('customer',customer);
+  $('heading').textContent=customer?'Proposed layout':'Job designer';
+  $('preview').textContent=customer?'Back to design':'Customer view';
+  $('plan').className=iso?'':'sel';$('iso').className=iso?'sel':'';
+  $('rotate').disabled=!iso;$('focus').textContent=focusOnly?'Show all':'Isolate';$('focus').disabled=areas.length<2||areas[active]?.kind==='extra';
+  $('undo').disabled=!historyList.length;
+  $('scene').innerHTML=view();
+  $('areas').innerHTML=areas.map((a,id)=>'<button data-area="'+id+'" class="'+(id===active?'sel':'')+'">'+esc(a.name)+'</button>').join('');
+  $('hint').textContent=customer?'Concept for quotation. Dimensions and details subject to confirmation.':'Select a run or deck edge to edit it. Use Position to move an area or turn a corner.';
+  $('foot').textContent='Indicative layout only. Check site dimensions, fixing details and product suitability before fabrication.'+(customer?'':cfg.portal?'':' This example saves in this browser only.');
+  $('summary').textContent=areas.length+(areas.length===1?' area or item':' areas & items')+'   ·   '+lines().length+' quote lines';
+  $('saveState').textContent=!cfg.edit?'Read only':saving?'Saving…':dirty?'Unsaved changes':cfg.portal?'Saved quote draft':'Offline example';
+  $('save').disabled=saving;
+  controls();costs()
+}
+function reject(msg){redraw();$('notice').textContent=msg}
+function edit(el){
+  if(!cfg.edit||!el?.dataset.key)return;
+  const key=el.dataset.key,id=Number(el.dataset.id??active),i=Number(el.dataset.i??side),a=areas[id],e=a.edges[i];
+  const val=el.value.trim(),v=el.type==='number'?Number(val):val;
+  if(!el.checkValidity()||key==='name'&&!val)return reject('Check the entry. Prices must be positive or left blank.');
+  if((key==='w'||key==='d')&&a.edges.some((x,j)=>x.gate&&span({...a,[key]:v},j)<=x.width))return reject('The gate opening must fit inside its run.');
+  if(key==='gate'&&v!=='No gate'&&span(a,i)<=100)return reject('Increase the run length before adding a gate.');
+  before();
+  if(key==='family'){
+    const replacement=edge(families.indexOf(v));
+    if(v!=='No product'&&v!=='Handrails')Object.assign(replacement,{gate:e.gate,width:e.width,gateRate:e.gateRate});
+    a.edges[i]=replacement;
+  }else if(key==='style'){e.style=v;e.rate=null;if(e.gate)e.gateRate=null}
+  else if(key==='size'){
+    if(coverSizes[v])[a.w,a.d,a.h]=coverSizes[v];
+    else{historyList.pop();el.closest('div').querySelector('[data-key=w]').focus();return}
+    e.rate=null;
+  }else if(key==='unit'){e.unit=v;e.rate=null;if(v==='job')a.qty=1}
+  else if(key==='gate'){e.gate=v==='No gate'?'':v;e.width=Math.min(e.width,span(a,i)-1);e.gateRate=null}
+  else if(key==='width'){e.width=v;e.gateRate=null}
+  else if(key==='rate'||key==='gateRate')e[key]=val===''?null:v;
+  else {a[key]=v;if(a.kind==='cover'&&['w','h','d'].includes(key))e.rate=null;if(key==='colour')a.finish=v}
+  redraw();
+}
+$('forms').onchange=$('lines').onchange=ev=>edit(ev.target);
+$('forms').onclick=ev=>{
+  const b=ev.target.closest('button');if(!b)return;
+  if(b.dataset.side!=null)return changeArea(active,+b.dataset.side);
+  if(b.id==='apply'&&cfg.edit){
+    const a=areas[active],e=a.edges[side];before();
+    for(const t of a.edges)if(t.family!=='No product'&&t!==e){
+      if(e.family==='Handrails'&&t.gate)continue;
+      if(t.style!==e.style)t.gateRate=null;
+      Object.assign(t,{family:e.family,style:e.style,unit:e.unit,rate:e.rate})
+    }
+    redraw();
+  }
+};
+$('lines').onclick=ev=>{const b=ev.target.closest('button');if(b){changeArea(+b.dataset.id,+b.dataset.i);$('forms').scrollIntoView({block:'nearest'})}};
+$('areas').onclick=ev=>{let t=ev.target.closest('[data-area]');if(t)changeArea(+t.dataset.area)};
+$('scene').onclick=ev=>{
+  if(customer)return;
+  const el=ev.target.closest('[data-edge]'),area=ev.target.closest('[data-area]');
+  if(el)changeArea(...el.dataset.edge.split('-').map(Number));else if(area)changeArea(+area.dataset.area);
+};
+$('remove').onclick=()=>{if(!areas.length)return;before();areas.splice(active,1);focusOnly=false;changeArea(Math.max(0,active-1))};
+$('duplicate').onclick=()=>{
+  if(areas.length>=60)return reject('This layout already has 60 areas.');
+  const a=structuredClone(areas[active]);before();a.x=Math.min(500000,nextX());a.name=a.name.slice(0,53)+' copy';areas.push(a);focusOnly=false;changeArea(areas.length-1);
+};
+$('reset').onclick=()=>{before();areas=[];focusOnly=false;changeArea(0)};
+$('undo').onclick=()=>{if(historyList.length){[areas,active,side]=JSON.parse(historyList.pop());dirty=true;focusOnly=false;redraw()}};
+$('iso').onclick=()=>{iso=true;redraw()};$('plan').onclick=()=>{iso=false;redraw()};$('rotate').onclick=()=>{turn=(turn+1)%4;redraw()};
+$('focus').onclick=()=>{focusOnly=!focusOnly;redraw()};
+$('preview').onclick=()=>{customer=!customer;redraw()};
+let previous=false;
+window.onbeforeprint=()=>{previous=customer;customer=true;redraw()};window.onafterprint=()=>{customer=previous;redraw()};$('print').onclick=()=>window.print();
+$('save').onclick=async()=>{
+  if(!cfg.edit||saving)return;
+  const sent=JSON.stringify(areas);saving=true;redraw();$('notice').textContent='';
+  try{
+    if(cfg.portal){
+      const response=await fetch(location.pathname,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({areas,revision:cfg.revision})});
+      if(!response.ok||!response.headers.get('content-type')?.includes('application/json'))throw Error(response.status===409?'The quote has changed or is locked. Reopen it before saving.':'Could not save. Check the inputs and your sign-in.');
+      cfg.revision=(await response.json()).revision;
+    }else localStorage.setItem(localKey,sent);
+    dirty=sent!==JSON.stringify(areas);
+  }catch(err){$('notice').textContent=cfg.portal?err.message:'Storage is unavailable in this browser. Print a copy before closing.';dirty=true}
+  finally{saving=false;redraw();if(!dirty)$('saveState').textContent=cfg.portal?'Saved to quote':'Saved on this device'}
+};
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}};
+redraw();
+</script></body></html>

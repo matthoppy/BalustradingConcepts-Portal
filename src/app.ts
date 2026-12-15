@@ -1,3 +1,6 @@
+import { priceLayout, catalogue, coverSizes, sideNames, type Snapshot } from "./planner/model";
+import { readExtras, fillPrices } from "./planner/missing";
+import plannerPage from "./planner/page.txt";
 import { design as workshopDesign } from "./designer/engine";
 import { getSystem as workshopSystem } from "./designer/catalogue";
 import { profileImages } from "./http/section-assets";
@@ -540,7 +543,7 @@ app.get("/app/designer", async (c) => {
     c,
     "Designer",
     `<h1>Designer</h1>
-    <p class="muted">Open a job to draw a run. Prices stay on the quote, and costs stay with the costs permission.</p>
+    <p class="muted">Open a quote and choose Job designer for the whole site. Use Add run for detailed workshop calculations.</p>
     ${systems}
     <ul>${rows.map((row) => `<li><a href="${row.version_id ? `/app/jobs/${row.id}/quotes/${row.version_id}` : `/app/jobs/${row.id}`}">${esc(row.number)}</a> ${esc(row.title)}</li>`).join("") || "<li class='muted'>No jobs yet.</li>"}</ul>`,
   );
@@ -1037,6 +1040,71 @@ app.post("/app/jobs/:id/quotes", async (c) => {
   return c.redirect(`/app/jobs/${jobId}/quotes/${versionId}`);
 });
 
+app.get("/app/jobs/:jobId/quotes/:versionId/planner", async (c) => {
+  const denied = deny(c, "financials");
+  if (denied) return denied;
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  const v = ctx.version;
+  const previous = v.planner_json ? JSON.parse(v.planner_json) as Snapshot : null;
+  const edit = v.status === "draft" && !designBlocked(ctx,c.get("user"));
+  const boot = {
+    portal: true, edit, revision: v.planner_revision,
+    label: [ctx.job.number, ctx.quote.number, revLabel(v.version_no), ctx.customer.name].join(" · "),
+    back: `/app/jobs/${ctx.job.id}/quotes/${v.id}`, catalogue, coverSizes, sideNames,
+    layout: previous?.layout ?? {areas:[]},
+    discount: !edit && previous ? previous.discount : (await discountFor(c.env.DB,ctx)).pct,
+    tax: !edit && previous ? previous.tax : (await loadSettings(c.env.DB)).gst,
+  };
+  c.header("Cache-Control", "private, no-store");
+  return c.html(plannerPage.replace("__BOOT__", () => JSON.stringify(boot).replaceAll("<","\\u003c")));
+});
+
+app.post("/app/jobs/:jobId/quotes/:versionId/planner", async (c) => {
+  const denied = deny(c, "financials");
+  if (denied) return denied;
+  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
+  if (!ctx) return c.notFound();
+  const user = c.get("user");
+  if (ctx.version.status !== "draft" || designBlocked(ctx,user)) return c.text("Locked",409);
+  if (!c.req.header("content-type")?.startsWith("application/json")) return c.text("Expected JSON",415);
+  const body = await c.req.text();
+  if (body.length > 150000) return c.text("Layout too large",413);
+  const discount = await discountFor(c.env.DB,ctx);
+  const settings = await loadSettings(c.env.DB);
+  let snap: Snapshot;
+  let revision: number;
+  try {
+    const data = JSON.parse(body);
+    revision = data.revision;
+    if (!Number.isSafeInteger(revision)) return c.text("Invalid revision",400);
+    snap = priceLayout({areas:data.areas},discount.pct,settings.gst);
+  } catch {
+    return c.text("Invalid job layout",400);
+  }
+  const changed = await one<{planner_revision:number}>(c.env.DB,
+    `UPDATE quote_versions SET planner_json=?, planner_revision=planner_revision+1, sell_total=NULL
+      WHERE id=? AND status='draft' AND planner_revision=? AND (locked_by_id IS NULL OR locked_by_id=? OR ?=1)
+      RETURNING planner_revision`,
+    snap.layout.areas.length ? JSON.stringify(snap) : null, ctx.version.id, revision, user.id, user.admin ? 1 : 0);
+  if (!changed) return c.text("Reopen this quote to load the latest changes.",409);
+  await recalcVersion(c.env.DB,ctx.version.id);
+  return c.json({revision:changed.planner_revision});
+});
+
+async function saleReady(db: D1Database, id: number) {
+  const row = await one<{planner_json:string|null; sell_total:number|null}>(db,
+    "SELECT planner_json, sell_total FROM quote_versions WHERE id=?",id);
+  if (!row || !(Number(row.sell_total)>0)) return false;
+  const snap = row.planner_json ? JSON.parse(row.planner_json) as Snapshot : null;
+  const runs = await one<{runs:number;ready:number}>(db,designCheck,id);
+  const missing = await one<{n:number}>(db,
+    `SELECT COUNT(*) AS n FROM quote_items i WHERE i.version_id=? AND
+      (i.price_json IS NULL OR NOT json_valid(i.price_json) OR EXISTS
+        (SELECT 1 FROM json_each(i.price_json,'$.lines') l WHERE json_extract(l.value,'$.missingPrice')=1))`,id);
+  return !snap?.missing && !missing?.n && !!runs && runs.ready===runs.runs && (runs.runs>0 || !!snap?.lines.length);
+}
+
 app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
@@ -1051,13 +1119,20 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
   const seeCost = can(c.get("user"), "costs");
   const canInvoice = can(c.get("user"), "invoicing");
   const ready = await hasDesign(c.env.DB, ctx.version.id);
-  const canIssue = ready && Number(ctx.version.sell_total) > 0;
+  const snap = ctx.version.planner_json ? JSON.parse(ctx.version.planner_json) as Snapshot : null;
+  const canIssue = await saleReady(c.env.DB,ctx.version.id);
+  const plannerUrl = `/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/planner`;
   return html(
     c,
     ctx.quote.number,
     `<h1>${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)}${ctx.quote.option_name ? ` · ${esc(ctx.quote.option_name)}` : ""}</h1>
     ${ready && !canIssue ? `<div class="warn">Review the price before sending or accepting this quote.</div>` : ""}
-    ${ready ? "" : `<div class="warn">${items.length || ctx.version.status !== "draft" ? missingDesign : "Add a run to prepare drawings, a cutting list and orders."}</div>`}
+    ${seeMoney ? `<section class="card"><h2>Job designer</h2>
+      <p class="noprint"><a class="button" href="${plannerUrl}">${snap ? "Open layout" : "Design this job"}</a> Decks, fencing, gates, handrails, screens, covers and services</p>
+      ${snap?.missing ? `<div class="warn">${snap.missing} missing planner price(s). Save now and complete them before issuing the quote.</div>` : ""}
+      ${snap?.lines.length ? `<table><thead><tr><th>Layout item</th><th>Qty</th><th>Sell ex GST</th></tr></thead><tbody>${snap.lines.map(l=>`<tr><td>${esc(l.description)}</td><td>${l.quantity} ${esc(l.unit)}</td><td>${l.nett===null?"Pending":money(l.nett)}</td></tr>`).join("")}</tbody></table>
+      <p class="muted">Layout items are included in the quote. Workshop runs below add to the price separately. Enter each item once. Layouts do not generate cut lists or orders.</p>` : ""}</section>` : ""}
+    ${ready || (snap && !items.length) ? "" : `<div class="warn">${items.length || ctx.version.status !== "draft" ? missingDesign : "Add a run to prepare drawings, a cutting list and orders."}</div>`}
     ${ctx.version.locked_by_name ? `<div class="warn">Design locked by ${esc(ctx.version.locked_by_name)}${ctx.version.locked_at ? ` on ${esc(new Date(ctx.version.locked_at.replace(" ", "T") + "Z").toLocaleString("en-NZ", { timeZone: "Pacific/Auckland", day: "2-digit", month: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit" }))}` : ""}. ${designBlocked(ctx, c.get("user")) ? "Only they or an admin can unlock it." : "You can still edit it."}</div>` : ""}
     <p><a href="/app/jobs/${ctx.job.id}">${esc(ctx.job.number)}</a> · ${esc(ctx.customer.name)}${seeMoney ? ` · class discount ${(ctx.classPct * 100).toFixed(0)}%` : ""} · <span class="status">${esc(statusLabel(ctx.version.status))}</span></p>
     ${seeMoney ? (discount.error ? `<div class="warn">${esc(discount.error)}</div>` : `<p>Discount applied: ${(discount.pct * 100).toFixed(1)}%${ctx.version.manual_discount ? " (manual, replaces the class discount)" : " (customer class)"}</p>`) : ""}
@@ -1066,11 +1141,11 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
     ${items
       .map((item) => {
         const priced = item.price_json ? (JSON.parse(item.price_json) as PricedQuote) : null;
-        return `<tr><td><a href="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items/${item.id}">${esc(item.description || "Run")}</a></td><td>${esc(item.system_code)}</td>${seeMoney ? `<td>${money(priced?.nett ?? null)}</td>` : ""}</tr>`;
+        return `<tr><td><a href="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items/${item.id}">${esc(item.description || "Run")}</a></td><td>${esc(item.system_code)}</td>${seeMoney ? `<td>${priced?.lines.some(p=>p.missingPrice)?"Missing prices":money(priced?.nett ?? null)}</td>` : ""}</tr>`;
       })
       .join("")}
     </tbody></table>
-    ${seeMoney || seeCost ? `<p class="card">${seeCost ? `Cost ${money(ctx.version.cost_total)} · ` : ""}${seeMoney ? `Sell ${money(ctx.version.gross_total)} · Nett ${money(ctx.version.nett_total)} · GST ${money(ctx.version.gst_total)} · <strong>Total ${money(ctx.version.sell_total)}</strong>` : ""}</p>` : ""}
+    ${seeMoney || seeCost ? `<p class="card">${seeCost ? `Workshop cost ${money(ctx.version.cost_total)} · ` : ""}${seeMoney ? `Sell ${money(ctx.version.gross_total)} · Nett ${money(ctx.version.nett_total)} · GST ${money(ctx.version.gst_total)} · <strong>Total ${money(ctx.version.sell_total)}</strong>` : ""}</p>` : ""}
     ${ctx.version.status === "draft" && !designBlocked(ctx, c.get("user")) ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items" class="row noprint"><select name="system">${systems.map((row) => `<option value="${esc(row.code)}">${esc(row.name)}</option>`).join("")}</select><button type="submit">Add run</button></form>` : ""}
     <p class="noprint row">
       ${canIssue && ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/send"><button type="submit">Mark sent</button></form>` : ""}
@@ -1079,7 +1154,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
         ? (designBlocked(ctx, c.get("user")) ? "" : `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/unlock"><button class="quiet" type="submit">Unlock design</button></form>`)
         : `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/lock"><button class="quiet" type="submit" title="Only you (or an admin) can change it until you unlock it">Lock design</button></form>`}
       ${canIssue && (ctx.version.status === "draft" || ctx.version.status === "sent") ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/accept"><button type="submit">Accept</button></form>` : ""}
-      ${canInvoice ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="invoice"><button class="quiet" type="submit">Draft Xero invoice</button></form>
+      ${canInvoice && canIssue ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="invoice"><button class="quiet" type="submit">Draft Xero invoice</button></form>
       <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="deposit"><button class="quiet" type="submit">Deposit invoice</button></form>` : ""}
       ${ready ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/po"><button class="quiet" type="submit">Purchase order</button></form>` : ""}
     </p>
@@ -1166,9 +1241,7 @@ app.post("/app/jobs/:jobId/quotes/:versionId/send", async (c) => {
   if (!ctx) return c.notFound();
   if (ctx.version.status !== "draft") return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Only drafts can be marked sent."));
   await recalcVersion(c.env.DB, ctx.version.id);
-  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
-  const priced = await one<{ sell_total: number | null }>(c.env.DB, "SELECT sell_total FROM quote_versions WHERE id = ?", ctx.version.id);
-  if (!(Number(priced?.sell_total) > 0)) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Review pricing before sending or accepting a zero-value quote."));
+  if (!(await saleReady(c.env.DB,ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Complete the design and missing prices before issuing a quote. Review pricing before sending or accepting a zero-value quote."));
   await run(c.env.DB, "UPDATE quote_versions SET status = 'sent' WHERE id = ?", ctx.version.id);
   if (ctx.job.status === "lead" || ctx.job.status === "measure") {
     await run(c.env.DB, "UPDATE jobs SET status = 'quote_sent', updated_at = datetime('now') WHERE id = ?", ctx.job.id);
@@ -1182,9 +1255,7 @@ app.post("/app/jobs/:jobId/quotes/:versionId/accept", async (c) => {
   if (!ctx) return c.notFound();
   if (!["draft", "sent"].includes(ctx.version.status)) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Choose a draft or sent revision."));
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
-  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
-  const priced = await one<{ sell_total: number | null }>(c.env.DB, "SELECT sell_total FROM quote_versions WHERE id = ?", ctx.version.id);
-  if (!(Number(priced?.sell_total) > 0)) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Review pricing before sending or accepting a zero-value quote."));
+  if (!(await saleReady(c.env.DB,ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Complete the design and missing prices before issuing a quote. Review pricing before sending or accepting a zero-value quote."));
   await run(c.env.DB, "UPDATE quote_versions SET status = 'superseded' WHERE quote_id = ? AND id != ? AND status != 'superseded'", ctx.quote.id, ctx.version.id);
   await run(c.env.DB, "UPDATE quote_versions SET status = 'accepted' WHERE id = ?", ctx.version.id);
   await run(c.env.DB, "UPDATE jobs SET status = 'accepted', updated_at = datetime('now') WHERE id = ?", ctx.job.id);
@@ -1207,21 +1278,23 @@ app.post("/app/jobs/:jobId/quotes/:versionId/copy", async (c) => {
     ctx.version.valid_days,
     ctx.version.notes,
   );
-  const items = await many<{ system_code: string; description: string | null; input_json: string; manual_sell: number | null; sort_order: number }>(
+  if (ctx.version.planner_json) await run(c.env.DB,"UPDATE quote_versions SET planner_json=? WHERE id=?",ctx.version.planner_json,versionId);
+  const items = await many<{ system_code: string; description: string | null; input_json: string; manual_sell: number | null; sell_overrides: string | null; sort_order: number }>(
     c.env.DB,
-    "SELECT system_code, description, input_json, manual_sell, sort_order FROM quote_items WHERE version_id = ?",
+    "SELECT system_code, description, input_json, manual_sell, sell_overrides, sort_order FROM quote_items WHERE version_id = ?",
     ctx.version.id,
   );
   for (const item of items) {
     await run(
       c.env.DB,
-      "INSERT INTO quote_items (version_id, sort_order, system_code, description, input_json, manual_sell) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO quote_items (version_id, sort_order, system_code, description, input_json, manual_sell, sell_overrides) VALUES (?, ?, ?, ?, ?, ?, ?)",
       versionId,
       item.sort_order,
       item.system_code,
       item.description,
       item.input_json,
       item.manual_sell,
+      item.sell_overrides,
     );
   }
   await recalcVersion(c.env.DB, versionId);
@@ -1271,21 +1344,23 @@ app.post("/app/jobs/:jobId/quotes/:versionId/option", async (c) => {
     ctx.version.valid_days ?? settings.quote_valid_days,
     ctx.version.notes,
   );
-  const items = await many<{ system_code: string; description: string | null; input_json: string; manual_sell: number | null; sort_order: number }>(
+  if (ctx.version.planner_json) await run(c.env.DB,"UPDATE quote_versions SET planner_json=? WHERE id=?",ctx.version.planner_json,versionId);
+  const items = await many<{ system_code: string; description: string | null; input_json: string; manual_sell: number | null; sell_overrides: string | null; sort_order: number }>(
     c.env.DB,
-    "SELECT system_code, description, input_json, manual_sell, sort_order FROM quote_items WHERE version_id = ?",
+    "SELECT system_code, description, input_json, manual_sell, sell_overrides, sort_order FROM quote_items WHERE version_id = ?",
     ctx.version.id,
   );
   for (const item of items) {
     await run(
       c.env.DB,
-      "INSERT INTO quote_items (version_id, sort_order, system_code, description, input_json, manual_sell) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO quote_items (version_id, sort_order, system_code, description, input_json, manual_sell, sell_overrides) VALUES (?, ?, ?, ?, ?, ?, ?)",
       versionId,
       item.sort_order,
       item.system_code,
       item.description,
       item.input_json,
       item.manual_sell,
+      item.sell_overrides,
     );
   }
   await recalcVersion(c.env.DB, versionId);
@@ -2159,6 +2234,8 @@ app.post("/app/jobs/:jobId/quotes/:versionId/xero", async (c) => {
   if (!ctx) return c.notFound();
   const body = await formOf(c);
   const settings = await loadSettings(c.env.DB);
+  if (!(await saleReady(c.env.DB,ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`,"Complete all prices before invoicing."));
+  const snapshot = ctx.version.planner_json ? JSON.parse(ctx.version.planner_json) as Snapshot : null;
   const kind = body.kind === "deposit" ? "deposit" : "invoice";
   const today = new Date().toISOString().slice(0, 10);
   const due = new Date(Date.now() + (ctx.version.valid_days || settings.quote_valid_days) * 86400000).toISOString().slice(0, 10);
@@ -2172,10 +2249,10 @@ app.post("/app/jobs/:jobId/quotes/:versionId/xero", async (c) => {
     kind === "deposit"
       ? depositLines(reference, ctx.version.nett_total ?? 0, settings.deposit_pct, settings.xero_sales_account)
       : quoteLines(
-          items.map((item) => ({
+          [...items.map((item) => ({
             description: item.description || "Balustrade",
             sellExGst: item.price_json ? (JSON.parse(item.price_json) as PricedQuote).nett : 0,
-          })),
+          })), ...(snapshot?.lines ?? []).map(l=>({description:l.description+" · "+l.quantity+" "+l.unit, sellExGst:l.nett ?? 0}))],
           settings.xero_sales_account,
         );
   const invoice = buildXeroInvoice({
@@ -2254,6 +2331,8 @@ interface VersionCtx {
     nett_total: number | null;
     gst_total: number | null;
     sell_total: number | null;
+    planner_json: string | null;
+    planner_revision: number;
   };
   classPct: number;
 }
@@ -2269,7 +2348,7 @@ async function loadVersion(db: D1Database, jobId: number, versionId: number): Pr
   const version = await one<VersionCtx["version"]>(
     db,
     `SELECT v.id, v.quote_id, v.version_no, v.status, v.discount_pct, v.manual_discount, v.valid_days, v.notes,
-            v.locked_by_id, v.locked_by_name, v.locked_at, v.cost_total, v.gross_total, v.nett_total, v.gst_total, v.sell_total
+            v.locked_by_id, v.locked_by_name, v.locked_at, v.cost_total, v.gross_total, v.nett_total, v.gst_total, v.sell_total, v.planner_json, v.planner_revision
      FROM quote_versions v JOIN quotes q ON q.id = v.quote_id
      WHERE v.id = ? AND q.job_id = ?`,
     versionId,
@@ -2294,9 +2373,9 @@ async function discountFor(db: D1Database, ctx: VersionCtx) {
 }
 
 async function recalcVersion(db: D1Database, versionId: number): Promise<void> {
-  const version = await one<{ id: number; quote_id: number; manual_discount: number; discount_pct: number | null }>(
+  const version = await one<{ id: number; quote_id: number; manual_discount: number; discount_pct: number | null; planner_json: string | null; planner_revision: number }>(
     db,
-    "SELECT id, quote_id, manual_discount, discount_pct FROM quote_versions WHERE id = ?",
+    "SELECT id, quote_id, manual_discount, discount_pct, planner_json, planner_revision FROM quote_versions WHERE id = ? AND status = 'draft'",
     versionId,
   );
   if (!version) return;
@@ -2312,41 +2391,46 @@ async function recalcVersion(db: D1Database, versionId: number): Promise<void> {
   const classRow = await one<{ discount_pct: number }>(db, "SELECT discount_pct FROM customer_classes WHERE code = ?", customer?.class_code ?? "home_owner");
   const settings = await loadSettings(db);
   const resolved = resolveDiscount(classRow?.discount_pct ?? 0, version.manual_discount ? version.discount_pct : null, settings.max_discount);
-  const items = await many<{ id: number; system_code: string; input_json: string; manual_sell: number | null }>(
+  const items = await many<{ id: number; system_code: string; input_json: string; manual_sell: number | null; sell_overrides: string | null }>(
     db,
-    "SELECT id, system_code, input_json, manual_sell FROM quote_items WHERE version_id = ?",
+    "SELECT id, system_code, input_json, manual_sell, sell_overrides FROM quote_items WHERE version_id = ?",
     versionId,
   );
+  const plan = version.planner_json ? priceLayout((JSON.parse(version.planner_json) as Snapshot).layout,resolved.pct,settings.gst) : null;
+  let incomplete = !!plan?.missing || !!resolved.error;
   let cost = 0;
-  let gross = 0;
-  let nett = 0;
-  let gst = 0;
-  let total = 0;
+  let gross = plan?.gross ?? 0;
+  let nett = plan?.nett ?? 0;
+  let gst = plan?.gst ?? 0;
+  let total = plan?.total ?? 0;
   for (const item of items) {
     try {
       const system = await loadSystem(db, item.system_code);
       const input = applyBarrier(JSON.parse(item.input_json) as DesignInput, barrierOfJob(job?.barrier));
       const result = designItem(system, input);
       const priced = await priceDesign(db, result, settings, input.finishGroup, resolved.pct, item.manual_sell);
-      await run(db, "UPDATE quote_items SET input_json = ?, result_json = ?, price_json = ? WHERE id = ?", JSON.stringify(input), JSON.stringify(result), JSON.stringify(priced), item.id);
+      const used = fillPrices(priced,JSON.parse(item.sell_overrides || "{}"),item.system_code,input.finishGroup,settings.gst);
+      if (priced.lines.some(row=>row.missingPrice)) incomplete = true;
+      await run(db, "UPDATE quote_items SET input_json = ?, result_json = ?, price_json = ?, sell_overrides = ? WHERE id = ? AND EXISTS (SELECT 1 FROM quote_versions WHERE id=? AND status='draft')", JSON.stringify(input), JSON.stringify(result), JSON.stringify(priced), JSON.stringify(used), item.id, versionId);
       cost += priced.cost;
       gross += priced.gross;
       nett += priced.nett;
       gst += priced.gst;
       total += priced.total;
     } catch (error) {
+      incomplete = true;
       console.error(JSON.stringify({ message: error instanceof Error ? error.message : "calc failed", item: item.id }));
     }
   }
   await run(
     db,
-    "UPDATE quote_versions SET cost_total = ?, gross_total = ?, nett_total = ?, gst_total = ?, sell_total = ? WHERE id = ?",
+    "UPDATE quote_versions SET cost_total = ?, gross_total = ?, nett_total = ?, gst_total = ?, sell_total = ?, planner_json = ? WHERE id = ? AND planner_revision=? AND status='draft'",
     round2(cost),
-    round2(gross),
-    round2(nett),
-    round2(gst),
-    round2(total),
-    versionId,
+    incomplete ? null : round2(gross),
+    incomplete ? null : round2(nett),
+    incomplete ? null : round2(gst),
+    incomplete ? null : round2(total),
+    plan ? JSON.stringify(plan) : null, versionId, version.planner_revision,
   );
 }
 
@@ -2381,19 +2465,27 @@ async function renderItem(c: Context<AppVars>, saving: boolean): Promise<Respons
     else {
       systemCode = body.system || systemCode;
       description = parsed.description || description;
-      manualSell = parsed.manualSell;
+      const financial = can(c.get("user"),"financials");
+      manualSell = financial ? parsed.manualSell : item.manual_sell;
+      const oldInput = JSON.parse(item.input_json) as DesignInput;
+      let overrides: string|null = null;
+      try {
+        if (financial && body.pricing_fields==="1") overrides = JSON.stringify(readExtras(item.price_json ? JSON.parse(item.price_json) : null,body,item.system_code,oldInput.finishGroup));
+      } catch {
+        return c.redirect(go(c.req.path,"Enter a positive sell amount with up to two decimals."));
+      }
       const previous = systemCode === item.system_code ? null : await loadSystem(c.env.DB, item.system_code);
       const chosen = systemCode === item.system_code ? null : await loadSystem(c.env.DB, systemCode);
       const styled = chosen ? applyStyleDefaults(parsed.input, chosen, previous) : parsed.input;
       input = applyBarrier(styled, barrierOfJob(ctx.job.barrier));
       await run(
         c.env.DB,
-        "UPDATE quote_items SET system_code = ?, description = ?, input_json = ?, manual_sell = ? WHERE id = ?",
+        "UPDATE quote_items SET system_code = ?, description = ?, input_json = ?, manual_sell = ?, sell_overrides=COALESCE(?,sell_overrides) WHERE id = ? AND EXISTS (SELECT 1 FROM quote_versions WHERE id=? AND status='draft')",
         systemCode,
         description,
         JSON.stringify(input),
         manualSell,
-        item.id,
+        overrides, item.id, versionId,
       );
       await recalcVersion(c.env.DB, versionId);
     }

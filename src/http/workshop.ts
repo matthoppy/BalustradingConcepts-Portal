@@ -71,8 +71,13 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
   const table=rows.map((l,i)=>{
     const punched=l.code==="DRI2 P"||l.code==="VRL3 PU";
     const same=rows[i-1]?.code===l.code;
+    const ends = l.topStartRef && l.topEndRef ? "<br><small>"+wsText(l.topStartRef)+" / "+wsText(l.topEndRef)+"</small>" : "";
+    const punch = (v?:number) => {
+      const first=wsOffset(v,l.holeSpacingMm);
+      return l.code==="DRI2 P" && v!=null && first.endsWith("*") ? first+"<br><small>"+v+" used</small>" : first;
+    };
     const drill=l.landingCentres ? `<td colspan="2">${l.bendMm?"Redrill":"Drill"} ${l.landingCentres.join(", ")}</td>` :
-      punched ? `<td class="ws-offset">${wsOffset(l.firstCutMm,l.holeSpacingMm)}</td><td>${wsOffset(l.firstCutEndMm,l.holeSpacingMm)}</td>` : '<td>–</td><td>–</td>';
+      punched ? `<td class="ws-offset">${punch(l.firstCutMm)}</td><td>${punch(l.firstCutEndMm)}</td>` : '<td>–</td><td>–</td>';
     return `<tr><td>${same?"":profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l)?" + AIR":""}</b>${ends}${l.code==="VRL3"?"<br>Unpunched":""}</td>
       <td>${l.qty}</td><td><strong>${l.lengthMm}${l.bendMm?"†":""}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
   }).join("");
@@ -102,7 +107,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
       <p>${d.freeRailOverhangMm!=null?`VRE + DRI2 · ${d.freeRailOverhangMm} mm past free post faces along rail. `:""}${angled?"Verify treads and plate footprints.":""}</p>
     </div><div><h3>Cut list</h3>
       <table><thead><tr><th>Section</th><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Right</th><th>L °</th><th>R °</th></tr></thead><tbody>${table}</tbody></table>
-      <p>VRL3 + AIR · Cut together per pair. First cut to hole centre from the top long point on VRL3 and square end on DRI2. Right offset from opposite end. ${pitch?"* Continuous punching assumed at "+pitch+" mm centres.":""}</p>
+      <p>VRL3 + AIR · Cut together per pair. First cut to hole centre from the top long point on VRL3 and square end on DRI2. Right from opposite end. Used = first fitted bar centre. ${pitch?"* Continuous punching assumed at "+pitch+" mm centres.":""}</p>
       <h3>Components</h3><div class="ws-parts">
       ${plates?`<span>${plates} × ${wsText(d.plateCode)} plates${stair && plates===(n+1)*sides?` · ${sides} standard P1, ${n*sides} angled holes P2–P${n+1}`:""}</span>`:""}
       ${hardware.map(l=>`<span>${l.qty} × ${wsText(l.code)} · ${wsText(l.description)}</span>`).join("")}
@@ -119,7 +124,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
     ${spacer?`<aside><b>TJN-AL · ${spacer} mm</b> · Slide a matching finished baluster into the preset clamp with its fitted offcut. No deduction.</aside>`:""}
     ${angled?`<aside><b>Angled posts</b> · Match the cut baluster and VRL3 for each bay. Fit the spigot and mark on the post. Verify the hand, top long point, angle and all offsets before drilling. Do not use the straight jig.</aside>`:""}
     ${!spacer&&!angled?"<p>HOLD · No verified spacer for this combination.</p>":""}
-    <p>VRL3 · Measure from the long point on the top face to the first hole centre. DRI2 · Square ends. ${lines.some(l=>l.topStartRef)?"Centres = 2 mm short each end (4 mm joint). OH = overhang past outer post face. Joint = no post.":"Check saved rail end allowances before use."} Cut VRL3 and matching AIR together.</p>
+    <p>VRL3 · Measure from the long point on the top face to the first hole centre. DRI2 · Square ends. ${lines.some(l=>l.topStartRef)?"Centres = 2 mm short of centre per joining end (4 mm joint). OH = overhang past outer post face. Joint = no post.":"Check saved rail end allowances before use."} Cut VRL3 and matching AIR together.</p>
     ${stair?"<p>Check the VRL3 mitre against the actual long point before using model offsets. Confirm stair plates against the drawing. The raked illustration uses a 115 mm minimum plate length. Check edge setback and baluster allowance.</p>":""}
     </div></div>
     ${checks.length?`<div class="ws-hold">HOLD · ${checks.join(" ")}</div>`:""}

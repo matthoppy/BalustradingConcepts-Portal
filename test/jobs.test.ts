@@ -10,7 +10,7 @@ const SECRET = "test-session-secret-value";
 
 function database() {
   const db = memoryDb();
-  for (const file of ["0001_schema.sql", "0002_seed.sql", "0005_auth.sql", "0006_roles_jobs.sql", "0008_schedule.sql", "0009_field.sql", "0011_quote_options_lock.sql"]) {
+  for (const file of ["0001_schema.sql", "0002_seed.sql", "0005_auth.sql", "0006_roles_jobs.sql", "0008_schedule.sql", "0009_field.sql", "0011_quote_options_lock.sql", "0025_job_planner.sql"]) {
     db.exec(readFileSync(fileURLToPath(new URL(`../migrations/${file}`, import.meta.url).href), "utf8"));
   }
   return db;
@@ -261,4 +261,52 @@ describe("design lock, revisions and options (Matt, 12 Dec 2026)", () => {
     expect(jobHtml).toContain("Option B: Avon black");
     expect(jobHtml).toContain("Rev A");
   });
+});
+
+it("saves a mixed planner, rejects stale and frozen edits and issues only complete prices", async () => {
+    const db = database();
+    const hash = await hashPassword("not-used-in-this-test-1");
+    const add = (email: string, name: string, role: string, roleId: number) => {
+      db.prepare("INSERT INTO staff_users (email, name, role, role_id, password_hash) VALUES (?, ?, ?, ?, ?)").run(email, name, role, roleId, hash);
+      return (db.prepare("SELECT id FROM staff_users WHERE email = ?").get(email) as { id: number }).id;
+    };
+    const kim = await signSession(add("kim@example.com", "Kim", "staff", 2), SECRET);
+    const sam = await signSession(add("sam@example.com", "Sam", "staff", 2), SECRET);
+    const boss = await signSession(add("boss@example.com", "Boss", "admin", 1), SECRET);
+    const bound = { DB: asD1(db), ENVIRONMENT: "development", SESSION_SECRET: SECRET } as Env;
+    db.prepare("INSERT INTO customers (name, class_code) VALUES ('Ada Homes', 'retail')").run();
+    const customerId = (db.prepare("SELECT id FROM customers").get() as { id: number }).id;
+    db.prepare("INSERT INTO jobs (number, customer_id, title, status) VALUES ('BC-00010', ?, 'Ada', 'measure')").run(customerId);
+    const jobId = (db.prepare("SELECT id FROM jobs").get() as { id: number }).id;
+    db.prepare("INSERT INTO quotes (job_id, number) VALUES (?, 'Q-00010')").run(jobId);
+    const quoteId = (db.prepare("SELECT id FROM quotes").get() as { id: number }).id;
+    db.prepare("INSERT INTO quote_versions (quote_id, version_no, status) VALUES (?, 1, 'draft')").run(quoteId);
+    const versionId = (db.prepare("SELECT id FROM quote_versions").get() as { id: number }).id;
+    const base = `http://example.com/app/jobs/${jobId}/quotes/${versionId}`;
+    const post = (path: string, who: string, body = "") =>
+      app.request(`${base}${path}`, { method: "POST", headers: { cookie: `bcl_session=${who}`, "content-type": "application/x-www-form-urlencoded" }, body }, bound);
+    const view = async (who: string) => (await app.request(base, { headers: { cookie: `bcl_session=${who}` } }, bound)).text();
+
+
+    const save = (who:string, revision:number, rate:number|null) => app.request(base+"/planner",{
+      method:"POST",headers:{cookie:"bcl_session="+who,"content-type":"application/json"},
+      body:JSON.stringify({revision,areas:[{kind:"run",name:"Fencing",w:7400,h:1200,d:100,angle:0,x:0,y:0,z:0,
+        colour:"#000000",finish:"Black",rise:0,qty:1,note:"",edges:[{style:"DuraPanel Delta",family:"Fencing",
+        unit:"m",rate:100,gate:"Pedestrian gate",width:1000,gateRate:rate}]}]})},bound);
+    const version = () => db.prepare("SELECT status,sell_total FROM quote_versions WHERE id=?").get(versionId) as {status:string;sell_total:number|null};
+    await post("/lock",kim);
+    expect((await save(sam,0,100)).status).toBe(409);
+    expect((await save(kim,0,null)).status).toBe(200);
+    expect(version().sell_total).toBeNull();
+    await post("/send",kim);
+    expect(version().status).toBe("draft");
+    expect((await save(kim,0,100)).status).toBe(409);
+    expect((await save(kim,1,100)).status).toBe(200);
+    expect(version().sell_total).toBeGreaterThan(0);
+    expect(await view(kim)).toContain("Pedestrian gate");
+    await post("/copy",kim);
+    expect((db.prepare("SELECT COUNT(*) AS n FROM quote_versions WHERE planner_json IS NOT NULL").get() as {n:number}).n).toBe(2);
+    await post("/send",kim);
+    expect(version().status).toBe("sent");
+    expect((await save(kim,2,800)).status).toBe(409);
 });

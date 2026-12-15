@@ -22,11 +22,24 @@ it("renders each UNEX layout and checks mixed joints and post extensions", async
         set("preset",j);
         for(const idx of [0,1]){
           set("focus",idx);
-          if(root.querySelectorAll("svg").length!==2||root.innerHTML.includes("NaN"))throw Error("layout failed");
+          if(root.querySelectorAll("#plan svg,#elev svg").length!==2||root.innerHTML.includes("NaN"))throw Error("layout failed");
         }
         count++;
       }
     }
+    set("style",0);
+    set("preset",2);
+    const has=(key,part)=>{ if(!$(key).textContent.includes(part))throw Error(key+" missing "+part); };
+    has("stats","30 bars");has("stats","Minimum 10");has("detail","49.5 mm");has("reason","107 mm");
+    has("hardware","BSQB");
+    set("mount",1);
+    if(!$("mounting").hidden)throw Error("Face fix with top plate");
+    set("mount",0);
+    set("preset",3);
+    has("elev","90° left in plan");has("plan","90°");
+    set("preset",0);
+    has("elev","37.5° pitch change");
+    set("focus",2);has("mounting","-37.5° support");
     set("preset",0);
     set("focus",1);
     if(!$("readout").textContent.includes("-37.5°"))throw Error("landing slope");

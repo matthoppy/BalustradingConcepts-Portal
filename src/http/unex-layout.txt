@@ -100,7 +100,7 @@
       for(const tr of body.rows)tr.cells[7].textContent=tr.cells[8].textContent='—';
       $('note').textContent=t;
     }
-    if([...root.querySelectorAll('input')].some(e=>!e.value||!e.validity.valid))return fail('Check the numbers. Use 1–50 bays, a pitch within ±70°, a turn within ±179° and a height of 300–3000 mm.');
+    if([...root.querySelectorAll('#height, tbody input')].some(e=>!e.value||!e.validity.valid))return fail('Check the numbers. Use 1–50 bays, a pitch within ±70°, a turn within ±179° and a height of 300–3000 mm.');
     let x=0,y=0,z=0,u=0,dir=0;
     const model=runs.map(([L,p,t,n,follow,post],i)=>{
       const g=L*Math.cos(rad(p)),rise=L*Math.sin(rad(p));

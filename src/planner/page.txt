@@ -90,12 +90,12 @@ nav{grid-column:1/-1;flex-direction:row;align-items:center;border:0;border-botto
 #tableWrap .between{flex-wrap:wrap}td:last-child{text-align:left}#tableWrap thead{display:none}#tableWrap tr{display:grid;grid-template-columns:1fr auto;gap:4px;border-bottom:1px solid var(--line);padding:12px 0}#tableWrap td{border:0;padding:0;font-size:14px}#tableWrap td:nth-child(1){grid-column:1/-1;font-weight:600}#tableWrap td:nth-child(2){grid-column:1/2}#tableWrap td:nth-child(3){grid-row:2;grid-column:2}#tableWrap td:nth-child(4){margin-top:7px}#tableWrap td:nth-child(5){align-self:center}#tableWrap table,#tableWrap tbody{display:block}
 #addbar button{font-size:14px;padding:8px;gap:6px}dialog{padding:15px}}
 @media screen and (max-width:440px){.tools button .icon{display:none}#hint{max-width:53%}#actions button{padding:8px 5px}#actions{gap:4px}#add,#quoteTab,#undo{padding:7px 8px}header img{width:112px}}
-@page{size:A4 portrait;margin:12mm}
+@page{size:A4 portrait;margin:5mm 12mm}
 @media print{
-body{background:white;font-size:10pt;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+body{background:white;padding:7mm 0;font-size:10pt;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 header{padding:10px 0;border-top:3px solid var(--blue)}.noPrint,aside,nav,.tools,.dock,.editor,.private,#elev,#notice,#mix,dialog{display:none!important}
 .workspace,.customer .workspace,.pricing .workspace{display:block;height:auto;min-height:0}
-#scene,.customer #scene{flex:none;height:111mm;min-height:0;background:white}
+#scene,.customer #scene{flex:none;height:112mm;min-height:0;background:white}
 .stage,.customer .stage{margin:0;padding:0;border:0}
 #tableWrap,.customer #tableWrap{margin:0;padding:8px 0;border:0;overflow:visible;display:block!important}
 #tableWrap h2{font-size:13pt}.note{break-inside:avoid}#tableWrap .row{break-after:avoid}#tableWrap table{margin:7px 0;font-size:9.5pt}tr{break-inside:avoid}td,th{padding:7px 6px}small,.note,th{font-size:9pt}
@@ -282,6 +282,31 @@ function defs(){
     '<linearGradient id="water" x1=".1" x2=".52" y1="0" y2="1"><stop stop-color="#168ba4"/><stop offset=".4" stop-color="#3bb7c3"/><stop offset="1" stop-color="#85dcd5"/></linearGradient>'+
     '<filter id="shade" x="-45%" y="-70%" width="190%" height="250%"><feGaussianBlur stdDeviation="9"/></filter></defs>'
 }
+// For the sales illustration only. Keep pickets between the post faces and use
+// projected lengths, so the plan and elevation agree on sloping panels.
+function infill(f,t,horizontal,bays,fin,slat){
+  const width=slat?52:fin?32:16;
+  const panels=fin?1:bays;
+  const bay=horizontal/panels;
+  if(bay<=0)return [];
+  const margin=fin?0:25;
+  const room=bay-2*margin;
+  if(room<width)return [];
+  const count=Math.min(Math.floor(300/panels),Math.max(1,Math.ceil((room-100)/(width+100))));
+  const gap=(room-count*width)/(count+1);
+  const offsets=[];
+  for(let b=0;b<panels;b++)for(let j=0;j<count;j++){
+    const x=b*bay+margin+gap+width/2+j*(width+gap);
+    offsets.push(f+(t-f)*x/horizontal)
+  }
+  return offsets
+}
+const treadCount=a=>Math.max(1,Math.ceil(Math.abs(a.rise)/175));
+function footDrop(a,u){
+  if(a.kind!=='stairs')return 0;
+  const steps=treadCount(a),phase=u*steps;
+  return ((a.rise<0?Math.ceil(phase-1e-8):Math.floor(phase+1e-8))-phase)*a.rise/steps
+}
 function view(){
   const W=1040,H=570,blue='#0576b3',ink='#19364d';
   const visible=areas.map((a,id)=>({a,id})).filter(({a,id})=>a.kind!=='extra'&&(customer||!focusOnly||id===active));
@@ -346,15 +371,15 @@ function view(){
       pools+=wrap(water);
     }
     if(stair){
-      const rise=a.rise,n=Math.max(1,Math.ceil(Math.abs(rise)/175)),s=a.w/n,step=rise/n;
+      const rise=a.rise,n=treadCount(a),s=a.w/n,step=rise/n;
       let stairs='';
       for(const j of Array.from({length:n},(_,i)=>i).sort((l,r)=>depth(world(a,l*s,0))-depth(world(a,r*s,0)))){
-        const x=s*j,z=j*step;
+        const x=s*j,z=j*step,level=z+Math.min(0,step),riser=step<0?x:x+s;
         if(iso){
-          for(const y of [0,a.d])stairs+=poly([P(x,y,z),P(x+s,y,z),P(x+s,y,z+step-210),P(x,y,z-210)],'#aa8869','#926f50',1,.7);
-          stairs+=poly([P(x+s,0,z),P(x+s,0,z+step),P(x+s,a.d,z+step),P(x+s,a.d,z)],'#b48c65','#927354',1,.8);
+          for(const y of [0,a.d])stairs+=poly([P(x,y,level),P(x+s,y,level),P(x+s,y,z+step-210),P(x,y,z-210)],'#aa8869','#926f50',1,.7);
+          stairs+=poly([P(riser,0,z),P(riser,0,z+step),P(riser,a.d,z+step),P(riser,a.d,z)],'#b48c65','#927354',1,.8);
         }
-        stairs+=poly(face(x,0,s,a.d,z),'#e8caa9','#997753',1,.8)+ln(P(x+15,0,z),P(x+15,a.d,z),'#fff2d9',1.1)
+        stairs+=poly(face(x,0,s,a.d,level),'#e8caa9','#997753',1,.8)+ln(P(x+15,0,level),P(x+15,a.d,level),'#fff2d9',1.1)
       }
       if(!iso){
         const f=a.rise<0?.78:.22,v=a.rise<0?1:-1;
@@ -378,7 +403,7 @@ function view(){
       let r='';
       const thick=(f,t,z,col,d)=>line(f,t,z,z,shade(col,-22),d)+line(f,t,z+7,z+7,col,Math.max(1,d*.78))+line(f,t,z+19,z+19,shade(col,48),Math.max(.6,d*.23));
       const post=(u,z,k,width=50,plate=true)=>{
-        let bit='';
+        let bit='';if(stair&&plate)z+=footDrop(a,u);
         const m=Math.max(2,scale*width);
         if(plate){
           const [x,y,zz]=edgeWorld(u,z);
@@ -398,7 +423,7 @@ function view(){
       }else if(e.family==='No product'){
         if(s==='House wall')r+=iso?band(0,1,0,380,'#e2e8ea','#aabfc9'):line(0,1,0,0,'#97abba',8)
       }else{
-        for(const [f,t] of areasToFill){
+        for(const [f,t] of gate?[]:areasToFill){
           if(!iso){r+=line(f,t,0,0,glass?'#1689a7':metal,6)+dot(at(f),4,ink)+dot(at(t),4,ink);continue}
           const len=(t-f)*L,n=Math.min(80,Math.max(1,Math.ceil(len/(glass?1530:1500))));
           const posts=()=>{for(let j=0;j<=n;j++)r+=post(f+(t-f)*j/n,0,h)};
@@ -417,16 +442,16 @@ function view(){
             }
             if(s==='Panorama')r+=band(f,t,-145,0,metal);
             if(/Siena|Spectra|Avon|Semi|^Framed/.test(s)){posts();r+=thick(f,t,h,metal,4);if(s!=='Spectra')r+=thick(f,t,60,metal,3)}
-          }else if(/horizontal|Solid|SmartWall|Louvre|ColourPanel|ColourSlat/i.test(s)&&!s.includes('Vertical')){
+          }else if(/horizontal|Solid|SmartWall|Louvre|ColourPanel|ColourSlat/i.test(s)&&!/vertical/i.test(s)){
             r+=band(f,t,0,h,metal,light,.94);posts();
             if(!s.includes('Solid'))for(let j=100;j<h;j+=Math.max(100,h/85))r+=line(f,t,j,j,light,1.4)
           }else{
-            const fin=/Finline|Topline/.test(s),slat=/Picket|Slat|Vertical|Keston/.test(s);
+            const fin=/Finline|Topline/.test(s),slat=/Picket|Slat|Vertical|Keston/i.test(s);
             if(fin)r+=band(f,t,-145,0,metal);else posts();
-            const bars=Math.min(285,Math.max(1,Math.floor(len/(slat?93:113))));
+            const bars=infill(f,t,stair?(t-f)*a.w:len,n,fin,slat);
             const top=/Vecta|Polo/.test(s)?.89*h:h;
-            for(let j=1;j<=bars;j++){
-              const u=f+(t-f)*j/(bars+1),high=s==='ModePanel Arc'?h-70*(1+Math.cos(j/bars*2*Math.PI)):h;
+            for(const u of bars){
+              const high=s==='ModePanel Arc'?h-70*(1+Math.cos((u-f)/(t-f)*2*Math.PI)):h;
               const w=Math.max(slat?2.6:fin?2:1.1,scale*(slat?52:fin?32:16));
               r+=line(u,u,fin?-120:80,high,metal,w);
               if(fin||slat)r+=line(u,u,fin?-120:80,high,light,.65)
@@ -519,11 +544,11 @@ function view(){
 // True orthographic view of the selected edge, using the same renderer.
 function elevation(enlarged=false){
   const a=areas[active],e=a?.edges[side];
-  if(!a||['extra','cover'].includes(a.kind)||e.family==='No product'){
+  if(!a||a.kind==='extra'||e.family==='No product'){
     $('elev').className='hide';return;
   }
   $('elev').className='';
-  const stair=a.kind==='stairs',go=stair?a.w:span(a,side),rise=stair?a.rise:0,h=a.h;
+  const cover=a.kind==='cover',stair=a.kind==='stairs',go=stair?a.w:span(a,side),rise=stair?a.rise:0,h=a.h;
   const w=enlarged?944:775,hh=enlarged?484:185;
   const k=Math.min((w-180)/go,(hh-(enlarged?115:55))/(Math.abs(rise)+h+160)),x=(w-go*k)/2;
   const floor=enlarged?(hh-26+(Math.abs(rise)+h)*k)/2:148;
@@ -542,67 +567,88 @@ function elevation(enlarged=false){
     }
   }
   if(stair){
-    let n=Math.max(1,Math.ceil(Math.abs(rise)/175));
-    if(enlarged){
-      const points=[base];for(let j=0;j<n;j++)points.push(at((j+1)/n,-rise/n),at((j+1)/n));
-      art+=poly([...points,at(1,-210),at(0,-210)],'#ecd5bc','#bb9976');
-    }
-    for(let j=0;j<n;j++)art+=line(j/n,(j+1)/n,0,-rise/n,'#a98361',2.4)+line((j+1)/n,(j+1)/n,-rise/n,0,'#a98361',2.4);
+    const n=treadCount(a),points=[base];
+    for(let j=0;j<n;j++)points.push(rise<0?at(j/n,rise/n):at((j+1)/n,-rise/n),at((j+1)/n));
+    art+=poly([...points,at(1,-210),at(0,-210)],'#ecd5bc','#bb9976');
+    for(let j=1;j<points.length;j++)art+=ln(points[j-1],points[j],'#a98361',enlarged?2.1:1.3);
+    art+=ln([x-22,base[1]],base,'#a98361',2.4)+ln(end,[end[0]+22,end[1]],'#a98361',2.4);
   }else art+=line(0,1,-35,-35,'#cfb799',7);
-  const s=e.style,gate=!!e.gate,lo=(e.offset??(go-e.width)/2)/go,hi=lo+e.width/go;
+  const s=e.style,standalone=a.kind==='gate',gate=!!e.gate||standalone;
+  const lo=standalone?0:(e.offset??(go-e.width)/2)/go,hi=standalone?1:lo+e.width/go;
   for(const [p,q] of gate?[[0,lo],[hi,1]]:[[0,1]]){
     if(q<=p)continue;
     const len=(q-p)*(stair?span(a,0):go);
     const glass=/glass|Panorama|Arena|Siena|Spectra|Avon|Vetro|mini posts/i.test(s)||e.family==='Glass balustrades';
     const n=Math.min(80,Math.max(1,Math.ceil(len/(glass?1530:1500))));
     const fin=/Finline|Topline/.test(s);
+    if(cover){
+      const vert=s.includes('Slat'),n=Math.min(140,Math.ceil(vert?go/62:h/90));
+      const edge=shade(color,-24),light=shade(color,50);
+      art+=poly([at(0),at(1),at(1,h),at(0,h)],color,edge);
+      for(let j=1;j<n;j++){
+        const z=h*j/n;
+        art+=vert?line(j/n,j/n,0,h,light,Math.max(1,k*9)):line(0,1,z,z,light,Math.max(1,k*10))+line(0,1,z-12,z-12,edge,Math.max(1,k*12))
+      }
+      for(const f of [0,1])art+=line(f,f,0,h,edge,Math.max(2,k*30));
+      art+=line(0,1,h,h,light,Math.max(2,k*25));
+      continue
+    }
     if(glass){
       for(let j=0;j<n;j++){
         const f=p+j/n*(q-p),t=p+(j+1)/n*(q-p);
-        art+=poly([at(f,50),at(f,h),at(t,h),at(t,50)],'#cdebf0','#588fa3',.84);
+        art+=poly([at(f,s.includes('Arena')?-195:50),at(f,h),at(t,h),at(t,s.includes('Arena')?-195:50)],'#cdebf0','#588fa3',.84);
         if(/mini post/i.test(s))for(const u of [.22,.78]){const r=f+u*(t-f);art+=line(r,r,0,216,color,4.5)}
         if(s.includes('Arena'))for(let u of [.15,.5,.85])for(let z of [-45,-155])art+=dot(at(f+u*(t-f),z),1.9,color)
       }
-      if(s==='Panorama')art+=line(p,q,0,0,color,6)
+      if(s==='Panorama')art+=line(p,q,-60,-60,color,Math.max(6,130*k))
     }else{
-      if(/horizontal|solid|louvre|ColourPanel/i.test(s)){
+      if(/horizontal|solid|louvre|ColourPanel|SmartWall|ColourSlat/i.test(s)&&!/vertical/i.test(s)){
         for(let z=45;z<h;z+=Math.max(100,h/80))art+=line(p,q,z,z,color,Math.max(1.5,k*78))
       }else if(e.family!=='Handrails'){
-        const bars=Math.min(285,Math.max(1,Math.floor(len/(/Picket|Slat|Vertical|Keston/.test(s)?93:113))));
-        for(let j=1;j<=bars;j++){
-          const f=p+(q-p)*j/(bars+1);art+=line(f,f,fin?-90:80,h,color,Math.max(1.1,k*(fin?32:16)))
+        const slat=/Picket|Slat|Vertical|Keston/i.test(s);
+        for(const f of infill(p,q,(q-p)*go,n,fin,slat)){
+          art+=line(f,f,fin?-90:80,h,color,Math.max(1.1,k*(slat?52:fin?32:16)))
         }
         art+=line(p,q,fin?-55:80,fin?-55:80,color,fin?6:2.3)
       }
-      art+=line(p,q,h,h,color,3.3)
+      art+=line(p,q,h,h,color,3.3);if(s==='Double handrail')art+=line(p,q,h*.65,h*.65,color,3)
     }
     if(!fin&&(!glass||/Spectra|Siena|Avon|Semi|^Framed/.test(s))&&s!=='Wall mounted'){
       for(let j=0;j<=n;j++){
         const f=p+(q-p)*j/n;
-        art+=line(f,f,0,h,color,Math.max(2.4,k*50))+line(f-55/go,f+55/go,0,0,color,3)
+        const drop=footDrop(a,f),[px,py]=at(f,drop),hw=Math.max(3,55*k);
+        art+=line(f,f,drop,h,color,Math.max(2.4,k*50))+ln([px-hw,py],[px+hw,py],color,3)
       }
     }
   }
-  if(gate)art+=line(lo,hi,0,h,color,2)+line(lo,hi,h,h,color,2)+txt(at((lo+hi)/2)[0],base[1]-6,'Gate',13);
+  if(gate){
+    if(/glass/i.test(e.gate||s))art+=poly([at(lo,60),at(hi,60),at(hi,h),at(lo,h)],'#cdebf0','#588fa3',.85);
+    else art+=line(lo,hi,80,h,color,2)+line(lo,hi,h,h,color,2)+line(lo,hi,80,80,color,2);
+    for(const f of [lo,hi])art+=line(f,f,0,h,color,Math.max(2,k*40));
+    const handle=hi-(hi-lo)*.09;
+    art+=line(handle,handle,h*.44,h*.62,'#c87a18',Math.max(3,k*22));
+    if((hi-lo)*go*k>50)art+=txt(at((lo+hi)/2)[0],base[1]-8,'Gate',13);
+  }
   const right=end[0]+23,dim=floor+(enlarged?32:18);
   art+=ln([x,dim],[end[0],dim],light)+ln([x,dim-6],[x,dim+6],light,1.4)+ln([end[0],dim-6],[end[0],dim+6],light,1.4);
   const bottom=mm(go)+(stair?' going':' mm'),bw=bottom.length*9+8;
   art+=rect(w/2-bw/2,dim-12,bw,25,2,enlarged?'#f6f9fb':'white')+txt(w/2,dim+6,bottom,17);
   const y1=at(1,h)[1],y2=end[1];
   art+=ln([right,y1],[right,y2],light,1.3)+ln([right-6,y1],[right+6,y1],light)+ln([right-6,y2],[right+6,y2],light)+txt(right+9,(y1+y2)/2+5,mm(h),16,light,600,'start');
-  if(stair)art+=txt(x-32,base[1]-10,pitch(a)+'°',19,'#006ca6');
+  if(stair)art+=txt(x-32,base[1]-(rise>0?20:10),pitch(a)+'°',19,'#006ca6');
   const svg='<svg viewBox="0 0 '+w+' '+hh+'" aria-label="Selected run elevation" role="img">'+art+'</svg>';
   if(enlarged){
     $('detailNo').textContent='Elevation  /  '+codeFor(active)+'  /  '+a.name;
     $('detailTitle').textContent=e.style;
     $('drawing').innerHTML=svg;
     const tags=stair?[['Going',mm(go)+' mm'],['Rise',mm(Math.abs(rise))+' mm'],['Slope',mm(span(a,0))+' mm'],['Pitch',pitch(a)+'°'],['Stair width',mm(a.d)+' mm']]:[['Length',mm(go)+' mm'],['Plan angle',((a.angle+side*90+360)%360)+'°']];
-    if(gate)tags.push(['Opening',mm(e.width)+' mm'],['From start',mm(lo*go)+' mm']);
+    if(cover)tags.splice(0,2,['Width',mm(a.w)+' mm'],['Depth',mm(a.d)+' mm']);
+    if(e.gate)tags.push(['Opening',mm(e.width)+' mm'],['From start',mm(lo*go)+' mm']);
     tags.push(['Height',mm(h)+' mm'],['Finish',a.finish]);
     $('detailData').innerHTML=tags.map(([name,val])=>'<span>'+name+'<strong>'+esc(val)+'</strong></span>').join('');
     return
   }
-  $('elev').innerHTML='<div id="elevHead" class="row"><strong><span class="kicker">Elevation</span>'+esc(e.style)+'</strong><span id="dimensionSummary">'+(stair?pitch(a)+'° · '+m(span(a,0))+' on slope':m(go)+' · '+mm(h)+' mm high')+'</span><button id="expand" aria-label="Enlarge elevation">Enlarge ↗</button></div>'+svg
+  $('elev').innerHTML='<div id="elevHead" class="row"><strong><span class="kicker">Elevation</span>'+esc(e.style)+'</strong><span id="dimensionSummary">'+(stair?pitch(a)+'° · '+m(span(a,0))+' on slope':cover?[go,a.d,h].map(mm).join(' × ')+' mm':m(go)+' · '+mm(h)+' mm high')+'</span><button id="expand" aria-label="Enlarge elevation">Enlarge ↗</button></div>'+svg
 }
 $('elev').onclick=()=>{elevation(true);$('detail').showModal()};
 $('closeDetail').onclick=()=>$('detail').close();

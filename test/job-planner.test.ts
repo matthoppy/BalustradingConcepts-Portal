@@ -89,6 +89,7 @@ function designer() {
   const driver=new Function("window","document",script+`
     return {
       terrace(){areas=terrace();active=6;side=0;redraw();elevation(true)},
+      pickets(){return infill(0,1,3200,3,false,false)},
       state(){return {areas}},
       quantities(){return lines().map(l=>l.q)},
       edit(key,value){edit({dataset:{key},value:String(value),type:typeof value==="number"?"number":"text",checkValidity(){return true}})},
@@ -111,12 +112,22 @@ describe("Job designer drawings",()=>{
     };
     verify([10,6,6,9,3.774]);
     expect(nodes.drawing.innerHTML).toContain("3,774 on slope");
+    for (const fraction of ui.pickets()){
+      const fromPost=(fraction*3200)%(3200/3);
+      expect(Math.min(fromPost,3200/3-fromPost)).toBeGreaterThan(25+8);
+    }
     ui.edit("basis","Slope");ui.edit("measured",3200);ui.edit("railSide","Both sides");
     verify([10,6,6,9,6.4]);
     ui.openReturn();
     expect(ui.state().areas.at(-1)).toMatchObject({angle:-90,x:10000,y:6000});
     ui.edit("gate","Glass pool gate");ui.edit("offset",1300);ui.edit("width",1100);
     verify([10,6,6,9,6.4,2.9,1]);
+  });
+  it("shows the selected cover dimensions in the elevation",()=>{
+    const {ui,nodes}=designer();
+    ui.render(Object.keys(catalogue).indexOf("Heat pump covers"),"AirScreen Slat");
+    expect(nodes.detailData.innerHTML).toContain("500 mm");
+    expect(nodes.detailData.innerHTML).toContain("875 mm");
   });
   it("renders the catalogue in plan and from four sides without invalid coordinates",()=>{
     const {ui,nodes}=designer();

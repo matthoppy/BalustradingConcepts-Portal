@@ -497,6 +497,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     if (!fins && [...bayDraw.values()].some(k => !k.glass)) {
       warnings.push({severity:"warning",code:"panorama-size",message:"Missing or invalid glass size. Check every panel before ordering."});
     }
+    if (!fins && drawing.panoramaSgp && [...bayDraw.values()].some(k=>(k.glass?.widthMm ?? 0)<1200)) {
+      warnings.push({severity:"warning",code:"panorama-rail-free-width",message:"D13.0 p.174 requires a minimum 1200 mm pane width for the rail-free SentryGlas option."});
+    }
     if (!fins && !drawing.panoramaSgp) {
       warnings.push({severity:"warning",code:"panorama-rail",message:"The continuous rail shown for this glass needs a separate schedule. Check the glass and rail specification."});
     }

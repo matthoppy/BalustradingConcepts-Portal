@@ -315,6 +315,7 @@ export interface InfillMark {
 }
 
 export interface BayDrawing {
+  pointCentres?: number[];
   sectionIndex: number;
   widthMm: number;
   pitchDeg: number;
@@ -364,6 +365,8 @@ export interface SectionDrawing {
 }
 
 export interface DrawingModel {
+  /** Layout trial only, NZBAL-D13.0. Distances are down from substrate level. */
+  arena?: { top:number; bottom:number; down:number; offset:number; page:number; glass:number; limit:number; end:number; wind:number };
   finChannelDropMm?: number;
   /** Trial distance from deck corner to fin centre on each leg, for layout reviews. */
   finCornerInsetMm?: number;

@@ -1,3 +1,5 @@
+import { arenaTrial, arenaCell, trialPoints } from "../src/designer/arena";
+import { postlessReview, finYield } from "../src/http/postless-review";
 import { expect, it } from "vitest";
 import { design } from "../src/designer/engine";
 import { getSystem } from "../src/designer/catalogue";
@@ -48,11 +50,10 @@ it("draws a side channel with explicit panes and keeps standoff symbols separate
   expect(svg).toContain("SGP laminate");
   expect(svg).not.toMatch(/post centres|68 mm|NaN|undefined|Infinity/);
   expect(r.drawing.sections.flatMap(s=>s.bays.map(k=>k.glass?.widthMm))).toEqual([990,990,990,1490]);
-  const snapshot=JSON.stringify(r);
-  const concept=postlessSheet(r.drawing,true);
-  expect(concept).toContain("Ø50");
-  expect(concept).not.toMatch(/990<|1490<|AZS|channel|NaN|undefined/);
-  expect(JSON.stringify(r)).toBe(snapshot);
+  expect(r.warnings.some(w=>w.code==="panorama-rail-free-width")).toBe(true);
+  expect(svg).toContain("HOLD");
+  expect(postlessReview({style:"panorama"})).not.toContain("HOLD");
+  expect(postlessReview({style:"panorama",frontPanes:"3"})).toContain("HOLD");
   expect(design(glass,{...panoramic,sections:[{lengthMm:3}]}).lines.filter(l=>l.group==="glass")).toHaveLength(0);
   expect(design(glass,{...panoramic,fixing:"top"}).warnings.map(w=>w.code)).toContain("postless-fixing");
 });
@@ -64,5 +65,37 @@ it("exercises the bundled browser designer and server together",async()=>{
   for(const [system,input] of [[fin,trial],[glass,panoramic]] as const){
     const r=client.design(client.SYSTEMS.find((s:{code:string})=>s.code===system.code),input);
     expect(client.renderElevation(r.drawing)).toBe(renderElevation(design(system,input).drawing));
+  }
+});
+
+it("separates stock, saw losses and the solid fin allowance",()=>{
+  expect(finYield(6000,10,3,1264,43)).toEqual({capacity:4,bars:11,last:3,offcut:922,lastOffcut:2189});
+  expect(finYield(1000,10,3,1264,2)).toBeNull();
+  expect(postlessReview({})).toContain("2 × 1266 mm");
+  expect(postlessReview({free:"no"})).not.toContain("× 1266");
+});
+it("separates point sets from discs and never falls back to a nearby cell",()=>{
+  expect(arenaCell("timber",1000,"N07",56)).toEqual({glass:15,centres:350});
+  expect(arenaCell("pfc",1000,"N07",56)).toEqual({glass:15,centres:400});
+  expect(arenaCell("concrete",1100,"N03R",0)).toEqual({glass:15,centres:400});
+  expect(arenaCell("timber",1200,"N07",52)).toBeNull();
+  expect(arenaCell("concrete",1100,"N07",55)).toBeNull();
+  expect(arenaCell("concrete",1050,"N07",56)).toBeNull();
+  expect(trialPoints(1410,120,400)).toEqual([120,510,900,1290]);
+  expect(trialPoints(240,120,400)).toBeNull();
+  for(const base of ["timber","concrete","pfc"] as const){
+    const d=arenaTrial({base,wind:56,height:1000,load:"N07",a:3000,b:1500,frontPanes:3,returnPanes:1,end:120})!;
+    expect(d.arena?.top).toBe(base==="timber"?50:45);
+    expect(d.arena!.bottom-d.arena!.top).toBe(110);
+    const svg=postlessSheet(d);
+    expect(svg).toContain("Arena-Points");
+    expect(svg).not.toMatch(/AZS|channel|NaN|undefined/);
+    expect(postlessReview({style:"discs",base})).toContain(svg);
+    for(const k of d.sections.flatMap(s=>s.bays)){
+      const pts=k.pointCentres!;
+      expect(pts[0]).toBe(120);
+      expect(pts.at(-1)).toBeCloseTo(k.glass!.widthMm-120);
+      expect(pts[1]-pts[0]).toBeLessThanOrEqual(d.arena!.limit);
+    }
   }
 });

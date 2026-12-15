@@ -54,6 +54,7 @@
   <label>Height · mm<input id="height" type="number" min="300" max="3000" value="950"></label>
   <button id="load" type="button" hidden>Use current run</button></div>
   <p class="spec" id="spec"></p>
+  <div class="row" style="margin-top:10px"><label>Elevation detail<select id="focus"></select></label><span id="readout"></span></div>
   <div class="draw"><figure><figcaption>UNFOLDED ELEVATION</figcaption><div id="elev"></div></figure><figure><figcaption>PLAN · FROM ABOVE</figcaption><div id="plan"></div></figure></div>
   <div class="scroll"><table><thead><tr><th>Run</th><th>Along • mm</th><th>Pitch °</th><th>Turn after °</th><th>Bays</th><th>Top rail</th><th>Joint after</th><th>Going</th><th>Rise / fall</th><th></th></tr></thead><tbody></tbody></table></div>
   <footer><button type="button" id="add">+ Add run</button><span>Negative pitch goes down. Positive turn goes left. Dimensions in mm.</span></footer>
@@ -79,6 +80,7 @@
   const body=root.querySelector('tbody');
   let runs=structuredClone(presets[names[0]]), current=null;
   function edit(){
+    $('focus').innerHTML=options(['Whole run',...runs.map((_,i)=>'Run '+(i+1))]);
     body.innerHTML=runs.map((r,i)=>{
       const last=i===runs.length-1;
       const field=(j,name,min,max)=>'<td><input aria-label="Run '+(i+1)+' '+name+'" data-col="'+j+'" type="number" value="'+r[j]+'" min="'+min+'" max="'+max+'" step="'+(j===3?1:'any')+'"></td>';
@@ -93,6 +95,7 @@
     $('spec').innerHTML='<b>'+name+'</b> &nbsp; / &nbsp; '+parts;
     const h=Number($('height').value);
     function fail(t){
+      $('readout').textContent='';
       $('elev').textContent=$('plan').textContent=$('joins').textContent='';
       for(const tr of body.rows)tr.cells[7].textContent=tr.cells[8].textContent='—';
       $('note').textContent=t;
@@ -124,8 +127,14 @@
     const fill=(pts,col)=>'<polygon points="'+pts.map(p=>p.join(',')).join(' ')+'" fill="'+col+'"/>';
     const svg=(w,h,s)=>'<svg viewBox="0 0 '+w+' '+h+'" xmlns="http://www.w3.org/2000/svg">'+s+'</svg>';
     const label=(x,y,t)=>'<text x="'+x+'" y="'+y+'" text-anchor="middle" font-size="13" font-weight="bold" fill="'+blue+'">'+t+'</text>';
-    const lo=Math.min(...model.flatMap(r=>[r.z,r.Z])),hi=Math.max(...model.flatMap(r=>[r.a,r.b]));
-    const k=Math.min(646/u,218/(hi-lo)),X=v=>350+(v-u/2)*k,Y=v=>144-(v-(hi+lo)/2)*k;
+    const focus=model[$('focus').selectedIndex-1];
+    const shown=focus?[focus]:model;
+    const lo=Math.min(...shown.flatMap(r=>[r.z,r.Z])),hi=Math.max(...shown.flatMap(r=>[r.a,r.b]));
+    const width=focus?focus.g:u;
+    const offset=focus?focus.u:0;
+    $('readout').textContent=focus?'Top slope '+fmt(Math.atan2(focus.b-focus.a,focus.g)*180/Math.PI)+'°   /   Base slope '+fmt(focus.p)+'°   /   Top line '+fmt(Math.hypot(focus.g,focus.b-focus.a))+' mm before end allowances':'';
+    
+    const k=Math.min(646/width,218/(hi-lo)),X=v=>350+(v-offset-width/2)*k,Y=v=>144-(v-(hi+lo)/2)*k;
     const glass=['gap','framed','float','recess','channel'].includes(kind),postless=kind==='channel';
     let e='',posts='',fins='',rails='',plan='';
     const px=model.map(r=>r.x).concat(x),py=model.map(r=>r.y).concat(y);
@@ -139,13 +148,14 @@
       const shift=([a,b],v)=>[a,b+v*k];
       const low=f=>shift(base(f),postless?0:-75);
       const high=f=>shift(top(f),kind==='double'?175:['gap','float'].includes(kind)?120:25);
+      if(!focus||focus===r){
       e+=path([base(0),base(1)],'#95aebc',2);
       rails+=path([top(0),top(1)],steel,Math.max(2,k*39));
       if(kind==='double')rails+=path([high(0),high(1)],steel,Math.max(2,k*28));
       if(!['float','recess'].includes(kind))rails+=path([low(0),low(1)],steel,Math.max(2,k*(postless?85:28)));
       for(let b=0;b<=r.n;b++){
         const fractions=runs[i][6];const f=fractions?.[b]??b/r.n,end=b===r.n;
-        if(!postless&&((!end&&(b||!i||model[i-1].post))||(end&&(r.post||i===model.length-1))))posts+=path([base(f),top(f)],steel,Math.max(3,50*k));
+        if(kind!=='front'&&!postless&&((!end&&(b||!i||model[i-1].post))||(end&&(r.post||i===model.length-1))))posts+=path([base(f),top(f)],steel,Math.max(3,50*k));
         if(end)continue;
         const q=fractions?.[b+1]??(b+1)/r.n;
         if(glass){
@@ -161,6 +171,7 @@
           }
         }
       }
+      }
       const A=P(r.x,r.y),B=P(r.X,r.Y),colour=i%2?'#12877f':blue;
       plan+=path([A,B],colour,5)+dot(A,steel)+dot(B,steel);
       plan+=label((A[0]+B[0])/2+14*Math.sin(Math.atan2(B[1]-A[1],B[0]-A[0])),(A[1]+B[1])/2-14*Math.cos(Math.atan2(B[1]-A[1],B[0]-A[0]))+4,i+1);
@@ -173,7 +184,7 @@
         else if(diff)checks.push('Pitch change '+fmt(diff)+'° • '+(r.post?'post at junction':(r.follow||s.follow?'continuous top over the landing':'top follows each section'))+'.');
       }
     }
-    $('elev').innerHTML=svg(700,290,e+rails+posts+fins+label(350,279,'Going '+fmt(u)+' mm   /   Net rise '+fmt(z)+' mm'));
+    $('elev').innerHTML=svg(700,290,e+rails+posts+fins+label(350,279,'Going '+fmt(width)+' mm   /   Net rise '+fmt(focus?focus.rise:z)+' mm'));
     $('plan').innerHTML=svg(300,286,plan+label(150,278,'Start → run 1'));
     $('joins').textContent=checks.join('  ');
     $('note').textContent='Layout only. '+check+' Infill and supports are indicative. No cuts, prices or orders are generated here.';
@@ -187,6 +198,7 @@
   };
   body.onclick=e=>{if(e.target.matches('button')&&runs.length>1){runs.splice(e.target.closest('tr').sectionRowIndex,1);runs.at(-1)[2]=0;runs.at(-1)[5]=true;mark();edit();}};
   $('add').onclick=()=>{if(runs.length<12){runs.push([1200,0,0,1,false,true]);mark();edit();}};
+  $('focus').onchange=render;
   $('style').onchange=render;$('height').oninput=render;
   $('preset').onchange=()=>{runs=structuredClone(presets[$('preset').value]);$('source').textContent='Example • quote unchanged';edit();};
   document.addEventListener('bcl:layout',ev=>{

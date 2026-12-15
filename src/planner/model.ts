@@ -164,11 +164,17 @@ export type Rate = number | null;
 type Edge = {
   family: string; style: string; unit: string; rate: Rate;
   gate: string; width: number; gateRate: Rate;
+  // Distance from the start of this edge to the gate opening, centred when omitted.
+  offset?: number;
 };
 export type Area = {
   kind: string; name: string; colour: string; note: string; finish: string;
   x: number; y: number; z: number; w: number; d: number; h: number;
   rise: number; angle: number; qty: number; edges: Edge[];
+  railSide?: "near" | "far" | "both";
+  stairBasis?: "going" | "rake";
+  // A record of the measurement used to resolve integer going and rise.
+  pitch?: number;
 };
 export type Layout = { areas: Area[] };
 type Sale = {
@@ -212,7 +218,11 @@ export function priceLayout(layout: Layout, discount: number, tax: number): Snap
     for (const n of [a.x,a.y,a.z]) range(n,-500000,500000);
     for (const n of [a.w,a.h,a.d]) range(n,100,100000);
     range(a.rise,-20000,20000);
-    range(a.angle,-360,360);
+    check(Number.isFinite(a.angle) && Math.abs(a.angle) <= 360 && Math.abs(Math.round(a.angle*100)-a.angle*100)<1e-6);
+    if (a.railSide !== undefined) check(a.kind==="stairs" && ["near","far","both"].includes(a.railSide));
+    if (a.stairBasis !== undefined) check(a.kind==="stairs" && ["going","rake"].includes(a.stairBasis));
+    if (a.pitch !== undefined) check(a.kind==="stairs" && Number.isFinite(a.pitch) && a.pitch>=0 && a.pitch<90 &&
+      Math.abs(a.pitch - Math.atan2(Math.abs(a.rise),a.w)*180/Math.PI) <= 0.5);
     range(a.qty,1,999);
     const perimeter = a.kind === "deck" || a.kind === "pool";
     check(Array.isArray(a.edges) && a.edges.length === (perimeter ? 4 : 1));
@@ -228,17 +238,24 @@ export function priceLayout(layout: Layout, discount: number, tax: number): Snap
       const span = a.kind === "stairs" ? Math.round(Math.hypot(a.w, a.rise)) : (i%2 ? a.d : a.w);
       check(!e.gate ? e.gate === "" : catalogue.Gates.includes(e.gate) && e.width < span &&
         !grouped[a.kind] && a.kind !== "stairs" && !["Handrails","No product"].includes(e.family));
+      if (e.offset !== undefined) {
+        check(!!e.gate);
+        range(e.offset, 0, span - e.width);
+      }
       if (e.family === "No product") continue;
       const length = span - (e.gate ? e.width : 0);
       const units = a.kind === "extra" ? ["each","hour","job","m","m²"] :
         grouped[a.kind] ? ["each","job"] : ["m","m²","job"];
       check(units.includes(e.unit));
+      const factor = a.kind==="stairs" && a.railSide==="both" ? 2 : 1;
       const quantity = e.unit === "job" ? 1 : grouped[a.kind] ? a.qty :
-        e.unit === "m²" ? length * a.h / 1e6 : length / 1000;
+        e.unit === "m²" ? length * factor * a.h / 1e6 : length * factor / 1000;
       const position = a.name + (perimeter ? " / " + sideNames[i] : "");
       const size = a.kind === "cover" ? [a.w,a.d,a.h].join(" × ") + " mm" :
         a.kind === "extra" ? "" : length + " × " + a.h + " mm";
-      add([position,e.style,size,a.kind === "extra" ? "" : a.finish,a.note].filter(Boolean).join(" · "),e.unit,quantity,e.rate);
+      const stair = a.kind==="stairs" ? [a.w+" mm going",Math.abs(a.rise)+" mm "+(a.rise<0?"down":"up"),
+        (a.pitch ?? Math.atan2(Math.abs(a.rise),a.w)*180/Math.PI).toFixed(2)+"°",factor===2?"both sides":a.railSide==="far"?"far side":"near side"].join(" · ") : "";
+      add([position,e.style,size,stair,a.kind === "extra" ? "" : a.finish,a.note].filter(Boolean).join(" · "),e.unit,quantity,e.rate);
       if (e.gate) add(position + " · " + e.gate + " · " + e.width + " mm", "each",1,e.gateRate);
     }
   }

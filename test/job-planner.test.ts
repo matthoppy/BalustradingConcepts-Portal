@@ -93,6 +93,35 @@ function designer() {
         const page=$("detailPrint").innerHTML;window.onafterprint();
         return {page,iso,customer,zoom,active,side}
       },
+      alignmentJob(rise,railSide,angle=0){
+        const rail=Object.assign(make("run","Landing",113,239,927),{angle:14.75,w:4173,edges:[edge(0,"Ascot")]});
+        const stair=Object.assign(make("stairs","Steps",7800,-3400,173),{rise,railSide,angle,w:3200,d:1113});
+        areas=[rail,stair];active=1;side=0;iso=false;redraw();
+      },
+      snap(key){alignStair(key)},
+      pivot(){pivotStair()},
+      undo(){$("undo").onclick()},
+      delta(rail,end){
+        const a=areas[0],b=areas[1];
+        const p=world(a,end?a.w:0,0,0);
+        const q=world(b,b.rise>0?b.w:0,rail==="far"?b.d:0,Math.max(0,b.rise));
+        return q.map((x,i)=>Math.abs(p[i]-x))
+      },
+      drag(rail,end,altKey=false,cancel=false){
+        const scene=$("scene"),a=areas[0],b=areas[1],p=world(a,end?a.w:0,0),q=topPoints(b).find(t=>t.rail===rail).p;
+        const svg={getBoundingClientRect:()=>({width:1040,height:570})};
+        const target={closest:s=>s==="svg"?svg:{dataset:{area:"1"}}};
+        scene.setPointerCapture=()=>{};
+        const event={clientX:0,clientY:0,pointerId:1,target,button:0,altKey};
+        scene.onpointerdown(event);
+        event.clientX=(p[0]-q[0])*planScale+3;
+        event.clientY=(q[1]-p[1])*planScale+2;
+        scene.onpointermove(event);
+        const hint=$("hint").textContent;
+        if(cancel)scene.onpointercancel();else scene.onpointerup(event);
+        return hint
+      },
+      plan(){iso=false;redraw();return $("scene").innerHTML},
       pickets(){return infill(0,1,3200,3,false,false)},
       state(){return {areas}},
       quantities(){return lines().map(l=>l.q)},
@@ -126,6 +155,39 @@ describe("Job designer drawings",()=>{
     expect(ui.state().areas.at(-1)).toMatchObject({angle:-90,x:10000,y:6000});
     ui.edit("gate","Glass pool gate");ui.edit("offset",1300);ui.edit("width",1100);
     verify([10,6,6,9,6.4,2.9,1]);
+  });
+  it("aligns either end and either upper stair post in three dimensions without changing quantities",()=>{
+    for(const rise of [2000,-2000])for(const rail of ["near","far"])for(const end of [0,1]){
+      const {ui}=designer();
+      ui.alignmentJob(rise,rail,37.25);
+      const old=JSON.stringify(ui.state()),qty=ui.quantities();
+      expect(ui.drag(rail,end)).toContain("Release to align");
+      expect(Math.max(...ui.delta(rail,end))).toBeLessThan(0.71);
+      expect(ui.quantities()).toEqual(qty);
+      expect(priceLayout(ui.state(),0,.15).lines.map(l=>l.quantity)).toEqual(qty);
+      expect(ui.plan()).toContain("data-landing");
+      const printed=ui.print();
+      expect(printed.page).not.toMatch(/data-landing|undefined|NaN/);
+      ui.undo();
+      expect(JSON.stringify(ui.state())).toEqual(old);
+    }
+  });
+  it("pivots around the selected far top post and keeps it in place through pitch and width edits",()=>{
+    const {ui}=designer();ui.alignmentJob(2000,"both",90);
+    ui.snap("far-0-0-1");ui.pivot();
+    expect(ui.state().areas[1].angle).toBe(-180);
+    for(const [key,value] of [["pitch",28],["d",1200],["measured",3020],["angle",22.5],["direction","Down"]]){
+      ui.edit(key,value);
+      expect(Math.max(...ui.delta("far",1))).toBeLessThan(.71);
+    }
+  });
+  it("supports cancelling and deliberately placing stairs beside a landing without snapping",()=>{
+    const {ui}=designer();ui.alignmentJob(-1500,"near");
+    const old=JSON.stringify(ui.state());
+    ui.drag("near",1,false,true);
+    expect(JSON.stringify(ui.state())).toEqual(old);
+    expect(ui.drag("near",1,true)).not.toContain("Release to align");
+    expect(ui.state().areas[1].z).toBe(173);
   });
   it("prints the selected stair and returns to the previous view",()=>{
     const {ui}=designer();

@@ -89,6 +89,10 @@ function designer() {
   const driver=new Function("window","document",script+`
     return {
       terrace(){areas=terrace();active=6;side=0;redraw();elevation(true)},
+      print(){iso=false;zoom=1.25;printEdge="6-0";window.onbeforeprint();
+        const page=$("detailPrint").innerHTML;window.onafterprint();
+        return {page,iso,customer,zoom,active,side}
+      },
       pickets(){return infill(0,1,3200,3,false,false)},
       state(){return {areas}},
       quantities(){return lines().map(l=>l.q)},
@@ -122,6 +126,15 @@ describe("Job designer drawings",()=>{
     expect(ui.state().areas.at(-1)).toMatchObject({angle:-90,x:10000,y:6000});
     ui.edit("gate","Glass pool gate");ui.edit("offset",1300);ui.edit("width",1100);
     verify([10,6,6,9,6.4,2.9,1]);
+  });
+  it("prints the selected stair and returns to the previous view",()=>{
+    const {ui}=designer();
+    ui.terrace();
+    const printed=ui.print();
+    expect(printed).toMatchObject({iso:false,customer:false,zoom:1.25,active:6,side:0});
+    expect(printed.page).toContain("3,774 on slope");
+    expect(printed.page).toContain("Site plan");
+    expect(printed.page).not.toMatch(/Add price|Rate ex GST|undefined/);
   });
   it("shows the selected cover dimensions in the elevation",()=>{
     const {ui,nodes}=designer();

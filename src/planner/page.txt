@@ -90,6 +90,8 @@ nav{grid-column:1/-1;flex-direction:row;align-items:center;border:0;border-botto
 #tableWrap .between{flex-wrap:wrap}td:last-child{text-align:left}#tableWrap thead{display:none}#tableWrap tr{display:grid;grid-template-columns:1fr auto;gap:4px;border-bottom:1px solid var(--line);padding:12px 0}#tableWrap td{border:0;padding:0;font-size:14px}#tableWrap td:nth-child(1){grid-column:1/-1;font-weight:600}#tableWrap td:nth-child(2){grid-column:1/2}#tableWrap td:nth-child(3){grid-row:2;grid-column:2}#tableWrap td:nth-child(4){margin-top:7px}#tableWrap td:nth-child(5){align-self:center}#tableWrap table,#tableWrap tbody{display:block}
 #addbar button{font-size:14px;padding:8px;gap:6px}dialog{padding:15px}}
 @media screen and (max-width:440px){.tools button .icon{display:none}#hint{max-width:53%}#actions button{padding:8px 5px}#actions{gap:4px}#add,#quoteTab,#undo{padding:7px 8px}header img{width:112px}}
+#detailPrint{display:none}#printOptions p,#printOptions label{display:block;margin:16px 0}
+#printOptions .row{flex-wrap:wrap}
 @page{size:A4 portrait;margin:5mm 12mm}
 @media print{
 body{background:white;padding:7mm 0;font-size:10pt;print-color-adjust:exact;-webkit-print-color-adjust:exact}
@@ -98,6 +100,12 @@ header{padding:10px 0;border-top:3px solid var(--blue)}.noPrint,aside,nav,.tools
 #scene,.customer #scene{flex:none;height:112mm;min-height:0;background:white}
 .stage,.customer .stage{margin:0;padding:0;border:0}
 #tableWrap,.customer #tableWrap{margin:0;padding:8px 0;border:0;overflow:visible;display:block!important}
+#detailPrint:not(:empty){display:block;break-before:page;padding-top:5mm}
+#detailPrint header{padding:8px 0}#detailPrint h1{font-size:17pt}
+.sheetLabel,.printTags{display:flex;align-items:baseline;justify-content:space-between;gap:4mm;margin:5mm 0 3mm;color:#486376}
+.sheetLabel h2{font-size:13pt;color:var(--ink);overflow-wrap:anywhere}.sheetLabel span{white-space:nowrap}
+.printPlan svg,.printElevation svg{display:block;background:#f6f9fb;height:89mm;width:100%}.printElevation svg{height:73mm}
+.printTags{flex-wrap:wrap;justify-content:flex-start;gap:2mm 6mm;font-size:9pt}.printTags strong{display:block;font-size:10pt;color:var(--ink)}
 #tableWrap h2{font-size:13pt}.note{break-inside:avoid}#tableWrap .row{break-after:avoid}#tableWrap table{margin:7px 0;font-size:9.5pt}tr{break-inside:avoid}td,th{padding:7px 6px}small,.note,th{font-size:9pt}
 }
 </style></head><body>
@@ -122,6 +130,11 @@ header{padding:10px 0;border-top:3px solid var(--blue)}.noPrint,aside,nav,.tools
 <table><thead><tr><th>Area</th><th>Product or service</th><th>Quantity</th><th class="private">Rate ex GST</th><th class="private">Sell ex GST</th></tr></thead><tbody id="lines"></tbody></table>
 <div id="priceNote" class="private"></div>
 <p class="note" id="foot"></p></section>
+<div id="detailPrint"></div>
+<dialog id="printOptions" aria-labelledby="printTitle"><div class="row between"><h2 id="printTitle">Print customer layout</h2><button id="printClose">Close</button></div>
+<p class="muted">Include the 3D layout and scope, then a separate plan with one elevation. Prices stay private.</p>
+<label>Elevation on the extra sheet<select id="pickEdge"></select></label>
+<div class="row"><button id="printTwo" class="primary">Print with details</button><button id="printOne">Print this view only</button></div></dialog>
 <dialog id="detail" aria-labelledby="detailTitle"><div class="row between"><div><div id="detailNo" class="kicker"></div><h2 id="detailTitle"></h2></div><button id="closeDetail">Close</button></div><div id="drawing"></div><div id="detailData"></div><p class="note">Indicative elevation for quoting. Spacing, fittings and site measurements require confirmation.</p></dialog>
 <dialog id="picker"><div class="row between"><h2>Add to layout</h2><button id="closeAdd" aria-label="Close">Close</button></div>
 <div id="addbar"></div>
@@ -866,8 +879,48 @@ $('undo').onclick=()=>{if(historyList.length){[areas,active,side]=JSON.parse(his
 $('iso').onclick=()=>{iso=true;redraw()};$('plan').onclick=()=>{iso=false;zoom=1;redraw()};$('rotate').onclick=()=>{azimuth=(azimuth+90)%360;redraw()};
 $('focus').onclick=()=>{focusOnly=!focusOnly;zoom=1;redraw()};
 $('preview').onclick=()=>{customer=!customer;zoom=1;redraw()};
-let previous=false,wasZoom=1,showedDim=true;
-window.onbeforeprint=()=>{previous=customer;wasZoom=zoom;showedDim=dimensions;zoom=1;dimensions=true;customer=true;redraw()};window.onafterprint=()=>{customer=previous;zoom=wasZoom;dimensions=showedDim;redraw()};$('print').onclick=()=>window.print();
+let previous=false,wasZoom=1,showedDim=true,wasIso=true,printEdge=null;
+function preparePrint(){
+  const choices=areas.flatMap((a,i)=>a.edges.map((e,j)=>{
+    if(a.kind==='extra'||e.family==='No product')return '';
+    const tag=codeFor(i)+'  '+a.name+(a.edges.length>1?' / '+sideNames[j]:'')+' · '+e.style;
+    return '<option value="'+i+'-'+j+'" '+(active===i&&side===j?'selected':'')+'>'+esc(tag)+'</option>';
+  })).join('');
+  if(!choices){window.print();return}
+  $('pickEdge').innerHTML=choices;
+  $('printOne').textContent=iso?'Print 3D view only':'Print plan only';
+  $('printOptions').showModal()
+}
+function detailSheet(edge){
+  const [i,j]=edge.split('-').map(Number),a=areas[i];
+  if(!a||!a.edges[j]||a.edges[j].family==='No product'||a.kind==='extra')return '';
+  const old=[active,side,iso];
+  try{
+    active=i;side=j;iso=false;elevation(true);
+    const plan=view().replace(/<defs>[\s\S]*?<\/defs>/,'');
+    const title=codeFor(i)+'   '+a.name+(a.edges.length>1?' / '+sideNames[j]:'')+' · '+a.edges[j].style;
+    return '<header><img src="/brand/logo.png" alt="Balustrading Concepts"><div><h1>Plan and elevation</h1><p class="muted">'+esc(cfg.label)+'</p></div></header>'+
+      '<div class="sheetLabel"><h2>Site plan</h2><span>Top view · Dimensions in mm</span></div><div class="printPlan">'+plan+'</div>'+
+      '<div class="sheetLabel"><h2>'+esc(title)+'</h2><span>Elevation</span></div><div class="printElevation">'+$('drawing').innerHTML+'</div>'+
+      '<div class="printTags">'+$('detailData').innerHTML+'</div>'+
+      '<p class="note">Indicative layout for quoting. Verify site dimensions, spacing and fittings before ordering.</p>';
+  }finally{[active,side,iso]=old}
+}
+window.onbeforeprint=()=>{
+  previous=customer;wasZoom=zoom;showedDim=dimensions;wasIso=iso;
+  zoom=1;dimensions=true;customer=true;
+  if(printEdge)iso=true;
+  redraw();
+  $('detailPrint').innerHTML=printEdge?detailSheet(printEdge):''
+};
+window.onafterprint=()=>{
+  customer=previous;iso=wasIso;zoom=wasZoom;dimensions=showedDim;
+  printEdge=null;$('detailPrint').innerHTML='';redraw()
+};
+$('print').onclick=preparePrint;
+$('printClose').onclick=()=>$('printOptions').close();
+$('printOne').onclick=()=>{$('printOptions').close();printEdge=null;window.print()};
+$('printTwo').onclick=()=>{$('printOptions').close();printEdge=$('pickEdge').value;window.print()};
 $('save').onclick=async()=>{
   if(!cfg.edit||saving)return;
   const sent=JSON.stringify(areas);saving=true;redraw();$('notice').textContent='';

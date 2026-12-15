@@ -1154,8 +1154,8 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
         ? (designBlocked(ctx, c.get("user")) ? "" : `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/unlock"><button class="quiet" type="submit">Unlock design</button></form>`)
         : `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/lock"><button class="quiet" type="submit" title="Only you (or an admin) can change it until you unlock it">Lock design</button></form>`}
       ${canIssue && (ctx.version.status === "draft" || ctx.version.status === "sent") ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/accept"><button type="submit">Accept</button></form>` : ""}
-      ${canInvoice && canIssue ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="invoice"><button class="quiet" type="submit">Draft Xero invoice</button></form>
-      <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="deposit"><button class="quiet" type="submit">Deposit invoice</button></form>` : ""}
+      ${canInvoice ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="invoice"><button class="quiet" type="submit" ${canIssue ? "" : "disabled"}>Draft Xero invoice</button></form>
+      <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="deposit"><button class="quiet" type="submit" ${canIssue ? "" : "disabled"}>Deposit invoice</button></form>` : ""}
       ${ready ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/po"><button class="quiet" type="submit">Purchase order</button></form>` : ""}
     </p>
     ${ready ? quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status) : ""}

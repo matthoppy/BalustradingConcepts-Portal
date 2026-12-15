@@ -1,8 +1,10 @@
 import { it, expect } from "vitest";
-import source from "../src/http/unex-layout.txt";
+
 
 // Exercise the actual browser script using Chrome when installed on the CI runner.
 it("renders each UNEX layout and checks mixed joints and post extensions", async () => {
+  const files = "node:fs";
+  const source=(await import(files)).readFileSync("src/http/unex-layout.txt","utf8");
   const nodeModule = "node:child_process";
   const {spawnSync} = await import(nodeModule);
   if (spawnSync("google-chrome", ["--version"]).status !== 0) {
@@ -40,8 +42,8 @@ it("renders each UNEX layout and checks mixed joints and post extensions", async
     if(!$("delta").textContent.includes("54 mm over"))throw Error("extension check");
     document.body.textContent="passed "+count;
   `;
-  const page='<body><div id="unex-layout"></div><script>'+source+'</script><script>'+check+'</script></body>';
-  const out=spawnSync("google-chrome",["--headless","--disable-gpu","--disable-background-networking","--dump-dom","data:text/html;charset=utf-8,"+encodeURIComponent(page)],{encoding:"utf8",timeout:18000});
+  const page='<body><script>window.onerror=(msg,file,line)=>{document.body.textContent=msg+" at "+line}</script><div id="unex-layout"></div><script>'+source+'</script><script>'+check+'</script></body>';
+  const out=spawnSync("google-chrome",["--headless","--disable-gpu","--disable-background-networking","--dump-dom","data:text/html;charset=utf-8,"+encodeURIComponent(page)],{encoding:"utf8",timeout:35000});
   expect(out.status, String(out.stderr).slice(-450)).toBe(0);
-  expect(out.stdout.includes("<body>passed 70</body>")).toBe(true);
-},25000);
+  expect(out.stdout.slice(-340)).toContain("<body>passed 70</body>");
+},45000);

@@ -1,19 +1,9 @@
-import { design as workshopDesign } from "./designer/engine";
-import { getSystem as workshopSystem } from "./designer/catalogue";
-import { profileImages } from "./http/section-assets";
-import { workshopSheet } from "./http/workshop";
-import { WORKSHOP_CSS } from "./http/workshop-style";
-import { reportVersion, designCheck, measureAction, missingDesign } from "./http/quote-review";
+import * as mail from "./http/mail-review";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { optimiseCuts } from "./cutting";
 import { applyBarrier } from "./designer/checks";
-import { applyStyleDefaults } from "./designer/form";
-import { render3d, renderElevation, renderPlan } from "./designer/svg";
-import orbitJs from "./http/orbit-draw.txt";
 import { dashboardHtml, aucklandToday } from "./http/dashboard";
-import { assignedToJob, createSnag, finishVisit, resolveSnag, saveFieldFile, scheduleReturn, snagList, todayHtml, SNAG_CATEGORIES } from "./http/field";
-import { jobsPage, moveJobStage } from "./http/pipeline";
 import {
   bookingDetail,
   bookingFormHtml,
@@ -26,6 +16,8 @@ import {
   jobChoices,
   kindMeta,
   moveBooking,
+  myBookings,
+  myScheduleHtml,
   resolveJobNumber,
   readBookingForm,
   saveBooking,
@@ -52,18 +44,16 @@ import {
   type SessionUser,
 } from "./http/auth";
 import {
-  buildLookup,
   designItem,
   loadSettings,
-  markupsOf,
   loadSystem,
   parseDesignForm,
   priceDesign,
   resolveDiscount,
   type SettingsRow,
 } from "./http/calc";
-import { many, manyOrEmpty, nextNumber, one, run } from "./http/db";
-import { esc, JOB_STATUSES, money, nzWhen, page, statusLabel, statusPill } from "./http/html";
+import { many, nextNumber, one, run } from "./http/db";
+import { esc, JOB_STATUSES, money, page, statusLabel } from "./http/html";
 import {
   contactsHtml,
   customerFieldsFromBody,
@@ -82,13 +72,7 @@ import {
   type JobTypeOption,
 } from "./http/jobs";
 import { can, parsePermissions, permissionsFromForm, permissionsJson, PERMISSIONS, type PermissionKey } from "./http/permissions";
-import { createLead, leadAuthorised, leadRateLimited, leadTooLarge, readLead } from "./http/leads";
-import { cutGroups, cutListHtml, CUTLIST_CSS } from "./http/cutlist";
-import { setupSheet } from "./http/jig-sheet";
-import { designerView, printBar, quoteLinks } from "./http/views";
-import { fencePage, parseFenceQuery } from "./http/fence";
-import { designFence, FENCE_SUPPLY_MARKUP } from "./fence/engine";
-import { priceBom } from "./pricing";
+import { designerView, quoteLinks } from "./http/views";
 import type { BarrierRule, DesignInput, DesignResult } from "./designer/types";
 import type { PricedQuote } from "./pricing";
 import { buildXeroInvoice, depositLines, quoteLines, xeroAuthorizeUrl } from "./xero";
@@ -99,8 +83,7 @@ export const app = new Hono<AppVars>();
 
 app.use("*", async (c, next) => {
   if (!hostAllowed(c.req.url, c.env)) return c.text("This host is not allowed.", 421);
-  // The public site posts leads from its own host. Every other route still requires a matching Origin.
-  if (c.req.path !== "/api/leads" && !originAllowed(c.req.url, c.req.header("origin"), c.env)) return c.text("This origin is not allowed.", 403);
+  if (!originAllowed(c.req.url, c.req.header("origin"), c.env)) return c.text("This origin is not allowed.", 403);
   await next();
 });
 
@@ -127,27 +110,6 @@ function pngBytes(encoded: string): Response {
 app.get("/favicon.ico", () => pngBytes(FAVICON_PNG));
 app.get("/brand/logo.png", () => pngBytes(LOGO_PNG));
 
-app.post("/api/leads", async (c) => {
-  if (!c.env.LEAD_INTAKE_TOKEN?.trim()) {
-    console.error("LEAD_INTAKE_TOKEN is not set");
-    return c.json({ error: "Unauthorized" }, 401);
-  }
-  if (await leadRateLimited(c.env.DB, clientIp(c))) return c.json({ error: "Too many requests" }, 429);
-  if (!leadAuthorised(c.req.header("x-lead-token"), c.env.LEAD_INTAKE_TOKEN)) return c.json({ error: "Unauthorized" }, 401);
-  const raw = await c.req.text();
-  if (leadTooLarge(raw)) return c.json({ error: "Too large" }, 413);
-  let body: unknown;
-  try {
-    body = JSON.parse(raw);
-  } catch {
-    return c.json({ error: "Invalid JSON" }, 400);
-  }
-  const lead = readLead(body);
-  if (!lead) return c.json({ error: "A name and an email or phone are required." }, 400);
-  const id = await createLead(c.env.DB, lead);
-  return c.json({ id }, 201);
-});
-
 app.use("/app/*", async (c, next) => {
   if (c.req.path === "/app/login" || c.req.path === "/app/logout") return next();
   const secret = sessionSecret(c.env);
@@ -162,25 +124,7 @@ app.use("/app/*", async (c, next) => {
   );
   if (!row) return c.redirect("/app/login");
   const admin = row.built_in === "admin";
-  c.set("user", {
-    id: row.id,
-    email: row.email,
-    name: row.name,
-    role: row.role_name,
-    admin,
-    installer: row.built_in === "installer",
-    permissions: parsePermissions(row.permissions, admin),
-  });
-  await next();
-});
-
-app.use("/app/*", async (c, next) => {
-  if (c.req.path === "/app/login" || c.req.path === "/app/logout") return next();
-  const user = c.get("user");
-  if (!user?.installer) return next();
-  const path = c.req.path;
-  if (/^\/app\/(customers|pricebook|systems|settings|staff|reports|orders|designer)/.test(path)) return c.text("Not allowed", 403);
-  if (path === "/app/jobs/new" || path.includes("/quotes")) return c.text("Not allowed", 403);
+  c.set("user", { id: row.id, email: row.email, name: row.name, role: row.role_name, admin, permissions: parsePermissions(row.permissions, admin) });
   await next();
 });
 
@@ -265,21 +209,7 @@ async function storeUploads(env: Env, jobId: number, files: File[]): Promise<str
   return null;
 }
 
-async function storeFieldPhotos(env: Env, jobId: number, files: File[], kind: string, snagId: number | null, bookingId: number | null): Promise<string | null> {
-  const accepted = files.filter((file) => file.size > 0 && file.size <= MAX_UPLOAD_BYTES && file.type.startsWith("image/")).slice(0, MAX_UPLOADS);
-  if (!accepted.length) return null;
-  if (!env.FILES) return "The note was saved. File storage is not connected, so the photos were not kept.";
-  for (const file of accepted) {
-    const safe = file.name.replace(/[^\w.\-]+/g, "_").slice(0, 80) || "photo";
-    const key = `jobs/${jobId}/${crypto.randomUUID()}-${safe}`;
-    await env.FILES.put(key, await file.arrayBuffer(), { httpMetadata: { contentType: file.type } });
-    await saveFieldFile(env.DB, { jobId, key, name: file.name, type: file.type, size: file.size, kind, snagId, bookingId });
-  }
-  return null;
-}
-
 async function saveJobRequest(c: Context<AppVars>, jobId: number | null): Promise<Response> {
-  if (c.get("user").installer) return c.text("Not allowed", 403);
   const { fields, files } = await formParts(c);
   const types = await jobTypes(c.env.DB);
   const parsed = parseJobForm(fields, types);
@@ -496,137 +426,64 @@ app.post("/invite/:token", async (c) => {
   return c.redirect(go("/app/login", "Password saved. Sign in with your email."));
 });
 
-// Read-only review snapshot. Never creates an approved run or modifies the quote.
-app.get("/app/workshop/suntory", (c) => {
-  if (c.get("user").installer) return c.text("Not allowed", 403);
-  const sample: DesignInput = {
-  wallEnds: 0, gapMm: 115, plaMm: 200, glassLaminated: false, glassInterlayer: "none", finishGroup: "PC1", occupancy: "housing",
-  childrenPresent: true, edgework: "flat polish", posts: 3, glassCode: "", glassThicknessMm: 0,
-  heightMm: 950, heightDatum: "cap", baseAbovePitchMm: 70, fixing: "top", substrate: "timber", capProfile: "VRE", postProfile: "VPH2",
-  colourName: "Black", startEnd: "post", finishEnd: "edge", plateClearanceMm: 0,
-  sections: [
-    { lengthMm: 275, lengthKind: "horizontal", pitchDeg: 0, transitionAfter: "mitre", measure: "centres" },
-    { lengthMm: 4535, lengthKind: "slope", pitchDeg: -37.5, measure: "centres" },
-  ],
-};
-  const sheet = workshopSheet(workshopDesign(workshopSystem("ascot")!, sample), "Suntory · V6-13094 · Review");
-  return html(c, "Suntory stair", `<style>${WORKSHOP_CSS}</style>
-    <p class="noprint">Suntory stair · Review example with black finish. Separate from the saved job.</p>
-    ${printBar("cutting list")}${sheet}`);
-});
-
-app.get("/app/workshop/profile/:code", (c) => {
-  const code = c.req.param("code");
-  return Object.prototype.hasOwnProperty.call(profileImages,code) ? pngBytes(profileImages[code]!) : c.notFound();
-});
-
 app.get("/app", async (c) => {
   return html(c, "Dashboard", await dashboardHtml(c.env.DB, c.get("user"), aucklandToday()));
 });
 
-app.get("/app/reports", async (c) => {
-  return html(c, "Reports", await dashboardHtml(c.env.DB, c.get("user"), aucklandToday()));
+app.use("/app/email-review", async (c,next)=>deny(c,"financials") ?? next());
+app.use("/app/email-review/*", async (c,next)=>deny(c,"financials") ?? next());
+app.get("/app/email-review",async c=>html(c,"Email review",await mail.queue(c.env.DB,aucklandToday())));
+app.post("/app/email-review/match",async c=>{
+  const summary=(await formOf(c)).summary?.trim();
+  if(!summary || summary.length>700) return c.text("Check the summary.",400);
+  return html(c,"Check the match",mail.choose(summary,await mail.candidates(c.env.DB)));
 });
-
-app.get("/app/designer", async (c) => {
-  const rows = await many<{ id: number; number: string; title: string; version_id: number | null }>(
-    c.env.DB,
-    `SELECT j.id, j.number, j.title,
-            ${reportVersion} AS version_id
-     FROM jobs j ORDER BY j.updated_at DESC LIMIT 12`,
-  );
-  const systems = `<p>${can(c.get("user"), "pricing_rules") ? `<a class="button ghost" href="/app/systems">System rules</a> ` : ""}<a class="button ghost" href="/app/fencing">Fence calculator</a></p>`;
-  return html(
-    c,
-    "Designer",
-    `<h1>Designer</h1>
-    <p class="muted">Open a job to draw a run. Prices stay on the quote, and costs stay with the costs permission.</p>
-    ${systems}
-    <ul>${rows.map((row) => `<li><a href="${row.version_id ? `/app/jobs/${row.id}/quotes/${row.version_id}` : `/app/jobs/${row.id}`}">${esc(row.number)}</a> ${esc(row.title)}</li>`).join("") || "<li class='muted'>No jobs yet.</li>"}</ul>`,
-  );
+app.post("/app/email-review/add",async c=>{
+  const b=await formOf(c);
+  const summary=b.summary?.trim(), action=b.action?.trim();
+  if(!summary || summary.length>700 || !action || action.length>240 || (b.due && !/^\d{4}-\d{2}-\d{2}$/.test(b.due))) return c.text("Check the review fields.",400);
+  const job=mail.matches(summary,await mail.candidates(c.env.DB)).find(j=>String(j.id)===b.job);
+  if(!job && b.job!=="0") return c.text("Check the selected job.",400);
+  await run(c.env.DB,"INSERT OR IGNORE INTO mail_reviews(job_id,original_status,summary,follow_up,due,submitted_by) VALUES (?,?,?,?,?,?)",job?.id??null,job?.status??null,summary,action,b.due||null,c.get("user").name);
+  return c.redirect("/app/email-review",303);
 });
-
-app.get("/app/fencing", async (c) => {
-  const q = c.req.query();
-  const input = parseFenceQuery(q);
-  if (!input.runs.length) return html(c, "Fence calculator", fencePage(q, input, null, null, false));
-  const result = designFence(input);
-  const [lookup, settings] = await Promise.all([buildLookup(c.env.DB), loadSettings(c.env.DB)]);
-  const priced = result.lines.length ? priceBom(result.lines, lookup, { ...markupsOf(settings), hardware: FENCE_SUPPLY_MARKUP }, 0, "PC1") : null;
-  return html(c, "Fence calculator", fencePage(q, input, result, priced, can(c.get("user"), "costs")));
-});
-
-app.get("/app/orders", async (c) => {
-  const pos = await many<{ id: number; number: string; title: string; po_number: string }>(
-    c.env.DB,
-    `SELECT j.id, j.number, j.title, po.number AS po_number FROM purchase_orders po JOIN jobs j ON j.id = po.job_id WHERE po.status = 'draft' ORDER BY po.id DESC LIMIT 40`,
-  );
-  const glass = await many<{ id: number; number: string; title: string }>(
-    c.env.DB,
-    `SELECT DISTINCT j.id, j.number, j.title FROM jobs j
-     WHERE j.status IN ('accepted', 'deposit_paid', 'in_production')
-       AND ((j.glass_spec IS NOT NULL AND trim(j.glass_spec) != '')
-         OR EXISTS (SELECT 1 FROM quotes q JOIN quote_versions v ON v.quote_id = q.id JOIN quote_items i ON i.version_id = v.id JOIN systems s ON s.code = i.system_code AND s.uses_glass = 1 WHERE q.job_id = j.id))
-     ORDER BY j.number LIMIT 40`,
-  );
-  return html(
-    c,
-    "Orders",
-    `<h1>Orders</h1>
-    <h2>Draft purchase orders</h2>
-    ${pos.length ? `<ul>${pos.map((row) => `<li><a href="/app/jobs/${row.id}">${esc(row.number)}</a> ${esc(row.po_number)} ${esc(row.title)}</li>`).join("")}</ul>` : `<div class="empty"><strong>No draft orders</strong><p>Purchase orders appear here while they are still drafts.</p></div>`}
-    <h2>Waiting on glass</h2>
-    ${glass.length ? `<ul>${glass.map((row) => `<li><a href="/app/jobs/${row.id}">${esc(row.number)}</a> ${esc(row.title)}</li>`).join("")}</ul>` : `<p class="muted">Nothing is waiting on glass.</p>`}`,
-  );
-});
-
-app.get("/app/search", async (c) => {
-  const q = (c.req.query("q") || "").trim();
-  const user = c.get("user");
-  if (q.length < 2) return html(c, "Search", `<h1>Search</h1><p class="muted">Type at least two characters.</p>`);
-  const like = `%${q.replaceAll("%", "")}%`;
-  const assigned = user.installer
-    ? `AND EXISTS (SELECT 1 FROM schedule_bookings b JOIN schedule_assignees a ON a.booking_id = b.id WHERE b.job_id = j.id AND a.staff_id = ?)`
-    : "";
-  const jobBinds = user.installer ? [like, like, like, user.id] : [like, like, like];
-  const jobs = await many<{ id: number; number: string; title: string }>(
-    c.env.DB,
-    `SELECT j.id, j.number, j.title FROM jobs j
-     WHERE (j.number LIKE ? OR j.title LIKE ? OR EXISTS (SELECT 1 FROM job_parties p WHERE p.job_id = j.id AND p.address LIKE ?))
-     ${assigned} ORDER BY j.updated_at DESC LIMIT 20`,
-    ...jobBinds,
-  );
-  const customers = user.installer
-    ? []
-    : await many<{ id: number; name: string; address: string | null }>(
-        c.env.DB,
-        "SELECT id, name, address FROM customers WHERE name LIKE ? OR code LIKE ? OR address LIKE ? OR email LIKE ? ORDER BY name LIMIT 20",
-        like,
-        like,
-        like,
-        like,
-      );
-  return html(
-    c,
-    "Search",
-    `<h1>Search</h1>
-    <h2>Jobs</h2>
-    ${jobs.length ? `<ul>${jobs.map((job) => `<li><a href="/app/jobs/${job.id}">${esc(job.number)}</a> ${esc(job.title)}</li>`).join("")}</ul>` : `<p class="muted">No jobs.</p>`}
-    ${user.installer ? "" : `<h2>Customers</h2>${customers.length ? `<ul>${customers.map((row) => `<li><a href="/app/customers/${row.id}">${esc(row.name)}</a> ${esc(row.address ?? "")}</li>`).join("")}</ul>` : `<p class="muted">No customers.</p>`}`}`,
-  );
+app.post("/app/email-review/:id/decide",async c=>{
+  const id=Number(c.req.param("id"));
+  const r=await one<{summary:string;original_status:string;job_id:number|null}>(c.env.DB,"SELECT summary,original_status,job_id FROM mail_reviews WHERE id=? AND decision IS NULL",id);
+  if(!r) return c.text("Already reviewed or unavailable.",409);
+  const d=(await formOf(c)).decision;
+  if(!d || (d!=="dismiss" && (!r.job_id || (d!=="note" && d!==mail.suggestion(r.summary,r.original_status))))) return c.text("Invalid decision.",400);
+  const result=await c.env.DB.prepare("UPDATE mail_reviews SET decision=?, reviewed_by=?, reviewed_at=CURRENT_TIMESTAMP WHERE id=? AND decision IS NULL AND (? IN ('note','dismiss') OR original_status=(SELECT status FROM jobs WHERE id=mail_reviews.job_id))").bind(d,c.get("user").name,id,d).run();
+  if(!result.meta.changes) return c.text("Job or review changed. Reload the queue.",409);
+  return c.redirect("/app/email-review",303);
 });
 
 app.get("/app/jobs", async (c) => {
-  return html(c, "Jobs", await jobsPage(c.env.DB, c.get("user"), new URL(c.req.url).searchParams));
-});
-
-app.post("/app/jobs/:id/stage", async (c) => {
-  const user = c.get("user");
-  if (user.installer) return c.text("Not allowed", 403);
-  const body = await formOf(c);
-  const problem = await moveJobStage(c.env.DB, Number(c.req.param("id")), body.status || "", user.name);
-  if (problem) return c.text(problem, 400);
-  return c.body("ok");
+  const jobs = await many<{ id: number; number: string; title: string; status: string; customer: string }>(
+    c.env.DB,
+    `SELECT j.id, j.number, j.title, j.status, c.name AS customer
+     FROM jobs j JOIN customers c ON c.id = j.customer_id
+     ORDER BY j.updated_at DESC LIMIT 40`,
+  );
+  const counts = await many<{ status: string; n: number }>(c.env.DB, "SELECT status, COUNT(*) AS n FROM jobs GROUP BY status");
+  return html(
+    c,
+    "Jobs",
+    `<h1>Jobs</h1>
+    <p class="row">${JOB_STATUSES.map((status) => {
+      const n = counts.find((row) => row.status === status)?.n ?? 0;
+      return `<a class="status" href="/app/jobs?status=${status}">${esc(statusLabel(status))} ${n}</a>`;
+    }).join("")}</p>
+    <p class="noprint"><a class="button" href="/app/jobs/new">New job</a> ${can(c.get("user"),"financials") ? '<a class="button" href="/app/email-review">Email review</a>' : ""}</p>
+    <table><thead><tr><th>Job</th><th>Customer</th><th>Title</th><th>Status</th></tr></thead>
+    <tbody>${jobs
+      .filter((job) => !c.req.query("status") || job.status === c.req.query("status"))
+      .map(
+        (job) =>
+          `<tr><td><a href="/app/jobs/${job.id}">${esc(job.number)}</a></td><td>${esc(job.customer)}</td><td>${esc(job.title)}</td><td>${esc(statusLabel(job.status))}</td></tr>`,
+      )
+      .join("")}</tbody></table>`,
+  );
 });
 
 async function bookingBody(c: { req: { parseBody: (options?: { all?: boolean }) => Promise<Record<string, string | File | Array<string | File>>> } }): Promise<Record<string, string | string[]>> {
@@ -640,16 +497,8 @@ async function bookingBody(c: { req: { parseBody: (options?: { all?: boolean }) 
 }
 
 app.get("/app/schedule/mine", async (c) => {
-  return html(c, "Today", await todayHtml(c.env.DB, c.get("user"), aucklandToday()));
-});
-
-app.post("/app/schedule/:id/complete", async (c) => {
-  const user = c.get("user");
-  const { fields, files } = await formParts(c);
-  const result = await finishVisit(c.env.DB, Number(c.req.param("id")), user.id, user.name, fields.note || "", files.length, Boolean(user.installer));
-  if ("error" in result) return c.redirect(go("/app/schedule/mine", result.error));
-  const photoNote = await storeFieldPhotos(c.env, result.jobId, files, "completion", null, Number(c.req.param("id")));
-  return c.redirect(go(`/app/jobs/${result.jobId}`, photoNote || "Visit marked complete."));
+  const rows = await myBookings(c.env.DB, c.get("user").id, aucklandToday());
+  return html(c, "My schedule", myScheduleHtml(rows));
 });
 
 app.get("/app/schedule/new", async (c) => {
@@ -716,16 +565,13 @@ app.post("/app/schedule/:id", async (c) => {
 });
 
 app.get("/app/schedule", async (c) => {
-  const user = c.get("user");
   const requested = c.req.query("view");
   const view = requested === "day" || requested === "month" ? requested : "week";
   const anchor = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query("date") || "") ? c.req.query("date")! : aucklandToday();
   const range = viewRange(view, anchor);
-  const people = user.installer ? [] : await staffChoices(c.env.DB);
-  const staffId = user.installer ? user.id : Number(c.req.query("staff") || 0) || 0;
-  const token = await ensureCalendarToken(c.env.DB, user.id);
-  const rows = await bookingsBetween(c.env.DB, range.start, range.end, staffId);
-  return html(c, "Schedule", calendarHtml(rows, view, anchor, feedUrl(new URL(c.req.url).origin, token), people, staffId));
+  const token = await ensureCalendarToken(c.env.DB, c.get("user").id);
+  const rows = await bookingsBetween(c.env.DB, range.start, range.end);
+  return html(c, "Schedule", calendarHtml(rows, view, anchor, feedUrl(new URL(c.req.url).origin, token)));
 });
 
 app.get("/app/customers", async (c) => {
@@ -767,26 +613,7 @@ app.get("/app/customers/:id", async (c) => {
   if (!customer) return c.notFound();
   const contacts = await loadContacts(c.env.DB, customer.id);
   const staff = await staffOptions(c.env.DB);
-  const history = await many<{ id: number; number: string; title: string; status: string }>(
-    c.env.DB,
-    "SELECT id, number, title, status FROM jobs WHERE customer_id = ? ORDER BY updated_at DESC LIMIT 20",
-    customer.id,
-  );
-  const timeline = await many<{ created_at: string; note: string | null; actor_name: string | null; number: string }>(
-    c.env.DB,
-    `SELECT e.created_at, e.note, e.actor_name, j.number FROM job_events e JOIN jobs j ON j.id = e.job_id
-     WHERE j.customer_id = ? ORDER BY e.id DESC LIMIT 20`,
-    customer.id,
-  );
-  return html(
-    c,
-    customer.name,
-    `<h1>${esc(customer.name)}</h1>
-    <nav class="tabs"><a href="#details">Details</a><a href="#jobs">Jobs</a><a href="#notes">Notes</a></nav>
-    <section id="details">${customerFormHtml(`/app/customers/${customer.id}`, customer, staff)}${contactsHtml(customer.id, contacts)}</section>
-    <section id="jobs"><h2>Jobs</h2>${history.length ? `<ul>${history.map((job) => `<li><a href="/app/jobs/${job.id}">${esc(job.number)}</a> ${esc(job.title)} ${statusPill(job.status)}</li>`).join("")}</ul>` : `<div class="empty"><strong>No jobs yet</strong><p>Jobs for this customer will be listed here.</p></div>`}</section>
-    <section id="notes"><h2>Notes</h2>${customer.notes ? `<p>${esc(customer.notes)}</p>` : ""}${timeline.length ? `<ul>${timeline.map((event) => `<li>${esc(nzWhen(event.created_at))} · ${esc(event.number)} · ${esc(event.actor_name ?? "")} ${esc(event.note ?? "")}</li>`).join("")}</ul>` : `<p class="muted">No notes yet.</p>`}</section>`,
-  );
+  return html(c, customer.name, `<h1>${esc(customer.name)}</h1>${customerFormHtml(`/app/customers/${customer.id}`, customer, staff)}${contactsHtml(customer.id, contacts)}`);
 });
 
 app.post("/app/customers/:id", async (c) => {
@@ -853,55 +680,12 @@ app.get("/app/jobs/new", async (c) => renderJobForm(c, null, []));
 
 app.post("/app/jobs", async (c) => saveJobRequest(c, null));
 
-app.post("/app/jobs/:id/snags", async (c) => {
-  const user = c.get("user");
-  const jobId = Number(c.req.param("id"));
-  if (user.installer && !(await assignedToJob(c.env.DB, user.id, jobId))) return c.notFound();
-  const { fields, files } = await formParts(c);
-  const created = await createSnag(c.env.DB, {
-    jobId,
-    bookingId: Number(fields.booking_id) || null,
-    category: fields.category || "other",
-    severity: fields.severity || "normal",
-    description: fields.description || "",
-    staffId: user.id,
-    actor: user.name,
-  });
-  if ("error" in created) return c.redirect(go(`/app/jobs/${jobId}`, created.error));
-  const photoNote = await storeFieldPhotos(c.env, jobId, files, "snag", created.id, Number(fields.booking_id) || null);
-  return c.redirect(go(`/app/jobs/${jobId}`, photoNote || "Snag logged."));
-});
-
-app.post("/app/jobs/:id/snags/:snagId/resolve", async (c) => {
-  const user = c.get("user");
-  if (user.installer) return c.text("Not allowed", 403);
-  const jobId = Number(c.req.param("id"));
-  const body = await formOf(c);
-  const problem = await resolveSnag(c.env.DB, Number(c.req.param("snagId")), jobId, user.name, user.id, body.resolution || "");
-  return c.redirect(go(`/app/jobs/${jobId}`, problem || "Snag resolved."));
-});
-
-app.post("/app/jobs/:id/snags/:snagId/return", async (c) => {
-  const user = c.get("user");
-  const jobId = Number(c.req.param("id"));
-  if (user.installer && !(await assignedToJob(c.env.DB, user.id, jobId))) return c.notFound();
-  const body = await formOf(c);
-  const problem = await scheduleReturn(c.env.DB, Number(c.req.param("snagId")), jobId, user.name, user.id, {
-    date: body.date || "",
-    start: body.start || "",
-    end: body.end || "",
-    assignee: user.installer ? user.id : Number(body.assignee) || user.id,
-  });
-  return c.redirect(go(`/app/jobs/${jobId}`, problem || "Return visit booked."));
-});
-
 app.get("/app/jobs/:id", async (c) => {
   const job = await loadJob(c.env.DB, Number(c.req.param("id")));
   if (!job) return c.notFound();
-  if (c.get("user").installer && !(await assignedToJob(c.env.DB, c.get("user").id, job.id))) return c.notFound();
-  const quotes = await many<{ id: number; number: string; option_name: string | null; version_id: number; version_no: number; status: string; sell_total: number | null; locked_by_name: string | null }>(
+  const quotes = await many<{ id: number; number: string; version_id: number; version_no: number; status: string; sell_total: number | null }>(
     c.env.DB,
-    `SELECT q.id, q.number, q.option_name, v.id AS version_id, v.version_no, v.status, v.sell_total, v.locked_by_name
+    `SELECT q.id, q.number, v.id AS version_id, v.version_no, v.status, v.sell_total
      FROM quotes q JOIN quote_versions v ON v.quote_id = q.id
      WHERE q.job_id = ? ORDER BY q.id, v.version_no`,
     job.id,
@@ -912,80 +696,39 @@ app.get("/app/jobs/:id", async (c) => {
     job.id,
   );
   const files = await many<{ id: number; filename: string }>(c.env.DB, "SELECT id, filename FROM job_files WHERE job_id = ? ORDER BY id", job.id);
-  const bookings = await many<{ id: number; kind: string; starts_at: string; completed_at?: string | null; address: string | null }>(
+  const bookings = await many<{ id: number; kind: string; starts_at: string; address: string | null }>(
     c.env.DB,
-    "SELECT * FROM schedule_bookings WHERE job_id = ? ORDER BY starts_at",
+    "SELECT id, kind, starts_at, address FROM schedule_bookings WHERE job_id = ? ORDER BY starts_at",
     job.id,
   );
   const contacts = await loadContacts(c.env.DB, job.customer_id);
-  const user = c.get("user");
-  const seeMoney = can(user, "financials") && !user.installer;
-  const selected = await one<{ version_id: number | null }>(c.env.DB,
-    `SELECT ${reportVersion} AS version_id FROM jobs j WHERE j.id = ?`, job.id);
-  const latest = quotes.find((row) => row.version_id === selected?.version_id);
-  const measure = ["accepted", "deposit_paid"].includes(job.status)
-    ? measureAction(bookings.some((b) => b.kind === "measure" && b.completed_at),
-        bookings.some((b) => b.kind === "measure" && !b.completed_at && b.starts_at.slice(0, 10) >= aucklandToday())
-          || !!(job.measure_date && job.measure_date >= aucklandToday()), job.number.startsWith("V6-"))
-    : "";
-  const items = await many<{ description: string | null; system_code: string | null }>(
-    c.env.DB,
-    `SELECT i.description, i.system_code FROM quote_items i
-     JOIN quote_versions v ON v.id = i.version_id JOIN quotes q ON q.id = v.quote_id
-     WHERE v.id = ? ORDER BY i.sort_order, i.id LIMIT 40`,
-    latest?.version_id ?? -1,
-  );
-  const snags = await manyOrEmpty<{ id: number; job_id: number; number: string; category: string; severity: string; description: string; created_at: string; reported_name: string | null; status: string; resolution_note: string | null }>(
-    c.env.DB,
-    `SELECT s.id, s.job_id, j.number, s.category, s.severity, s.description, s.created_at, s.reported_name, s.status, s.resolution_note
-     FROM job_snags s JOIN jobs j ON j.id = s.job_id WHERE s.job_id = ? ORDER BY s.id DESC`,
-    job.id,
-  );
-  const orders = await many<{ id: number; number: string; status: string }>(c.env.DB, "SELECT id, number, status FROM purchase_orders WHERE job_id = ? ORDER BY id DESC", job.id);
-
-  const value = seeMoney && latest ? money(latest.sell_total) : "";
-  const header = `<header class="card"><p class="muted">${esc(job.number)}</p><h1>${esc(job.title)}</h1>
-    <p>${user.installer ? esc(job.customer) : `<a href="/app/customers/${job.customer_id}">${esc(job.customer)}</a>`} · ${statusPill(job.status)} · ${esc(job.job_type_name)}${value ? ` · ${value} incl GST` : ""}</p>
-    ${measure ? `<p><strong>${measure}</strong></p>` : ""}
-    ${latest?.status === "accepted" && !items.length ? `<div class="warn">${missingDesign}</div>` : ""}
-    <p class="row noprint">${user.installer ? "" : `<a class="button" href="/app/schedule/new?job=${job.id}">Book</a>`}${latest && !user.installer ? `<a class="button ghost" href="/app/jobs/${job.id}/quotes/${latest.version_id}">Open design</a>` : ""}</p></header>`;
-  const schedule = `<h2>Schedule</h2><ul>${bookings.map((booking) => `<li><a href="/app/schedule/${booking.id}">${esc(kindMeta(booking.kind).label)}</a> ${esc(nzWhen(booking.starts_at))} ${esc(booking.address ?? "")}</li>`).join("") || "<li class='muted'>No bookings yet</li>"}</ul>`;
-  const view3d = latest ? await jobOrbit(c.env.DB, job.id, latest.version_id) : "";
-  const design = `<h2>Design</h2>${view3d}${items.length ? `<ul>${items.map((item) => `<li>${esc(item.system_code ?? "")} ${esc(item.description ?? "")}</li>`).join("")}</ul>` : `<div class="empty"><strong>No design yet</strong><p>Lines appear here after a quote is drawn.</p></div>`}`;
-  const pricing = user.installer
-    ? ""
-    : `<h2>Pricing</h2><p class="noprint"><form method="post" action="/app/jobs/${job.id}/quotes"><button type="submit">New quote</button></form></p>
-    <table><thead><tr><th>Quote</th><th>Option</th><th>Revision</th><th>Status</th>${seeMoney ? "<th>Total incl GST</th>" : ""}</tr></thead><tbody>
-    ${quotes.map((row) => `<tr><td><a href="/app/jobs/${job.id}/quotes/${row.version_id}">${esc(row.number)}</a></td><td>${esc(row.option_name ?? "")}</td><td>${revLabel(row.version_no)}</td><td>${statusPill(row.status)}${row.locked_by_name ? ` <span class="muted">Locked by ${esc(row.locked_by_name)}</span>` : ""}</td>${seeMoney ? `<td>${money(row.sell_total)}</td>` : ""}</tr>`).join("")}
-    </tbody></table>`;
-  const fileList = `<h2>Files and photos</h2><ul>${files.map((file) => `<li><a href="/app/jobs/${job.id}/files/${file.id}">${esc(file.filename)}</a></li>`).join("") || "<li class='muted'>None yet</li>"}</ul>`;
-  const activity = `<h2>Activity</h2><ul>${events.map((event) => `<li>${esc(nzWhen(event.created_at))} · ${esc(event.actor_name ?? "")} · ${esc(statusLabel(event.status))} ${esc(event.note ?? "")}</li>`).join("") || "<li class='muted'>No activity yet</li>"}</ul>
-    <form method="post" action="/app/jobs/${job.id}/notes" class="card noprint"><label>Add a note</label><textarea name="note"></textarea><p><button type="submit">Add note</button></p></form>`;
-  const orderList = `<h2>Orders</h2>${orders.length ? `<ul>${orders.map((order) => `<li><a href="/app/purchase-orders/${order.id}">${esc(order.number)}</a> ${esc(order.status)}</li>`).join("")}</ul>` : `<p class="muted">No purchase orders yet. Glass files stay on the quote.</p>`}`;
-  const snagHtml = snagList(snags, !user.installer);
-  const categories = SNAG_CATEGORIES.map(([code, label]) => `<option value="${code}">${label}</option>`).join("");
-  const snagForm = `<form class="field-form card noprint" method="post" action="/app/jobs/${job.id}/snags" enctype="multipart/form-data">
-    <h2>Report a snag</h2><label>Category</label><select name="category">${categories}</select>
-    <label>Severity</label><select name="severity"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option></select>
-    <label>What is wrong</label><textarea name="description" required></textarea>
-    <label>Photos</label><input type="file" name="photos" accept="image/*" multiple>
-    <p><button class="danger" type="submit">Log snag</button></p><p class="save-state muted"></p></form>`;
-  if (user.installer) {
-    return html(c, job.number, `${header}<nav class="tabs"><a href="#overview">Overview</a><a href="#design">Design</a><a href="#files">Photos</a><a href="#activity">Activity</a></nav>
-      <section id="overview">${schedule}${snagHtml}${snagForm}</section><section id="design">${design}</section><section id="files">${fileList}</section><section id="activity">${activity}</section>`);
-  }
+  const seeMoney = can(c.get("user"), "financials");
   const form = await jobEditor(c, job, []);
   return html(
     c,
     job.number,
-    `${header}
-    <nav class="tabs"><a href="#overview">Overview</a><a href="#design">Design</a><a href="#pricing">Pricing</a><a href="#files">Files</a><a href="#activity">Activity</a><a href="#orders">Orders</a></nav>
-    <section id="overview">${schedule}${form}${contactsHtml(job.customer_id, contacts)}</section>
-    <section id="design">${design}</section>
-    <section id="pricing">${pricing}</section>
-    <section id="files">${fileList}</section>
-    <section id="activity">${activity}${snagHtml}</section>
-    <section id="orders">${orderList}</section>`,
+    `<h1>${esc(job.number)} · ${esc(job.title)}</h1>
+    <p>${esc(job.customer)} · <span class="status">${esc(statusLabel(job.status))}</span> · ${esc(job.job_type_name)}</p>
+    <h2>Schedule</h2>
+    <p class="noprint"><a class="button" href="/app/schedule/new?job=${job.id}">Book this job</a></p>
+    <ul>${bookings.map((booking) => `<li><a href="/app/schedule/${booking.id}">${esc(kindMeta(booking.kind).label)}</a> ${esc(booking.starts_at)} ${esc(booking.address ?? "")}</li>`).join("") || "<li class='muted'>No bookings yet</li>"}</ul>
+    ${form}
+    ${contactsHtml(job.customer_id, contacts)}
+    <h2>Quotes</h2>
+    <p class="noprint"><form method="post" action="/app/jobs/${job.id}/quotes"><button type="submit">New quote</button></form></p>
+    <table><thead><tr><th>Quote</th><th>Version</th><th>Status</th>${seeMoney ? "<th>Total incl GST</th>" : ""}</tr></thead><tbody>
+    ${quotes
+      .map(
+        (row) =>
+          `<tr><td><a href="/app/jobs/${job.id}/quotes/${row.version_id}">${esc(row.number)}</a></td><td>${row.version_no}</td><td>${esc(statusLabel(row.status))}</td>${seeMoney ? `<td>${money(row.sell_total)}</td>` : ""}</tr>`,
+      )
+      .join("")}
+    </tbody></table>
+    <h2>Files</h2>
+    <ul>${files.map((file) => `<li><a href="/app/jobs/${job.id}/files/${file.id}">${esc(file.filename)}</a></li>`).join("") || "<li class='muted'>None yet</li>"}</ul>
+    <h2>Activity</h2>
+    <ul>${events.map((event) => `<li>${esc(event.created_at)} · ${esc(event.actor_name ?? "")} · ${esc(statusLabel(event.status))} ${esc(event.note ?? "")}</li>`).join("")}</ul>
+    <form method="post" action="/app/jobs/${job.id}/notes" class="card noprint"><label>Add a note</label><textarea name="note"></textarea><p><button type="submit">Add note</button></p></form>`,
   );
 });
 
@@ -993,7 +736,6 @@ app.post("/app/jobs/:id", async (c) => saveJobRequest(c, Number(c.req.param("id"
 
 app.post("/app/jobs/:id/notes", async (c) => {
   const id = Number(c.req.param("id"));
-  if (c.get("user").installer && !(await assignedToJob(c.env.DB, c.get("user").id, id))) return c.notFound();
   const job = await loadJob(c.env.DB, id);
   if (!job) return c.notFound();
   const body = await formOf(c);
@@ -1003,7 +745,6 @@ app.post("/app/jobs/:id/notes", async (c) => {
 });
 
 app.get("/app/jobs/:id/files/:fileId", async (c) => {
-  if (c.get("user").installer && !(await assignedToJob(c.env.DB, c.get("user").id, Number(c.req.param("id"))))) return c.notFound();
   const file = await one<{ r2_key: string; filename: string; content_type: string | null }>(
     c.env.DB,
     "SELECT r2_key, filename, content_type FROM job_files WHERE id = ? AND job_id = ?",
@@ -1050,15 +791,10 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
   const seeMoney = can(c.get("user"), "financials");
   const seeCost = can(c.get("user"), "costs");
   const canInvoice = can(c.get("user"), "invoicing");
-  const ready = await hasDesign(c.env.DB, ctx.version.id);
-  const canIssue = ready && Number(ctx.version.sell_total) > 0;
   return html(
     c,
     ctx.quote.number,
-    `<h1>${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)}${ctx.quote.option_name ? ` · ${esc(ctx.quote.option_name)}` : ""}</h1>
-    ${ready && !canIssue ? `<div class="warn">Review the price before sending or accepting this quote.</div>` : ""}
-    ${ready ? "" : `<div class="warn">${items.length || ctx.version.status !== "draft" ? missingDesign : "Add a run to prepare drawings, a cutting list and orders."}</div>`}
-    ${ctx.version.locked_by_name ? `<div class="warn">Design locked by ${esc(ctx.version.locked_by_name)}${ctx.version.locked_at ? ` on ${esc(new Date(ctx.version.locked_at.replace(" ", "T") + "Z").toLocaleString("en-NZ", { timeZone: "Pacific/Auckland", day: "2-digit", month: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit" }))}` : ""}. ${designBlocked(ctx, c.get("user")) ? "Only they or an admin can unlock it." : "You can still edit it."}</div>` : ""}
+    `<h1>${esc(ctx.quote.number)} · v${ctx.version.version_no}</h1>
     <p><a href="/app/jobs/${ctx.job.id}">${esc(ctx.job.number)}</a> · ${esc(ctx.customer.name)}${seeMoney ? ` · class discount ${(ctx.classPct * 100).toFixed(0)}%` : ""} · <span class="status">${esc(statusLabel(ctx.version.status))}</span></p>
     ${seeMoney ? (discount.error ? `<div class="warn">${esc(discount.error)}</div>` : `<p>Discount applied: ${(discount.pct * 100).toFixed(1)}%${ctx.version.manual_discount ? " (manual, replaces the class discount)" : " (customer class)"}</p>`) : ""}
     ${seeMoney && ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/discount" class="row noprint"><label>Manual discount %</label><input name="discount" value="${ctx.version.manual_discount ? String((ctx.version.discount_pct ?? 0) * 100) : ""}" placeholder="blank = class" style="max-width:8rem"><button type="submit">Save discount</button></form>` : ""}
@@ -1071,24 +807,16 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
       .join("")}
     </tbody></table>
     ${seeMoney || seeCost ? `<p class="card">${seeCost ? `Cost ${money(ctx.version.cost_total)} · ` : ""}${seeMoney ? `Sell ${money(ctx.version.gross_total)} · Nett ${money(ctx.version.nett_total)} · GST ${money(ctx.version.gst_total)} · <strong>Total ${money(ctx.version.sell_total)}</strong>` : ""}</p>` : ""}
-    ${ctx.version.status === "draft" && !designBlocked(ctx, c.get("user")) ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items" class="row noprint"><select name="system">${systems.map((row) => `<option value="${esc(row.code)}">${esc(row.name)}</option>`).join("")}</select><button type="submit">Add run</button></form>` : ""}
+    ${ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/items" class="row noprint"><select name="system">${systems.map((row) => `<option value="${esc(row.code)}">${esc(row.name)}</option>`).join("")}</select><button type="submit">Add run</button></form>` : ""}
     <p class="noprint row">
-      ${canIssue && ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/send"><button type="submit">Mark sent</button></form>` : ""}
-      ${designBlocked(ctx, c.get("user")) ? "" : `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/copy"><button class="quiet" type="submit">New revision</button></form>`}
-      ${ctx.version.locked_by_name
-        ? (designBlocked(ctx, c.get("user")) ? "" : `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/unlock"><button class="quiet" type="submit">Unlock design</button></form>`)
-        : `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/lock"><button class="quiet" type="submit" title="Only you (or an admin) can change it until you unlock it">Lock design</button></form>`}
-      ${canIssue && (ctx.version.status === "draft" || ctx.version.status === "sent") ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/accept"><button type="submit">Accept</button></form>` : ""}
+      ${ctx.version.status === "draft" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/send"><button type="submit">Mark sent</button></form>` : ""}
+      <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/copy"><button class="quiet" type="submit">New version</button></form>
+      ${ctx.version.status !== "accepted" ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/accept"><button type="submit">Accept</button></form>` : ""}
       ${canInvoice ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="invoice"><button class="quiet" type="submit">Draft Xero invoice</button></form>
       <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/xero"><input type="hidden" name="kind" value="deposit"><button class="quiet" type="submit">Deposit invoice</button></form>` : ""}
-      ${ready ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/po"><button class="quiet" type="submit">Purchase order</button></form>` : ""}
+      <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/po"><button class="quiet" type="submit">Purchase order</button></form>
     </p>
-    ${ready ? quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status) : ""}
-    <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/option" class="card noprint">
-      <label>Quote another style as a separate option</label>
-      <p class="muted">Copies these runs into a new quote with its own number and revisions, so you can change the style and the customer can compare.</p>
-      <p class="row"><input name="option_name" placeholder="e.g. Option B: Avon in Black" required style="max-width:22rem"><button class="quiet" type="submit">New option</button></p>
-    </form>
+    ${quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status)}
     <p class="muted">${esc(ctx.version.notes ?? "")}</p>`,
   );
 });
@@ -1096,7 +824,6 @@ app.get("/app/jobs/:jobId/quotes/:versionId", async (c) => {
 app.post("/app/jobs/:jobId/quotes/:versionId/items", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx || ctx.version.status !== "draft") return c.redirect(go(`/app/jobs/${c.req.param("jobId")}`, "Only a draft can be edited."));
-  if (designBlocked(ctx, c.get("user"))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, `Design locked by ${ctx.version.locked_by_name}.`));
   const body = await formOf(c);
   const system = await loadSystem(c.env.DB, body.system || "ascot");
   const input = applyBarrier(
@@ -1164,11 +891,7 @@ app.post("/app/jobs/:jobId/quotes/:versionId/discount", async (c) => {
 app.post("/app/jobs/:jobId/quotes/:versionId/send", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
-  if (ctx.version.status !== "draft") return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Only drafts can be marked sent."));
   await recalcVersion(c.env.DB, ctx.version.id);
-  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
-  const priced = await one<{ sell_total: number | null }>(c.env.DB, "SELECT sell_total FROM quote_versions WHERE id = ?", ctx.version.id);
-  if (!(Number(priced?.sell_total) > 0)) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Review pricing before sending or accepting a zero-value quote."));
   await run(c.env.DB, "UPDATE quote_versions SET status = 'sent' WHERE id = ?", ctx.version.id);
   if (ctx.job.status === "lead" || ctx.job.status === "measure") {
     await run(c.env.DB, "UPDATE jobs SET status = 'quote_sent', updated_at = datetime('now') WHERE id = ?", ctx.job.id);
@@ -1180,11 +903,7 @@ app.post("/app/jobs/:jobId/quotes/:versionId/send", async (c) => {
 app.post("/app/jobs/:jobId/quotes/:versionId/accept", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
-  if (!["draft", "sent"].includes(ctx.version.status)) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Choose a draft or sent revision."));
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
-  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
-  const priced = await one<{ sell_total: number | null }>(c.env.DB, "SELECT sell_total FROM quote_versions WHERE id = ?", ctx.version.id);
-  if (!(Number(priced?.sell_total) > 0)) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Review pricing before sending or accepting a zero-value quote."));
   await run(c.env.DB, "UPDATE quote_versions SET status = 'superseded' WHERE quote_id = ? AND id != ? AND status != 'superseded'", ctx.quote.id, ctx.version.id);
   await run(c.env.DB, "UPDATE quote_versions SET status = 'accepted' WHERE id = ?", ctx.version.id);
   await run(c.env.DB, "UPDATE jobs SET status = 'accepted', updated_at = datetime('now') WHERE id = ?", ctx.job.id);
@@ -1195,7 +914,6 @@ app.post("/app/jobs/:jobId/quotes/:versionId/accept", async (c) => {
 app.post("/app/jobs/:jobId/quotes/:versionId/copy", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
-  if (designBlocked(ctx, c.get("user"))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, `Design locked by ${ctx.version.locked_by_name}. Ask them to unlock it first.`));
   const latest = await one<{ n: number }>(c.env.DB, "SELECT MAX(version_no) AS n FROM quote_versions WHERE quote_id = ?", ctx.quote.id);
   const versionId = await run(
     c.env.DB,
@@ -1228,178 +946,40 @@ app.post("/app/jobs/:jobId/quotes/:versionId/copy", async (c) => {
   return c.redirect(`/app/jobs/${ctx.job.id}/quotes/${versionId}`);
 });
 
-/** Lock the design (e.g. after the final measure) so only the person who locked it, or an admin, can change it. */
-app.post("/app/jobs/:jobId/quotes/:versionId/lock", async (c) => {
-  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
-  if (!ctx) return c.notFound();
-  const user = c.get("user");
-  if (user.installer) return c.text("Not allowed", 403);
-  if (!ctx.version.locked_by_id) {
-    await run(c.env.DB, "UPDATE quote_versions SET locked_by_id = ?, locked_by_name = ?, locked_at = datetime('now') WHERE id = ?", user.id, user.name, ctx.version.id);
-    await run(c.env.DB, "INSERT INTO job_events (job_id, status, note, actor_name) VALUES (?, ?, ?, ?)", ctx.job.id, ctx.job.status, `Design locked: ${ctx.quote.number} ${revLabel(ctx.version.version_no)}`, user.name);
-  }
-  return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Design locked. Only you or an admin can change it now."));
-});
-
-app.post("/app/jobs/:jobId/quotes/:versionId/unlock", async (c) => {
-  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
-  if (!ctx) return c.notFound();
-  const user = c.get("user");
-  if (designBlocked(ctx, user)) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, `Only ${ctx.version.locked_by_name} or an admin can unlock this design.`));
-  await run(c.env.DB, "UPDATE quote_versions SET locked_by_id = NULL, locked_by_name = NULL, locked_at = NULL WHERE id = ?", ctx.version.id);
-  await run(c.env.DB, "INSERT INTO job_events (job_id, status, note, actor_name) VALUES (?, ?, ?, ?)", ctx.job.id, ctx.job.status, `Design unlocked: ${ctx.quote.number} ${revLabel(ctx.version.version_no)}`, user.name);
-  return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, "Design unlocked."));
-});
-
-/** A separate quote for another style: copies the runs into a new quote number, Rev A. */
-app.post("/app/jobs/:jobId/quotes/:versionId/option", async (c) => {
-  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
-  if (!ctx) return c.notFound();
-  if (c.get("user").installer) return c.text("Not allowed", 403);
-  const body = await formOf(c);
-  const settings = await loadSettings(c.env.DB);
-  const optionName = (body.option_name || "").trim().slice(0, 120) || null;
-  if (!ctx.quote.option_name) await run(c.env.DB, "UPDATE quotes SET option_name = ? WHERE id = ?", "Option A", ctx.quote.id);
-  const number = await nextNumber(c.env.DB, "quote_counter", "Q-");
-  const quoteId = await run(c.env.DB, "INSERT INTO quotes (job_id, number, option_name) VALUES (?, ?, ?)", ctx.job.id, number, optionName);
-  const versionId = await run(
-    c.env.DB,
-    "INSERT INTO quote_versions (quote_id, version_no, status, discount_pct, manual_discount, valid_days, notes) VALUES (?, 1, 'draft', ?, ?, ?, ?)",
-    quoteId,
-    ctx.version.discount_pct,
-    ctx.version.manual_discount,
-    ctx.version.valid_days ?? settings.quote_valid_days,
-    ctx.version.notes,
-  );
-  const items = await many<{ system_code: string; description: string | null; input_json: string; manual_sell: number | null; sort_order: number }>(
-    c.env.DB,
-    "SELECT system_code, description, input_json, manual_sell, sort_order FROM quote_items WHERE version_id = ?",
-    ctx.version.id,
-  );
-  for (const item of items) {
-    await run(
-      c.env.DB,
-      "INSERT INTO quote_items (version_id, sort_order, system_code, description, input_json, manual_sell) VALUES (?, ?, ?, ?, ?, ?)",
-      versionId,
-      item.sort_order,
-      item.system_code,
-      item.description,
-      item.input_json,
-      item.manual_sell,
-    );
-  }
-  await recalcVersion(c.env.DB, versionId);
-  return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${versionId}`, `${number} created. Change the style on each run.`));
-});
-
-/** Drawings for the customer and the team: each run in its colour, no prices. */
-app.get("/app/jobs/:jobId/quotes/:versionId/drawings", async (c) => {
-  const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
-  if (!ctx) return c.notFound();
-  if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
-  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
-  const items = await many<{ id: number; description: string | null; result_json: string | null }>(
-    c.env.DB,
-    "SELECT id, description, result_json FROM quote_items WHERE version_id = ? ORDER BY sort_order, id",
-    ctx.version.id,
-  );
-  const printed = new Date().toLocaleDateString("en-NZ", { timeZone: "Pacific/Auckland" });
-  const titleBlock = (title: string) =>
-    `<header class="sheet-title"><h2>${esc(title)}</h2><div class="sheet-meta"><b>${esc(ctx.job.number)}</b>${ctx.job.title ? ` · ${esc(ctx.job.title)}` : ""} · ${esc(ctx.customer.name)}<br>${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)} · ${esc(printed)}</div></header>`;
-  const sheets = items
-    .map((item, index) => {
-      const title = `${index + 1}. ${item.description || "Run"}`;
-      if (!item.result_json) return `<section class="sheet">${titleBlock(title)}<p class="muted">Open this run and press Calculate and save to draw it.</p></section>`;
-      const result = JSON.parse(item.result_json) as DesignResult;
-      const plan = renderPlan(result.drawing) + render3d(result.drawing);
-      return `<section class="sheet">${titleBlock(title)}<div class="sheet-body"><div class="sheet-drawing">${renderElevation(result.drawing)}</div>${plan ? `<div class="sheet-plan">${plan}</div>` : ""}</div></section>`;
-    })
-    .join("");
-  return html(
-    c,
-    `Drawings ${ctx.quote.number}`,
-    `<style>
-      .sheet { margin:0 0 1.5rem; }
-      .sheet-title { display:flex; justify-content:space-between; align-items:flex-end; gap:1rem; border-bottom:2px solid #222; padding-bottom:.3rem; margin-bottom:.5rem; }
-      .sheet-title h2 { margin:0; }
-      .sheet-meta { text-align:right; font-size:.85rem; color:#444; }
-      .sheet-drawing svg.elevation { width:100%; height:auto; max-height:none; border:1px solid var(--line); border-radius:10px; }
-      .sheet-plan svg { width:49%; height:auto; vertical-align:top; margin-top:.6rem; border:1px solid var(--line); border-radius:10px; }
-      @media print {
-        @page { size: A4 landscape; margin: 8mm; }
-        .drawings-head { display:none; }
-        main, .workspace { padding:0 !important; margin:0 !important; }
-        .sheet { height:182mm; margin:0; display:flex; flex-direction:column; overflow:hidden; break-inside:avoid; page-break-inside:avoid; }
-        .sheet + .sheet { break-before:page; page-break-before:always; }
-        .sheet-body { flex:1; min-height:0; display:flex; gap:4mm; }
-        .sheet-drawing { flex:3; min-width:0; min-height:0; display:flex; }
-        .sheet-drawing svg.elevation { width:100%; height:100%; max-height:none; }
-        .sheet-plan { flex:2; min-width:0; min-height:0; display:flex; flex-direction:column; gap:4mm; }
-        .sheet-plan svg { width:100%; height:auto; flex:1; min-height:0; margin:0; }
-        .sheet .chip.edit rect { fill:#fff; }
-      }
-    </style>
-    <div class="drawings-head"><h1>${esc(ctx.quote.number)} · ${revLabel(ctx.version.version_no)} drawings</h1>
-    <p>${esc(ctx.customer.name)} · ${esc(ctx.job.number)}${ctx.job.title ? ` · ${esc(ctx.job.title)}` : ""}</p></div>
-    ${printBar("drawings")}
-    <p class="muted noprint">Print or save a PDF for the customer. Prices are not shown. Colours on screen are a guide only.</p>
-    ${sheets || "<p>No runs on this quote yet.</p>"}
-    ${quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status)}`,
-  );
-});
-
 app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
-  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
   const settings = await loadSettings(c.env.DB);
-  const scheduled = await many<{ result_json: string; system_code: string }>(
-    c.env.DB, "SELECT result_json, system_code FROM quote_items WHERE version_id = ? ORDER BY sort_order, id", ctx.version.id,
+  const plans = await cutPlans(c.env.DB, ctx.version.id, settings);
+  const blocks = plans
+    .map((plan) => {
+      const rows = plan.plan.bars
+        .map(
+          (bar, index) =>
+            `<tr><td>${index + 1}</td><td>${bar.source === "offcut" ? "offcut" : "new bar"}</td><td>${bar.stockMm}</td><td>${bar.pieces.map((piece) => `${piece.lengthMm} mm${piece.endAngleDeg ? ` @ ${piece.endAngleDeg}°` : ""}`).join(", ")}</td><td>${Math.round(bar.leftoverMm)}${bar.reusable ? " reusable" : ""}</td></tr>`,
+        )
+        .join("");
+      return `<h2>${esc(plan.code)} · stock ${plan.stock} mm</h2>
+        <p>${plan.plan.bars.filter((bar) => bar.source === "bar").length} new bars · waste ${plan.plan.wasteMm.toFixed(0)} mm (${plan.plan.wastePercent.toFixed(1)}%) · kerf ${settings.kerf_mm} mm</p>
+        <table><thead><tr><th>#</th><th>Source</th><th>Stock</th><th>Cuts</th><th>Left</th></tr></thead><tbody>${rows}</tbody></table>
+        ${plan.plan.unplaced.length ? `<div class="warn">${plan.plan.unplaced.length} pieces longer than the stock and the offcuts.</div>` : ""}`;
+    })
+    .join("");
+  return html(
+    c,
+    "Cutting list",
+    `<h1>Cutting list ${esc(ctx.job.number)}</h1>
+    <p class="muted">Offcuts of at least ${settings.min_offcut_mm} mm are offered back to the store and are used before a new bar. This page does not include a customer name so it can be printed for the workshop.</p>
+    ${blocks || "<p>No extrusion cuts on this quote.</p>"}
+    <form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/offcuts" class="noprint"><button type="submit">Save reusable offcuts and mark used ones</button></form>
+    ${quoteLinks(ctx.job.id, ctx.version.id, ctx.version.status)}`,
   );
-  const results = scheduled.map(item => JSON.parse(item.result_json) as DesignResult);
-  const finishes = Array.from(new Set(results.map(r => [r.drawing?.colourName, r.drawing?.finishGroup].filter(Boolean).join(" / ") || "Finish unconfirmed")));
-  const mixed = finishes.length > 1;
-  const finish = finishes.join(" · ");
-  const groups = cutGroups(results.flatMap(result => result.lines));
-  const plans = mixed ? [] : await cutPlans(c.env.DB, ctx.version.id, settings);
-  const ref = [ctx.job.number, ctx.quote.number, revLabel(ctx.version.version_no), ctx.version.status.toUpperCase()].join(" · ");
-  const holds = [
-    ...(ctx.version.status !== "accepted" ? ["Review copy only · This revision has not been accepted for cutting."] : []),
-    ...(mixed ? ["HOLD · Multiple finishes. Separate the runs by finish before planning stock."] : []),
-    ...Array.from(new Set(results.flatMap(r => (r.warnings ?? []).filter(w => w.severity === "warning").map(w => w.message)))),
-  ];
-  const workshop = results.map((r,i)=>workshopSheet(r,ref,i+1));
-  if (!mixed && workshop.length && workshop.every(Boolean)) {
-    return html(c,"Cutting list",`<style>${WORKSHOP_CSS}</style>
-      ${printBar("cutting list")}
-      ${workshop.join("")}
-      <div class="noprint"><details><summary>Stock and offcuts</summary>
-        <style>@media screen {${CUTLIST_CSS}}</style>
-        <div class="sheet">${cutListHtml(groups,plans,ref,finish,settings.kerf_mm)}</div></details>
-    ${!mixed && plans.length && !plans.some(p => p.plan.unplaced.length) ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/offcuts" class="noprint"><button type="submit">Save reusable offcuts and mark used ones</button></form>` : ""}
-      ${quoteLinks(ctx.job.id,ctx.version.id,ctx.version.status)}</div>`);
-  }
-  return html(c, "Cutting list", `<style>${CUTLIST_CSS}</style>
-    ${printBar("cutting list")}
-    <div class="sheet">
-      <div class="sheet-head"><small>Balustrading Concepts &nbsp; / &nbsp; Workshop &nbsp; · &nbsp; ${esc(new Date().toLocaleDateString("en-NZ",{timeZone:"Pacific/Auckland"}))}</small>
-      <h1>Cutting list &nbsp; ${esc(ctx.job.number)}</h1>
-      <b>${esc(ref)} · ${esc(finish)}</b>
-      <p>All lengths in mm · Saw angles from square · Keep offcuts ≥ ${settings.min_offcut_mm} mm</p>
-      <p>Sections are schematic. Match the stock code before cutting. Use the table for dimensions.</p>
-      ${holds.map(message => `<div class="hold">${esc(message)}</div>`).join("")}</div>
-      ${mixed ? "" : cutListHtml(groups, plans, ref, finish, settings.kerf_mm)}
-      ${mixed ? "" : results.map((r,i) => setupSheet(r,ref,i+1,scheduled[i]?.system_code ?? "")).join("")}
-    </div>
-    ${!mixed && plans.length && !plans.some(p => p.plan.unplaced.length) ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/offcuts" class="noprint"><button type="submit">Save reusable offcuts and mark used ones</button></form>` : ""}
-    ${quoteLinks(ctx.job.id,ctx.version.id,ctx.version.status)}`);
 });
 
 app.post("/app/jobs/:jobId/quotes/:versionId/offcuts", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
-  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
   const settings = await loadSettings(c.env.DB);
   const plans = await cutPlans(c.env.DB, ctx.version.id, settings);
   for (const plan of plans) {
@@ -1416,7 +996,7 @@ app.post("/app/jobs/:jobId/quotes/:versionId/offcuts", async (c) => {
 app.get("/app/jobs/:jobId/quotes/:versionId/glass.pdf", async (c) => {
   const file = await glassFile(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!file) return c.notFound();
-  if (file.panes.length === 0) return c.redirect(go(`/app/jobs/${file.jobId}/quotes/${file.versionId}`, file.incomplete ? missingDesign : "This quote has no glass panes."));
+  if (file.panes.length === 0) return c.redirect(go(`/app/jobs/${file.jobId}/quotes/${file.versionId}`, "This quote has no glass panes."));
   const date = new Date().toISOString().slice(0, 10);
   const bytes = glassOrderPdf({ jobNumber: file.jobNumber, orderDate: date, panes: file.panes });
   return new Response(bytes, {
@@ -1430,7 +1010,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId/glass.pdf", async (c) => {
 app.get("/app/jobs/:jobId/quotes/:versionId/glass.zip", async (c) => {
   const file = await glassFile(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!file) return c.notFound();
-  if (file.panes.length === 0) return c.redirect(go(`/app/jobs/${file.jobId}/quotes/${file.versionId}`, file.incomplete ? missingDesign : "This quote has no glass panes."));
+  if (file.panes.length === 0) return c.redirect(go(`/app/jobs/${file.jobId}/quotes/${file.versionId}`, "This quote has no glass panes."));
   const zip = zipStore(file.panes.map((pane) => ({ name: dxfFilename(file.jobNumber, pane), data: paneToDxf(pane, `${file.jobNumber}_${pane.id}`) })));
   return new Response(zip, {
     headers: {
@@ -1444,16 +1024,9 @@ app.post("/app/jobs/:jobId/quotes/:versionId/po", async (c) => {
   const ctx = await loadVersion(c.env.DB, Number(c.req.param("jobId")), Number(c.req.param("versionId")));
   if (!ctx) return c.notFound();
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
-  if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
   const settings = await loadSettings(c.env.DB);
   const plans = await cutPlans(c.env.DB, ctx.version.id, settings);
   const number = await nextNumber(c.env.DB, "po_counter", "PO-");
-  // Matt (12 Dec): once it goes off to be cut the design is final, so ordering locks it to whoever ordered it.
-  if (!ctx.version.locked_by_id) {
-    const user = c.get("user");
-    await run(c.env.DB, "UPDATE quote_versions SET locked_by_id = ?, locked_by_name = ?, locked_at = datetime('now') WHERE id = ?", user.id, user.name, ctx.version.id);
-    await run(c.env.DB, "INSERT INTO job_events (job_id, status, note, actor_name) VALUES (?, ?, ?, ?)", ctx.job.id, ctx.job.status, `Design locked for cutting: ${ctx.quote.number} ${revLabel(ctx.version.version_no)} (${number})`, user.name);
-  }
   const poId = await run(
     c.env.DB,
     "INSERT INTO purchase_orders (job_id, quote_version_id, number, supplier_name, notes) VALUES (?, ?, ?, ?, ?)",
@@ -2162,7 +1735,7 @@ app.post("/app/jobs/:jobId/quotes/:versionId/xero", async (c) => {
   const kind = body.kind === "deposit" ? "deposit" : "invoice";
   const today = new Date().toISOString().slice(0, 10);
   const due = new Date(Date.now() + (ctx.version.valid_days || settings.quote_valid_days) * 86400000).toISOString().slice(0, 10);
-  const reference = `${ctx.job.number} ${ctx.quote.number} ${revLabel(ctx.version.version_no)}`;
+  const reference = `${ctx.job.number} ${ctx.quote.number} v${ctx.version.version_no}`;
   const items = await many<{ description: string | null; price_json: string | null }>(
     c.env.DB,
     "SELECT description, price_json FROM quote_items WHERE version_id = ? ORDER BY sort_order, id",
@@ -2236,12 +1809,9 @@ async function loadJob(db: D1Database, id: number): Promise<JobRecord | null> {
 interface VersionCtx {
   job: JobRecord;
   customer: { name: string; email: string | null; class_code: string };
-  quote: { id: number; number: string; option_name: string | null };
+  quote: { id: number; number: string };
   version: {
     id: number;
-    locked_by_id: number | null;
-    locked_by_name: string | null;
-    locked_at: string | null;
     quote_id: number;
     version_no: number;
     status: string;
@@ -2258,25 +1828,20 @@ interface VersionCtx {
   classPct: number;
 }
 
-async function hasDesign(db: D1Database, versionId: number): Promise<boolean> {
-  const counts = await one<{ runs: number; ready: number }>(db, designCheck, versionId);
-  return !!counts && counts.runs > 0 && counts.ready === counts.runs;
-}
-
 async function loadVersion(db: D1Database, jobId: number, versionId: number): Promise<VersionCtx | null> {
   const job = await loadJob(db, jobId);
   if (!job) return null;
   const version = await one<VersionCtx["version"]>(
     db,
     `SELECT v.id, v.quote_id, v.version_no, v.status, v.discount_pct, v.manual_discount, v.valid_days, v.notes,
-            v.locked_by_id, v.locked_by_name, v.locked_at, v.cost_total, v.gross_total, v.nett_total, v.gst_total, v.sell_total
+            v.cost_total, v.gross_total, v.nett_total, v.gst_total, v.sell_total
      FROM quote_versions v JOIN quotes q ON q.id = v.quote_id
      WHERE v.id = ? AND q.job_id = ?`,
     versionId,
     jobId,
   );
   if (!version) return null;
-  const quote = await one<{ id: number; number: string; option_name: string | null }>(db, "SELECT id, number, option_name FROM quotes WHERE id = ?", version.quote_id);
+  const quote = await one<{ id: number; number: string }>(db, "SELECT id, number FROM quotes WHERE id = ?", version.quote_id);
   const customer = await one<{ name: string; email: string | null; class_code: string }>(
     db,
     "SELECT name, email, class_code FROM customers WHERE id = ?",
@@ -2367,14 +1932,14 @@ async function renderItem(c: Context<AppVars>, saving: boolean): Promise<Respons
     versionId,
   );
   if (!item) return c.notFound();
-  const editable = ctx.version.status === "draft" && !designBlocked(ctx, c.get("user"));
+  const editable = ctx.version.status === "draft";
   let error: string | undefined;
   let systemCode = item.system_code;
   let description = item.description ?? "";
   let manualSell = item.manual_sell;
   let input = JSON.parse(item.input_json) as DesignInput;
   if (saving) {
-    if (!editable) return c.redirect(go(`/app/jobs/${jobId}/quotes/${versionId}`, ctx.version.locked_by_name && ctx.version.status === "draft" ? `Design locked by ${ctx.version.locked_by_name}.` : "This version is frozen."));
+    if (!editable) return c.redirect(go(`/app/jobs/${jobId}/quotes/${versionId}`, "This version is frozen."));
     const body = await formOf(c);
     const parsed = parseDesignForm(body);
     if (parsed.error) error = parsed.error;
@@ -2382,10 +1947,7 @@ async function renderItem(c: Context<AppVars>, saving: boolean): Promise<Respons
       systemCode = body.system || systemCode;
       description = parsed.description || description;
       manualSell = parsed.manualSell;
-      const previous = systemCode === item.system_code ? null : await loadSystem(c.env.DB, item.system_code);
-      const chosen = systemCode === item.system_code ? null : await loadSystem(c.env.DB, systemCode);
-      const styled = chosen ? applyStyleDefaults(parsed.input, chosen, previous) : parsed.input;
-      input = applyBarrier(styled, barrierOfJob(ctx.job.barrier));
+      input = applyBarrier(parsed.input, barrierOfJob(ctx.job.barrier));
       await run(
         c.env.DB,
         "UPDATE quote_items SET system_code = ?, description = ?, input_json = ?, manual_sell = ? WHERE id = ?",
@@ -2445,14 +2007,16 @@ async function renderItem(c: Context<AppVars>, saving: boolean): Promise<Respons
 }
 
 async function cutPlans(db: D1Database, versionId: number, settings: SettingsRow) {
-  const items = await many<{ result_json: string }>(db, "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL ORDER BY sort_order, id", versionId);
-  const lines = items.flatMap((item) => (JSON.parse(item.result_json) as DesignResult).lines);
-  const groups = new Map<string, { description: string; pieces: Array<{ lengthMm: number; qty: number; label?: string; endAngleDeg?: number }> }>();
-  for (const group of cutGroups(lines)) {
-    groups.set(group.code, {
-      description: group.name,
-      pieces: group.rows.map((row) => ({ lengthMm: row.lengthMm, qty: row.qty, label: row.mark, endAngleDeg: row.rightDeg || row.leftDeg })),
-    });
+  const items = await many<{ result_json: string }>(db, "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL", versionId);
+  const groups = new Map<string, { description: string; pieces: Array<{ lengthMm: number; qty: number; endAngleDeg?: number }> }>();
+  for (const item of items) {
+    const result = JSON.parse(item.result_json) as DesignResult;
+    for (const line of result.lines) {
+      if (line.category !== "aluminium" || !line.lengthMm) continue;
+      const group = groups.get(line.code) ?? { description: line.description, pieces: [] };
+      group.pieces.push({ lengthMm: line.lengthMm, qty: line.qty, endAngleDeg: line.endAngle2Deg || line.endAngleDeg });
+      groups.set(line.code, group);
+    }
   }
   const plans = [];
   for (const [code, group] of groups) {
@@ -2469,7 +2033,7 @@ async function cutPlans(db: D1Database, versionId: number, settings: SettingsRow
       offcuts: offcuts.map((row) => ({ id: row.id, lengthMm: row.length_mm })),
       pieces: group.pieces,
     });
-    plans.push({ code, assumed: !profile?.stock_length_mm, description: profile?.description || group.description, stock: profile?.stock_length_mm ?? 6000, plan });
+    plans.push({ code, description: profile?.description || group.description, stock: profile?.stock_length_mm ?? 6000, plan });
   }
   return plans;
 }
@@ -2478,7 +2042,6 @@ async function glassFile(db: D1Database, jobId: number, versionId: number) {
   const ctx = await loadVersion(db, jobId, versionId);
   if (!ctx) return null;
   if (ctx.version.status === "draft") await recalcVersion(db, versionId);
-  if (!(await hasDesign(db, versionId))) return { jobNumber: ctx.job.number, jobId, versionId, panes: [], incomplete: true };
   const items = await many<{ result_json: string | null }>(db, "SELECT result_json FROM quote_items WHERE version_id = ? ORDER BY sort_order, id", versionId);
   const panes = [];
   let n = 1;
@@ -2489,7 +2052,7 @@ async function glassFile(db: D1Database, jobId: number, versionId: number) {
       n += 1;
     }
   }
-  return { jobNumber: ctx.job.number, jobId, versionId, panes, incomplete: false };
+  return { jobNumber: ctx.job.number, jobId, versionId, panes };
 }
 
 function xeroHeaders(token: string, tenant: string): Record<string, string> {
@@ -2528,53 +2091,4 @@ async function xeroAccess(env: Env): Promise<{ token: string; tenant: string } |
     .bind(token.access_token, token.refresh_token || row.refresh_token, expires)
     .run();
   return { token: token.access_token, tenant: row.tenant_id };
-}
-
-/** Revisions read as letters, like drawings: 1 = Rev A, 2 = Rev B, 27 = Rev AA. */
-export function revLabel(versionNo: number): string {
-  let n = Math.max(1, Math.floor(versionNo));
-  let out = "";
-  while (n > 0) {
-    n -= 1;
-    out = String.fromCharCode(65 + (n % 26)) + out;
-    n = Math.floor(n / 26);
-  }
-  return `Rev ${out}`;
-}
-
-/** True when the design is locked by someone else and this user is not an admin. */
-function designBlocked(ctx: VersionCtx, user: SessionUser): boolean {
-  return ctx.version.locked_by_id != null && ctx.version.locked_by_id !== user.id && !user.admin;
-}
-
-/**
- * The job page 3D view (Matt, 12 Dec): the accepted quote's runs, else the latest revision's,
- * each drawn in 3D that you can drag round, tilt and zoom.
- */
-async function jobOrbit(db: D1Database, jobId: number, versionId: number): Promise<string> {
-  const version = await one<{ id: number; number: string; version_no: number; option_name: string | null }>(
-    db,
-    `SELECT v.id, q.number, v.version_no, q.option_name FROM quote_versions v JOIN quotes q ON q.id = v.quote_id
-     WHERE q.job_id = ? AND v.id = ?`,
-    jobId, versionId,
-  );
-  if (!version) return "";
-  const items = await many<{ description: string | null; result_json: string | null }>(
-    db,
-    "SELECT description, result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL ORDER BY sort_order, id",
-    version.id,
-  );
-  const views = items
-    .map((item, index) => {
-      const result = JSON.parse(item.result_json!) as DesignResult;
-      if (!result.drawing || result.drawing.bare || !result.drawing.sections?.length) return "";
-      const json = JSON.stringify(result.drawing).replaceAll("<", "\\u003c");
-      return `<figure class="orbit3d card"><figcaption>${index + 1}. ${esc(item.description || "Run")}<button type="button" class="quiet orbit-reset">Reset view</button></figcaption>
-        <div class="orbit-canvas" title="Drag to turn, scroll or pinch to zoom, double-click to reset"></div>
-        <script type="application/json">${json}</script></figure>`;
-    })
-    .filter(Boolean)
-    .join("");
-  if (!views) return "";
-  return `<p class="muted">3D from ${esc(version.number)} ${revLabel(version.version_no)}${version.option_name ? ` (${esc(version.option_name)})` : ""}. Drag to turn it, scroll or pinch to zoom.</p>${views}<script>${orbitJs}</script>`;
 }

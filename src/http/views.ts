@@ -46,7 +46,7 @@ export function designerView(opts: {
           ${opts.showCost ? `<span>Cost ${money(opts.priced.cost)}</span>` : ""}
           ${opts.showSell ? `<span>Sell ${money(opts.priced.gross)}</span><span>Discount ${money(opts.priced.discountAmount)}</span><span>Nett ${money(opts.priced.nett)}</span><span>GST ${money(opts.priced.gst)}</span><strong>Total ${money(opts.priced.total)}</strong>` : ""}
         </div>
-        ${missing && opts.showSell ? `<p class="warn">Lines marked “Price missing” are left out of the total. They are not free.</p>` : ""}
+        ${missing && opts.showSell ? `<p class="warn">This is a partial total. Complete missing prices before issuing the quote.</p>` : ""}
         ${opts.showCost ? `<p class="muted">Sell is cost times the category markup, then the quote discount, then GST.</p>` : ""}
       </div>`
     : "";
@@ -132,11 +132,18 @@ export function designerView(opts: {
           ${shape.innerDeduct ? box("Inner rail deduction (mm)", `<input name="inner_deduct" value="${input.innerDeductMm ?? ""}" inputmode="decimal" ${lock}>`, system.parameters.railEndOverhangMm != null ? "Used only where the top rail ends on a wall. End posts and joining posts use the overhang and the joint gap." : "Blank uses the style default.") : hidden("inner_deduct", input.innerDeductMm == null ? "" : String(input.innerDeductMm))}
           ${shape.plate ? box("Base plate override", `<input name="plate" value="${esc(input.basePlateOverride ?? "")}" ${lock}>`, "Blank picks the plate from the fixing and what it fixes to.") : hidden("plate", input.basePlateOverride ?? "")}
           ${shape.edgework ? box("Glass edge", `<input name="edgework" value="${esc(input.edgework ?? "flat polish")}" ${lock}>`) : hidden("edgework", input.edgework ?? "flat polish")}
-          ${opts.showSell ? box("Manual price, ex GST", `<input name="manual_sell" value="${opts.manualSell ?? ""}" inputmode="decimal" ${lock}>`, "Only for a style that cannot calculate a price yet.") : hidden("manual_sell", opts.manualSell == null ? "" : String(opts.manualSell))}
+          ${opts.showSell ? box("Manual price, ex GST", `<input name="manual_sell" value="${opts.manualSell ?? ""}" inputmode="decimal" ${lock}>`, "Only for a style that cannot calculate a price yet.") : ""}
           ${box("Holes", `<textarea name="holes" ${lock}>${esc((input.holes ?? []).map((hole) => `${hole.xMm}, ${hole.yMm}, ${hole.diameterMm}`).join("\n"))}</textarea>`, "One per line: across, up, diameter, in mm.")}
           ${box("Cutouts", `<textarea name="cutouts" ${lock}>${esc((input.cutouts ?? []).map((cut) => `${cut.xMm}, ${cut.yMm}, ${cut.widthMm}, ${cut.heightMm}`).join("\n"))}</textarea>`, "One per line: across, up, width, height, in mm.")}
         </div>
       </details>
+      ${opts.showSell && opts.editable ? `<input type="hidden" name="pricing_fields" value="1">
+      ${(opts.priced?.lines || []).some(row=>row.manualLine || row.missingPrice) ? `<section class="card">
+        <h2>Missing prices</h2>
+        <p>Enter the sell amount for the entire line before discount and GST. A blank amount stays pending. These amounts apply to this run only.</p>
+        <div class="grid">${(opts.priced?.lines || []).map((row,i)=>row.manualLine || row.missingPrice ? `<label>${esc(row.line.code)} · ${esc(row.line.description)} · ${row.line.qty} ${esc(row.line.unit || "")}${row.line.lengthMm ? " × "+row.line.lengthMm+" mm":""}
+        <input type="number" min="0.01" step="0.01" max="9999999" inputmode="decimal" name="line_sell_${i}" value="${row.manualLine ? row.sell : ""}" placeholder="Add price"></label>`:"").join("")}</div>
+      </section>` : ""}` : ""}
       ${opts.editable ? `<p class="noprint"><button type="submit">Calculate and save</button></p>` : `<p class="warn">This version is not a draft, so the takeoff is frozen.</p>`}
       ${opts.editable ? BUILDER_SCRIPT : ""}
     </form>
@@ -260,6 +267,7 @@ function sameLine(row: PricedLine, line: BomLine): boolean {
 
 function priceText(row: PricedLine | undefined, which: "sell" | "cost"): string {
   if (!row) return "";
+  if (row.manualLine) return which === "sell" ? money(row.sell) + " (manual)" : "Unknown";
   if (row.missingPrice) return `<span class="missing">Price missing</span>`;
   return money(which === "sell" ? row.sell : row.cost);
 }

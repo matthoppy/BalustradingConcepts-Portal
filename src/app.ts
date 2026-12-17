@@ -86,6 +86,8 @@ import { createLead, leadAuthorised, leadRateLimited, leadTooLarge, readLead } f
 import { cutGroups, cutListHtml, CUTLIST_CSS } from "./http/cutlist";
 import { setupSheet } from "./http/jig-sheet";
 import { designerView, printBar, quoteLinks } from "./http/views";
+import { handrailPage, parseHandrailQuery } from "./http/handrail";
+import { designHandrail } from "./handrail/engine";
 import { fencePage, parseFenceQuery } from "./http/fence";
 import { designFence, FENCE_SUPPLY_MARKUP } from "./fence/engine";
 import { priceBom } from "./pricing";
@@ -535,7 +537,7 @@ app.get("/app/designer", async (c) => {
             ${reportVersion} AS version_id
      FROM jobs j ORDER BY j.updated_at DESC LIMIT 12`,
   );
-  const systems = `<p>${can(c.get("user"), "pricing_rules") ? `<a class="button ghost" href="/app/systems">System rules</a> ` : ""}<a class="button ghost" href="/app/fencing">Fence calculator</a></p>`;
+  const systems = `<p>${can(c.get("user"), "pricing_rules") ? `<a class="button ghost" href="/app/systems">System rules</a> ` : ""}<a class="button ghost" href="/app/handrail">Handrail calculator</a> <a class="button ghost" href="/app/fencing">Fence calculator</a></p>`;
   return html(
     c,
     "Designer",
@@ -544,6 +546,16 @@ app.get("/app/designer", async (c) => {
     ${systems}
     <ul>${rows.map((row) => `<li><a href="${row.version_id ? `/app/jobs/${row.id}/quotes/${row.version_id}` : `/app/jobs/${row.id}`}">${esc(row.number)}</a> ${esc(row.title)}</li>`).join("") || "<li class='muted'>No jobs yet.</li>"}</ul>`,
   );
+});
+
+app.get("/app/handrail", async (c) => {
+  const q = c.req.query();
+  const input = parseHandrailQuery(q);
+  if (!input.runs.length) return html(c, "Handrail calculator", handrailPage(q, input, null, null, false));
+  const result = designHandrail(input);
+  const [lookup, settings] = await Promise.all([buildLookup(c.env.DB), loadSettings(c.env.DB)]);
+  const priced = priceBom(result.lines, lookup, markupsOf(settings), 0, input.finishGroup);
+  return html(c, "Handrail calculator", handrailPage(q, input, result, priced, can(c.get("user"), "costs")));
 });
 
 app.get("/app/fencing", async (c) => {

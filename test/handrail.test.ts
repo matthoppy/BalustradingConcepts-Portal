@@ -1,0 +1,176 @@
+import { describe, expect, it } from "vitest";
+import { designHandrail, pitchToRun, postPositions, railLengthMm, splitRail, stepsToRun, supportsFor, HANDRAIL_DEFAULTS, type HandrailInput } from "../src/handrail/engine";
+import { parseHandrailQuery } from "../src/http/handrail";
+import { runSvg } from "../src/handrail/svg";
+import { priceBom } from "../src/pricing";
+
+const flat = { lengthMm: 3000, riseMm: 0, startEnd: "return", endEnd: "return", extensions: true } as const;
+const stair = { lengthMm: 2800, riseMm: 2100, startEnd: "cap", endEnd: "wall", extensions: true } as const;
+
+function job(family: HandrailInput["family"], runs: HandrailInput["runs"], install = false): HandrailInput {
+  return { family, finishGroup: "PC1", heightMm: 950, runs: [...runs], install };
+}
+
+const qty = (r: ReturnType<typeof designHandrail>, code: string) =>
+  r.lines.filter((l) => l.code === code).reduce((s, l) => s + l.qty, 0);
+
+describe("handrail geometry", () => {
+  it("measures along the slope and adds 300 mm extensions on stairs only", () => {
+    expect(railLengthMm({ ...flat })).toBe(3000);
+    expect(railLengthMm({ ...stair })).toBe(3500 + 600);
+    expect(railLengthMm({ ...stair, extensions: false })).toBe(3500);
+  });
+  it("splits long rails into equal pieces off 6 m bars", () => {
+    expect(splitRail(5000, 6000, 5)).toEqual([5000]);
+    expect(splitRail(9000, 6000, 5)).toEqual([4500, 4500]);
+    expect(splitRail(12001, 6000, 5)).toEqual([4001, 4001, 3999]);
+  });
+  it("puts supports at no more than the max centres, both ends included", () => {
+    expect(supportsFor(3000, 1000)).toBe(4);
+    expect(supportsFor(3001, 1000)).toBe(5);
+    expect(supportsFor(0, 1000)).toBe(0);
+  });
+});
+
+describe("wall rail", () => {
+  it("lists tube, brackets, ends and coating", () => {
+    const r = designHandrail(job("wall", [flat, stair]));
+    expect(r.railMm).toBe(3000 + 4100);
+    expect(qty(r, "TU8620")).toBe(2);
+    expect(r.brackets).toBe(4 + 6);
+    expect(qty(r, "HR-BRKT-WALL")).toBe(10);
+    expect(qty(r, "LRWC.P1")).toBe(1); // one wall end
+    expect(qty(r, "LRR-B090")).toBe(2);
+    expect(qty(r, "LRR-B036")).toBe(2); // 36.9° stair, two level extensions
+    expect(qty(r, "LCS")).toBe(3); // two returns + one cap
+    expect(qty(r, "HR-COAT-M")).toBe(8);
+    expect(r.warnings).toEqual([]);
+  });
+  it("joins a run longer than a bar", () => {
+    const r = designHandrail(job("wall", [{ ...flat, lengthMm: 9000 }]));
+    expect(qty(r, "TU8620")).toBe(2);
+    expect(qty(r, "LJS-015")).toBe(1);
+  });
+});
+
+describe("Unex post rails", () => {
+  it("VRE: posts at 1.5 m max on baseplates with DRH under the rail", () => {
+    const r = designHandrail(job("post-vre", [{ ...flat, startEnd: "cap", endEnd: "wall" }]));
+    expect(r.posts).toBe(3);
+    expect(r.lines.find((l) => l.code === "APS2")).toMatchObject({ qty: 3, lengthMm: 950 - 33 });
+    expect(qty(r, "BSHR")).toBe(3);
+    expect(qty(r, "VRE")).toBe(1);
+    expect(qty(r, "DRH")).toBe(1);
+    expect(qty(r, "VECT")).toBe(1);
+    expect(qty(r, "VEWC")).toBe(1);
+  });
+  it("round top: sloping connectors on stairs, flat ones on landings", () => {
+    const r = designHandrail(job("post-round", [flat, stair]));
+    expect(qty(r, "LRTT.P1")).toBe(3);
+    expect(qty(r, "LSST2.P1")).toBe(3);
+    expect(qty(r, "LRR")).toBe(2);
+  });
+});
+
+describe("checks and pricing", () => {
+  it("warns on height outside 900 to 1000 and missing stair extensions", () => {
+    const r = designHandrail({ ...job("wall", [{ ...stair, extensions: false }]), heightMm: 1050 });
+    expect(r.warnings.map((w) => w.code).sort()).toEqual(["extensions", "height"]);
+  });
+  it("adds install time only when asked", () => {
+    expect(qty(designHandrail(job("wall", [flat])), "INSTALL")).toBe(0);
+    expect(qty(designHandrail(job("wall", [flat], true)), "INSTALL")).toBe(Math.ceil(3 * HANDRAIL_DEFAULTS.installMinutesPerM));
+  });
+  it("prices through the normal price book and flags placeholders", () => {
+    const r = designHandrail(job("wall", [flat]));
+    const priced = priceBom(
+      r.lines,
+      {
+        extrusionPerM: (code) => (code === "TU8620" ? 12 : null),
+        componentEach: (code) => ({ "HR-BRKT-WALL": 10, "LRWC.P1": 35, LCS: 8.96, "LRR-B090": 56.63 } as Record<string, number>)[code] ?? null,
+        glassPerM2: () => null,
+        labourPerHour: () => 60,
+      },
+      { aluminium: 1.5, hardware: 1.5, glass: 1, labour: 1, gst: 0.15, maxDiscount: 0.2, edgePolishPerM: 0 },
+      0,
+      "PC1",
+    );
+    expect(priced.lines.filter((l) => l.missingPrice).map((l) => l.line.code).sort()).toEqual(["HR-COAT-M", "HR-FIX-WALL"]);
+    expect(priced.total).toBeGreaterThan(0);
+  });
+});
+
+describe("stair entry and tube choice", () => {
+  it("the pitch line runs down to the bottom floor: one going and one rise per riser", () => {
+    expect(stepsToRun({ risers: 13, riseMm: 175, goingMm: 280 })).toEqual({ lengthMm: 3640, riseMm: 2275 });
+  });
+  it("a stringer length and pitch give the same run", () => {
+    expect(pitchToRun(4000, 30)).toEqual({ lengthMm: 3464, riseMm: 2000 });
+  });
+  it("reads each entry mode from the form", () => {
+    const input = parseHandrailQuery({
+      family: "wall", tube: "38", height: "950",
+      mode0: "flat", len0: "2000",
+      mode1: "steps", n1: "13", rise1: "175", going1: "280", ext1: "1",
+      mode2: "pitch", len2: "4000", ang2: "30",
+      mode3: "steps", n3: "13",
+    });
+    expect(input.tube).toBe("38");
+    expect(input.runs.map((r) => [r.lengthMm, r.riseMm])).toEqual([[2000, 0], [3640, 2275], [3464, 2000]]);
+    expect(input.runs[1].steps?.risers).toBe(13);
+  });
+  it("prices the chosen tube on a wall rail and keeps 44.5 on Unex post tops", () => {
+    const wall = designHandrail({ ...job("wall", [flat, stair]), tube: "38" });
+    expect(qty(wall, "HR-SS38-M")).toBe(2);
+    expect(qty(wall, "HR-COAT-M")).toBe(0); // stainless is not powder coated
+    expect(qty(wall, "HR-BEND-SS")).toBe(2 + 2); // two extensions, two returns
+    const straight = designHandrail({ ...job("wall", [{ ...stair, extensions: false }]), tube: "44" });
+    expect(straight.lines.some((l) => l.code.startsWith("LRR-B"))).toBe(false);
+    const big = designHandrail({ ...job("wall", [flat]), tube: "51" });
+    expect(big.warnings.map((w) => w.code)).toContain("grasp");
+    const post = designHandrail({ ...job("post-round", [flat]), tube: "38" });
+    expect(qty(post, "LRR")).toBe(1);
+    expect(post.warnings.map((w) => w.code)).toContain("post-tube");
+  });
+  it("draws every run", () => {
+    const r = designHandrail(job("post-vre", [{ ...stepsToRun({ risers: 13, riseMm: 175, goingMm: 280 }), startEnd: "cap", endEnd: "cap", extensions: true, steps: { risers: 13, riseMm: 175, goingMm: 280 } }]));
+    expect(r.runs).toHaveLength(1);
+    expect(runSvg(r.runs[0], "post-vre", 950, "Run 1")).toContain("<svg");
+  });
+});
+
+describe("post positions on a stair", () => {
+  const steps = { risers: 13, riseMm: 175, goingMm: 280 };
+  const run = { ...stepsToRun(steps), startEnd: "cap", endEnd: "cap", extensions: false, steps } as const;
+  it("centres each post on a tread, with the end posts the same distance in", () => {
+    const xs = postPositions(run);
+    expect(xs.every((x) => (x / 280) % 1 === 0.5)).toBe(true);
+    expect(xs[0]).toBe(420);
+    expect(run.lengthMm - xs[xs.length - 1]).toBe(420);
+    expect(Math.max(...xs.slice(1).map((x, i) => x - xs[i]))).toBeLessThanOrEqual(1500);
+  });
+  it("cuts stair posts half a rise longer than the rail height allowance", () => {
+    const r = designHandrail(job("post-vre", [run]));
+    expect(r.lines.find((l) => l.code === "APS2")?.lengthMm).toBe(950 + 88 - 33);
+  });
+});
+
+describe("VRE on wall brackets", () => {
+  it("uses VRE on a DRH inner rail with Unex flat wall connectors and no posts", () => {
+    const r = designHandrail(job("wall-vre", [{ ...flat, startEnd: "cap", endEnd: "wall" }]));
+    expect(r.posts).toBe(0);
+    expect(r.brackets).toBe(4);
+    expect(qty(r, "LBWC.P1")).toBe(4);
+    expect(qty(r, "HR-FIX-WALL")).toBe(4);
+    expect(r.lines.some((l) => l.code === "VRE" && l.lengthMm === 3000)).toBe(true);
+    expect(r.lines.some((l) => l.code === "DRH" && l.lengthMm === 3000)).toBe(true);
+    expect(qty(r, "VECT")).toBe(1);
+    expect(qty(r, "VEWC")).toBe(1);
+    expect(qty(r, "APS2")).toBe(0);
+    expect(qty(r, "HR-BRKT-WALL")).toBe(0);
+    expect(runSvg(r.runs[0], "wall-vre", 950, "Run 1")).toContain("4 brackets");
+  });
+  it("is offered on the staff form", () => {
+    expect(parseHandrailQuery({ family: "wall-vre", len1: "3000" }).family).toBe("wall-vre");
+  });
+});

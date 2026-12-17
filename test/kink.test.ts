@@ -86,7 +86,13 @@ describe("landing top follows the stair rake", () => {
     expect(bottom.description).toContain("unpunched");
     const top = cut("DRI2 P").find((line) => line.description.includes("over the landing"))!;
     expect(top.holeSpacingMm).toBe(115);
-    expect(top.notes).toContain("standard 115 punch");
+    expect(top.notes).toContain("one piece");
+  });
+  it("runs the inner top rail as one length from the landing post over the bend to the next stair post", () => {
+    const top = cut("DRI2 P").find((line) => line.description.includes("over the landing"))!;
+    expect(top.description).toContain("one length over the landing and the first stair bay");
+    expect(top.firstCutMm! + (top.balusterQty! - 1) * top.holeSpacingMm! + top.firstCutEndMm!).toBe(top.lengthMm);
+    expect(cut("DRI2 P").filter((line) => line.description.includes("landing"))).toHaveLength(1);
   });
   it("draws a tappable switch on the landing top", () => {
     const svg = renderElevation(raked.drawing);

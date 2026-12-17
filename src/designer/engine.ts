@@ -725,12 +725,30 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
   const capOver = new Map<number, number>();
   const out: BomLine[] = [];
   const otherOf = (i: number) => (rakes[i]!.kinkAtEnd ? i + 1 : i - 1);
+  // The top runs straight on the rake through the bend, so the landing inner rail and the
+  // stair bay it meets are one piece (Matt, Suntory: one DRI2 from P1 to P2).
+  const partners = new Map<BomLine, BomLine>();
+  for (const line of raw) {
+    const tag = tags.get(line);
+    const i = tag?.bay?.sectionIndex;
+    const rake = i != null ? rakes[i] : null;
+    if (!tag?.bay || !rake || line.role !== "topInner" || !line.lengthMm) continue;
+    if (!(rake.kinkAtEnd ? tag.bay.isLastInSection : tag.bay.isFirstInSection)) continue;
+    const stairSection = otherOf(i!);
+    const partner = raw.find((other) => {
+      const t = tags.get(other);
+      return other !== line && other.role === "topInner" && other.code === line.code && other.qty === line.qty && t?.bay?.sectionIndex === stairSection && (rake.kinkAtEnd ? t.bay.isFirstInSection : t.bay.isLastInSection);
+    });
+    if (partner?.lengthMm && Math.abs((line.holeSpacingMm ?? 0) / rake.cos - 115) < 1) partners.set(line, partner);
+  }
+  const joined = new Set(partners.values());
   rakes.forEach((rake, i) => {
     if (!rake) return;
     const cap = raw.find((line) => tags.get(line)?.section === i && line.role === "cap");
     if (cap?.lengthMm) capOver.set(otherOf(i), (capOver.get(otherOf(i)) ?? 0) + cap.lengthMm / rake.cos);
   });
   for (const line of raw) {
+    if (joined.has(line)) continue;
     const tag = tags.get(line);
     const sectionIndex = tag?.bay?.sectionIndex ?? tag?.section;
     const rake = sectionIndex != null ? rakes[sectionIndex] : null;
@@ -747,6 +765,30 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
     if (tag?.bay && rake && line.role === "topInner" && line.lengthMm) {
       const scale = (v: number | undefined) => (v == null ? v : Math.round(v / rake.cos));
       const standard = Math.abs((line.holeSpacingMm ?? 0) / rake.cos - 115) < 1;
+      // The top runs straight on the rake through the bend, so the landing inner rail and the
+      // stair bay it meets are one piece (Matt, Suntory: one DRI2 from P1 to P2).
+      const partner = partners.get(line);
+      if (partner?.lengthMm && standard) {
+        const total = scale(line.lengthMm)! + partner.lengthMm;
+        const spacing = partner.holeSpacingMm ?? scale(line.holeSpacingMm) ?? 115;
+        const holes = line.balusterQty != null && partner.balusterQty != null ? line.balusterQty + partner.balusterQty : partner.balusterQty;
+        const first = rake.kinkAtEnd ? scale(line.firstCutMm) : partner.firstCutMm;
+        // Close the hole set-out on the joined length so first + holes x spacing + last = total exactly.
+        const last = first != null && holes != null ? total - first - (holes - 1) * spacing : rake.kinkAtEnd ? partner.firstCutEndMm : scale(line.firstCutEndMm);
+        out.push({
+          ...line,
+          lengthMm: total,
+          firstCutMm: first,
+          firstCutEndMm: last,
+          holeSpacingMm: spacing,
+          balusterQty: holes,
+          endAngleDeg: rake.deg,
+          endAngle2Deg: rake.deg,
+          description: `${line.description} (one length over the landing and the first stair bay)`,
+          notes: [line.notes, `Runs straight on the ${rake.deg}° rake from the landing post over the bend to the next stair post, so it is one piece, not two.`].filter(Boolean).join(" "),
+        });
+        continue;
+      }
       out.push({
         ...line,
         lengthMm: scale(line.lengthMm),

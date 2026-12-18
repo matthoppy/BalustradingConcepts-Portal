@@ -7,13 +7,15 @@
  */
 
 /** joist-line uses only `along` (a line square to the out datum); bearer-line uses only `out` (parallel to it). */
-export type PointKind = "pedestal" | "bearer" | "post" | "drill" | "mark" | "joist-line" | "bearer-line";
+export type PointKind = "pedestal" | "bearer" | "post" | "drill" | "mark" | "joist-line" | "bearer-line" | "check";
 
 export interface SetoutPoint {
   label: string;
   along: number;
   out: number;
   kind: PointKind;
+  /** For a "check" step: what to do, spoken as is. */
+  say?: string;
 }
 
 export interface Setout {
@@ -39,6 +41,7 @@ export const CAMERA_TOLERANCE_MM: Record<PointKind, number | null> = {
   drill: null,
   "joist-line": null,
   "bearer-line": null,
+  check: null,
 };
 
 export function isLine(kind: PointKind): boolean {
@@ -138,7 +141,7 @@ export function tileGridSetout(input: TileGridInput): Setout {
   const joistLines = [edgeA, ...inner, edgeB].map(Math.round);
   // Pedestals first, straight from the tape, walking each bearer line in turn.
   // The bearer and joist lines follow as a check before the frame goes on.
-  const points: SetoutPoint[] = [];
+  const points: SetoutPoint[] = [...datumChecks(input, joistLines[0]!)];
   const stations = pedestalStations(joistLines, input.maxSpan);
   input.bearerLines.forEach((out, b) => {
     // Snake: every second bearer line runs back the other way, so there's no walk back to the start.
@@ -148,6 +151,20 @@ export function tileGridSetout(input: TileGridInput): Setout {
       points.push({ label: `B${b + 1}/J${j}`, along, out: Math.round(out), kind: "pedestal" });
     });
   });
+  if (input.bearerLines.length > 1 && stations.length > 1) {
+    const a = stations[0]!;
+    const b = stations.at(-1)!;
+    const near = Math.min(...input.bearerLines);
+    const far = Math.max(...input.bearerLines);
+    const diag = Math.round(Math.hypot(b - a, far - near));
+    points.push({
+      label: "Check diagonal",
+      along: 0,
+      out: 0,
+      kind: "check",
+      say: `Check the pedestals are square. Corner pedestal to corner pedestal, ${mm(a)} along at ${mm(near)} out to ${mm(b)} along at ${mm(far)} out, should be ${mm(diag)} both ways. If the two diagonals differ by more than 5, find out why before going on.`,
+    });
+  }
   input.bearerLines.forEach((out, i) => points.push({ label: `B${i + 1}`, along: 0, out: Math.round(out), kind: "bearer-line" }));
   joistLines.forEach((along, i) => points.push({ label: `J${i + 1}`, along, out: 0, kind: "joist-line" }));
   const cutA = joints[0] ?? 0;
@@ -163,7 +180,35 @@ export function tileGridSetout(input: TileGridInput): Setout {
   };
 }
 
-const KINDS: PointKind[] = ["pedestal", "bearer", "post", "drill", "mark", "joist-line", "bearer-line"];
+/** A 3-4-5 triangle scaled to fit the deck, in whole 100s. */
+export function squareTriangle(maxAlong: number, maxOut: number): { along: number; out: number; diagonal: number } {
+  const k = Math.max(100, Math.floor(Math.min(maxAlong / 4, maxOut / 3) / 100) * 100);
+  return { along: 4 * k, out: 3 * k, diagonal: 5 * k };
+}
+
+/** Datum steps before any pedestal: a straight string off the house wall, then a square line off it. */
+export function datumChecks(input: TileGridInput, squareAt: number): SetoutPoint[] {
+  const offset = Math.min(...input.bearerLines);
+  const tri = squareTriangle(input.length - squareAt, input.depth - offset);
+  return [
+    {
+      label: "Datum 1",
+      along: 0,
+      out: 0,
+      kind: "check",
+      say: `Datum. Run a string line ${mm(offset)} out from the ${input.outFrom}. Measure it at both ends and in the middle. If the wall bows more than 5, keep the string straight. From now on, every "out" measurement comes off the string, adding ${mm(offset)}.`,
+    },
+    {
+      label: "Datum 2",
+      along: 0,
+      out: 0,
+      kind: "check",
+      say: `Square line. At ${mm(squareAt)} along from the ${input.alongFrom}, square a line off the string. Mark ${mm(tri.along)} along the string and ${mm(tri.out)} up the square line. The diagonal between the marks must be ${mm(tri.diagonal)}. From now on, every "along" measurement comes off this line, adding ${mm(squareAt)}.`,
+    },
+  ];
+}
+
+const KINDS: PointKind[] = ["pedestal", "bearer", "post", "drill", "mark", "joist-line", "bearer-line", "check"];
 
 /** One point per line: "label, along, out[, kind]". Blank lines and lines starting with # are skipped. */
 export function parsePoints(text: string): { points: SetoutPoint[]; errors: string[] } {
@@ -172,6 +217,11 @@ export function parsePoints(text: string): { points: SetoutPoint[]; errors: stri
   text.split(/\r?\n/).forEach((raw, index) => {
     const line = raw.trim();
     if (!line || line.startsWith("#")) return;
+    const check = /^check\s*:\s*(.+)$/i.exec(line);
+    if (check) {
+      points.push({ label: `Check ${points.filter((p) => p.kind === "check").length + 1}`, along: 0, out: 0, kind: "check", say: check[1]!.trim() });
+      return;
+    }
     const parts = line.split(/[,\t]/).map((part) => part.trim());
     const along = Number(parts[1]);
     const out = Number(parts[2]);
@@ -190,7 +240,7 @@ export function parsePoints(text: string): { points: SetoutPoint[]; errors: stri
 }
 
 export function formatPoints(points: SetoutPoint[]): string {
-  return points.map((point) => `${point.label}, ${point.along}, ${point.out}, ${point.kind}`).join("\n");
+  return points.map((point) => (point.kind === "check" ? `check: ${point.say ?? ""}` : `${point.label}, ${point.along}, ${point.out}, ${point.kind}`)).join("\n");
 }
 
 function mm(value: number): string {
@@ -202,6 +252,7 @@ export function stepSpeech(setout: Setout, index: number): string {
   const point = setout.points[index];
   if (!point) return "That's the last point. All done.";
   const head = `Step ${index + 1} of ${setout.points.length}.`;
+  if (point.kind === "check") return `${head} ${point.say ?? ""}`;
   if (point.kind === "joist-line") {
     return `${head} Joist line ${point.label}. Check: ${mm(point.along)} along from the ${setout.alongFrom}, square to the ${setout.outFrom}. It sits under a tile joint.`;
   }

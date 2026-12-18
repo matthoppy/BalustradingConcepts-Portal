@@ -8,7 +8,8 @@
     post: 30,
     drill: null,
     "joist-line": null,
-    "bearer-line": null
+    "bearer-line": null,
+    check: null
   };
   function isLine(kind) {
     return kind === "joist-line" || kind === "bearer-line";
@@ -48,7 +49,7 @@
     const edgeB = input.length - input.edgeJoist;
     const inner = joints.filter((x) => x - edgeA > 45 && edgeB - x > 45);
     const joistLines = [edgeA, ...inner, edgeB].map(Math.round);
-    const points = [];
+    const points = [...datumChecks(input, joistLines[0])];
     const stations = pedestalStations(joistLines, input.maxSpan);
     input.bearerLines.forEach((out, b) => {
       const run = b % 2 ? [...stations].reverse() : stations;
@@ -57,6 +58,20 @@
         points.push({ label: `B${b + 1}/J${j}`, along, out: Math.round(out), kind: "pedestal" });
       });
     });
+    if (input.bearerLines.length > 1 && stations.length > 1) {
+      const a = stations[0];
+      const b = stations.at(-1);
+      const near = Math.min(...input.bearerLines);
+      const far = Math.max(...input.bearerLines);
+      const diag = Math.round(Math.hypot(b - a, far - near));
+      points.push({
+        label: "Check diagonal",
+        along: 0,
+        out: 0,
+        kind: "check",
+        say: `Check the pedestals are square. Corner pedestal to corner pedestal, ${mm(a)} along at ${mm(near)} out to ${mm(b)} along at ${mm(far)} out, should be ${mm(diag)} both ways. If the two diagonals differ by more than 5, find out why before going on.`
+      });
+    }
     input.bearerLines.forEach((out, i) => points.push({ label: `B${i + 1}`, along: 0, out: Math.round(out), kind: "bearer-line" }));
     joistLines.forEach((along, i) => points.push({ label: `J${i + 1}`, along, out: 0, kind: "joist-line" }));
     const cutA = joints[0] ?? 0;
@@ -71,13 +86,42 @@
       note: `Tile grid ${input.tile} + ${input.joint} joint. End cuts about ${Math.round(cutA - input.joint / 2)} and ${Math.round(cutB - input.joint / 2)} mm (before wall clearance).`
     };
   }
-  var KINDS = ["pedestal", "bearer", "post", "drill", "mark", "joist-line", "bearer-line"];
+  function squareTriangle(maxAlong, maxOut) {
+    const k = Math.max(100, Math.floor(Math.min(maxAlong / 4, maxOut / 3) / 100) * 100);
+    return { along: 4 * k, out: 3 * k, diagonal: 5 * k };
+  }
+  function datumChecks(input, squareAt) {
+    const offset = Math.min(...input.bearerLines);
+    const tri = squareTriangle(input.length - squareAt, input.depth - offset);
+    return [
+      {
+        label: "Datum 1",
+        along: 0,
+        out: 0,
+        kind: "check",
+        say: `Datum. Run a string line ${mm(offset)} out from the ${input.outFrom}. Measure it at both ends and in the middle. If the wall bows more than 5, keep the string straight. From now on, every "out" measurement comes off the string, adding ${mm(offset)}.`
+      },
+      {
+        label: "Datum 2",
+        along: 0,
+        out: 0,
+        kind: "check",
+        say: `Square line. At ${mm(squareAt)} along from the ${input.alongFrom}, square a line off the string. Mark ${mm(tri.along)} along the string and ${mm(tri.out)} up the square line. The diagonal between the marks must be ${mm(tri.diagonal)}. From now on, every "along" measurement comes off this line, adding ${mm(squareAt)}.`
+      }
+    ];
+  }
+  var KINDS = ["pedestal", "bearer", "post", "drill", "mark", "joist-line", "bearer-line", "check"];
   function parsePoints(text) {
     const points = [];
     const errors = [];
     text.split(/\r?\n/).forEach((raw, index) => {
       const line = raw.trim();
       if (!line || line.startsWith("#")) return;
+      const check = /^check\s*:\s*(.+)$/i.exec(line);
+      if (check) {
+        points.push({ label: `Check ${points.filter((p) => p.kind === "check").length + 1}`, along: 0, out: 0, kind: "check", say: check[1].trim() });
+        return;
+      }
       const parts = line.split(/[,\t]/).map((part) => part.trim());
       const along = Number(parts[1]);
       const out = Number(parts[2]);
@@ -95,7 +139,7 @@
     return { points, errors };
   }
   function formatPoints(points) {
-    return points.map((point) => `${point.label}, ${point.along}, ${point.out}, ${point.kind}`).join("\n");
+    return points.map((point) => point.kind === "check" ? `check: ${point.say ?? ""}` : `${point.label}, ${point.along}, ${point.out}, ${point.kind}`).join("\n");
   }
   function mm(value) {
     return `${Math.round(value).toLocaleString("en-NZ")}`;
@@ -104,6 +148,7 @@
     const point = setout.points[index];
     if (!point) return "That's the last point. All done.";
     const head = `Step ${index + 1} of ${setout.points.length}.`;
+    if (point.kind === "check") return `${head} ${point.say ?? ""}`;
     if (point.kind === "joist-line") {
       return `${head} Joist line ${point.label}. Check: ${mm(point.along)} along from the ${setout.alongFrom}, square to the ${setout.outFrom}. It sits under a tile joint.`;
     }
@@ -280,7 +325,11 @@
     $("#step-along").textContent = !point || point.kind === "bearer-line" ? outText : alongText;
     $("#step-out").textContent = !point || isLine(point.kind) ? point?.kind === "joist-line" ? `square to the ${s.outFrom}` : point?.kind === "bearer-line" ? `parallel to the ${s.outFrom}` : "" : outText;
     $("#step-kind").textContent = point ? point.kind.replace("-", " ") : "";
-    $("#list").innerHTML = s.points.map((p, i) => `<li class="${i === state.index ? "now" : ""} ${state.done.includes(p.label) ? "done" : ""}"><button type="button" data-go="${i}">${state.done.includes(p.label) ? "\u2713 " : ""}${p.label}</button> <span class="muted">${p.kind === "joist-line" ? `${p.along} along` : p.kind === "bearer-line" ? `${p.out} out` : `${p.along}, ${p.out}`}</span></li>`).join("");
+    if (point?.kind === "check") {
+      $("#step-along").textContent = point.say ?? "";
+      $("#step-out").textContent = "";
+    }
+    $("#list").innerHTML = s.points.map((p, i) => `<li class="${i === state.index ? "now" : ""} ${state.done.includes(p.label) ? "done" : ""}"><button type="button" data-go="${i}">${state.done.includes(p.label) ? "\u2713 " : ""}${p.label}</button> <span class="muted">${p.kind === "check" ? "check" : p.kind === "joist-line" ? `${p.along} along` : p.kind === "bearer-line" ? `${p.out} out` : `${p.along}, ${p.out}`}</span></li>`).join("");
     $("#plan").innerHTML = planSvg();
     drawOverlay();
   }
@@ -292,6 +341,7 @@
     const dots = s.points.map((p, i) => {
       const fill = i === state.index ? "#e4572e" : state.done.includes(p.label) ? "#2a9d8f" : "#555";
       const sw = i === state.index ? 30 : 12;
+      if (p.kind === "check") return "";
       if (p.kind === "joist-line") return `<line x1="${p.along + pad}" y1="${pad}" x2="${p.along + pad}" y2="${h - pad}" stroke="${fill}" stroke-width="${sw}"/>`;
       if (p.kind === "bearer-line") return `<line x1="${pad}" y1="${h - (p.out + pad)}" x2="${pad + s.length}" y2="${h - (p.out + pad)}" stroke="${fill}" stroke-width="${sw}"/>`;
       return `<circle cx="${p.along + pad}" cy="${h - (p.out + pad)}" r="${i === state.index ? 70 : 45}" fill="${fill}"/>`;
@@ -592,7 +642,7 @@
     $("#track").textContent = tracking ? "Stop guiding" : "Guide me to the point";
     if (on && !tracking) say("Calibrate the camera and pick the card colour first.");
     else if (on && current()?.kind === "drill") say("Drill holes are taped from the datum, not guided by the camera.");
-    else if (on && current() && isLine(current().kind)) say("Lines are checked with the tape. The camera helps with the pedestals.");
+    else if (on && current() && (isLine(current().kind) || current().kind === "check")) say("Lines are checked with the tape. The camera helps with the pedestals.");
   }
   function speakGuidance(force) {
     const h = imageToDeck();
@@ -646,6 +696,7 @@
     const inv = h ? invert3(h) : null;
     if (inv) {
       state.setout.points.forEach((p, i) => {
+        if (p.kind === "check") return;
         const colour = i === state.index ? "#e4572e" : state.done.includes(p.label) ? "#2a9d8f" : "#ffffff";
         if (isLine(p.kind)) {
           const a = p.kind === "joist-line" ? { x: p.along, y: 0 } : { x: 0, y: p.out };

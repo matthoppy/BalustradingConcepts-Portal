@@ -118,8 +118,12 @@ function render() {
   $("#step-along").textContent = !point || point.kind === "bearer-line" ? outText : alongText;
   $("#step-out").textContent = !point || isLine(point.kind) ? (point?.kind === "joist-line" ? `square to the ${s.outFrom}` : point?.kind === "bearer-line" ? `parallel to the ${s.outFrom}` : "") : outText;
   $("#step-kind").textContent = point ? point.kind.replace("-", " ") : "";
+  if (point?.kind === "check") {
+    $("#step-along").textContent = point.say ?? "";
+    $("#step-out").textContent = "";
+  }
   $("#list").innerHTML = s.points
-    .map((p, i) => `<li class="${i === state.index ? "now" : ""} ${state.done.includes(p.label) ? "done" : ""}"><button type="button" data-go="${i}">${state.done.includes(p.label) ? "✓ " : ""}${p.label}</button> <span class="muted">${p.kind === "joist-line" ? `${p.along} along` : p.kind === "bearer-line" ? `${p.out} out` : `${p.along}, ${p.out}`}</span></li>`)
+    .map((p, i) => `<li class="${i === state.index ? "now" : ""} ${state.done.includes(p.label) ? "done" : ""}"><button type="button" data-go="${i}">${state.done.includes(p.label) ? "✓ " : ""}${p.label}</button> <span class="muted">${p.kind === "check" ? "check" : p.kind === "joist-line" ? `${p.along} along` : p.kind === "bearer-line" ? `${p.out} out` : `${p.along}, ${p.out}`}</span></li>`)
     .join("");
   $("#plan").innerHTML = planSvg();
   drawOverlay();
@@ -134,6 +138,7 @@ function planSvg(): string {
     .map((p, i) => {
       const fill = i === state.index ? "#e4572e" : state.done.includes(p.label) ? "#2a9d8f" : "#555";
       const sw = i === state.index ? 30 : 12;
+      if (p.kind === "check") return "";
       if (p.kind === "joist-line") return `<line x1="${p.along + pad}" y1="${pad}" x2="${p.along + pad}" y2="${h - pad}" stroke="${fill}" stroke-width="${sw}"/>`;
       if (p.kind === "bearer-line") return `<line x1="${pad}" y1="${h - (p.out + pad)}" x2="${pad + s.length}" y2="${h - (p.out + pad)}" stroke="${fill}" stroke-width="${sw}"/>`;
       return `<circle cx="${p.along + pad}" cy="${h - (p.out + pad)}" r="${i === state.index ? 70 : 45}" fill="${fill}"/>`;
@@ -466,7 +471,7 @@ function setTracking(on: boolean) {
   ($("#track") as HTMLButtonElement).textContent = tracking ? "Stop guiding" : "Guide me to the point";
   if (on && !tracking) say("Calibrate the camera and pick the card colour first.");
   else if (on && current()?.kind === "drill") say("Drill holes are taped from the datum, not guided by the camera.");
-  else if (on && current() && isLine(current()!.kind)) say("Lines are checked with the tape. The camera helps with the pedestals.");
+  else if (on && current() && (isLine(current()!.kind) || current()!.kind === "check")) say("Lines are checked with the tape. The camera helps with the pedestals.");
 }
 
 function speakGuidance(force: boolean) {
@@ -523,6 +528,7 @@ function drawOverlay() {
   const inv = h ? invert3(h) : null;
   if (inv) {
     state.setout.points.forEach((p, i) => {
+      if (p.kind === "check") return;
       const colour = i === state.index ? "#e4572e" : state.done.includes(p.label) ? "#2a9d8f" : "#ffffff";
       if (isLine(p.kind)) {
         const a = p.kind === "joist-line" ? { x: p.along, y: 0 } : { x: 0, y: p.out };

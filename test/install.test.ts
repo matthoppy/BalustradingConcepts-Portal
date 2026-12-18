@@ -7,7 +7,9 @@ import {
   invert3,
   mmPerPixel,
   parsePoints,
+  formatPoints,
   pedestalStations,
+  squareTriangle,
   stepSpeech,
   tileJoints,
   viewRdLongBalcony,
@@ -23,8 +25,9 @@ describe("install guide set-out", () => {
   it("builds the 43 View Rd long balcony from the tile grid inside the PS1 limits", () => {
     const s = viewRdLongBalcony();
     const kinds = s.points.map((p) => p.kind);
-    // Pedestals first, then the lines as a check.
-    expect(kinds[0]).toBe("pedestal");
+    // Datum string and square line, then pedestals, then the lines as a check.
+    expect(kinds.slice(0, 2)).toEqual(["check", "check"]);
+    expect(kinds[2]).toBe("pedestal");
     expect(kinds.indexOf("bearer-line")).toBeGreaterThan(kinds.lastIndexOf("pedestal"));
     const joists = s.points.filter((p) => p.kind === "joist-line").map((p) => p.along);
     expect(joists[0]).toBe(35);
@@ -46,6 +49,18 @@ describe("install guide set-out", () => {
     expect(pedestalStations([35, 358, 963, 1568, 2173], 1212)).toEqual([35, 963, 2173]);
   });
 
+  it("keeps check steps through the editor", () => {
+    const s = viewRdLongBalcony();
+    const round = parsePoints(formatPoints(s.points));
+    expect(round.errors).toEqual([]);
+    expect(round.points.map((p) => p.say ?? p.label)).toEqual(s.points.map((p) => p.say ?? p.label));
+  });
+
+  it("scales the 3-4-5 square check to fit", () => {
+    expect(squareTriangle(4915, 1100)).toEqual({ along: 1200, out: 900, diagonal: 1500 });
+    expect(squareTriangle(8000, 6000)).toEqual({ along: 8000, out: 6000, diagonal: 10000 });
+  });
+
   it("parses typed points and reports bad lines", () => {
     const { points, errors } = parsePoints("# header\nP1, 50, 1150, post\nH1\t600\t1150\tdrill\nbad line\nX, 1, 2, nail");
     expect(points).toEqual([
@@ -57,12 +72,15 @@ describe("install guide set-out", () => {
 
   it("speaks lines and points from the datums, and warns that drilling is taped", () => {
     const s = viewRdLongBalcony();
-    expect(stepSpeech(s, 0)).toBe("Step 1 of 24. Pedestal B1/J1. From the left end wall, 35 along. From the house wall, 100 out.");
-    expect(stepSpeech(s, 12)).toBe("Step 13 of 24. Bearer line B1. Check: 100 out from the house wall, parallel to it.");
-    expect(stepSpeech(s, 15)).toBe("Step 16 of 24. Joist line J2. Check: 358 along from the left end wall, square to the house wall. It sits under a tile joint.");
+    expect(s.points).toHaveLength(27);
+    expect(stepSpeech(s, 0)).toContain("Run a string line 100 out from the house wall");
+    expect(stepSpeech(s, 1)).toContain("Mark 1,200 along the string and 900 up the square line. The diagonal between the marks must be 1,500.");
+    expect(stepSpeech(s, 2)).toBe("Step 3 of 27. Pedestal B1/J1. From the left end wall, 35 along. From the house wall, 100 out.");
+    expect(stepSpeech(s, 14)).toContain("should be 4,981 both ways");
+    expect(stepSpeech(s, 15)).toBe("Step 16 of 27. Bearer line B1. Check: 100 out from the house wall, parallel to it.");
     s.points[0]!.kind = "drill";
     expect(stepSpeech(s, 0)).toContain("isn't accurate enough for drilling");
-    expect(stepSpeech(s, 24)).toContain("All done");
+    expect(stepSpeech(s, 27)).toContain("All done");
   });
 
   it("walks the card close, then hands over to the tape", () => {

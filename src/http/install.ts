@@ -86,7 +86,7 @@ const CSS = `
 #install .pill{font-size:.55em;vertical-align:middle;background:#fff3cd;color:#7a5b00;border-radius:999px;padding:.15em .6em}
 #install .ig-warn{color:#9a3412}
 #install .ig-label{font-weight:600;margin:0}
-#install .ig-big{font-size:1.5rem;font-weight:700;margin:.2rem 0}
+#install .ig-big{font-size:1.35rem;font-weight:700;margin:.2rem 0}
 #install .ig-buttons{display:flex;flex-wrap:wrap;gap:.5rem;margin:.6rem 0}
 #install .ig-buttons button{min-height:3rem;flex:1 1 8rem;font-size:1rem}
 #install .ig-said{background:#f4f6f8;border-radius:8px;padding:.5rem .7rem}

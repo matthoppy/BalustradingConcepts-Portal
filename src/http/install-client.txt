@@ -2,38 +2,75 @@
 (() => {
   // src/install/setout.ts
   var CAMERA_TOLERANCE_MM = {
-    pedestal: 15,
-    bearer: 15,
-    mark: 15,
-    post: 20,
-    drill: null
+    pedestal: 30,
+    bearer: 30,
+    mark: 30,
+    post: 30,
+    drill: null,
+    "joist-line": null,
+    "bearer-line": null
   };
-  function evenStations(start, end, maxGap) {
-    if (end <= start) return [Math.round(start)];
-    const spans = Math.max(1, Math.ceil((end - start) / maxGap - 1e-9));
-    const step = (end - start) / spans;
-    return Array.from({ length: spans + 1 }, (_, i) => Math.round(start + step * i));
+  function isLine(kind) {
+    return kind === "joist-line" || kind === "bearer-line";
   }
-  function pedestalGrid(input) {
-    const stations = evenStations(input.endInset, input.length - input.endInset, input.maxSpacing);
+  var TILE_GRID_DEFAULTS = { tile: 600, joint: 5, maxSpan: 1212, edgeJoist: 35 };
+  function tileJoints(length, tile, joint, firstJoint) {
+    const pitch = tile + joint;
+    const series = (start) => {
+      let first = start;
+      while (first - pitch > 0) first -= pitch;
+      while (first <= 0) first += pitch;
+      const out = [];
+      for (let x = first; x < length; x += pitch) out.push(Math.round(x));
+      return out;
+    };
+    if (firstJoint != null) return series(firstJoint);
+    const jointCentred = series(length / 2);
+    const tileCentred = series(length / 2 + pitch / 2);
+    const endCut = (joints) => Math.min(joints[0] ?? 0, length - (joints.at(-1) ?? length));
+    return endCut(tileCentred) > endCut(jointCentred) ? tileCentred : jointCentred;
+  }
+  function pedestalStations(lines, maxSpan) {
+    if (!lines.length) return [];
+    const out = [lines[0]];
+    let i = 0;
+    while (i < lines.length - 1) {
+      let j = i + 1;
+      while (j + 1 < lines.length && lines[j + 1] - lines[i] <= maxSpan) j++;
+      out.push(lines[j]);
+      i = j;
+    }
+    return out;
+  }
+  function tileGridSetout(input) {
+    const joints = tileJoints(input.length, input.tile, input.joint, input.firstJoint);
+    const edgeA = input.edgeJoist;
+    const edgeB = input.length - input.edgeJoist;
+    const inner = joints.filter((x) => x - edgeA > 45 && edgeB - x > 45);
+    const joistLines = [edgeA, ...inner, edgeB].map(Math.round);
     const points = [];
-    input.bearerLines.forEach((out, line) => {
-      stations.forEach((along, n) => points.push({ label: `B${line + 1}-${n + 1}`, along, out: Math.round(out), kind: "pedestal" }));
+    input.bearerLines.forEach((out, i) => points.push({ label: `B${i + 1}`, along: 0, out: Math.round(out), kind: "bearer-line" }));
+    joistLines.forEach((along, i) => points.push({ label: `J${i + 1}`, along, out: 0, kind: "joist-line" }));
+    const stations = pedestalStations(joistLines, input.maxSpan);
+    input.bearerLines.forEach((out, b) => {
+      stations.forEach((along) => {
+        const j = joistLines.indexOf(along) + 1;
+        points.push({ label: `B${b + 1}/J${j}`, along, out: Math.round(out), kind: "pedestal" });
+      });
     });
-    return points;
-  }
-  function viewRdLongBalcony() {
+    const cutA = joints[0] ?? 0;
+    const cutB = input.length - (joints.at(-1) ?? input.length);
     return {
-      name: "43 View Rd, long balcony (test)",
-      alongFrom: "left end wall",
-      outFrom: "house wall",
-      length: 4950,
-      depth: 1200,
-      points: pedestalGrid({ length: 4950, bearerLines: [100, 1100], endInset: 100, maxSpacing: 1200 }),
-      note: "Test points from the PS1 limits, not the Unex D108329 drawing. Check before real use."
+      name: input.name,
+      alongFrom: input.alongFrom,
+      outFrom: input.outFrom,
+      length: input.length,
+      depth: input.depth,
+      points,
+      note: `Tile grid ${input.tile} + ${input.joint} joint. End cuts about ${Math.round(cutA - input.joint / 2)} and ${Math.round(cutB - input.joint / 2)} mm (before wall clearance).`
     };
   }
-  var KINDS = ["pedestal", "bearer", "post", "drill", "mark"];
+  var KINDS = ["pedestal", "bearer", "post", "drill", "mark", "joist-line", "bearer-line"];
   function parsePoints(text) {
     const points = [];
     const errors = [];
@@ -65,9 +102,16 @@
   function stepSpeech(setout, index) {
     const point = setout.points[index];
     if (!point) return "That's the last point. All done.";
+    const head = `Step ${index + 1} of ${setout.points.length}.`;
+    if (point.kind === "joist-line") {
+      return `${head} Joist line ${point.label}. Snap a line ${mm(point.along)} along from the ${setout.alongFrom}, square to the ${setout.outFrom}.`;
+    }
+    if (point.kind === "bearer-line") {
+      return `${head} Bearer line ${point.label}. Snap a line ${mm(point.out)} out from the ${setout.outFrom}, parallel to it.`;
+    }
     const what = point.kind === "drill" ? "Drill hole" : point.kind === "pedestal" ? "Pedestal" : point.kind === "post" ? "Post" : point.kind === "bearer" ? "Bearer mark" : "Mark";
     const parts = [
-      `Point ${index + 1} of ${setout.points.length}. ${what} ${point.label}.`,
+      `${head} ${what} ${point.label}.`,
       `From the ${setout.alongFrom}, ${mm(point.along)} along.`,
       `From the ${setout.outFrom}, ${mm(point.out)} out.`
     ];
@@ -81,13 +125,14 @@
   function guidance(setout, target, at, tolerance) {
     const dx = target.along - at.x;
     const dy = target.out - at.y;
-    if (Math.hypot(dx, dy) <= tolerance) return { onMark: true, text: `On the mark for ${target.label}.`, dx, dy };
+    const close = { onMark: true, text: `Close to ${target.label}. Now tape it: ${mm(target.along)} along, ${mm(target.out)} out.`, dx, dy };
+    if (Math.hypot(dx, dy) <= tolerance) return close;
     const moves = [];
     const sayX = spokenDistance(dx);
     const sayY = spokenDistance(dy);
     if (sayY >= 5) moves.push(`${sayY} ${dy > 0 ? "away from" : "towards"} the ${setout.outFrom}`);
     if (sayX >= 5) moves.push(`${sayX} ${dx > 0 ? "away from" : "towards"} the ${setout.alongFrom}`);
-    if (!moves.length) return { onMark: true, text: `On the mark for ${target.label}.`, dx, dy };
+    if (!moves.length) return close;
     return { onMark: false, text: `Move ${moves.join(", and ")}.`, dx, dy };
   }
   function solve(a, b) {
@@ -146,6 +191,20 @@
     const b = applyHomography(imageToDeck2, { x: p.x + 1, y: p.y });
     const c = applyHomography(imageToDeck2, { x: p.x, y: p.y + 1 });
     return Math.max(Math.hypot(b.x - a.x, b.y - a.y), Math.hypot(c.x - a.x, c.y - a.y));
+  }
+  function viewRdLongBalcony() {
+    const setout = tileGridSetout({
+      name: "43 View Rd, long balcony (test)",
+      alongFrom: "left end wall",
+      outFrom: "house wall",
+      length: 4950,
+      depth: 1200,
+      ...TILE_GRID_DEFAULTS,
+      firstJoint: null,
+      bearerLines: [100, 1100]
+    });
+    setout.note = `${setout.note} Test numbers, not the Unex D108329 drawing. Check before real use.`;
+    return setout;
   }
 
   // client/install.ts
@@ -215,10 +274,12 @@
     $("#title").textContent = s.name;
     $("#note").textContent = s.note ?? "";
     $("#step-label").textContent = point ? `${state.index + 1} of ${s.points.length} \xB7 ${point.label}` : "All done";
-    $("#step-along").textContent = point ? `${point.along.toLocaleString("en-NZ")} along from the ${s.alongFrom}` : "";
-    $("#step-out").textContent = point ? `${point.out.toLocaleString("en-NZ")} out from the ${s.outFrom}` : "";
-    $("#step-kind").textContent = point ? point.kind : "";
-    $("#list").innerHTML = s.points.map((p, i) => `<li class="${i === state.index ? "now" : ""} ${state.done.includes(p.label) ? "done" : ""}"><button type="button" data-go="${i}">${state.done.includes(p.label) ? "\u2713 " : ""}${p.label}</button> <span class="muted">${p.along}, ${p.out}</span></li>`).join("");
+    const alongText = point ? `${point.along.toLocaleString("en-NZ")} along from the ${s.alongFrom}` : "";
+    const outText = point ? `${point.out.toLocaleString("en-NZ")} out from the ${s.outFrom}` : "";
+    $("#step-along").textContent = !point || point.kind === "bearer-line" ? outText : alongText;
+    $("#step-out").textContent = !point || isLine(point.kind) ? point?.kind === "joist-line" ? `square to the ${s.outFrom}` : point?.kind === "bearer-line" ? `parallel to the ${s.outFrom}` : "" : outText;
+    $("#step-kind").textContent = point ? point.kind.replace("-", " ") : "";
+    $("#list").innerHTML = s.points.map((p, i) => `<li class="${i === state.index ? "now" : ""} ${state.done.includes(p.label) ? "done" : ""}"><button type="button" data-go="${i}">${state.done.includes(p.label) ? "\u2713 " : ""}${p.label}</button> <span class="muted">${p.kind === "joist-line" ? `${p.along} along` : p.kind === "bearer-line" ? `${p.out} out` : `${p.along}, ${p.out}`}</span></li>`).join("");
     $("#plan").innerHTML = planSvg();
     drawOverlay();
   }
@@ -229,6 +290,9 @@
     const h = s.depth + pad * 2;
     const dots = s.points.map((p, i) => {
       const fill = i === state.index ? "#e4572e" : state.done.includes(p.label) ? "#2a9d8f" : "#555";
+      const sw = i === state.index ? 30 : 12;
+      if (p.kind === "joist-line") return `<line x1="${p.along + pad}" y1="${pad}" x2="${p.along + pad}" y2="${h - pad}" stroke="${fill}" stroke-width="${sw}"/>`;
+      if (p.kind === "bearer-line") return `<line x1="${pad}" y1="${h - (p.out + pad)}" x2="${pad + s.length}" y2="${h - (p.out + pad)}" stroke="${fill}" stroke-width="${sw}"/>`;
       return `<circle cx="${p.along + pad}" cy="${h - (p.out + pad)}" r="${i === state.index ? 70 : 45}" fill="${fill}"/>`;
     }).join("");
     return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Plan of the set-out points">
@@ -264,7 +328,7 @@
       length: Number($("#ed-length").value) || 1e3,
       depth: Number($("#ed-depth").value) || 1e3,
       points: parsed.points,
-      note: ""
+      note: gridNote
     };
     const targetsChanged = JSON.stringify(targets) !== JSON.stringify(state.calibDeck);
     state.calibDeck = targets;
@@ -275,6 +339,34 @@
     render();
     $("#editor").open = false;
   }
+  function buildGrid() {
+    const num = (id) => Number($(id).value);
+    const firstRaw = $("#tg-first").value.trim();
+    const bearers = $("#tg-bearers").value.split(/[,\s]+/).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    const length = Number($("#ed-length").value);
+    const depth = Number($("#ed-depth").value);
+    if (!length || !depth || !bearers.length) {
+      $("#ed-errors").textContent = "Fill in length, depth and at least one bearer line.";
+      return;
+    }
+    const setout = tileGridSetout({
+      name: $("#ed-name").value.trim() || "Set-out",
+      alongFrom: $("#ed-along").value.trim() || "end wall",
+      outFrom: $("#ed-out").value.trim() || "house wall",
+      length,
+      depth,
+      tile: num("#tg-tile") || TILE_GRID_DEFAULTS.tile,
+      joint: num("#tg-joint") || TILE_GRID_DEFAULTS.joint,
+      firstJoint: firstRaw ? Number(firstRaw) : null,
+      bearerLines: bearers,
+      maxSpan: num("#tg-span") || TILE_GRID_DEFAULTS.maxSpan,
+      edgeJoist: TILE_GRID_DEFAULTS.edgeJoist
+    });
+    $("#ed-points").value = formatPoints(setout.points);
+    $("#ed-errors").textContent = `${setout.points.length} steps built. ${setout.note ?? ""} Check them, then Save.`;
+    gridNote = setout.note ?? "";
+  }
+  var gridNote = "";
   var rec = null;
   var listening = false;
   function toggleListening(on) {
@@ -499,6 +591,7 @@
     $("#track").textContent = tracking ? "Stop guiding" : "Guide me to the point";
     if (on && !tracking) say("Calibrate the camera and pick the card colour first.");
     else if (on && current()?.kind === "drill") say("Drill holes are taped from the datum, not guided by the camera.");
+    else if (on && current() && isLine(current().kind)) say("Lines are snapped from the tape. The camera helps with the pedestals.");
   }
   function speakGuidance(force) {
     const h = imageToDeck();
@@ -510,7 +603,7 @@
     }
     const tol = CAMERA_TOLERANCE_MM[point.kind];
     if (tol == null) {
-      if (force) say("This one is a drill hole. Tape it from the datum.");
+      if (force) say(point.kind === "drill" ? "This one is a drill hole. Tape it from the datum." : "This one is a line. Snap it from the tape.");
       return;
     }
     const at = applyHomography(h, lastCard);
@@ -552,6 +645,19 @@
     const inv = h ? invert3(h) : null;
     if (inv) {
       state.setout.points.forEach((p, i) => {
+        const colour = i === state.index ? "#e4572e" : state.done.includes(p.label) ? "#2a9d8f" : "#ffffff";
+        if (isLine(p.kind)) {
+          const a = p.kind === "joist-line" ? { x: p.along, y: 0 } : { x: 0, y: p.out };
+          const b = p.kind === "joist-line" ? { x: p.along, y: state.setout.depth } : { x: state.setout.length, y: p.out };
+          const qa = applyHomography(inv, a);
+          const qb = applyHomography(inv, b);
+          ctx.beginPath();
+          ctx.moveTo(qa.x, qa.y);
+          ctx.lineTo(qb.x, qb.y);
+          ctx.strokeStyle = colour;
+          ctx.stroke();
+          return;
+        }
         const q = applyHomography(inv, { x: p.along, y: p.out });
         ctx.beginPath();
         ctx.arc(q.x, q.y, i === state.index ? r * 1.6 : r * 0.7, 0, Math.PI * 2);
@@ -594,6 +700,8 @@
         return say("Loaded the 43 View Rd long balcony test points.");
       case "save-editor":
         return saveEditor();
+      case "build-grid":
+        return buildGrid();
       case "camera":
         return void startCamera();
       case "calibrate":

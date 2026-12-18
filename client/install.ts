@@ -5,6 +5,9 @@ import {
   guidance,
   homography,
   invert3,
+  isLine,
+  tileGridSetout,
+  TILE_GRID_DEFAULTS,
   mmPerPixel,
   parsePoints,
   stepSpeech,
@@ -110,11 +113,13 @@ function render() {
   $("#title").textContent = s.name;
   $("#note").textContent = s.note ?? "";
   $("#step-label").textContent = point ? `${state.index + 1} of ${s.points.length} · ${point.label}` : "All done";
-  $("#step-along").textContent = point ? `${point.along.toLocaleString("en-NZ")} along from the ${s.alongFrom}` : "";
-  $("#step-out").textContent = point ? `${point.out.toLocaleString("en-NZ")} out from the ${s.outFrom}` : "";
-  $("#step-kind").textContent = point ? point.kind : "";
+  const alongText = point ? `${point.along.toLocaleString("en-NZ")} along from the ${s.alongFrom}` : "";
+  const outText = point ? `${point.out.toLocaleString("en-NZ")} out from the ${s.outFrom}` : "";
+  $("#step-along").textContent = !point || point.kind === "bearer-line" ? outText : alongText;
+  $("#step-out").textContent = !point || isLine(point.kind) ? (point?.kind === "joist-line" ? `square to the ${s.outFrom}` : point?.kind === "bearer-line" ? `parallel to the ${s.outFrom}` : "") : outText;
+  $("#step-kind").textContent = point ? point.kind.replace("-", " ") : "";
   $("#list").innerHTML = s.points
-    .map((p, i) => `<li class="${i === state.index ? "now" : ""} ${state.done.includes(p.label) ? "done" : ""}"><button type="button" data-go="${i}">${state.done.includes(p.label) ? "✓ " : ""}${p.label}</button> <span class="muted">${p.along}, ${p.out}</span></li>`)
+    .map((p, i) => `<li class="${i === state.index ? "now" : ""} ${state.done.includes(p.label) ? "done" : ""}"><button type="button" data-go="${i}">${state.done.includes(p.label) ? "✓ " : ""}${p.label}</button> <span class="muted">${p.kind === "joist-line" ? `${p.along} along` : p.kind === "bearer-line" ? `${p.out} out` : `${p.along}, ${p.out}`}</span></li>`)
     .join("");
   $("#plan").innerHTML = planSvg();
   drawOverlay();
@@ -128,6 +133,9 @@ function planSvg(): string {
   const dots = s.points
     .map((p, i) => {
       const fill = i === state.index ? "#e4572e" : state.done.includes(p.label) ? "#2a9d8f" : "#555";
+      const sw = i === state.index ? 30 : 12;
+      if (p.kind === "joist-line") return `<line x1="${p.along + pad}" y1="${pad}" x2="${p.along + pad}" y2="${h - pad}" stroke="${fill}" stroke-width="${sw}"/>`;
+      if (p.kind === "bearer-line") return `<line x1="${pad}" y1="${h - (p.out + pad)}" x2="${pad + s.length}" y2="${h - (p.out + pad)}" stroke="${fill}" stroke-width="${sw}"/>`;
       return `<circle cx="${p.along + pad}" cy="${h - (p.out + pad)}" r="${i === state.index ? 70 : 45}" fill="${fill}"/>`;
     })
     .join("");
@@ -172,7 +180,7 @@ function saveEditor() {
     length: Number(($("#ed-length") as HTMLInputElement).value) || 1000,
     depth: Number(($("#ed-depth") as HTMLInputElement).value) || 1000,
     points: parsed.points,
-    note: "",
+    note: gridNote,
   };
   const targetsChanged = JSON.stringify(targets) !== JSON.stringify(state.calibDeck);
   state.calibDeck = targets;
@@ -183,6 +191,35 @@ function saveEditor() {
   render();
   ($("#editor") as HTMLDetailsElement).open = false;
 }
+
+function buildGrid() {
+  const num = (id: string) => Number(($(id) as HTMLInputElement).value);
+  const firstRaw = ($("#tg-first") as HTMLInputElement).value.trim();
+  const bearers = ($("#tg-bearers") as HTMLInputElement).value.split(/[,\s]+/).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+  const length = Number(($("#ed-length") as HTMLInputElement).value);
+  const depth = Number(($("#ed-depth") as HTMLInputElement).value);
+  if (!length || !depth || !bearers.length) {
+    $("#ed-errors").textContent = "Fill in length, depth and at least one bearer line.";
+    return;
+  }
+  const setout = tileGridSetout({
+    name: ($("#ed-name") as HTMLInputElement).value.trim() || "Set-out",
+    alongFrom: ($("#ed-along") as HTMLInputElement).value.trim() || "end wall",
+    outFrom: ($("#ed-out") as HTMLInputElement).value.trim() || "house wall",
+    length,
+    depth,
+    tile: num("#tg-tile") || TILE_GRID_DEFAULTS.tile,
+    joint: num("#tg-joint") || TILE_GRID_DEFAULTS.joint,
+    firstJoint: firstRaw ? Number(firstRaw) : null,
+    bearerLines: bearers,
+    maxSpan: num("#tg-span") || TILE_GRID_DEFAULTS.maxSpan,
+    edgeJoist: TILE_GRID_DEFAULTS.edgeJoist,
+  });
+  ($("#ed-points") as HTMLTextAreaElement).value = formatPoints(setout.points);
+  $("#ed-errors").textContent = `${setout.points.length} steps built. ${setout.note ?? ""} Check them, then Save.`;
+  gridNote = setout.note ?? "";
+}
+let gridNote = "";
 
 // ---------- voice commands ----------
 type Rec = { continuous: boolean; interimResults: boolean; lang: string; start(): void; stop(): void; onresult: ((e: any) => void) | null; onend: (() => void) | null; onerror: ((e: any) => void) | null };
@@ -429,6 +466,7 @@ function setTracking(on: boolean) {
   ($("#track") as HTMLButtonElement).textContent = tracking ? "Stop guiding" : "Guide me to the point";
   if (on && !tracking) say("Calibrate the camera and pick the card colour first.");
   else if (on && current()?.kind === "drill") say("Drill holes are taped from the datum, not guided by the camera.");
+  else if (on && current() && isLine(current()!.kind)) say("Lines are snapped from the tape. The camera helps with the pedestals.");
 }
 
 function speakGuidance(force: boolean) {
@@ -441,7 +479,7 @@ function speakGuidance(force: boolean) {
   }
   const tol = CAMERA_TOLERANCE_MM[point.kind];
   if (tol == null) {
-    if (force) say("This one is a drill hole. Tape it from the datum.");
+    if (force) say(point.kind === "drill" ? "This one is a drill hole. Tape it from the datum." : "This one is a line. Snap it from the tape.");
     return;
   }
   const at = applyHomography(h, lastCard);
@@ -485,6 +523,19 @@ function drawOverlay() {
   const inv = h ? invert3(h) : null;
   if (inv) {
     state.setout.points.forEach((p, i) => {
+      const colour = i === state.index ? "#e4572e" : state.done.includes(p.label) ? "#2a9d8f" : "#ffffff";
+      if (isLine(p.kind)) {
+        const a = p.kind === "joist-line" ? { x: p.along, y: 0 } : { x: 0, y: p.out };
+        const b = p.kind === "joist-line" ? { x: p.along, y: state.setout.depth } : { x: state.setout.length, y: p.out };
+        const qa = applyHomography(inv, a);
+        const qb = applyHomography(inv, b);
+        ctx.beginPath();
+        ctx.moveTo(qa.x, qa.y);
+        ctx.lineTo(qb.x, qb.y);
+        ctx.strokeStyle = colour;
+        ctx.stroke();
+        return;
+      }
       const q = applyHomography(inv, { x: p.along, y: p.out });
       ctx.beginPath();
       ctx.arc(q.x, q.y, i === state.index ? r * 1.6 : r * 0.7, 0, Math.PI * 2);
@@ -529,6 +580,8 @@ root.addEventListener("click", (e) => {
       return say("Loaded the 43 View Rd long balcony test points.");
     case "save-editor":
       return saveEditor();
+    case "build-grid":
+      return buildGrid();
     case "camera":
       return void startCamera();
     case "calibrate":

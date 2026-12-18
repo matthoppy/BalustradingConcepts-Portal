@@ -6,7 +6,8 @@
  * y runs "out" from the out datum (e.g. the house wall).
  */
 
-export type PointKind = "pedestal" | "bearer" | "post" | "drill" | "mark";
+/** joist-line uses only `along` (a line square to the out datum); bearer-line uses only `out` (parallel to it). */
+export type PointKind = "pedestal" | "bearer" | "post" | "drill" | "mark" | "joist-line" | "bearer-line";
 
 export interface SetoutPoint {
   label: string;
@@ -29,13 +30,20 @@ export interface Setout {
 }
 
 /** How close the camera must put you before it says "on the mark". Drilling is never camera work. */
+/** The camera only gets you close; the final position is always taped from the datums. */
 export const CAMERA_TOLERANCE_MM: Record<PointKind, number | null> = {
-  pedestal: 15,
-  bearer: 15,
-  mark: 15,
-  post: 20,
+  pedestal: 30,
+  bearer: 30,
+  mark: 30,
+  post: 30,
   drill: null,
+  "joist-line": null,
+  "bearer-line": null,
 };
+
+export function isLine(kind: PointKind): boolean {
+  return kind === "joist-line" || kind === "bearer-line";
+}
 
 /** Evenly spaced positions from start to end with no gap over maxGap. */
 export function evenStations(start: number, end: number, maxGap: number): number[] {
@@ -65,24 +73,93 @@ export function pedestalGrid(input: PedestalGridInput): SetoutPoint[] {
   return points;
 }
 
+export interface TileGridInput {
+  name: string;
+  alongFrom: string;
+  outFrom: string;
+  length: number;
+  depth: number;
+  tile: number;
+  joint: number;
+  /** Centre of the first tile joint measured along. Null picks the layout with the biggest end cuts. */
+  firstJoint: number | null;
+  /** Bearer line positions measured out. */
+  bearerLines: number[];
+  /** Max distance between pedestals along a bearer (PS1 multi-span 1,212). */
+  maxSpan: number;
+  /** Centre of the edge joist from each end wall (12 clearance + half a 45 joist = 35). */
+  edgeJoist: number;
+}
+
+export const TILE_GRID_DEFAULTS = { tile: 600, joint: 5, maxSpan: 1212, edgeJoist: 35 };
+
+/** Tile joints along the deck, centred on a joint or a tile, whichever leaves bigger cuts at the ends. */
+export function tileJoints(length: number, tile: number, joint: number, firstJoint: number | null): number[] {
+  const pitch = tile + joint;
+  const series = (start: number) => {
+    let first = start;
+    while (first - pitch > 0) first -= pitch;
+    while (first <= 0) first += pitch;
+    const out: number[] = [];
+    for (let x = first; x < length; x += pitch) out.push(Math.round(x));
+    return out;
+  };
+  if (firstJoint != null) return series(firstJoint);
+  const jointCentred = series(length / 2);
+  const tileCentred = series(length / 2 + pitch / 2);
+  const endCut = (joints: number[]) => Math.min(joints[0] ?? 0, length - (joints.at(-1) ?? length));
+  return endCut(tileCentred) > endCut(jointCentred) ? tileCentred : jointCentred;
+}
+
+/** Pick pedestal stations from the joist lines: first and last, and never more than maxSpan apart. */
+export function pedestalStations(lines: number[], maxSpan: number): number[] {
+  if (!lines.length) return [];
+  const out = [lines[0]!];
+  let i = 0;
+  while (i < lines.length - 1) {
+    let j = i + 1;
+    while (j + 1 < lines.length && lines[j + 1]! - lines[i]! <= maxSpan) j++;
+    out.push(lines[j]!);
+    i = j;
+  }
+  return out;
+}
+
 /**
- * Test set-out for the 43 View Rd long balcony (4,950 x 1,200).
- * Built from the PS1 limits (bearers 1,000 apart at the balustrade edge, pedestals at 1,200 max,
- * 100 max overhang past an edge pedestal), NOT from Unex drawing D108329. Replace with the drawing's numbers before real use.
+ * Set-out from the tile grid, in install order: bearer lines, joist lines under every tile joint
+ * (plus an edge joist at each end), then pedestals where bearer lines cross the chosen joist lines.
  */
-export function viewRdLongBalcony(): Setout {
+export function tileGridSetout(input: TileGridInput): Setout {
+  const joints = tileJoints(input.length, input.tile, input.joint, input.firstJoint);
+  const edgeA = input.edgeJoist;
+  const edgeB = input.length - input.edgeJoist;
+  // A joint within 45 mm of an edge joist shares it, rather than having a joist of its own beside it.
+  const inner = joints.filter((x) => x - edgeA > 45 && edgeB - x > 45);
+  const joistLines = [edgeA, ...inner, edgeB].map(Math.round);
+  const points: SetoutPoint[] = [];
+  input.bearerLines.forEach((out, i) => points.push({ label: `B${i + 1}`, along: 0, out: Math.round(out), kind: "bearer-line" }));
+  joistLines.forEach((along, i) => points.push({ label: `J${i + 1}`, along, out: 0, kind: "joist-line" }));
+  const stations = pedestalStations(joistLines, input.maxSpan);
+  input.bearerLines.forEach((out, b) => {
+    stations.forEach((along) => {
+      const j = joistLines.indexOf(along) + 1;
+      points.push({ label: `B${b + 1}/J${j}`, along, out: Math.round(out), kind: "pedestal" });
+    });
+  });
+  const cutA = joints[0] ?? 0;
+  const cutB = input.length - (joints.at(-1) ?? input.length);
   return {
-    name: "43 View Rd, long balcony (test)",
-    alongFrom: "left end wall",
-    outFrom: "house wall",
-    length: 4950,
-    depth: 1200,
-    points: pedestalGrid({ length: 4950, bearerLines: [100, 1100], endInset: 100, maxSpacing: 1200 }),
-    note: "Test points from the PS1 limits, not the Unex D108329 drawing. Check before real use.",
+    name: input.name,
+    alongFrom: input.alongFrom,
+    outFrom: input.outFrom,
+    length: input.length,
+    depth: input.depth,
+    points,
+    note: `Tile grid ${input.tile} + ${input.joint} joint. End cuts about ${Math.round(cutA - input.joint / 2)} and ${Math.round(cutB - input.joint / 2)} mm (before wall clearance).`,
   };
 }
 
-const KINDS: PointKind[] = ["pedestal", "bearer", "post", "drill", "mark"];
+const KINDS: PointKind[] = ["pedestal", "bearer", "post", "drill", "mark", "joist-line", "bearer-line"];
 
 /** One point per line: "label, along, out[, kind]". Blank lines and lines starting with # are skipped. */
 export function parsePoints(text: string): { points: SetoutPoint[]; errors: string[] } {
@@ -120,9 +197,16 @@ function mm(value: number): string {
 export function stepSpeech(setout: Setout, index: number): string {
   const point = setout.points[index];
   if (!point) return "That's the last point. All done.";
+  const head = `Step ${index + 1} of ${setout.points.length}.`;
+  if (point.kind === "joist-line") {
+    return `${head} Joist line ${point.label}. Snap a line ${mm(point.along)} along from the ${setout.alongFrom}, square to the ${setout.outFrom}.`;
+  }
+  if (point.kind === "bearer-line") {
+    return `${head} Bearer line ${point.label}. Snap a line ${mm(point.out)} out from the ${setout.outFrom}, parallel to it.`;
+  }
   const what = point.kind === "drill" ? "Drill hole" : point.kind === "pedestal" ? "Pedestal" : point.kind === "post" ? "Post" : point.kind === "bearer" ? "Bearer mark" : "Mark";
   const parts = [
-    `Point ${index + 1} of ${setout.points.length}. ${what} ${point.label}.`,
+    `${head} ${what} ${point.label}.`,
     `From the ${setout.alongFrom}, ${mm(point.along)} along.`,
     `From the ${setout.outFrom}, ${mm(point.out)} out.`,
   ];
@@ -140,13 +224,14 @@ export function spokenDistance(value: number): number {
 export function guidance(setout: Setout, target: SetoutPoint, at: { x: number; y: number }, tolerance: number): { onMark: boolean; text: string; dx: number; dy: number } {
   const dx = target.along - at.x;
   const dy = target.out - at.y;
-  if (Math.hypot(dx, dy) <= tolerance) return { onMark: true, text: `On the mark for ${target.label}.`, dx, dy };
+  const close = { onMark: true, text: `Close to ${target.label}. Now tape it: ${mm(target.along)} along, ${mm(target.out)} out.`, dx, dy };
+  if (Math.hypot(dx, dy) <= tolerance) return close;
   const moves: string[] = [];
   const sayX = spokenDistance(dx);
   const sayY = spokenDistance(dy);
   if (sayY >= 5) moves.push(`${sayY} ${dy > 0 ? "away from" : "towards"} the ${setout.outFrom}`);
   if (sayX >= 5) moves.push(`${sayX} ${dx > 0 ? "away from" : "towards"} the ${setout.alongFrom}`);
-  if (!moves.length) return { onMark: true, text: `On the mark for ${target.label}.`, dx, dy };
+  if (!moves.length) return close;
   return { onMark: false, text: `Move ${moves.join(", and ")}.`, dx, dy };
 }
 
@@ -209,4 +294,23 @@ export function mmPerPixel(imageToDeck: Mat3, p: { x: number; y: number }): numb
   const b = applyHomography(imageToDeck, { x: p.x + 1, y: p.y });
   const c = applyHomography(imageToDeck, { x: p.x, y: p.y + 1 });
   return Math.max(Math.hypot(b.x - a.x, b.y - a.y), Math.hypot(c.x - a.x, c.y - a.y));
+}
+
+/**
+ * Test set-out for the 43 View Rd long balcony (4,950 x 1,200), from the tile grid with bearers 1,000 apart
+ * (PS1: first two bearers 900 to 1,000 apart at the balustrade edge). NOT from Unex drawing D108329.
+ */
+export function viewRdLongBalcony(): Setout {
+  const setout = tileGridSetout({
+    name: "43 View Rd, long balcony (test)",
+    alongFrom: "left end wall",
+    outFrom: "house wall",
+    length: 4950,
+    depth: 1200,
+    ...TILE_GRID_DEFAULTS,
+    firstJoint: null,
+    bearerLines: [100, 1100],
+  });
+  setout.note = `${setout.note} Test numbers, not the Unex D108329 drawing. Check before real use.`;
+  return setout;
 }

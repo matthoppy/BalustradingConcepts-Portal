@@ -36,7 +36,7 @@ export function installPage(opts: { key: string; jobNumber: string | null; jobId
 
   <section class="card">
     <h2>Camera: where am I?</h2>
-    <p class="muted">Put this phone on a tripod or pole looking down over the deck, with your AirPods paired to it. Lay 4 printed targets at the measured points below, tap them once to calibrate, then lay a brightly coloured card on the deck. The voice tells you how far to move the card. Good to about 1 to 3 cm, so use it for pedestals and lines, never for drilling.</p>
+    <p class="muted">Optional, on the same phone. Stand it on a tripod or pole looking down over the deck, with your AirPods in. Tap the 4 targets once, then lay a brightly coloured card on the deck. The voice walks the card to within about 3 cm of each pedestal, then tells you to tape it. It never replaces the tape. While the phone is on the tripod, use voice commands or an AirPod press to move on.</p>
     <p><button type="button" data-act="camera">Start camera</button></p>
     <div id="cam-tools" hidden>
       <div class="ig-cam"><video id="video" playsinline muted></video><canvas id="overlay"></canvas></div>
@@ -53,7 +53,7 @@ export function installPage(opts: { key: string; jobNumber: string | null; jobId
   </section>
 
   <section class="card">
-    <h2>Points</h2>
+    <h2>Steps</h2>
     <div class="ig-plan" id="plan"></div>
     <ol class="ig-list" id="list"></ol>
     <p class="row"><button type="button" class="ghost" data-act="reset">Start again</button></p>
@@ -61,12 +61,19 @@ export function installPage(opts: { key: string; jobNumber: string | null; jobId
 
   <details class="card" id="editor">
     <summary>Edit the set-out</summary>
-    <p class="muted">Stored on this phone only. One point per line: label, along, out, kind (pedestal, bearer, post, drill or mark). All in mm.</p>
+    <p class="muted">Stored on this phone only. Build the steps from the tile grid, or type them: one per line as label, along, out, kind (pedestal, bearer, post, drill, mark, joist-line or bearer-line). All in mm.</p>
     <label>Name <input id="ed-name"></label>
     <label>“Along” is measured from <input id="ed-along"></label>
     <label>“Out” is measured from <input id="ed-out"></label>
     <div class="row"><label>Length <input id="ed-length" inputmode="numeric"></label><label>Depth <input id="ed-depth" inputmode="numeric"></label></div>
-    <label>Points <textarea id="ed-points" rows="10"></textarea></label>
+    <fieldset class="ig-grid"><legend>Build from the tile grid</legend>
+      <div class="row"><label>Tile <input id="tg-tile" inputmode="numeric" value="600"></label><label>Joint <input id="tg-joint" inputmode="numeric" value="5"></label></div>
+      <label>First tile joint, along (blank = even cuts both ends) <input id="tg-first" inputmode="numeric"></label>
+      <label>Bearer lines, out (comma separated) <input id="tg-bearers" value="100, 1100"></label>
+      <label>Max pedestal span along a bearer <input id="tg-span" inputmode="numeric" value="1212"></label>
+      <p><button type="button" class="ghost" data-act="build-grid">Build steps</button></p>
+    </fieldset>
+    <label>Steps <textarea id="ed-points" rows="10"></textarea></label>
     <label>Camera targets T1 to T4 (along, out), in the order you'll tap them <textarea id="ed-targets" rows="4"></textarea></label>
     <p class="ig-warn" id="ed-errors"></p>
     <p class="row"><button type="button" data-act="save-editor">Save</button><button type="button" class="ghost" data-act="load-test">Load 43 View Rd test</button></p>
@@ -94,5 +101,6 @@ const CSS = `
 #install .ig-list li.now{font-weight:700}
 #install .ig-list li.done{color:#2a9d8f}
 #install .ig-list button{background:none;border:0;padding:0;color:inherit;font:inherit;text-decoration:underline;min-height:0}
+#install .ig-grid{border:1px solid #ddd;border-radius:8px;padding:.6rem;margin:.6rem 0}
 #install textarea{font-family:ui-monospace,monospace}
 `;

@@ -11,6 +11,7 @@ import { applyBarrier } from "./designer/checks";
 import { applyStyleDefaults } from "./designer/form";
 import { render3d, renderElevation, renderPlan } from "./designer/svg";
 import orbitJs from "./http/orbit-draw.txt";
+import { installPage } from "./http/install";
 import { dashboardHtml, aucklandToday } from "./http/dashboard";
 import { assignedToJob, createSnag, finishVisit, resolveSnag, saveFieldFile, scheduleReturn, snagList, todayHtml, SNAG_CATEGORIES } from "./http/field";
 import { jobsPage, moveJobStage } from "./http/pipeline";
@@ -895,6 +896,15 @@ app.post("/app/jobs/:id/snags/:snagId/return", async (c) => {
   return c.redirect(go(`/app/jobs/${jobId}`, problem || "Return visit booked."));
 });
 
+app.get("/app/install", (c) => html(c, "Install guide", installPage({ key: "default", jobNumber: null, jobId: null })));
+
+app.get("/app/jobs/:id/install", async (c) => {
+  const id = Number(c.req.param("id"));
+  const job = await one<{ id: number; number: string }>(c.env.DB, "SELECT id, number FROM jobs WHERE id = ?", id);
+  if (!job) return c.notFound();
+  return html(c, `Install guide ${job.number}`, installPage({ key: `job-${job.id}`, jobNumber: job.number, jobId: job.id }));
+});
+
 app.get("/app/jobs/:id", async (c) => {
   const job = await loadJob(c.env.DB, Number(c.req.param("id")));
   if (!job) return c.notFound();
@@ -948,7 +958,7 @@ app.get("/app/jobs/:id", async (c) => {
     <p>${user.installer ? esc(job.customer) : `<a href="/app/customers/${job.customer_id}">${esc(job.customer)}</a>`} · ${statusPill(job.status)} · ${esc(job.job_type_name)}${value ? ` · ${value} incl GST` : ""}</p>
     ${measure ? `<p><strong>${measure}</strong></p>` : ""}
     ${latest?.status === "accepted" && !items.length ? `<div class="warn">${missingDesign}</div>` : ""}
-    <p class="row noprint">${user.installer ? "" : `<a class="button" href="/app/schedule/new?job=${job.id}">Book</a>`}${latest && !user.installer ? `<a class="button ghost" href="/app/jobs/${job.id}/quotes/${latest.version_id}">Open design</a>` : ""}</p></header>`;
+    <p class="row noprint">${user.installer ? "" : `<a class="button" href="/app/schedule/new?job=${job.id}">Book</a>`}${latest && !user.installer ? `<a class="button ghost" href="/app/jobs/${job.id}/quotes/${latest.version_id}">Open design</a>` : ""}<a class="button ghost" href="/app/jobs/${job.id}/install">Install guide</a></p></header>`;
   const schedule = `<h2>Schedule</h2><ul>${bookings.map((booking) => `<li><a href="/app/schedule/${booking.id}">${esc(kindMeta(booking.kind).label)}</a> ${esc(nzWhen(booking.starts_at))} ${esc(booking.address ?? "")}</li>`).join("") || "<li class='muted'>No bookings yet</li>"}</ul>`;
   const view3d = latest ? await jobOrbit(c.env.DB, job.id, latest.version_id) : "";
   // Model previews are private job files, not customer-specific source code or quote items.

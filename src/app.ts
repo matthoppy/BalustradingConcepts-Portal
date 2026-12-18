@@ -1,3 +1,4 @@
+import * as mail from "./http/mail-review";
 import { design as workshopDesign } from "./designer/engine";
 import { getSystem as workshopSystem } from "./designer/catalogue";
 import { profileImages } from "./http/section-assets";
@@ -616,8 +617,36 @@ app.get("/app/search", async (c) => {
   );
 });
 
+app.use("/app/email-review", async (c,next)=>c.get("user").installer ? c.text("Not allowed",403) : deny(c,"financials") ?? next());
+app.use("/app/email-review/*", async (c,next)=>c.get("user").installer ? c.text("Not allowed",403) : deny(c,"financials") ?? next());
+app.get("/app/email-review",async c=>html(c,"Email review",await mail.queue(c.env.DB,aucklandToday())));
+app.post("/app/email-review/match",async c=>{
+  const summary=(await formOf(c)).summary?.trim();
+  if(!summary || summary.length>700) return c.text("Check the summary.",400);
+  return html(c,"Check the match",mail.choose(summary,await mail.candidates(c.env.DB)));
+});
+app.post("/app/email-review/add",async c=>{
+  const b=await formOf(c);
+  const summary=b.summary?.trim(), action=b.action?.trim();
+  if(!summary || summary.length>700 || !action || action.length>240 || (b.due && !/^\d{4}-\d{2}-\d{2}$/.test(b.due))) return c.text("Check the review fields.",400);
+  const job=mail.matches(summary,await mail.candidates(c.env.DB)).find(j=>String(j.id)===b.job);
+  if(!job && b.job!=="0") return c.text("Check the selected job.",400);
+  await run(c.env.DB,"INSERT OR IGNORE INTO mail_reviews(job_id,original_status,summary,follow_up,due,submitted_by) VALUES (?,?,?,?,?,?)",job?.id??null,job?.status??null,summary,action,b.due||null,c.get("user").name);
+  return c.redirect("/app/email-review",303);
+});
+app.post("/app/email-review/:id/decide",async c=>{
+  const id=Number(c.req.param("id"));
+  const r=await one<{summary:string;original_status:string;job_id:number|null}>(c.env.DB,"SELECT summary,original_status,job_id FROM mail_reviews WHERE id=? AND decision IS NULL",id);
+  if(!r) return c.text("Already reviewed or unavailable.",409);
+  const d=(await formOf(c)).decision;
+  if(!d || (d!=="dismiss" && (!r.job_id || (d!=="note" && d!==mail.suggestion(r.summary,r.original_status))))) return c.text("Invalid decision.",400);
+  const result=await c.env.DB.prepare("UPDATE mail_reviews SET decision=?, reviewed_by=?, reviewed_at=CURRENT_TIMESTAMP WHERE id=? AND decision IS NULL AND (? IN ('note','dismiss') OR original_status=(SELECT status FROM jobs WHERE id=mail_reviews.job_id))").bind(d,c.get("user").name,id,d).run();
+  if(!result.meta.changes) return c.text("Job or review changed. Reload the queue.",409);
+  return c.redirect("/app/email-review",303);
+});
+
 app.get("/app/jobs", async (c) => {
-  return html(c, "Jobs", await jobsPage(c.env.DB, c.get("user"), new URL(c.req.url).searchParams));
+  return html(c, "Jobs", (can(c.get("user"),"financials") && !c.get("user").installer ? '<a class="button" href="/app/email-review">Email review</a>' : "") + await jobsPage(c.env.DB, c.get("user"), new URL(c.req.url).searchParams));
 });
 
 app.post("/app/jobs/:id/stage", async (c) => {

@@ -205,6 +205,13 @@ export function datumChecks(input: TileGridInput, squareAt: number): SetoutPoint
       kind: "check",
       say: `Square line. At ${mm(squareAt)} along from the ${input.alongFrom}, square a line off the string. Mark ${mm(tri.along)} along the string and ${mm(tri.out)} up the square line. The diagonal between the marks must be ${mm(tri.diagonal)}. From now on, every "along" measurement comes off this line, adding ${mm(squareAt)}.`,
     },
+    {
+      label: "FFL",
+      along: 0,
+      out: 0,
+      kind: "check",
+      say: "Laser. Set up the laser and stand the staff on the door threshold at finished floor level. Say or type the reading.",
+    },
   ];
 }
 
@@ -217,9 +224,10 @@ export function parsePoints(text: string): { points: SetoutPoint[]; errors: stri
   text.split(/\r?\n/).forEach((raw, index) => {
     const line = raw.trim();
     if (!line || line.startsWith("#")) return;
-    const check = /^check\s*:\s*(.+)$/i.exec(line);
+    const check = /^check(?:\s+([^:]+?))?\s*:\s*(.+)$/i.exec(line);
     if (check) {
-      points.push({ label: `Check ${points.filter((p) => p.kind === "check").length + 1}`, along: 0, out: 0, kind: "check", say: check[1]!.trim() });
+      const label = check[1]?.trim() || `Check ${points.filter((p) => p.kind === "check").length + 1}`;
+      points.push({ label, along: 0, out: 0, kind: "check", say: check[2]!.trim() });
       return;
     }
     const parts = line.split(/[,\t]/).map((part) => part.trim());
@@ -240,7 +248,7 @@ export function parsePoints(text: string): { points: SetoutPoint[]; errors: stri
 }
 
 export function formatPoints(points: SetoutPoint[]): string {
-  return points.map((point) => (point.kind === "check" ? `check: ${point.say ?? ""}` : `${point.label}, ${point.along}, ${point.out}, ${point.kind}`)).join("\n");
+  return points.map((point) => (point.kind === "check" ? `check ${point.label}: ${point.say ?? ""}` : `${point.label}, ${point.along}, ${point.out}, ${point.kind}`)).join("\n");
 }
 
 function mm(value: number): string {
@@ -368,4 +376,56 @@ export function viewRdLongBalcony(): Setout {
   });
   setout.note = `${setout.note} Test numbers, not the Unex D108329 drawing. Check before real use.`;
   return setout;
+}
+
+/** What sits between the pedestal head and the finished tile top. All mm, all editable on the page. */
+export interface Stack {
+  tile: number;
+  pad: number;
+  joist: number;
+  bearer: number;
+  cradle: number;
+}
+
+/**
+ * Defaults for TreadTech under 20 mm tiles. Joist and bearer heights assume the 65 x 45 sections stand 45 high
+ * (the KEFM medium joist is the 35-high one). The KJD2-CR065 cradle's own height isn't known yet, so it starts at 0.
+ */
+export const STACK_DEFAULTS: Stack = { tile: 20, pad: 3, joist: 45, bearer: 45, cradle: 0 };
+
+export function stackTotal(stack: Stack): number {
+  return stack.tile + stack.pad + stack.joist + stack.bearer + stack.cradle;
+}
+
+export interface PedestalChoice {
+  code: string | null;
+  ok: boolean;
+  text: string;
+}
+
+/** KJD2 range on the 43 View Rd order: 033 covers 23 to 33, 157 covers 67 to 157. Nothing supplied covers 33 to 67. */
+export function choosePedestal(height: number): PedestalChoice {
+  const h = Math.round(height);
+  if (h < 23) return { code: null, ok: false, text: `Only ${h} of room. That's under the shortest pedestal (23). Check the level, or the frame needs lowering.` };
+  if (h <= 33) return { code: "KJD2-033", ok: true, text: `Use a KJD2-033, set to ${h}.` };
+  if (h < 67) return { code: "KJD2-068", ok: false, text: `Needs ${h}. That's between the 033 and the 157, so it needs a KJD2-068, which isn't on the order.` };
+  if (h <= 157) return { code: "KJD2-157", ok: true, text: `Use a KJD2-157, set to ${h}.` };
+  return { code: null, ok: false, text: `Needs ${h}. That's taller than a KJD2-157 (157). Check the level, or it needs a taller pedestal.` };
+}
+
+/**
+ * Pedestal height from two laser staff readings. The staff reads higher where the surface is lower,
+ * so the drop below finished floor is (reading here - reading at FFL). Take the stack off that.
+ */
+export function pedestalHeight(fflReading: number, reading: number, stack: Stack): number {
+  return reading - fflReading - stackTotal(stack);
+}
+
+/** A spoken number: "four one two", "412" or "four hundred and twelve" all give 412. Null if none heard. */
+export function heardNumber(text: string): number | null {
+  const digits = text.replace(/[,\s]/g, " ").match(/\d+/g);
+  if (digits) return Number(digits.join(""));
+  const words: Record<string, number> = { zero: 0, oh: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
+  const seq = text.toLowerCase().split(/[^a-z]+/).filter((w) => w in words);
+  return seq.length ? Number(seq.map((w) => words[w]).join("")) : null;
 }

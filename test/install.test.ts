@@ -26,8 +26,8 @@ describe("install guide set-out", () => {
     const s = viewRdLongBalcony();
     const kinds = s.points.map((p) => p.kind);
     // Datum string and square line, then pedestals, then the lines as a check.
-    expect(kinds.slice(0, 2)).toEqual(["check", "check"]);
-    expect(kinds[2]).toBe("pedestal");
+    expect(kinds.slice(0, 3)).toEqual(["check", "check", "check"]);
+    expect(kinds[3]).toBe("pedestal");
     expect(kinds.indexOf("bearer-line")).toBeGreaterThan(kinds.lastIndexOf("pedestal"));
     const joists = s.points.filter((p) => p.kind === "joist-line").map((p) => p.along);
     expect(joists[0]).toBe(35);
@@ -72,15 +72,16 @@ describe("install guide set-out", () => {
 
   it("speaks lines and points from the datums, and warns that drilling is taped", () => {
     const s = viewRdLongBalcony();
-    expect(s.points).toHaveLength(27);
+    expect(s.points).toHaveLength(28);
     expect(stepSpeech(s, 0)).toContain("Run a string line 100 out from the house wall");
     expect(stepSpeech(s, 1)).toContain("Mark 1,200 along the string and 900 up the square line. The diagonal between the marks must be 1,500.");
-    expect(stepSpeech(s, 2)).toBe("Step 3 of 27. Pedestal B1/J1. From the left end wall, 35 along. From the house wall, 100 out.");
-    expect(stepSpeech(s, 14)).toContain("should be 4,981 both ways");
-    expect(stepSpeech(s, 15)).toBe("Step 16 of 27. Bearer line B1. Check: 100 out from the house wall, parallel to it.");
+    expect(stepSpeech(s, 2)).toContain("stand the staff on the door threshold at finished floor level");
+    expect(stepSpeech(s, 3)).toBe("Step 4 of 28. Pedestal B1/J1. From the left end wall, 35 along. From the house wall, 100 out.");
+    expect(stepSpeech(s, 15)).toContain("should be 4,981 both ways");
+    expect(stepSpeech(s, 16)).toBe("Step 17 of 28. Bearer line B1. Check: 100 out from the house wall, parallel to it.");
     s.points[0]!.kind = "drill";
     expect(stepSpeech(s, 0)).toContain("isn't accurate enough for drilling");
-    expect(stepSpeech(s, 27)).toContain("All done");
+    expect(stepSpeech(s, 28)).toContain("All done");
   });
 
   it("walks the card close, then hands over to the tape", () => {

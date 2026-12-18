@@ -11,7 +11,7 @@ import { applyBarrier } from "./designer/checks";
 import { applyStyleDefaults } from "./designer/form";
 import { render3d, renderElevation, renderPlan } from "./designer/svg";
 import orbitJs from "./http/orbit-draw.txt";
-import { installPage } from "./http/install";
+import { installPage, loadInstall, saveInstallRecord, saveInstallSetout } from "./http/install";
 import { dashboardHtml, aucklandToday } from "./http/dashboard";
 import { assignedToJob, createSnag, finishVisit, resolveSnag, saveFieldFile, scheduleReturn, snagList, todayHtml, SNAG_CATEGORIES } from "./http/field";
 import { jobsPage, moveJobStage } from "./http/pipeline";
@@ -898,9 +898,50 @@ app.post("/app/jobs/:id/snags/:snagId/return", async (c) => {
 
 app.get("/app/install", (c) => html(c, "Install guide", installPage({ key: "default", jobNumber: null, jobId: null })));
 
+async function installJob(c: Context<AppVars>): Promise<{ id: number; number: string } | null> {
+  const job = await one<{ id: number; number: string }>(c.env.DB, "SELECT id, number FROM jobs WHERE id = ?", Number(c.req.param("id")));
+  if (!job) return null;
+  if (c.get("user").installer && !(await assignedToJob(c.env.DB, c.get("user").id, job.id))) return null;
+  return job;
+}
+
+async function installBody(c: Context<AppVars>): Promise<Record<string, unknown> | null> {
+  const raw = await c.req.text();
+  if (raw.length > 250_000) return null;
+  try {
+    const body = JSON.parse(raw);
+    return body && typeof body === "object" ? (body as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+app.get("/app/jobs/:id/install/data", async (c) => {
+  const job = await installJob(c);
+  if (!job) return c.json({ error: "Not found" }, 404);
+  return c.json(await loadInstall(c.env.DB, job.id));
+});
+
+app.post("/app/jobs/:id/install/setout", async (c) => {
+  const job = await installJob(c);
+  if (!job) return c.json({ error: "Not found" }, 404);
+  const body = await installBody(c);
+  if (!body) return c.json({ error: "Invalid JSON" }, 400);
+  const error = await saveInstallSetout(c.env.DB, job.id, body, c.get("user").name);
+  return error ? c.json({ error }, 400) : c.json({ ok: true });
+});
+
+app.post("/app/jobs/:id/install/record", async (c) => {
+  const job = await installJob(c);
+  if (!job) return c.json({ error: "Not found" }, 404);
+  const body = await installBody(c);
+  if (!body) return c.json({ error: "Invalid JSON" }, 400);
+  const error = await saveInstallRecord(c.env.DB, job.id, body, c.get("user").name);
+  return error ? c.json({ error }, 400) : c.json({ ok: true });
+});
+
 app.get("/app/jobs/:id/install", async (c) => {
-  const id = Number(c.req.param("id"));
-  const job = await one<{ id: number; number: string }>(c.env.DB, "SELECT id, number FROM jobs WHERE id = ?", id);
+  const job = await installJob(c);
   if (!job) return c.notFound();
   return html(c, `Install guide ${job.number}`, installPage({ key: `job-${job.id}`, jobNumber: job.number, jobId: job.id }));
 });

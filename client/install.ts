@@ -6,6 +6,12 @@ import {
   homography,
   invert3,
   isLine,
+  choosePedestal,
+  heardNumber,
+  pedestalHeight,
+  STACK_DEFAULTS,
+  stackTotal,
+  type Stack,
   tileGridSetout,
   TILE_GRID_DEFAULTS,
   mmPerPixel,
@@ -31,6 +37,12 @@ interface Saved {
   calibDeck: Array<{ x: number; y: number }>;
   /** Card colour picked from the video, RGB. */
   card: [number, number, number] | null;
+  stack: Stack;
+  /** Laser staff reading at the door threshold, finished floor level. */
+  ffl: number | null;
+  readings: Record<string, { reading: number; height: number | null; pedestal: string | null }>;
+  /** Saves that didn't reach the job yet (no signal). */
+  pending: Array<{ path: string; body: unknown }>;
 }
 
 type Pt = { x: number; y: number };
@@ -41,7 +53,7 @@ const $ = <T extends HTMLElement>(sel: string) => root.querySelector<T>(sel)!;
 
 function defaults(): Saved {
   const setout = viewRdLongBalcony();
-  return { setout, index: 0, done: [], calibImage: [], calibDeck: cornerTargets(setout), card: null };
+  return { setout, index: 0, done: [], calibImage: [], calibDeck: cornerTargets(setout), card: null, stack: { ...STACK_DEFAULTS }, ffl: null, readings: {}, pending: [] };
 }
 
 function cornerTargets(setout: Setout): Pt[] {
@@ -65,6 +77,101 @@ function load(): Saved {
 
 let state = load();
 const save = () => localStorage.setItem(storeKey, JSON.stringify(state));
+
+// ---------- saving to the job ----------
+const jobId = root.dataset.job || "";
+async function post(path: string, body: unknown): Promise<boolean> {
+  if (!jobId) return true;
+  try {
+    const res = await fetch(`/app/jobs/${jobId}/install/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), credentials: "same-origin" });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+async function send(path: string, body: unknown) {
+  if (!jobId) return;
+  // Older saves go first so the job ends up with the latest.
+  const queue = [...state.pending, { path, body }];
+  state.pending = [];
+  for (let i = 0; i < queue.length; i++) {
+    if (!(await post(queue[i]!.path, queue[i]!.body))) {
+      state.pending = queue.slice(i);
+      break;
+    }
+  }
+  save();
+  $("#sync").textContent = state.pending.length ? `${state.pending.length} change(s) waiting for signal. They save to the job when you're back online.` : "Saved to the job.";
+}
+function sendSetout(reset = false) {
+  void send("setout", { setout: state.setout, stack: state.stack, ffl: state.ffl, reset });
+}
+function sendRecord(label: string) {
+  const point = state.setout.points.find((p) => p.label === label);
+  if (!point) return;
+  const r = state.readings[label];
+  void send("record", { label, kind: point.kind, done: state.done.includes(label), reading: r?.reading ?? null, height: r?.height ?? null, pedestal: r?.pedestal ?? null });
+}
+async function loadFromJob() {
+  if (!jobId) return;
+  try {
+    const res = await fetch(`/app/jobs/${jobId}/install/data`, { credentials: "same-origin" });
+    if (!res.ok) throw new Error(String(res.status));
+    const data = (await res.json()) as { setout: Setout | null; stack: Stack | null; ffl: number | null; records: Array<{ label: string; done: number; reading_mm: number | null; height_mm: number | null; pedestal: string | null }> };
+    if (!data.setout) {
+      sendSetout();
+      return;
+    }
+    if (state.pending.length) {
+      // This phone has newer changes that haven't reached the job. Keep them and push them up.
+      void send("setout", { setout: state.setout, stack: state.stack, ffl: state.ffl });
+      return;
+    }
+    state.setout = data.setout;
+    state.stack = { ...STACK_DEFAULTS, ...(data.stack ?? {}) };
+    state.ffl = data.ffl;
+    state.done = data.records.filter((r) => r.done).map((r) => r.label);
+    state.readings = {};
+    for (const r of data.records) if (r.reading_mm != null) state.readings[r.label] = { reading: r.reading_mm, height: r.height_mm, pedestal: r.pedestal };
+    const firstOpen = state.setout.points.findIndex((p) => !state.done.includes(p.label));
+    state.index = firstOpen < 0 ? state.setout.points.length : firstOpen;
+    save();
+    fillEditor();
+    render();
+    $("#sync").textContent = "Loaded from the job.";
+  } catch {
+    $("#sync").textContent = "Couldn't reach the job. Working from this phone; changes save when you're back online.";
+  }
+}
+
+// ---------- laser readings ----------
+function takeReading(value: number) {
+  const point = current();
+  if (!point) return;
+  if (point.label === "FFL") {
+    state.ffl = Math.round(value);
+    save();
+    sendSetout();
+    render();
+    say(`Finished floor reads ${state.ffl}. Say next.`);
+    return;
+  }
+  if (point.kind !== "pedestal") {
+    say("Readings are for the floor level and the pedestals.");
+    return;
+  }
+  if (state.ffl == null) {
+    say("I need the staff reading at the door threshold first. Go back to the laser step.");
+    return;
+  }
+  const height = pedestalHeight(state.ffl, value, state.stack);
+  const choice = choosePedestal(height);
+  state.readings[point.label] = { reading: Math.round(value), height: Math.round(height), pedestal: choice.code };
+  save();
+  sendRecord(point.label);
+  render();
+  say(`${point.label}. Staff reads ${Math.round(value)}. ${choice.text}${choice.ok ? " Say next when it's set." : ""}`);
+}
 
 // ---------- voice out ----------
 let voice: SpeechSynthesisVoice | null = null;
@@ -104,6 +211,7 @@ function go(index: number, speak = true) {
 function next() {
   const point = current();
   if (point && !state.done.includes(point.label)) state.done.push(point.label);
+  if (point) sendRecord(point.label);
   go(state.index + 1);
 }
 
@@ -122,11 +230,42 @@ function render() {
     $("#step-along").textContent = point.say ?? "";
     $("#step-out").textContent = "";
   }
+  const wantsReading = Boolean(point && (point.kind === "pedestal" || point.label === "FFL"));
+  $("#reading-row").hidden = !wantsReading;
+  const r = point ? state.readings[point.label] : undefined;
+  const readingInput = $("#reading") as HTMLInputElement;
+  if (document.activeElement !== readingInput) readingInput.value = point?.label === "FFL" ? (state.ffl != null ? String(state.ffl) : "") : r ? String(r.reading) : "";
+  $("#height-out").textContent =
+    point?.label === "FFL"
+      ? state.ffl != null ? `FFL reading ${state.ffl}. Stack under the tile top is ${stackTotal(state.stack)}.` : ""
+      : r && r.height != null ? choosePedestal(r.height).text : "";
+  $("#height-out").className = r && r.height != null && !choosePedestal(r.height).ok ? "ig-warn" : "muted";
+  $("#records").innerHTML = heightRecord();
   $("#list").innerHTML = s.points
-    .map((p, i) => `<li class="${i === state.index ? "now" : ""} ${state.done.includes(p.label) ? "done" : ""}"><button type="button" data-go="${i}">${state.done.includes(p.label) ? "✓ " : ""}${p.label}</button> <span class="muted">${p.kind === "check" ? "check" : p.kind === "joist-line" ? `${p.along} along` : p.kind === "bearer-line" ? `${p.out} out` : `${p.along}, ${p.out}`}</span></li>`)
+    .map((p, i) => `<li class="${i === state.index ? "now" : ""} ${state.done.includes(p.label) ? "done" : ""}"><button type="button" data-go="${i}">${state.done.includes(p.label) ? "✓ " : ""}${p.label}</button> ${state.readings[p.label]?.height != null ? ` <strong>${state.readings[p.label]!.height}</strong>` : ""} <span class="muted">${p.kind === "check" ? "check" : p.kind === "joist-line" ? `${p.along} along` : p.kind === "bearer-line" ? `${p.out} out` : `${p.along}, ${p.out}`}</span></li>`)
     .join("");
   $("#plan").innerHTML = planSvg();
   drawOverlay();
+}
+
+function heightRecord(): string {
+  const peds = state.setout.points.filter((p) => p.kind === "pedestal");
+  if (!peds.length) return "";
+  const rows = peds
+    .map((p) => {
+      const r = state.readings[p.label];
+      const choice = r?.height != null ? choosePedestal(r.height) : null;
+      return `<tr class="${choice && !choice.ok ? "bad" : ""}"><td>${p.label}</td><td>${r?.reading ?? ""}</td><td>${r?.height ?? ""}</td><td>${r?.pedestal ?? ""}</td><td>${state.done.includes(p.label) ? "✓" : ""}</td></tr>`;
+    })
+    .join("");
+  const counts: Record<string, number> = {};
+  for (const p of peds) {
+    const code = state.readings[p.label]?.pedestal;
+    if (code) counts[code] = (counts[code] ?? 0) + 1;
+  }
+  const summary = Object.entries(counts).map(([code, n]) => `${n} x ${code}`).join(", ");
+  return `<p class="muted">FFL reading ${state.ffl ?? "not taken"} · stack ${stackTotal(state.stack)} (tile ${state.stack.tile}, pad ${state.stack.pad}, joist ${state.stack.joist}, bearer ${state.stack.bearer}, cradle ${state.stack.cradle})${summary ? ` · ${summary}` : ""}</p>
+  <table class="ig-table"><thead><tr><th>Pedestal</th><th>Staff</th><th>Height</th><th>Type</th><th>Set</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 function planSvg(): string {
@@ -163,6 +302,7 @@ function fillEditor() {
   ($("#ed-length") as HTMLInputElement).value = String(s.length);
   ($("#ed-depth") as HTMLInputElement).value = String(s.depth);
   ($("#ed-points") as HTMLTextAreaElement).value = formatPoints(s.points);
+  for (const key of ["tile", "pad", "joist", "bearer", "cradle"] as const) ($(`#st-${key}`) as HTMLInputElement).value = String(state.stack[key]);
   ($("#ed-targets") as HTMLTextAreaElement).value = state.calibDeck.map((p) => `${p.x}, ${p.y}`).join("\n");
 }
 
@@ -187,12 +327,18 @@ function saveEditor() {
     points: parsed.points,
     note: gridNote,
   };
+  for (const key of ["tile", "pad", "joist", "bearer", "cradle"] as const) {
+    const v = Number(($(`#st-${key}`) as HTMLInputElement).value);
+    if (Number.isFinite(v) && v >= 0) state.stack[key] = v;
+  }
   const targetsChanged = JSON.stringify(targets) !== JSON.stringify(state.calibDeck);
   state.calibDeck = targets;
   if (targetsChanged) state.calibImage = [];
   state.index = 0;
   state.done = [];
+  state.readings = {};
   save();
+  sendSetout(true);
   render();
   ($("#editor") as HTMLDetailsElement).open = false;
 }
@@ -251,7 +397,10 @@ function toggleListening(on: boolean) {
     const result = e.results[e.results.length - 1];
     const heard = String(result?.[0]?.transcript ?? "").toLowerCase();
     $("#listen-state").textContent = `Heard: “${heard.trim()}”`;
-    if (/\b(next|done|marked|got it)\b/.test(heard)) next();
+    const point = current();
+    const number = heardNumber(heard);
+    if (number != null && point && (point.kind === "pedestal" || point.label === "FFL") && !/\b(next|back|repeat)\b/.test(heard)) takeReading(number);
+    else if (/\b(next|done|marked|got it)\b/.test(heard)) next();
     else if (/\b(back|previous)\b/.test(heard)) go(state.index - 1);
     else if (/\b(repeat|again|say again)\b/.test(heard)) say(lastSaid || stepSpeech(state.setout, state.index));
     else if (/\b(where|check)\b/.test(heard)) speakGuidance(true);
@@ -265,7 +414,7 @@ function toggleListening(on: boolean) {
     $("#listen-state").textContent = `Voice commands stopped: ${e?.error ?? "error"}.`;
   };
   rec.start();
-  $("#listen-state").textContent = "Listening for: next, back, repeat, where, guide, stop.";
+  $("#listen-state").textContent = "Listening for: next, back, repeat, a staff reading (say the number), where, guide, stop.";
 }
 
 // ---------- AirPod press (experimental) ----------
@@ -577,10 +726,18 @@ root.addEventListener("click", (e) => {
       return say(stepSpeech(state.setout, state.index));
     case "reset":
       state.done = [];
+      state.readings = {};
+      sendSetout(true);
       return go(0);
+    case "reading": {
+      const v = Number(($("#reading") as HTMLInputElement).value);
+      if (Number.isFinite(v) && v > 0) takeReading(v);
+      return;
+    }
     case "load-test":
-      state = { ...defaults(), calibImage: [], card: state.card };
+      state = { ...defaults(), calibImage: [], card: state.card, stack: state.stack, ffl: state.ffl };
       save();
+      sendSetout(true);
       fillEditor();
       render();
       return say("Loaded the 43 View Rd long balcony test points.");
@@ -616,3 +773,4 @@ root.addEventListener("click", (e) => {
 
 fillEditor();
 render();
+void loadFromJob();

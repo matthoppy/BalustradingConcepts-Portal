@@ -354,24 +354,28 @@ function setupPage(notice?: string): string {
   );
 }
 
-app.get("/app/login", async (c) => {
+async function loginPage(c: Context<AppVars>, notice?: string, email = "", status: 200 | 400 | 429 = 200): Promise<Response> {
   const staff = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM staff_users");
   const firstRun = (staff?.n ?? 0) === 0;
+  // After a wrong password the email stays filled in and the password box gets the focus.
   return c.html(
     page(
       "Log in",
       `<div class="login-card"><img src="/brand/logo.png" alt="Balustrading Concepts"><h1>Staff login</h1>
       <form method="post" action="/app/login" class="card grid">
-        <div><label>Email</label><input name="email" type="email" autocomplete="username" required></div>
-        <div><label>Password</label><input name="password" type="password" autocomplete="current-password" required></div>
+        <div><label>Email</label><input name="email" type="email" autocomplete="username" value="${esc(email)}" required${email ? "" : " autofocus"}></div>
+        <div><label>Password</label><input name="password" type="password" autocomplete="current-password" required${email ? " autofocus" : ""}></div>
         <div><button type="submit">Log in</button></div>
       </form>
       ${firstRun ? `<p class="muted">No staff account exists yet. An admin creates the first one at <a href="/setup">/setup</a>.</p>` : ""}</div>`,
       null,
-      c.req.query("notice"),
+      notice,
     ),
+    status,
   );
-});
+}
+
+app.get("/app/login", (c) => loginPage(c, c.req.query("notice")));
 
 app.post("/app/login", async (c) => {
   const secret = sessionSecret(c.env);
@@ -380,7 +384,7 @@ app.post("/app/login", async (c) => {
   const email = (body.email || "").trim().toLowerCase();
   const ip = clientIp(c);
   if (await isLocked(c.env.DB, [`ip:${ip}`, `email:${email}`])) {
-    return c.redirect(go("/app/login", "Too many attempts. Wait 15 minutes and try again."));
+    return loginPage(c, "Too many attempts. Wait 15 minutes and try again.", email, 429);
   }
   const user = await one<{ id: number; password_hash: string }>(
     c.env.DB,
@@ -389,7 +393,7 @@ app.post("/app/login", async (c) => {
   );
   if (!user || !(await verifyPassword(body.password || "", user.password_hash))) {
     await recordAttempt(c.env.DB, [`ip:${ip}`, `email:${email || "blank"}`]);
-    return c.redirect(go("/app/login", "Email or password is wrong."));
+    return loginPage(c, "Email or password is wrong.", email, 400);
   }
   await c.env.DB.prepare("DELETE FROM login_attempts WHERE bucket = ? OR bucket = ?").bind(`ip:${ip}`, `email:${email}`).run();
   setCookie(c, "bcl_session", await signSession(user.id, secret), {

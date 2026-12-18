@@ -202,7 +202,7 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
       endAngleDeg: 0,
       endAngle2Deg: 0,
     });
-    const dri = cut("DRI2 P", 1028);
+    const dri = cut("DRI2 P", 1029);
     expect(dri).toHaveLength(2);
     expect(dri.reduce((sum, item) => sum + item.qty, 0)).toBe(2);
     expect(dri.every((item) => item.description === "Rail Inner Top Punched 115mm Centres" && item.endAngleDeg === 0 && item.endAngle2Deg === 0 && item.balusterQty === 8)).toBe(true);
@@ -235,7 +235,7 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
     });
     const along = raked.lines.filter((item) => item.code === "DRI2 P");
     expect(along).toHaveLength(2);
-    expect(along.every((item) => item.lengthMm === Math.round(1000 + 25 / Math.cos(37.5 * Math.PI / 180) + 35 - 3))).toBe(true);
+    expect(along.every((item) => item.lengthMm === Math.round(1000 + 25 / Math.cos(37.5 * Math.PI / 180) + 35 - 2))).toBe(true);
     expect(along.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 7)).toBe(true);
     expect(along.every((item) => (item.firstCutMm ?? 0) > 0 && (item.firstCutEndMm ?? 0) > 0)).toBe(true);
     expect(along.every(item => item.endAngleDeg === 0 && item.endAngle2Deg === 0)).toBe(true);
@@ -306,8 +306,8 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
       glassThicknessMm: 0,
       sections: [{ lengthMm: 3150, bays: 3 }],
     });
-    const middle = three.lines.find((item) => item.code === "DRI2 P" && item.lengthMm === 1050 - 6);
-    expect(middle).toMatchObject({ firstCutMm: 119, firstCutEndMm: 120, balusterQty: 8, holeSpacingMm: 115 });
+    const middle = three.lines.find((item) => item.code === "DRI2 P" && item.lengthMm === 1050 - 4);
+    expect(middle).toMatchObject({ firstCutMm: 120, firstCutEndMm: 121, topStartRef:"Centres", topEndRef:"Centres", balusterQty: 8, holeSpacingMm: 115 });
     const open = design(getSystem("ascot")!, {
       ...base,
       heightMm: 1100,
@@ -470,9 +470,9 @@ describe("stairs", () => {
     const result = design(getSystem("ascot")!, stair);
     expect(result.drawing.sections.map((section) => Math.round(section.lengthMm))).toEqual([1200, 1800, 1200]);
     expect(result.drawing.sections[1]?.pitchDeg).toBeCloseTo(36.87, 1);
-    expect(qty(result, "VRE", 1257)).toBe(2);
-    expect(qty(result, "VRE", 1794)).toBe(1);
-    const flightRail = line(result, "VRE", 1794);
+    expect(qty(result, "VRE", 1258)).toBe(2);
+    expect(qty(result, "VRE", 1796)).toBe(1);
+    const flightRail = line(result, "VRE", 1796);
     expect(flightRail?.endAngleDeg).toBeCloseTo(36.87, 2);
     expect(flightRail?.endAngle2Deg).toBeCloseTo(36.87, 2);
     expect(qty(result, "VRL3 PU", 1150)).toBe(2);
@@ -1013,7 +1013,7 @@ describe("flat landing then a raked flight", () => {
     expect(suntory.warnings.some((warning) => warning.code === "plate-on-edge" && warning.message.includes("90"))).toBe(true);
     expect(suntory.warnings.some((warning) => warning.code === "straight-rake")).toBe(true);
     expect(suntory.warnings.some((warning) => warning.message.includes("no post"))).toBe(true);
-    expect(line(suntory,"DRI2 P",1248)).toMatchObject({ bendMm:335,endAngleDeg:0,endAngle2Deg:0 });
+    expect(line(suntory,"DRI2 P",1249)).toMatchObject({ bendMm:335,endAngleDeg:0,endAngle2Deg:0 });
     expect(line(suntory,"VRL3",250)?.landingCentres).toHaveLength(2);
     expect(suntory.drawing.freeRailOverhangMm).toBe(35);
     const svg = renderElevation(suntory.drawing);

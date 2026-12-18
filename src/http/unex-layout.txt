@@ -1,0 +1,431 @@
+(() => {
+  const host = document.getElementById("unex-layout");
+  if (!host || host.shadowRoot) return;
+  const root = host.attachShadow({mode:"open"});
+  const styles = {
+    Ascot:["bar","Vertical balusters","DRI2 • DTS3 • VRL3","Check landing levels, rail seats and long points."],
+    Hampton:["fin","Fins between posts","50 × 16 fins • VRR","Confirm top or side fixing, lower rail and span table."],
+    Henley:["front","Front-mounted fins","40 × 16 fins • hidden supports","Confirm support centres and the fin layout at the ends."],
+    Camden:["gap","Framed glass","DRH • VRL3 • gap over glass","Check glass thickness, wind, edge clearances and spans."],
+    Metropolis:["channel","Channel glass","Top-fixed channel • capped example","Confirm the channel, glass specification and corner joints."],
+    Windsor:["double","Double top rail","DRH • mid rail • DTS3","Resolve the VRL2 / VRL3 mid rail difference before ordering."],
+    Keston:["fin","Framed fins","CRF • DTF2 • VRW","Confirm fin orientation and end offsets."],
+    Avon:["framed","Framed glass","Glass into top rail • VRL3","Confirm glazing depth, glass thickness and wind."],
+    Siena:["recess","Recessed glass","Glass into posts and top rail","Check glass edge deductions and wind."],
+    Spectra:["float","Recessed glass","Open gap under top rail","Confirm glass drop and glazing clearances."]
+  };
+  // length along slope, signed pitch, signed plan turn AFTER this run, bays, top follows, post at end
+  const presets = {
+    "Stair · continuous top":[[275,0,0,1,true,false],[4535,-37.5,0,4,false,true]],
+    "Landing · level top":[[275,0,0,1,false,false],[4535,-37.5,0,4,false,true]],
+    "Straight deck":[[3600,0,0,3,false,true]],
+    "90° return":[[3200,0,90,3,false,true],[1800,0,0,2,false,true]],
+    "45° splay":[[2000,0,-45,2,false,true],[900,0,45,1,false,true],[1800,0,0,2,false,true]],
+    "Stair · landing · stair":[[2400,-32,0,2,false,true],[1200,0,90,1,false,true],[2200,-35,0,2,false,true]],
+    "U-shaped deck":[[1800,0,90,2,false,true],[3600,0,90,3,false,true],[1800,0,0,2,false,true]]
+  };
+  const rad = a => a*Math.PI/180;
+  const fmt = x => (Math.round(x*10)/10).toLocaleString("en-NZ",{maximumFractionDigits:1});
+  const names = Object.keys(presets);
+  const options = a => a.map(n=>'<option>'+n+'</option>').join('');
+  root.innerHTML = `<style>
+  :host{display:block;background:#fff;color:#132f43;font:14px/1.45 Arial,sans-serif;--blue:#0067a7}
+  *{box-sizing:border-box} h2,p{margin:0} h2{font-size:24px;letter-spacing:-.7px}
+  main{padding:20px;border:1px solid #d4e2e8;border-radius:10px}
+  header,.row,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  header{justify-content:space-between;margin-bottom:14px}small,label,th{color:#446071;font-size:12px;font-weight:bold}
+  small{color:var(--blue);letter-spacing:1.6px} label{display:grid;gap:4px}
+  input,select,button{background:white;color:#153348;font:600 14px Arial;border:1px solid #becfd9;border-radius:6px;min-height:36px;padding:7px 9px;min-width:0;max-width:100%}
+  button{cursor:pointer;color:var(--blue)}button:hover{background:#ebf6fc}
+  button:disabled{opacity:.55;cursor:default} [hidden]{display:none}
+  .settings{display:grid;grid-template-columns:1fr 1.6fr .65fr auto;align-items:end;gap:10px}
+  .draw{display:grid;grid-template-columns:2.3fr 1fr;gap:10px;margin:16px 0}
+  figure{margin:0;background:#f4f8fa;border-radius:7px;overflow:hidden}figcaption{padding:12px 14px 0;font-size:11px;letter-spacing:1.3px;color:#406175;font-weight:700}
+  svg{display:block;width:100%;height:auto} .spec{margin-top:13px;color:#4b6576}.spec b{color:#0067a7}
+  .scroll{overflow:auto}table{width:100%;text-align:left;border-collapse:collapse;white-space:nowrap}
+  td,th{padding:6px 7px;border-bottom:1px solid #dfebf1}td input{width:86px;font-weight:400}td select{font-weight:400;font-size:13px}
+  td:first-child{font-weight:bold;color:#0067a7}td:last-child button{min-height:30px;padding:4px 9px}
+  footer{margin:12px 0;color:#476273;font-size:13px}#note{border-left:3px solid #d69127;background:#fff7e8;padding:10px 14px;color:#68440c;font-size:13px}
+  #joins{font-size:13px;margin:8px 0;color:#164a66} #source{color:#527182;font-size:12px}
+  #mounting{width:260px;max-width:100%;margin:4px auto}#fixDetail{background:#f4f8fa;margin-bottom:12px;border-radius:7px;text-align:center;padding-bottom:4px}
+  #spacing{margin:12px 0;padding:12px;background:#f4f8fa;border-radius:7px}#stats{font-weight:bold;font-size:14px}#reason{font-size:13px;color:#375567}
+  #detail{display:grid;grid-template-columns:1fr 200px 1fr;align-items:center;margin:7px 0}
+  .mid{text-align:center;color:#36576a;font-size:13px}.mid strong{display:block;font-size:18px;color:#0067a7}
+  @media(max-width:710px){#detail{grid-template-columns:1fr}.mid{margin:9px}} @media(max-width:710px){main{padding:12px}.settings{grid-template-columns:1fr 1fr}.draw{grid-template-columns:1fr}.draw figure+figure svg{height:155px}h2{font-size:20px}}
+  </style><main><header><div><small>BALUSTRADING CONCEPTS &nbsp; / &nbsp; UNEX</small><h2>Compare layouts</h2></div><span id="source"></span></header>
+  <div class="settings"><label>Style<select id="style">${options(Object.keys(styles))}</select></label>
+  <label>Layout<select id="preset">${options(names)}<option disabled>Custom</option></select></label>
+  <label>Height · mm<input id="height" type="number" min="300" max="3000" value="950"></label>
+  <button id="load" type="button" hidden>Use current run</button></div>
+  <p class="spec" id="spec"></p>
+  <div class="row" style="margin-top:10px"><label>Elevation detail<select id="focus"></select></label><label>Mounting<select id="mount"><option>Top fix</option><option>Face fix</option></select></label><span id="readout"></span></div>
+  <div class="draw"><figure><figcaption>UNFOLDED ELEVATION</figcaption><div id="elev"></div></figure><figure><figcaption>PLAN · FROM ABOVE</figcaption><div id="plan"></div></figure></div>
+  <div id="fixDetail" class="row"><div id="mounting" hidden></div><div id="hardware" style="flex:1;min-width:180px;padding:8px;font-size:13px;color:#146565"></div></div>
+  <section id="spacing"><div class="row"><label>Ascot bay<select id="bay"></select></label><div id="stats"></div></div>
+  <div id="detail"></div><div id="reason"></div></section>
+  <div class="scroll"><table><thead><tr><th>Run</th><th>Along • mm</th><th>Pitch °</th><th>Turn after °</th><th>Bays</th><th>Top rail</th><th>Joint after</th><th>Going</th><th>Rise / fall</th><th></th></tr></thead><tbody></tbody></table></div>
+  <footer><button type="button" id="add">+ Add run</button><span>Negative pitch goes down. Positive turn goes left. Dimensions in mm.</span></footer>
+  <div id="joins"></div>
+  <details id="bench"><summary style="cursor:pointer;font-weight:bold;padding:10px 0">Check a top-fixed post against a measured panel</summary>
+  <div class="settings"><label>Floor to lower rail<input type="number" id="clear" placeholder="mm" min="0"></label>
+  <label>Plate + packers<input type="number" id="plate" placeholder="mm" min="0"></label>
+  <label>Post below rail<input type="number" id="below" placeholder="mm" min="0"></label>
+  <button id="example" type="button">Suntory values</button></div><p id="delta" role="status" style="padding:10px 0"></p></details>
+  <div id="note" role="status"></div></main>`;
+  const $ = id => root.getElementById(id);
+  function checkBase(){
+    const fields=['clear','plate','below'].map($);
+    const complete=fields.every(f=>f.value!==''&&Number.isFinite(f.valueAsNumber)&&f.valueAsNumber>=0);
+    const [gap,plate,extension]=fields.map(f=>f.valueAsNumber);
+    const delta=extension+plate-gap;
+    $('delta').textContent=!complete?'Enter all three dimensions in mm.':gap<plate?'Check the plate and finished clearance.':
+      'Target extension '+fmt(gap-plate)+' mm. '+(Math.abs(delta)<1e-7?'Measured extension matches.':'Difference '+fmt(Math.abs(delta))+' mm '+(delta>0?'over':'under')+' target. Hold and check the seating, mounting level and top height. Do not trim by this difference.');
+  }
+  $('bench').oninput=checkBase;
+  $('example').onclick=()=>{ $('clear').value=68;$('plate').value=12;$('below').value=110;checkBase(); };
+  checkBase();
+  const body=root.querySelector('tbody');
+  let snap=null;
+  let runs=structuredClone(presets[names[0]]), current=null;
+  function edit(){
+    $('focus').innerHTML=options(['Whole run',...runs.map((_,i)=>'Run '+(i+1))]);
+    body.innerHTML=runs.map((r,i)=>{
+      const last=i===runs.length-1;
+      const field=(j,name,min,max)=>'<td><input aria-label="Run '+(i+1)+' '+name+'" data-col="'+j+'" type="number" value="'+r[j]+'" min="'+min+'" max="'+max+'" step="'+(j===3?1:'any')+'"></td>';
+      const pick=(j,name,a,b)=>'<td><select data-col="'+j+'" aria-label="Run '+(i+1)+' '+name+'"><option value="0">'+a+'</option><option value="1" '+(r[j]?'selected':'')+'>'+b+'</option></select></td>';
+      return '<tr><td>'+(i+1)+'</td>'+field(0,'length',1,50000)+field(1,'pitch',-70,70)+(last?'<td>—</td>':field(2,'turn',-179,179))+field(3,'bays',1,50)+pick(4,'top','Parallel','Follow stair')+(last?'<td>End</td>':pick(5,'joint','No post','Post'))+'<td></td><td></td><td><button type="button" aria-label="Remove run '+(i+1)+'" '+(runs.length===1?'disabled':'')+'>×</button></td></tr>';
+    }).join('');
+    $('add').disabled=runs.length>=12;
+    render();
+  }
+  // Clear spacings are measured horizontally. Pattern distances follow the
+  // top rail. A mitre without a post belongs to the same opening.
+  function setOut(model, postWidth, snapshot) {
+    const groups=[];
+    let group;
+    for (const [i,r] of model.entries()) {
+      r.members=[];
+      for(let b=0;b<r.n;b++){
+        const f=runs[i][6]?.[b]??b/r.n,q=runs[i][6]?.[b+1]??(b+1)/r.n;
+        const start=r.u+f*r.g,end=r.u+q*r.g;
+        if(!group) { group={start,end,parts:[],marks:[],label:'P'+(groups.length+1)+'–P'+(groups.length+2)};groups.push(group); }
+        group.end=end;
+        const factor=Math.hypot(1,(r.b-r.a)/r.g);
+        group.parts.push({r,i,b,start,end,factor});
+        if(b+1<r.n||r.post||i===model.length-1)group=null;
+      }
+    }
+    for(const g of groups){
+      const L=g.start+postWidth/2,R=g.end-postWidth/2,W=R-L;
+      g.width=W;
+      const parts=g.parts;
+      const invalid=parts.some((p,j)=>j&&parts[j-1].r.t);
+      if(invalid||W<16||parts.some(p=>p.end<=L||p.start>=R)){
+        g.hold=invalid?'Corner without a post needs a corner detail.':'Opening too narrow for the post or bar.';continue;
+      }
+      let distance=0;
+      for(const part of parts){
+        part.from=Math.max(part.start,L);part.to=Math.min(part.end,R);
+        part.off=distance;distance+=(part.to-part.from)*part.factor;part.stop=distance;
+      }
+      const horizontal=d=>{
+        const p=parts.find(a=>a.stop>=d-1e-8)||parts.at(-1);
+        return p.from+(d-p.off)/p.factor;
+      };
+      // Theoretical minimum for this pitch. Test actual end clearances, both
+      // sides of every joint, and respect the existing 23 mm centre exclusion.
+      const minD=8*parts[0].factor,maxD=distance-8*parts.at(-1).factor;
+      const firstLimit=108*parts[0].factor,lastLimit=distance-108*parts.at(-1).factor;
+      const lo=Math.max(1,1+Math.ceil((lastLimit-firstLimit)/115-1e-8));
+      const hi=1+Math.floor((maxD-minD)/115+1e-8);
+      let best=[],deficit=null;
+      if(parts.length===1&&lo>1)deficit=(W-16-(lo-2)*115/parts[0].factor)/2;
+      if(lo===1)deficit=W;
+      g.less=deficit;
+      for(let n=lo;n<=hi&&!best.length;n++){
+        const span=(n-1)*115;
+        const lower=Math.max(minD,lastLimit-span),upper=Math.min(firstLimit,maxD-span);
+        if(lower>upper+1e-7)continue;
+        const centre=(distance-span)/2;
+        const candidates=[Math.max(lower,Math.min(upper,centre)),lower,upper];
+        for(const part of parts.slice(1)){
+          for(const hx of [part.start-23,part.start+23]){
+            const a=parts.find(p=>hx>=p.from&&hx<=p.to);
+            if(!a)continue;
+            const bound=a.off+(hx-a.from)*a.factor;
+            for(let j=Math.max(0,Math.ceil((bound-upper)/115-1e-7));j<=Math.min(n-1,Math.floor((bound-lower)/115+1e-7));j++)candidates.push(bound-j*115);
+          }
+        }
+        let balance=Infinity;
+        for(const first of candidates){
+          if(first<lower-1e-7||first>upper+1e-7)continue;
+          const marks=Array.from({length:n},(_,j)=>horizontal(first+115*j));
+          if(parts.slice(1).some(p=>marks.some(m=>Math.abs(m-p.start)<23-1e-7)))continue;
+          const a=marks[0]-L-8,b=R-marks.at(-1)-8;
+          if(Math.min(a,b)<-1e-7||Math.max(a,b)>100+1e-7||marks.some((m,j)=>j&&(m-marks[j-1]>116+1e-7||m-marks[j-1]<16-1e-7)))continue;
+          if(Math.abs(a-b)<balance){balance=Math.abs(a-b);best=marks;}
+        }
+      }
+      g.min=best.length;
+      if(snapshot){
+        const exact=[];
+        for(const p of parts){
+          const bay=snapshot.sections[p.i]?.bays?.[p.b];
+          if(!bay||!Array.isArray(bay.infill))continue;
+          for(const m of bay.infill)exact.push(p.start+m.xMm*Math.cos(rad(p.r.p)));
+        }
+        g.marks=exact;g.copied=true;
+      }else g.marks=best;
+      if(!g.marks.length){g.hold='No verified set-out. Check post positions, punching and joints.';continue;}
+      const a=g.marks;
+      g.left=a[0]-L-8;g.right=R-a.at(-1)-8;
+      g.gaps=a.slice(1).map((v,j)=>v-a[j]-16);
+      g.max=Math.max(g.left,g.right,...g.gaps);
+      if(Math.min(g.left,g.right,...g.gaps)<-1e-7||g.max>100+1e-7)g.hold='Check overlap or an opening over 100 mm.';
+      else if(g.max>=100-1e-7)g.hold='At 100 mm. Check the actual opening.';
+      else if(!best.length||parts.slice(1).some(p=>a.some(m=>Math.abs(m-p.start)<23-1e-7)))g.hold='Check mitre clearance and hole positions.';
+
+      for(const m of a){
+        const p=parts.find(v=>m<=v.end)||parts.at(-1);
+        p.r.members.push((m-p.r.u)/p.r.g);
+      }
+    }
+    return groups;
+  }
+  function render(){
+    const [kind,name,parts,check]=styles[$('style').value];
+    $('spec').innerHTML='<b>'+name+'</b> &nbsp; / &nbsp; '+parts;
+    const h=Number($('height').value);
+    function fail(t){
+      $('mounting').hidden=true;$('spacing').hidden=true;$('hardware').textContent='';
+      $('readout').textContent='';
+      $('elev').textContent=$('plan').textContent=$('joins').textContent='';
+      for(const tr of body.rows)tr.cells[7].textContent=tr.cells[8].textContent='—';
+      $('note').textContent=t;
+    }
+    if([...root.querySelectorAll('#height, tbody input')].some(e=>!e.value||!e.validity.valid))return fail('Check the numbers. Use 1–50 bays, a pitch within ±70°, a turn within ±179° and a height of 300–3000 mm.');
+    let x=0,y=0,z=0,u=0,dir=0;
+    const model=runs.map(([L,p,t,n,follow,post],i)=>{
+      const g=L*Math.cos(rad(p)),rise=L*Math.sin(rad(p));
+      const r={x,y,z,u,p,t,n,follow,post,g,rise};
+      x+=g*Math.cos(rad(dir));y+=g*Math.sin(rad(dir));z+=rise;u+=g;dir+=t;
+      body.rows[i].cells[7].textContent=fmt(g);body.rows[i].cells[8].textContent=fmt(rise);
+      return {...r,X:x,Y:y,Z:z,U:u,a:r.z+h,b:z+h};
+    });
+    const checks=[];
+    if(kind==='channel'&&runs.some((r,i)=>r[5]&&i<runs.length-1))checks.push('Channel system: joint positions only. Posts are omitted.');
+    if(model.some(r=>r.follow))checks.push('Check the landing and stair mounting levels separately.');
+    
+    for(const [i,r] of model.entries()){
+      if(!r.follow)continue;
+      const next=model[i+1],prev=model[i-1];
+      const before=prev&&prev.p!==0&&!prev.t&&!prev.post;
+      const after=next&&next.p!==0&&!r.t&&!r.post;
+      if(r.p!==0||!!before===!!after)return fail('Run '+(i+1)+': Follow stair needs a level landing with just one adjacent stair joined in line without a post.');
+      if(after)r.a-=r.g*Math.tan(rad(next.p));else r.b+=r.g*Math.tan(rad(prev.p));
+      if(Math.min(r.a-r.z,r.b-r.Z)<=250)return fail('The continued top crosses the infill zone. Check the stair direction or use a parallel top.');
+    }
+    const steel='#263d4b',blue='#0075b8';
+    const path=(pts,col,w)=>'<polyline points="'+pts.map(p=>p.join(',')).join(' ')+'" stroke="'+col+'" stroke-width="'+w+'" fill="none" stroke-linejoin="round"/>';
+    const fill=(pts,col)=>'<polygon points="'+pts.map(p=>p.join(',')).join(' ')+'" fill="'+col+'"/>';
+    const svg=(w,h,s)=>'<svg viewBox="0 0 '+w+' '+h+'" xmlns="http://www.w3.org/2000/svg">'+s+'</svg>';
+    const label=(x,y,t)=>'<text x="'+x+'" y="'+y+'" text-anchor="middle" font-size="13" font-weight="bold" fill="'+blue+'">'+t+'</text>';
+    const focus=model[$('focus').selectedIndex-1];
+    const shown=focus?[focus]:model;
+    const lo=Math.min(...shown.flatMap(r=>[r.z,r.Z])),hi=Math.max(...shown.flatMap(r=>[r.a,r.b]));
+    const width=focus?focus.g:u;
+    const offset=focus?focus.u:0;
+    $('readout').textContent=focus?'Top slope '+fmt(Math.atan2(focus.b-focus.a,focus.g)*180/Math.PI)+'°   /   Base slope '+fmt(focus.p)+'°   /   Top line '+fmt(Math.hypot(focus.g,focus.b-focus.a))+' mm before end allowances':'';
+    
+    const face=$('mount').value==='Face fix';
+    const k=Math.min(605/(width+120),198/(hi-lo+(face?190:0))),X=v=>350+(v-offset-width/2)*k,Y=v=>149-(v-(hi+lo-(face?190:0))/2)*k;
+    const glass=['gap','framed','float','recess','channel'].includes(kind),postless=kind==='channel';
+    const active=$('bay').selectedIndex;
+    $('spacing').hidden=kind!=='bar';
+    const pw=snap?.postWidthMm||50;
+    const exact=snap?.systemName?.toLowerCase()==='ascot'&&kind==='bar'?snap:null;
+    const groups=kind==='bar'?setOut(model,pw,exact):[];
+
+    const plate=face||postless||kind==='front'?0:snap?(snap.plateAlongMm||0):90;
+    const thick=snap?.plateThickMm??12;
+    const fixingText=postless?'Continuous channel':kind==='front'?'Concealed supports • fixing detail to confirm':face?'Face fix • no top plate':plate?'Top fix • '+(snap?.plateCode||'BSQB')+' '+plate+' × '+(snap?.plateAcrossMm||90)+' × '+thick+' mm shown':'Plate not specified';
+    $('plate').title=fixingText;
+    $('mounting').hidden=true;
+    $('hardware').textContent=fixingText+(postless?'':'  /  '+pw+' mm posts')+(snap?'  /  copied supports':'  /  example detail');
+    if(plate&&thick&&kind!=='front'){
+      const inset = (x,y,w,h,col)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+col+'"/>';
+      const a=Math.min(1,78/plate,76/(snap?.plateAcrossMm||90),90*Math.cos(rad((focus||model[0]).p))/(pw+thick*2)),w=plate*a,depth=(snap?.plateAcrossMm||90)*a;
+      const post=pw*a;
+      const left=inset(61-w/2,50-depth/2,w,depth,'#13867e')+inset(61-post/2,50-post/2,post,post,steel);
+      const angle=(focus||model[0]).p;
+      const cos=Math.cos(rad(angle)),sin=Math.sin(rad(angle)),half=w/2,T=thick*a;
+      const edge=(v,d)=>[218+v*cos-d*sin,79-v*sin-d*cos];
+      const near=Math.tan(rad(angle))*post/2;
+      const foot=fill([[218-post/2,4],[218+post/2,4],[218+post/2,79-near-T/cos],[218-post/2,79+near-T/cos]],steel)+
+        fill([edge(-half,0),edge(half,0),edge(half,T),edge(-half,T)],'#13867e');
+      $('mounting').hidden=false;
+      $('mounting').innerHTML=svg(300,137,left+foot+label(61,130,'Plate plan')+label(216,130,fmt(angle)+'° support'));
+    }
+    if(kind==='bar'){
+      const unsupported=snap&&(snap.startPost===false||snap.finishPost===false||snap.postless);
+      if(unsupported){
+        for(const r of model)r.members=[];
+        $('bay').innerHTML='';
+        $('stats').textContent='Check wall or open ends separately. No post-to-post count available.';
+        $('detail').innerHTML='';
+        $('reason').textContent='';
+      }else{
+        $('bay').innerHTML=options(groups.map(g=>g.label+' · '+g.marks.length+' bars'));
+        $('bay').selectedIndex=Math.max(0,Math.min(active,groups.length-1));
+        const g=groups[$('bay').selectedIndex];
+        const issues=groups.filter(a=>a.hold);
+        const count=groups.reduce((a,v)=>a+v.marks.length,0);
+        const selected=g.marks.length;
+        const minText=g.min?'Minimum '+g.min+' at 115 centres':'Minimum unconfirmed';
+        $('stats').textContent=(g.copied?'Copied design':'Trial layout')+' • '+count+' bars across '+groups.length+' bays   /   '+minText+' in this bay';
+        const reasons=[];
+        if(g.hold)reasons.push(g.hold);
+        if(Math.min(g.left,g.right)<55)reasons.push('Close to the post. No extra bars added.');
+        if(g.less!=null&&g.min>1)reasons.push('With '+(g.min-1)+' bars, the best equal end gap would be '+fmt(g.less)+' mm.');
+        if(g.parts.length>1)reasons.push('One opening across the joint. Keep hole centres at least 23 mm from its reference in this model.');
+        if(g.copied&&g.min&&selected!==g.min)reasons.push('Saved count differs from the fixed-pitch trial. Check custom drilling.');
+        if(issues.length)reasons.push('Review '+issues.map(a=>a.label).slice(0,6).join(', ')+(issues.length>6?' …':'')+'.');
+        $('reason').textContent=reasons.join(' ');
+        $('detail').innerHTML='';
+        if(selected){
+          const gapRange=g.gaps.length?(Math.max(...g.gaps)-Math.min(...g.gaps)>.05?fmt(Math.min(...g.gaps))+'–'+fmt(Math.max(...g.gaps)):fmt(g.gaps[0])):'—';
+          const detailW=Math.max(250,Math.min(430,host.clientWidth-72));
+          const drawEnd=(gap,right)=>{
+            const a=right?detailW-46:46,dir=right?-1:1;
+            const ratio=Math.min(1.7,(detailW-110)/Math.max(gap,100));
+            const b=a+dir*gap*ratio;
+            const postX=right?a:a-38;
+            const finX=right?b-16*ratio:b;
+            const rect=(x,y,w,h,c)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+c+'"/>';
+            return svg(detailW,89,rect(2,56,detailW-4,9,'#8195a1')+rect(postX,5,38,76,steel)+rect(finX,5,16*ratio,51,steel)+
+              path([[a,39],[b,39]],blue,1.4)+path([[a,32],[a,45]],blue,2)+path([[b,32],[b,45]],blue,2)+
+              label(detailW/2,81,(right?'Right':'Left')+' clear   '+fmt(gap)+' mm'));
+          };
+          $('detail').innerHTML='<div>'+drawEnd(g.left,false)+'</div><div class="mid"><strong>'+fmt(g.width)+' mm</strong>between post faces<br>'+gapRange+' mm between bars<br>16 mm DTS3</div><div>'+drawEnd(g.right,true)+'</div>';
+        }
+      }
+    }
+    let annotations='',e='',posts='',fins='',rails='',plan='';
+    const px=model.map(r=>r.x).concat(x),py=model.map(r=>r.y).concat(y);
+    const mx=(Math.min(...px)+Math.max(...px))/2,my=(Math.min(...py)+Math.max(...py))/2;
+    const scale=Math.min(230/Math.max(1,Math.max(...px)-Math.min(...px)),195/Math.max(1,Math.max(...py)-Math.min(...py)));
+    const P=(a,b)=>[150+(a-mx)*scale,142-(b-my)*scale];
+    const dot=([a,b],c)=>'<circle cx="'+a+'" cy="'+b+'" r="4" fill="'+c+'"/>';
+    for(const [i,r] of model.entries()){
+      const base=f=>[X(r.u+r.g*f),Y(r.z+r.rise*f)];
+      const top=f=>[X(r.u+r.g*f),Y(r.a+(r.b-r.a)*f)];
+      const shift=([a,b],v)=>[a,b+v*k];
+      const low=f=>shift(base(f),postless?0:-((snap?.underspaceMm??68)+14));
+      const high=f=>shift(top(f),kind==='double'?175:['gap','float'].includes(kind)?120:25);
+      if(!focus||focus===r){
+      e+=path([base(0),base(1)],'#95aebc',2);
+      rails+=path([top(0),top(1)],steel,Math.max(2,k*39));
+      if(kind==='double')rails+=path([high(0),high(1)],steel,Math.max(2,k*28));
+      if(!['float','recess'].includes(kind))rails+=path([low(0),low(1)],steel,Math.max(2,k*(postless?85:28)));
+      if(kind==='bar')for(const f of r.members)fins+=path([high(f),low(f)],steel,Math.max(.85,16*k));
+      const angle=Math.atan2(r.b-r.a,r.g)*180/Math.PI;
+      const start=top(0),finish=top(1);
+      if((r.g*k>75||focus)&&Math.abs(angle)>.01){
+        const tx=(start[0]+finish[0])/2,ty=(start[1]+finish[1])/2-12;
+        annotations+=label(tx,ty,fmt(angle)+'° '+(r.follow?'top':'pitch')).replace('<text ','<text transform="rotate('+(-angle)+' '+tx+' '+ty+')" ');
+      }
+      if(i+1<model.length){
+        const change=Math.abs(model[i+1].p-r.p);
+        const text=[r.t?fmt(Math.abs(r.t))+'° '+(r.t>0?'left':'right')+' in plan':'',change?fmt(change)+'° pitch change':''].filter(Boolean).join(' / ');
+        if(text){
+          const tx=Math.max(92,Math.min(600,finish[0]));
+          const ty=finish[1]-23;
+          annotations+=path([finish,[tx,ty+6]],blue,1)+label(tx,ty,text);
+        }
+      }
+
+      for(let b=0;b<=r.n;b++){
+        const fractions=runs[i][6];const f=fractions?.[b]??b/r.n,end=b===r.n;
+        if(kind!=='front'&&!postless&&((!end&&(b||!i||model[i-1].post))||(end&&(r.post||i===model.length-1)))){
+          const loc=base(f),atStart=!b&&!i,atEnd=end&&i===model.length-1;
+          if(!(atStart&&snap?.startPost===false)&&!(atEnd&&snap?.finishPost===false)){
+            const topPoint=top(f);
+            posts+=path([shift(loc,face?(snap?.faceDownMm||160):-Math.max(0,thick)),topPoint],steel,Math.max(2,pw*k));
+            if(face){
+              for(const depth of [45,115])posts+=dot(shift(loc,depth),'#84b7cd').replace('r="4"','r="'+Math.max(1,k*6)+'"');
+            }else if(plate){
+              const half=plate*k/2,c=Math.cos(rad(r.p)),s=Math.sin(rad(r.p));
+              const q=Math.max(thick*k,2);
+              const endpoints=[-1,1].map(d=>[loc[0]+d*half*c,loc[1]-d*half*s]);
+              posts+=fill([endpoints[0],endpoints[1],...endpoints.slice().reverse().map(([x,y])=>[x-q*s,y-q*c])],'#107777');
+            }
+          }
+        }
+        if(end)continue;
+        const q=fractions?.[b+1]??(b+1)/r.n;
+        if(glass){
+          const gap=Math.min(.08/r.n,Math.min(10/r.g,(q-f)/4));
+          e+=fill([high(f+gap),high(q-gap),low(q-gap),low(f+gap)],'#b8dfea');
+          if(postless&&b)e+=path([high(f),low(f)],'#fff',2);
+        }else if(kind!=='bar'){
+          const step=kind==='double'?112:100;
+          const count=Math.min(80,Math.max(1,Math.round((q-f)*r.g/step)));
+          for(let j=0;j<count;j++){
+            const a=f+(j+.5)/count*(q-f);
+            fins+=path([kind==='front'?top(a):high(a),low(a)],kind==='front'?'#466779':steel,Math.max(1,k*({front:40,fin:35}[kind]||16)));
+          }
+        }
+      }
+      }
+      const A=P(r.x,r.y),B=P(r.X,r.Y),colour=i%2?'#12877f':blue;
+      plan+=path([A,B],colour,5)+dot(A,steel)+dot(B,steel);
+      plan+=label((A[0]+B[0])/2+14*Math.sin(Math.atan2(B[1]-A[1],B[0]-A[0])),(A[1]+B[1])/2-14*Math.cos(Math.atan2(B[1]-A[1],B[0]-A[0]))+4,i+1);
+      if(i+1<model.length){
+        const s=model[i+1],diff=Math.abs(s.p-r.p);
+        if(r.t)plan+=label(Math.max(32,Math.min(267,B[0]+(B[0]>150?-35:35))),Math.max(20,Math.min(256,B[1]+(B[1]<140?-11:21))),fmt(Math.abs(r.t))+'°');
+        if(!r.post&&glass)checks.push('Confirm glass support at the open joint.');
+        if(Math.abs(r.b-s.a)>.01)checks.push('Joint '+(i+1)+' has a top height mismatch of '+fmt(Math.abs(r.b-s.a))+' mm. Resolve before use.');
+        if(r.t&&diff)checks.push('Joint '+(i+1)+' changes pitch and direction. Check the compound joint.');
+        else if(r.t)checks.push('Plan turn '+fmt(r.t)+'°. Check corner post and rail offsets.');
+        else if(diff)checks.push('Pitch change '+fmt(diff)+'° • '+(r.post?'post at junction':(r.follow||s.follow?'continuous top over the landing':'top follows each section'))+'.');
+      }
+    }
+    $('elev').innerHTML=svg(700,290,e+rails+posts+fins+annotations+label(350,279,'Going '+fmt(width)+' mm   /   Net rise '+fmt(focus?focus.rise:z)+' mm'));
+    $('plan').innerHTML=svg(300,286,plan+label(150,278,'Start → run 1'));
+    $('joins').textContent=checks.join('  ');
+    $('note').textContent='Layout only. '+check+' Supports and infill are indicative. No cuts, prices or orders are generated here.';
+  }
+  function mark(){snap=null; $('source').textContent='Working copy • quote unchanged';$('preset').value='Custom'; }
+  body.oninput=e=>{
+    const a=e.target;if(!a.matches('input,select'))return;
+    const i=a.closest('tr').sectionRowIndex,j=Number(a.dataset.col);
+    if(j===3)runs[i][6]=undefined;
+    runs[i][j]=j>=4?!!Number(a.value):Number(a.value);mark();render();
+  };
+  body.onclick=e=>{if(e.target.matches('button')&&runs.length>1){runs.splice(e.target.closest('tr').sectionRowIndex,1);runs.at(-1)[2]=0;runs.at(-1)[5]=true;mark();edit();}};
+  $('add').onclick=()=>{if(runs.length<12){runs.push([1200,0,0,1,false,true]);mark();edit();}};
+  $('mount').onchange=()=>{mark();render();};
+  $('bay').onchange=render;
+  $('focus').onchange=render;
+  $('style').onchange=render;$('height').oninput=render;
+  $('preset').onchange=()=>{snap=null;runs=structuredClone(presets[$('preset').value]);$('source').textContent='Example • quote unchanged';edit();};
+  document.addEventListener('bcl:layout',ev=>{
+    current=ev.detail;
+    $('load').hidden=false;
+    $('load').disabled=!current||!current.drawing.sections.length||current.drawing.sections.length>12;
+    $('load').title='Copy up to 12 resolved runs. Retains calculated bay proportions.';
+    if($('source').textContent.startsWith('Copied'))$('source').textContent='Snapshot • reload to refresh';
+  });
+  $('load').onclick=()=>{
+    if(!current)return;
+    const {drawing,input}=current;
+    runs=drawing.sections.map((s,i)=>{
+      const widths=s.bays.map(b=>b.widthMm),sum=widths.reduce((v,w)=>v+w,0);
+      let cursor=0;
+      const fractions=sum>0&&widths.every(w=>w>0)?[0,...widths.map(w=>(cursor+=w)/sum)]:undefined;
+      return [Math.round(Math.hypot(s.horizontalMm,s.riseMm)*100)/100,s.pitchDeg,s.cornerAfter?(s.cornerDeg??90):0,Math.max(1,s.bays.length),!!s.topLiftPerMm,s.transitionAfter!=='mitre'||!!input.sections[i]?.jointPost,fractions];});
+    $('height').value=String(drawing.heightMm);
+    mark();snap=drawing;$('mount').selectedIndex=drawing.fixing==='face'?1:0;if(styles[drawing.systemName])$('style').value=drawing.systemName;$('source').textContent='Copied geometry • quote unchanged';edit();
+  };
+  $('source').textContent='Example • quote unchanged';edit();
+})();

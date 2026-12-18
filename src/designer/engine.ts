@@ -193,6 +193,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const plates = resolvePlates(system.code, input);
   const ascotVre = system.code === "ascot" && input.capProfile === "VRE";
   const projection = (pitch: number) => ascotVre ? 1 / Math.max(.2, Math.cos(pitch * Math.PI / 180)) : 1;
+  // Ascot: two square rail ends each stop 2 mm before the shared post centre.
+  const jointSetback = system.code === "ascot" ? 2 : (system.parameters.railJointGapMm ?? 3);
   const freeOverhang = ascotVre ? (system.parameters.vreFreeOverhangMm ?? 35) : (system.parameters.railEndOverhangMm ?? 25);
   const corners = sections.filter((s) => s.cornerAfter).length;
   const extrusionPosts = system.postless ? Math.max(0, input.posts - (input.wallEnds || 0)) : input.posts;
@@ -233,11 +235,21 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     slatAxis: input.slatAxis || "horizontal",
     slatFace: (input.slatCode === "STH" ? system.parameters.slatFaceSth : system.parameters.slatFaceSaf) ?? 50,
     screwsPerSlat: (input.slatCode === "STH" ? system.parameters.screwsPerSlatSth : system.parameters.screwsPerSlatSaf) ?? 2,
+    finLimit: system.code === "finline" ? (system.finCentresMax?.find(([h]) => input.heightMm <= h)?.[1] ?? 0) : 0,
     infillCount: 0,
     sumBottomRail: 0,
     sumTopInner: 0,
   };
 
+  // An explicit survey datum takes precedence over the historical V6 allowance.
+  // NZBAL-E13.0 VD.75.15T, CRT/CRH: 180 mm channel, 16 mm inset at the rail.
+  const measuredFin = system.code === "finline" && input.fixing === "face" && input.capProfile === "CRT"
+    && input.finChannelDropMm != null && Number.isFinite(input.finChannelDropMm)
+    && input.finChannelDropMm >= 0 && input.finChannelDropMm <= 1000 && sections.every(s=>s.pitchDeg===0);
+  if (measuredFin) {
+    base.H = input.heightMm;
+    base.finAddFace = 180 + Number(input.finChannelDropMm) - 16;
+  }
   const railGap = input.underspaceMm ?? system.parameters.underspace ?? 68;
   base.underspace = railGap;
 
@@ -252,6 +264,11 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   let infillCount = 0;
   const raw: BomLine[] = [];
   const bayDraw = new Map<number, BayDrawing>();
+  const trialInset = Number(input.finCornerInsetMm);
+  const finCorner = system.code === "finline" && input.fixing === "face" &&
+    sections.length === 2 && sections[0].cornerAfter && (sections[0].source.cornerDeg ?? 90) === 90 &&
+    sections.every(s=>s.pitchDeg === 0) && bays.length === 2 &&
+    trialInset >= 6 && trialInset < Math.min(100,...bays.map(b=>b.widthMm/2)) ? trialInset : 0;
   const bayContexts: FormulaContext[] = bays.map((bay) => {
     bayDraw.set(bay.index, {
       sectionIndex: bay.sectionIndex,
@@ -279,7 +296,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       finishEnd: input.finishEnd,
       postAlongMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
       overhangMm: freeOverhang + alongBay / 2 * (projection(bay.pitchDeg) - 1),
-      jointGapMm: system.parameters.railJointGapMm ?? 3,
+      jointGapMm: jointSetback,
       innerDeductMm: Number(base.innerDeduct ?? 0),
       wallSetoffMm: input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55,
       railClearanceMm: railBuildingClearanceMm(input, system),
@@ -292,6 +309,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     return {
       ...base,
       bay: bay.widthMm,
+      finAtStart: bay.sectionIndex === 1 ? finCorner : 0,
+      finAtEnd: bay.sectionIndex === 0 ? finCorner : 0,
       bayPostDeduct,
       bayInfillOffset: startMitre ? 0 : halfBay,
       holeInsetStart: startMitre ? 0 : halfBay,
@@ -308,6 +327,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       isLastSection: bay.sectionIndex === sections.length - 1,
       railWorkshop: workshop,
       railLength: cut.lengthMm,
+      startRef: startMitre ? "Joint" : !bay.isFirst ? "Centres" : input.startEnd === "building" ? "Building" : input.startEnd === "wall" ? "Wall" : cut.startExtMm < 0 ? "Centres" : "OH",
+      endRef: endMitre ? "Joint" : !bay.isLast ? "Centres" : input.finishEnd === "building" ? "Building" : input.finishEnd === "wall" ? "Wall" : cut.endExtMm < 0 ? "Centres" : "OH",
+      railOH: freeOverhang,
       railStartExt: cut.startExtMm,
       railEndExt: cut.endExtMm,
       railWall: cut.wall ? 1 : 0,
@@ -326,7 +348,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const along = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
   const capClear = buildingClearanceMm(input, system);
   const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
-  const joint = system.parameters.railJointGapMm ?? 3;
+  const joint = jointSetback;
   const overhang = freeOverhang;
   const capExt = (atRunEnd: boolean, mitre: boolean, kind: DesignInput["startEnd"], pitch: number) => {
     if (mitre) return 0;
@@ -421,6 +443,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const raked = applyDeckCorners(applyTopRake(raw, tags, sections, bays, bayDraw, rakes), tags, sections, input, system);
   const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
   const drawing = toDrawing(input, sections, bayDraw, system);
+  if (finCorner) drawing.finCornerInsetMm = finCorner;
+  if (measuredFin) drawing.finChannelDropMm = input.finChannelDropMm;
+  if (system.code === "panorama") drawing.panoramaSgp = !!input.glassLaminated && input.glassInterlayer === "SGP";
   if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
   sections.forEach((section, i) => {
     const drawn = drawing.sections[i];
@@ -439,10 +464,49 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const landingHold = ascotVre ? landingDetail(drawing,lines) : undefined;
   if (system.code === "ascot") {
     for (const rail of lines) {
-      if (rail.code === "DRI2 P") rail.endAngleDeg = rail.endAngle2Deg = 0;
+      if (rail.code === "DRI2 P") {
+        rail.endAngleDeg = rail.endAngle2Deg = 0;
+        // Keep one origin after rounding to whole mm. A bend has a separate layout.
+        if (!rail.bendMm && rail.lengthMm && rail.firstCutMm != null && rail.holeSpacingMm && rail.balusterQty) {
+          const opposite = rail.lengthMm - rail.firstCutMm - (rail.balusterQty - 1) * rail.holeSpacingMm;
+          if (opposite > 0 && rail.firstCutEndMm != null && Math.abs(opposite - rail.firstCutEndMm) <= 1) {
+            rail.firstCutEndMm = opposite;
+          } else if (opposite <= 0 || opposite !== rail.firstCutEndMm) {
+            rail.firstCutMm = rail.firstCutEndMm = undefined;
+            rail.notes = (rail.notes || "") + " HOLD: confirm punch positions against rail length.";
+          }
+        }
+      }
     }
   }
   const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
+  if (system.code === "finline" || system.code === "panorama") {
+    const fins = system.code === "finline";
+    warnings.push({severity:"warning", code:"postless-review", message:fins
+      ? "Layout review only. Confirm fin length allowance and the free-end detail before cutting."
+      : "Layout review only. Confirm channel, glass allowance, panel limits and clamp layout before ordering."});
+    if (input.fixing !== "face" || sections.some(s => s.pitchDeg !== 0)) {
+      warnings.push({severity:"warning",code:"postless-fixing",message:"Only level face-fixed layouts are modelled here. This setup needs a separate detail."});
+    }
+    if (fins && corners) warnings.push({severity:"warning",code:"fin-corner",message:finCorner
+      ? "Trial corner centres. Confirm the actual outside projection, clear opening and corner joint."
+      : "Corner fin positions are unresolved. Check the diagonal opening and the face-channel projection."});
+    if (fins && (!system.finCentresMax?.some(([h]) => input.heightMm <= h) || !(input.gapMm >= (system.parameters.finWidth ?? 12)))) {
+      warnings.push({severity:"warning",code:"fin-range",message:"Check the fin height range and centre spacing against the selected system."});
+    }
+    if (!fins && [...bayDraw.values()].some(k => !k.glass)) {
+      warnings.push({severity:"warning",code:"panorama-size",message:"Missing or invalid glass size. Check every panel before ordering."});
+    }
+    if (!fins && drawing.panoramaSgp && [...bayDraw.values()].some(k=>(k.glass?.widthMm ?? 0)<1200)) {
+      warnings.push({severity:"warning",code:"panorama-rail-free-width",message:"D13.0 p.174 requires a minimum 1200 mm pane width for the rail-free SentryGlas option."});
+    }
+    if (!fins && !drawing.panoramaSgp) {
+      warnings.push({severity:"warning",code:"panorama-rail",message:"The continuous rail shown for this glass needs a separate schedule. Check the glass and rail specification."});
+    }
+    if (!fins && input.sections.some(s => !s.bays && !s.bayWidthsMm?.length)) {
+      warnings.push({severity:"warning",code:"panorama-bays",message:"One pane has been assumed for each undivided length. Confirm the panel split."});
+    }
+  }
   if (landingHold) warnings.push({severity:"warning",code:"landing-review",message:landingHold});
   const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
   const setoff = deckEdge ? (system.parameters.cornerSetbackMm ?? 50) : (input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55);
@@ -528,7 +592,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     warnings.push({
       severity: "info",
       code: "wall-rail",
-      message: `A wall end keeps the wall-bracket deduction on that top rail. The ${freeOverhang} mm end overhang and the ${system.parameters.railJointGapMm ?? 3} mm joint gap are not applied there, and First cut is omitted on that piece.`,
+      message: `A wall end keeps the wall-bracket deduction on that top rail. The ${freeOverhang} mm end overhang and the ${jointSetback} mm setback at each joint end are not applied there, and First cut is omitted on that piece.`,
     });
   }
   if (system.parameters.railEndOverhangMm != null) {
@@ -562,14 +626,14 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
           : `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. A plumb post is assumed: the landing rail is cut square and the stair rail at its own pitch. Include that post in the post count.`,
     });
   }
-  if (sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
+  if (!system.postless && sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
     warnings.push({
       severity: "info",
       code: "section-bays",
       message: "A section without a bay count was treated as one bay. Set bays per section when the posts are not evenly the whole run.",
     });
   }
-  if (corners > 0) {
+  if (corners > 0 && !system.postless) {
     warnings.push({
       severity: "info",
       code: "corner-posts",
@@ -728,7 +792,11 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
   rakes.forEach((rake, i) => {
     if (!rake) return;
     const cap = raw.find((line) => tags.get(line)?.section === i && line.role === "cap");
-    if (cap?.lengthMm) capOver.set(otherOf(i), (capOver.get(otherOf(i)) ?? 0) + cap.lengthMm / rake.cos);
+    if (cap?.lengthMm) {
+      const end = raw.find(piece => tags.get(piece)?.bay?.sectionIndex === i && piece.code === "DRI2 P" && (rake.kinkAtEnd ? tags.get(piece)?.bay?.isFirst : tags.get(piece)?.bay?.isLast));
+      const oh = (rake.kinkAtEnd ? end?.topStartRef : end?.topEndRef) === "OH" ? (end?.railOH ?? 0) : 0;
+      capOver.set(otherOf(i), (capOver.get(otherOf(i)) ?? 0) + (cap.lengthMm - oh) / rake.cos + oh);
+    }
   });
   for (const line of raw) {
     const tag = tags.get(line);
@@ -746,12 +814,15 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
     }
     if (tag?.bay && rake && line.role === "topInner" && line.lengthMm) {
       const scale = (v: number | undefined) => (v == null ? v : Math.round(v / rake.cos));
+      // The OH and setback are measured along the rail, not projected twice.
+      const correction = (ref: string | undefined) => (ref === "OH" ? (line.railOH ?? 0) : ref === "Centres" ? -2 : 0) * (1 - 1/rake.cos);
+      const left = correction(line.topStartRef), right = correction(line.topEndRef);
       const standard = Math.abs((line.holeSpacingMm ?? 0) / rake.cos - 115) < 1;
       out.push({
         ...line,
-        lengthMm: scale(line.lengthMm),
-        firstCutMm: scale(line.firstCutMm),
-        firstCutEndMm: scale(line.firstCutEndMm),
+        lengthMm: Math.round(line.lengthMm / rake.cos + left + right),
+        firstCutMm: line.firstCutMm == null ? undefined : Math.round(line.firstCutMm / rake.cos + left),
+        firstCutEndMm: line.firstCutEndMm == null ? undefined : Math.round(line.firstCutEndMm / rake.cos + right),
         holeSpacingMm: scale(line.holeSpacingMm),
         endAngleDeg: rake.deg,
         endAngle2Deg: rake.deg,
@@ -1053,7 +1124,15 @@ function emit(
   const code = rule.code ?? String(ctx[rule.productFrom ?? ""] ?? "");
   if (!code || code === "NONE" || code === "undefined") return;
   const chained = rule.draw === "punched" && Number(ctx.holeChain) === 1;
-  const qty = chained ? Math.round(Number(ctx.holeCount)) : roundQty(rule.unit, evalNumber(rule.qty, ctx, label));
+  let qty = chained ? Math.round(Number(ctx.holeCount)) : roundQty(rule.unit, evalNumber(rule.qty, ctx, label));
+  // The legacy count is an estimate. The drawing uses n + 1 equal centre intervals.
+  if (rule.id === "fin-ctl" && Number(ctx.finLimit) > 0) {
+    const limit = Number(ctx.finLimit);
+    const target = Number(ctx.gap) >= Number(ctx.finWidth ?? 12) ? Math.min(limit, Number(ctx.gap)) : limit;
+    const corner = Number(ctx.finAtStart) || Number(ctx.finAtEnd);
+    const intervals = Math.ceil((Number(ctx.bay) - corner) / target - 1e-9);
+    qty = Math.max(qty, intervals - (corner ? 0 : 1));
+  }
   if (!(qty > 0)) return;
   const line: BomLine = {
     group: rule.group,
@@ -1073,6 +1152,11 @@ function emit(
   if (rule.width) line.widthMm = Math.round(evalNumber(rule.width, ctx, label));
   if (rule.height) line.heightMm = Math.round(evalNumber(rule.height, ctx, label));
   if (Number(ctx.railWorkshop) === 1 && (rule.role === "topInner" || rule.role === "bottomRail")) {
+    if (line.code === "DRI2 P" && rule.role === "topInner") {
+      line.topStartRef = String(ctx.startRef);
+      line.topEndRef = String(ctx.endRef);
+      line.railOH = Number(ctx.railOH);
+    }
     const wallTop = rule.role === "topInner" && Number(ctx.railWall) === 1;
     if (wallTop) {
       line.wallEndCut = true;
@@ -1100,6 +1184,7 @@ function emit(
     line.endAngle2Deg = roundAngle(pitchEnd);
     if (rule.group === "cut" && (!line.lengthMm || line.lengthMm <= 0)) return;
   }
+  if (rule.group === "glass" && (Number(line.widthMm) <= 0 || Number(line.heightMm) <= 0)) return;
   if (rule.exportAs && rule.length) ctx[rule.exportAs] = line.lengthMm ?? 0;
   push(line, ctx);
 }
@@ -1145,9 +1230,12 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
   if (rule.draw === "even" && line.qty > 0) {
     const n = Math.round(line.qty);
     const width = Number(ctx.finWidth ?? 12);
-    const lights = n + 1;
+    const first = Number(ctx.finAtStart) || 0;
+    const last = Number(ctx.finAtEnd) || 0;
+    const lights = first || last ? n : n + 1;
+    const step = (bayWidth - first - last) / lights;
     bay.infill = Array.from({ length: n }, (_, i) => ({
-      xMm: ((i + 1) * bayWidth) / lights,
+      xMm: first ? first + i * step : (i + 1) * step,
       widthMm: width,
     }));
   }
@@ -1192,6 +1280,7 @@ function mergeLines(lines: BomLine[]): BomLine[] {
       line.heightMm ?? "",
       line.endAngleDeg ?? "",
       line.endAngle2Deg ?? "",
+      line.topStartRef ?? "", line.topEndRef ?? "",
       line.firstCutMm ?? "",
       line.firstCutEndMm ?? "",
       line.holeSpacingMm ?? "",

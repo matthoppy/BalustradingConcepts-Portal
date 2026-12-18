@@ -33,7 +33,7 @@ describe("mitre kink", () => {
   it("cuts the rail pieces to match the drawing", () => {
     const pieces = result.lines.filter((line) => line.code.startsWith("DRI2"));
     const landingPiece = pieces.find((line) => line.bendMm === 335)!;
-    expect(landingPiece).toMatchObject({lengthMm:1248,balusterQty:9,landingCentres:[186,295],endAngleDeg:0,endAngle2Deg:0});
+    expect(landingPiece).toMatchObject({lengthMm:1249,balusterQty:9,landingCentres:[186,295],endAngleDeg:0,endAngle2Deg:0});
   });
   it("cuts raked post feet to sit flush on the stringer plate", () => {
     const svg = renderElevation(result.drawing);
@@ -60,7 +60,7 @@ describe("landing top follows the stair rake", () => {
   it("runs one cap over the landing and the stair", () => {
     const caps = cut("VRE");
     expect(caps).toHaveLength(1);
-    expect(caps[0]!.lengthMm).toBe(4557 + Math.round(335 / Math.cos((37.5 * Math.PI) / 180)));
+    expect(caps[0]!.lengthMm).toBe(4557 + 35 + Math.round(300 / Math.cos((37.5 * Math.PI) / 180)));
   });
   it("lengthens each landing baluster to the rake and keeps the bottom rail level", () => {
     const landingBalusters = cut("DTS3").filter((line) => line.description.includes("top cut"));
@@ -186,4 +186,17 @@ it("checks horizontal openings including post ends and the exact workshop limit"
   expect(check(196.01)).toContain("f4-gap");
   expect(check(197,280,37.5)).not.toContain("f4-gap");
   expect(check(195,340)).toContain("f4-end-gap");
+});
+
+it("keeps 4 mm at shared post centres and 35 mm OH along the raked rail",()=>{
+  const d=design(getSystem("ascot")!, {...input,sections:[{...input.sections[0],topRake:true},input.sections[1]]});
+  const inner=d.lines.filter(l=>l.code==="DRI2 P");
+  const cos=Math.cos(37.5*Math.PI/180);
+  expect(inner[0]).toMatchObject({lengthMm:Math.round(300/cos+35),topStartRef:"OH",topEndRef:"Joint"});
+  expect(inner[1]).toMatchObject({lengthMm:914,topStartRef:"Joint",topEndRef:"Centres"});
+  expect(inner.find(l=>l.topStartRef==="Centres"&&l.topEndRef==="Centres")).toMatchObject({lengthMm:1187,firstCutMm:134,firstCutEndMm:133});
+  for(const rail of inner){
+    expect(rail.firstCutMm!+(rail.balusterQty!-1)*rail.holeSpacingMm!+rail.firstCutEndMm!).toBe(rail.lengthMm);
+  }
+  expect(workshopSheet(d,"review")).toContain("Centres / OH");
 });

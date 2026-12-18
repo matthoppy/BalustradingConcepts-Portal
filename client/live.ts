@@ -121,6 +121,7 @@ function draw(): void {
   const parsed = parseDesignForm(fields(form));
   const cuts = document.getElementById("live-cuts");
   if (parsed.error) {
+    document.dispatchEvent(new CustomEvent("bcl:layout", {detail:null}));
     const height = Number(form.querySelector<HTMLInputElement>('[name="height"]')?.value);
     host.innerHTML = bare(height);
     lastDrawing = "";
@@ -130,6 +131,7 @@ function draw(): void {
   let result: DesignResult;
   try {
     result = design(system, parsed.input);
+    document.dispatchEvent(new CustomEvent("bcl:layout", {detail:{drawing:result.drawing,input:parsed.input}}));
     // A change event repeats the last input. Keep the same nodes then, so a tap that blurred a field still lands on its chip.
     const key = JSON.stringify(result.drawing);
     if (key !== lastDrawing || !host.querySelector("svg")) {
@@ -140,6 +142,7 @@ function draw(): void {
     }
   } catch {
     if (cuts) cuts.innerHTML = "";
+    document.dispatchEvent(new CustomEvent("bcl:layout", {detail:null}));
     host.innerHTML = bare(parsed.input.heightMm);
     lastDrawing = "";
     return;

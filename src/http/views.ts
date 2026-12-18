@@ -9,6 +9,7 @@ import { render3d, renderElevation, renderPlan } from "../designer/svg";
 import { colourHex, POWDER_COATS } from "../designer/profiles";
 import { stepsText } from "../designer/stairs";
 import { FIXING_SPECS } from "../designer/fixings";
+import layoutJs from "./unex-layout.txt";
 import liveJs from "./live-draw.txt";
 import type { PricedLine, PricedQuote } from "../pricing";
 import { esc, money, statusLabel } from "./html";
@@ -59,6 +60,11 @@ export function designerView(opts: {
   };
   const systemJson = JSON.stringify(clientSystem).replaceAll("<", "\\u003c");
   return `<h1>${esc(system.name)}</h1>
+    <details class="card noprint" id="compare-unex">
+      <summary style="cursor:pointer;font-weight:650">Compare UNEX styles and angles · layout only</summary>
+      <div id="unex-layout"></div>
+    </details>
+    <script>${layoutJs}</script>
     <div class="live-dock">
       <div class="elev-tools">
         <button type="button" id="elev-fit">Fit</button>

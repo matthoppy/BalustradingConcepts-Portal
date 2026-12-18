@@ -466,7 +466,7 @@ function setTracking(on: boolean) {
   ($("#track") as HTMLButtonElement).textContent = tracking ? "Stop guiding" : "Guide me to the point";
   if (on && !tracking) say("Calibrate the camera and pick the card colour first.");
   else if (on && current()?.kind === "drill") say("Drill holes are taped from the datum, not guided by the camera.");
-  else if (on && current() && isLine(current()!.kind)) say("Lines are snapped from the tape. The camera helps with the pedestals.");
+  else if (on && current() && isLine(current()!.kind)) say("Lines are checked with the tape. The camera helps with the pedestals.");
 }
 
 function speakGuidance(force: boolean) {
@@ -479,7 +479,7 @@ function speakGuidance(force: boolean) {
   }
   const tol = CAMERA_TOLERANCE_MM[point.kind];
   if (tol == null) {
-    if (force) say(point.kind === "drill" ? "This one is a drill hole. Tape it from the datum." : "This one is a line. Snap it from the tape.");
+    if (force) say(point.kind === "drill" ? "This one is a drill hole. Tape it from the datum." : "This one is a line. Check it with the tape.");
     return;
   }
   const at = applyHomography(h, lastCard);

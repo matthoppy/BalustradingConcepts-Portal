@@ -23,9 +23,9 @@ describe("install guide set-out", () => {
   it("builds the 43 View Rd long balcony from the tile grid inside the PS1 limits", () => {
     const s = viewRdLongBalcony();
     const kinds = s.points.map((p) => p.kind);
-    // Install order: bearer lines, joist lines, then pedestals.
-    expect(kinds.indexOf("joist-line")).toBeGreaterThan(kinds.lastIndexOf("bearer-line"));
-    expect(kinds.indexOf("pedestal")).toBeGreaterThan(kinds.lastIndexOf("joist-line"));
+    // Pedestals first, then the lines as a check.
+    expect(kinds[0]).toBe("pedestal");
+    expect(kinds.indexOf("bearer-line")).toBeGreaterThan(kinds.lastIndexOf("pedestal"));
     const joists = s.points.filter((p) => p.kind === "joist-line").map((p) => p.along);
     expect(joists[0]).toBe(35);
     expect(joists.at(-1)).toBe(4915);
@@ -57,10 +57,9 @@ describe("install guide set-out", () => {
 
   it("speaks lines and points from the datums, and warns that drilling is taped", () => {
     const s = viewRdLongBalcony();
-    expect(stepSpeech(s, 0)).toBe("Step 1 of 24. Bearer line B1. Snap a line 100 out from the house wall, parallel to it.");
-    expect(stepSpeech(s, 3)).toBe("Step 4 of 24. Joist line J2. Snap a line 358 along from the left end wall, square to the house wall.");
-    const ped = s.points.findIndex((p) => p.kind === "pedestal");
-    expect(stepSpeech(s, ped)).toBe(`Step ${ped + 1} of 24. Pedestal B1/J1. From the left end wall, 35 along. From the house wall, 100 out.`);
+    expect(stepSpeech(s, 0)).toBe("Step 1 of 24. Pedestal B1/J1. From the left end wall, 35 along. From the house wall, 100 out.");
+    expect(stepSpeech(s, 12)).toBe("Step 13 of 24. Bearer line B1. Check: 100 out from the house wall, parallel to it.");
+    expect(stepSpeech(s, 15)).toBe("Step 16 of 24. Joist line J2. Check: 358 along from the left end wall, square to the house wall. It sits under a tile joint.");
     s.points[0]!.kind = "drill";
     expect(stepSpeech(s, 0)).toContain("isn't accurate enough for drilling");
     expect(stepSpeech(s, 24)).toContain("All done");

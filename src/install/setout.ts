@@ -126,8 +126,8 @@ export function pedestalStations(lines: number[], maxSpan: number): number[] {
 }
 
 /**
- * Set-out from the tile grid, in install order: bearer lines, joist lines under every tile joint
- * (plus an edge joist at each end), then pedestals where bearer lines cross the chosen joist lines.
+ * Set-out from the tile grid: pedestals first (where bearer lines cross the chosen joist lines, which sit
+ * under tile joints, plus an edge joist at each end), then the bearer and joist lines as a check.
  */
 export function tileGridSetout(input: TileGridInput): Setout {
   const joints = tileJoints(input.length, input.tile, input.joint, input.firstJoint);
@@ -136,16 +136,20 @@ export function tileGridSetout(input: TileGridInput): Setout {
   // A joint within 45 mm of an edge joist shares it, rather than having a joist of its own beside it.
   const inner = joints.filter((x) => x - edgeA > 45 && edgeB - x > 45);
   const joistLines = [edgeA, ...inner, edgeB].map(Math.round);
+  // Pedestals first, straight from the tape, walking each bearer line in turn.
+  // The bearer and joist lines follow as a check before the frame goes on.
   const points: SetoutPoint[] = [];
-  input.bearerLines.forEach((out, i) => points.push({ label: `B${i + 1}`, along: 0, out: Math.round(out), kind: "bearer-line" }));
-  joistLines.forEach((along, i) => points.push({ label: `J${i + 1}`, along, out: 0, kind: "joist-line" }));
   const stations = pedestalStations(joistLines, input.maxSpan);
   input.bearerLines.forEach((out, b) => {
-    stations.forEach((along) => {
+    // Snake: every second bearer line runs back the other way, so there's no walk back to the start.
+    const run = b % 2 ? [...stations].reverse() : stations;
+    run.forEach((along) => {
       const j = joistLines.indexOf(along) + 1;
       points.push({ label: `B${b + 1}/J${j}`, along, out: Math.round(out), kind: "pedestal" });
     });
   });
+  input.bearerLines.forEach((out, i) => points.push({ label: `B${i + 1}`, along: 0, out: Math.round(out), kind: "bearer-line" }));
+  joistLines.forEach((along, i) => points.push({ label: `J${i + 1}`, along, out: 0, kind: "joist-line" }));
   const cutA = joints[0] ?? 0;
   const cutB = input.length - (joints.at(-1) ?? input.length);
   return {
@@ -199,10 +203,10 @@ export function stepSpeech(setout: Setout, index: number): string {
   if (!point) return "That's the last point. All done.";
   const head = `Step ${index + 1} of ${setout.points.length}.`;
   if (point.kind === "joist-line") {
-    return `${head} Joist line ${point.label}. Snap a line ${mm(point.along)} along from the ${setout.alongFrom}, square to the ${setout.outFrom}.`;
+    return `${head} Joist line ${point.label}. Check: ${mm(point.along)} along from the ${setout.alongFrom}, square to the ${setout.outFrom}. It sits under a tile joint.`;
   }
   if (point.kind === "bearer-line") {
-    return `${head} Bearer line ${point.label}. Snap a line ${mm(point.out)} out from the ${setout.outFrom}, parallel to it.`;
+    return `${head} Bearer line ${point.label}. Check: ${mm(point.out)} out from the ${setout.outFrom}, parallel to it.`;
   }
   const what = point.kind === "drill" ? "Drill hole" : point.kind === "pedestal" ? "Pedestal" : point.kind === "post" ? "Post" : point.kind === "bearer" ? "Bearer mark" : "Mark";
   const parts = [

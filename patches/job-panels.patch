@@ -1,0 +1,91 @@
+--- a/src/app.ts
++++ b/src/app.ts
+@@ -956,3 +956,4 @@
+   const modelPreview = combinedModel
+-    ? `<section class="card" aria-label="Combined job design"><h2 style="margin-top:0">Job design · 3D model</h2>
++    ? `<section class="card" data-job-model aria-label="Combined job design"><h2 style="margin-top:0">Job design · 3D model</h2>
++      <p><a target="_blank" rel="noopener" href="/app/jobs/${job.id}/files/${combinedModel.id}">Full-screen model &amp; tile cuts</a>${files.filter(f => f.content_type === "application/pdf" && /drawing|diagram/i.test(f.filename)).map(f => ` &nbsp; <a target="_blank" rel="noopener" href="/app/jobs/${job.id}/files/${f.id}">Full drawings (PDF)</a>`).join("")}</p>
+       <iframe title="Combined job 3D model" sandbox="allow-scripts" referrerpolicy="no-referrer" src="/app/jobs/${job.id}/files/${combinedModel.id}" style="width:100%;height:740px;border:0;display:block;background:white" loading="eager"></iframe>
+@@ -960,3 +961,3 @@
+     : "";
+-  const design = `<h2>Design</h2>${view3d}${items.length ? `<ul>${items.map((item) => `<li>${esc(item.system_code ?? "")} ${esc(item.description ?? "")}</li>`).join("")}</ul>` : `<div class="empty"><strong>No design yet</strong><p>Lines appear here after a quote is drawn.</p></div>`}`;
++  const design = `<h2>Design</h2>${view3d}${items.length ? `<ul>${items.map((item) => `<li>${esc(item.system_code ?? "")} ${esc(item.description ?? "")}</li>`).join("")}</ul>` : `<div class="empty"><strong>No quote lines yet</strong><p>Lines appear here after a quote is drawn.</p></div>`}`;
+   const pricing = user.installer
+@@ -980,4 +981,31 @@
+   if (user.installer) {
+-    return html(c, job.number, `${header}<nav class="tabs"><a href="#overview">Overview</a><a href="#design">Design</a><a href="#files">Photos</a><a href="#activity">Activity</a></nav>
+-      ${modelPreview}<section id="overview">${schedule}${snagHtml}${snagForm}</section><section id="design">${design}</section><section id="files">${fileList}</section><section id="activity">${activity}</section>`);
++    return html(c, job.number, `${header}<nav class="tabs" data-job-tabs aria-label="Job sections"><a href="#overview">Overview</a><a href="#design">Design</a><a href="#files">Photos</a><a href="#activity">Activity</a></nav>
++      ${modelPreview}<section data-job-panel="overview">${schedule}${snagHtml}${snagForm}</section><section data-job-panel="design">${design}</section><section data-job-panel="files">${fileList}</section><section data-job-panel="activity">${activity}</section><script>
++    (() => {
++      const nav = document.querySelector('[data-job-tabs]');
++      const links = Array.from(nav.querySelectorAll('a'));
++      const panels = document.querySelectorAll('[data-job-panel]');
++      const model = document.querySelector('[data-job-model]');
++      function showPanel() {
++        const current = links.find(link => link.hash === location.hash) || links[0];
++        const name = current.hash.slice(1);
++        links.forEach(link => {
++          link.classList.toggle('active', link === current);
++          if (link === current) link.setAttribute('aria-current', 'page');
++          else link.removeAttribute('aria-current');
++        });
++        panels.forEach(panel => panel.hidden = panel.dataset.jobPanel !== name);
++        if (model) model.hidden = name !== 'overview' && name !== 'design';
++      }
++      links.forEach(link => link.addEventListener('click', event => {
++        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button) return;
++        event.preventDefault();
++        if (location.hash !== link.hash) history.pushState(null, '', link.hash);
++        showPanel();
++      }));
++      window.addEventListener('hashchange', showPanel);
++      window.addEventListener('popstate', showPanel);
++      showPanel();
++    })();
++    </script>`);
+   }
+@@ -988,9 +1016,36 @@
+     `${header}
+-    <nav class="tabs"><a href="#overview">Overview</a><a href="#design">Design</a><a href="#pricing">Pricing</a><a href="#files">Files</a><a href="#activity">Activity</a><a href="#orders">Orders</a></nav>
+-    ${modelPreview}<section id="overview">${schedule}${form}${contactsHtml(job.customer_id, contacts)}</section>
+-    <section id="design">${design}</section>
+-    <section id="pricing">${pricing}</section>
+-    <section id="files">${fileList}</section>
+-    <section id="activity">${activity}${snagHtml}</section>
+-    <section id="orders">${orderList}</section>`,
++    <nav class="tabs" data-job-tabs aria-label="Job sections"><a href="#overview">Overview</a><a href="#design">Design</a><a href="#pricing">Pricing</a><a href="#files">Files</a><a href="#activity">Activity</a><a href="#orders">Orders</a></nav>
++    ${modelPreview}<section data-job-panel="overview">${schedule}${form}${contactsHtml(job.customer_id, contacts)}</section>
++    <section data-job-panel="design">${design}</section>
++    <section data-job-panel="pricing">${pricing}</section>
++    <section data-job-panel="files">${fileList}</section>
++    <section data-job-panel="activity">${activity}${snagHtml}</section>
++    <section data-job-panel="orders">${orderList}</section><script>
++    (() => {
++      const nav = document.querySelector('[data-job-tabs]');
++      const links = Array.from(nav.querySelectorAll('a'));
++      const panels = document.querySelectorAll('[data-job-panel]');
++      const model = document.querySelector('[data-job-model]');
++      function showPanel() {
++        const current = links.find(link => link.hash === location.hash) || links[0];
++        const name = current.hash.slice(1);
++        links.forEach(link => {
++          link.classList.toggle('active', link === current);
++          if (link === current) link.setAttribute('aria-current', 'page');
++          else link.removeAttribute('aria-current');
++        });
++        panels.forEach(panel => panel.hidden = panel.dataset.jobPanel !== name);
++        if (model) model.hidden = name !== 'overview' && name !== 'design';
++      }
++      links.forEach(link => link.addEventListener('click', event => {
++        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button) return;
++        event.preventDefault();
++        if (location.hash !== link.hash) history.pushState(null, '', link.hash);
++        showPanel();
++      }));
++      window.addEventListener('hashchange', showPanel);
++      window.addEventListener('popstate', showPanel);
++      showPanel();
++    })();
++    </script>`,
+   );

@@ -923,7 +923,7 @@ app.get("/app/jobs/:id", async (c) => {
     "SELECT status, note, actor_name, created_at FROM job_events WHERE job_id = ? ORDER BY id DESC LIMIT 20",
     job.id,
   );
-  const files = await many<{ id: number; filename: string }>(c.env.DB, "SELECT id, filename FROM job_files WHERE job_id = ? ORDER BY id", job.id);
+  const files = await many<{ id: number; filename: string; content_type: string | null }>(c.env.DB, "SELECT id, filename, content_type FROM job_files WHERE job_id = ? ORDER BY id", job.id);
   const bookings = await many<{ id: number; kind: string; starts_at: string; completed_at?: string | null; address: string | null }>(
     c.env.DB,
     "SELECT * FROM schedule_bookings WHERE job_id = ? ORDER BY starts_at",
@@ -963,6 +963,13 @@ app.get("/app/jobs/:id", async (c) => {
     <p class="row noprint">${user.installer ? "" : `<a class="button" href="/app/schedule/new?job=${job.id}">Book</a>`}${latest && !user.installer ? `<a class="button ghost" href="/app/jobs/${job.id}/quotes/${latest.version_id}">Open design</a>` : ""}</p></header>`;
   const schedule = `<h2>Schedule</h2><ul>${bookings.map((booking) => `<li><a href="/app/schedule/${booking.id}">${esc(kindMeta(booking.kind).label)}</a> ${esc(nzWhen(booking.starts_at))} ${esc(booking.address ?? "")}</li>`).join("") || "<li class='muted'>No bookings yet</li>"}</ul>`;
   const view3d = latest ? await jobOrbit(c.env.DB, job.id, latest.version_id) : "";
+  // Model previews are private job files, not customer-specific source code or quote items.
+  const combinedModel = files.filter((file) => file.content_type === "application/vnd.bcl.job-model+html").at(-1);
+  const modelPreview = combinedModel
+    ? `<section class="card" aria-label="Combined job design"><h2 style="margin-top:0">Job design · 3D model</h2>
+      <iframe title="Combined job 3D model" sandbox="allow-scripts" referrerpolicy="no-referrer" src="/app/jobs/${job.id}/files/${combinedModel.id}" style="width:100%;height:740px;border:0;display:block;background:white" loading="eager"></iframe>
+      <p class="muted">Concept design preview. Existing quote and approved manufacturing drawings remain separate.</p></section>`
+    : "";
   const design = `<h2>Design</h2>${view3d}${items.length ? `<ul>${items.map((item) => `<li>${esc(item.system_code ?? "")} ${esc(item.description ?? "")}</li>`).join("")}</ul>` : `<div class="empty"><strong>No design yet</strong><p>Lines appear here after a quote is drawn.</p></div>`}`;
   const pricing = user.installer
     ? ""
@@ -984,7 +991,7 @@ app.get("/app/jobs/:id", async (c) => {
     <p><button class="danger" type="submit">Log snag</button></p><p class="save-state muted"></p></form>`;
   if (user.installer) {
     return html(c, job.number, `${header}<nav class="tabs"><a href="#overview">Overview</a><a href="#design">Design</a><a href="#files">Photos</a><a href="#activity">Activity</a></nav>
-      <section id="overview">${schedule}${snagHtml}${snagForm}</section><section id="design">${design}</section><section id="files">${fileList}</section><section id="activity">${activity}</section>`);
+      ${modelPreview}<section id="overview">${schedule}${snagHtml}${snagForm}</section><section id="design">${design}</section><section id="files">${fileList}</section><section id="activity">${activity}</section>`);
   }
   const form = await jobEditor(c, job, []);
   return html(
@@ -992,7 +999,7 @@ app.get("/app/jobs/:id", async (c) => {
     job.number,
     `${header}
     <nav class="tabs"><a href="#overview">Overview</a><a href="#design">Design</a><a href="#pricing">Pricing</a><a href="#files">Files</a><a href="#activity">Activity</a><a href="#orders">Orders</a></nav>
-    <section id="overview">${schedule}${form}${contactsHtml(job.customer_id, contacts)}</section>
+    ${modelPreview}<section id="overview">${schedule}${form}${contactsHtml(job.customer_id, contacts)}</section>
     <section id="design">${design}</section>
     <section id="pricing">${pricing}</section>
     <section id="files">${fileList}</section>
@@ -1027,6 +1034,18 @@ app.get("/app/jobs/:id/files/:fileId", async (c) => {
   if (!bucket) return c.text("File storage is not connected.", 404);
   const object = await bucket.get(file.r2_key);
   if (!object) return c.notFound();
+  // Only dedicated model files may render as HTML. A sandboxed unique origin and
+  // explicit CSP prevent access to the session, parent DOM, network, or forms.
+  if (file.content_type === "application/vnd.bcl.job-model+html") {
+    return new Response(object.body, { headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "cache-control": "private, no-store",
+      "content-disposition": "inline",
+    } });
+  }
   return new Response(object.body, {
     headers: {
       "content-type": object.httpMetadata?.contentType || file.content_type || "application/octet-stream",

@@ -186,6 +186,8 @@ export interface HandrailParams {
   /** Anchors per baseplate. */
   anchorCode: string;
   anchorsPerPlate: number;
+  /** Driving our tube to the bender in East Tamaki and back, once per job that has bends (Matt, 22 Dec 2026). */
+  bendRunMinutes: number;
   cutMinutesPerPiece: number;
   drillMinutesPerBracket: number;
   installMinutesPerM: number;
@@ -223,6 +225,7 @@ export const HANDRAIL_DEFAULTS: HandrailParams = {
   bracketFixingCode: "HR-FIX-WALL",
   anchorCode: "HR-ANCHOR-M10",
   anchorsPerPlate: 2,
+  bendRunMinutes: 90,
   cutMinutesPerPiece: 4,
   drillMinutesPerBracket: 2,
   installMinutesPerM: 20,
@@ -481,6 +484,17 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     unit: "min",
     category: "labour",
   });
+  const tubeBends = input.family === "wall" ? [...bends.values()].reduce((sum, n) => sum + n, 0) + ends.return : 0;
+  if (tubeBends > 0) {
+    add({
+      group: "labour",
+      code: "DELIVER",
+      description: "Drive the tube to the bender and back",
+      qty: params.bendRunMinutes,
+      unit: "min",
+      category: "labour",
+    });
+  }
   if (input.install) {
     add({
       group: "labour",

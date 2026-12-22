@@ -214,6 +214,12 @@ describe("tube bends", () => {
     const pricedOne = priceBom(one.lines, withTubeBendCost(base, one.lines), markups, 0, "PC1");
     expect(pricedOne.lines.find((l) => l.line.code === TUBE_BEND_CODE)?.cost).toBe(150);
   });
+  it("adds one drive to the bender and back when our tube has bends, and none otherwise", () => {
+    expect(qty(designHandrail(job("wall", [flat, stair])), "DELIVER")).toBe(HANDRAIL_DEFAULTS.bendRunMinutes);
+    expect(qty(designHandrail({ ...job("wall", [flat]), tube: "38" }), "DELIVER")).toBe(HANDRAIL_DEFAULTS.bendRunMinutes);
+    expect(qty(designHandrail(job("wall", [{ ...flat, startEnd: "cap", endEnd: "cap" }])), "DELIVER")).toBe(0);
+    expect(qty(designHandrail(job("post-round", [stair, flat])), "DELIVER")).toBe(0);
+  });
   it("keeps Unex stock bends on the round rail on posts", () => {
     const r = designHandrail(job("post-round", [stair, flat]));
     expect(qty(r, TUBE_BEND_CODE)).toBe(0);

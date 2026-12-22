@@ -100,6 +100,13 @@ export interface HandrailInput {
   install: boolean;
 }
 
+/**
+ * Items sold at a set price each rather than cost times the hardware markup.
+ * The China wall bracket costs about $5 and sells at $30 to $35, priced against
+ * retail brackets because the customer also gets the whole design (Matt, 22 Dec 2026).
+ */
+export const HANDRAIL_FIXED_SELL: Record<string, number> = { "HR-BRKT-WALL": 32 };
+
 /** Codes and rules. Placeholders are marked; change them here when Paynes and China prices land. */
 export interface HandrailParams {
   /**

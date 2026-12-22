@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { designHandrail, pitchToRun, postPositions, railLengthMm, splitRail, stepsToRun, supportsFor, HANDRAIL_DEFAULTS, type HandrailInput } from "../src/handrail/engine";
+import { designHandrail, HANDRAIL_FIXED_SELL, pitchToRun, postPositions, railLengthMm, splitRail, stepsToRun, supportsFor, HANDRAIL_DEFAULTS, type HandrailInput } from "../src/handrail/engine";
 import { parseHandrailQuery } from "../src/http/handrail";
 import { runSvg } from "../src/handrail/svg";
-import { priceBom } from "../src/pricing";
+import { applyFixedSell, priceBom } from "../src/pricing";
 
 const flat = { lengthMm: 3000, riseMm: 0, startEnd: "return", endEnd: "return", extensions: true } as const;
 const stair = { lengthMm: 2800, riseMm: 2100, startEnd: "cap", endEnd: "wall", extensions: true } as const;
@@ -172,5 +172,25 @@ describe("VRE on wall brackets", () => {
   });
   it("is offered on the staff form", () => {
     expect(parseHandrailQuery({ family: "wall-vre", len1: "3000" }).family).toBe("wall-vre");
+  });
+});
+
+describe("wall bracket sell price", () => {
+  it("sells the China bracket at a set price each, whatever it costs", () => {
+    const r = designHandrail(job("wall", [flat]));
+    const markups = { aluminium: 1.5, hardware: 2, glass: 1, labour: 1, gst: 0.15, maxDiscount: 0.2, edgePolishPerM: 0 };
+    const base = priceBom(
+      r.lines,
+      { extrusionPerM: () => 12, componentEach: (code) => (code === "HR-BRKT-WALL" ? 5 : 1), glassPerM2: () => null, labourPerHour: () => 60 },
+      markups,
+      0,
+      "PC1",
+    );
+    const priced = applyFixedSell(base, HANDRAIL_FIXED_SELL, markups.gst);
+    const bracket = priced.lines.find((l) => l.line.code === "HR-BRKT-WALL")!;
+    expect(bracket.cost).toBe(4 * 5);
+    expect(bracket.sell).toBe(4 * 32);
+    expect(priced.gross).toBeCloseTo(base.gross - 4 * 5 * 2 + 4 * 32, 2);
+    expect(priced.total).toBeCloseTo(priced.nett * 1.15, 2);
   });
 });

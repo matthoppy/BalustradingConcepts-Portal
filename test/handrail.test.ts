@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { designHandrail, HANDRAIL_FIXED_SELL, pitchToRun, postPositions, railLengthMm, splitRail, stepsToRun, supportsFor, HANDRAIL_DEFAULTS, type HandrailInput } from "../src/handrail/engine";
+import { designHandrail, HANDRAIL_FIXED_SELL, TUBE_BEND_CODE, tubeBendCostEach, withTubeBendCost, pitchToRun, postPositions, railLengthMm, splitRail, stepsToRun, supportsFor, HANDRAIL_DEFAULTS, type HandrailInput } from "../src/handrail/engine";
 import { parseHandrailQuery } from "../src/http/handrail";
 import { runSvg } from "../src/handrail/svg";
 import { applyFixedSell, priceBom } from "../src/pricing";
@@ -40,8 +40,8 @@ describe("wall rail", () => {
     expect(r.brackets).toBe(4 + 6);
     expect(qty(r, "HR-BRKT-WALL")).toBe(10);
     expect(qty(r, "LRWC.P1")).toBe(1); // one wall end
-    expect(qty(r, "LRR-B090")).toBe(2);
-    expect(qty(r, "LRR-B036")).toBe(2); // 36.9° stair, two level extensions
+    expect(qty(r, TUBE_BEND_CODE)).toBe(2 + 2); // two returns, and two level extensions on the stair
+    expect(r.lines.some((l) => l.code.startsWith("LRR-B"))).toBe(false); // our own tube is bent, not Unex bends
     expect(qty(r, "LCS")).toBe(3); // two returns + one cap
     expect(qty(r, "HR-COAT-M")).toBe(8);
     expect(r.warnings).toEqual([]);
@@ -85,12 +85,15 @@ describe("checks and pricing", () => {
     const r = designHandrail(job("wall", [flat]));
     const priced = priceBom(
       r.lines,
-      {
-        extrusionPerM: (code) => (code === "TU8620" ? 12 : null),
-        componentEach: (code) => ({ "HR-BRKT-WALL": 10, "LRWC.P1": 35, LCS: 8.96, "LRR-B090": 56.63 } as Record<string, number>)[code] ?? null,
-        glassPerM2: () => null,
-        labourPerHour: () => 60,
-      },
+      withTubeBendCost(
+        {
+          extrusionPerM: (code) => (code === "TU8620" ? 12 : null),
+          componentEach: (code) => ({ "HR-BRKT-WALL": 10, "LRWC.P1": 35, LCS: 8.96 } as Record<string, number>)[code] ?? null,
+          glassPerM2: () => null,
+          labourPerHour: () => 60,
+        },
+        r.lines,
+      ),
       { aluminium: 1.5, hardware: 1.5, glass: 1, labour: 1, gst: 0.15, maxDiscount: 0.2, edgePolishPerM: 0 },
       0,
       "PC1",
@@ -192,5 +195,28 @@ describe("wall bracket sell price", () => {
     expect(bracket.sell).toBe(4 * 32);
     expect(priced.gross).toBeCloseTo(base.gross - 4 * 5 * 2 + 4 * 32, 2);
     expect(priced.total).toBeCloseTo(priced.nett * 1.15, 2);
+  });
+});
+
+describe("tube bends", () => {
+  const markups = { aluminium: 1.5, hardware: 2, glass: 1, labour: 1, gst: 0.15, maxDiscount: 0.2, edgePolishPerM: 0 };
+  const base = { extrusionPerM: () => 12, componentEach: () => 1, glassPerM2: () => null, labourPerHour: () => 60 };
+  it("follows the bender's rate sheet: less per bend the more there are", () => {
+    expect([1, 2, 4, 25, 27, 30, 60].map(tubeBendCostEach)).toEqual([150, 95, 64.5, 33.5, 33.5, 32.25, 30]);
+  });
+  it("costs every bend in the job at the rate for the job's total", () => {
+    const r = designHandrail(job("wall", [flat, stair])); // four bends
+    const priced = priceBom(r.lines, withTubeBendCost(base, r.lines), markups, 0, "PC1");
+    const bends = priced.lines.filter((l) => l.line.code === TUBE_BEND_CODE);
+    expect(bends.reduce((s, l) => s + l.cost, 0)).toBe(4 * 64.5);
+    expect(bends.every((l) => !l.missingPrice)).toBe(true);
+    const one = designHandrail(job("wall", [{ ...flat, endEnd: "cap" }]));
+    const pricedOne = priceBom(one.lines, withTubeBendCost(base, one.lines), markups, 0, "PC1");
+    expect(pricedOne.lines.find((l) => l.line.code === TUBE_BEND_CODE)?.cost).toBe(150);
+  });
+  it("keeps Unex stock bends on the round rail on posts", () => {
+    const r = designHandrail(job("post-round", [stair, flat]));
+    expect(qty(r, TUBE_BEND_CODE)).toBe(0);
+    expect(r.lines.some((l) => l.code.startsWith("LRR-B"))).toBe(true);
   });
 });

@@ -1,4 +1,5 @@
 import type { BomLine } from "../designer/types";
+import type { PriceLookup } from "../pricing";
 
 /**
  * Handrail line (Dec 2026 plan v0.1). Turns runs measured on site into a parts list
@@ -107,6 +108,32 @@ export interface HandrailInput {
  */
 export const HANDRAIL_FIXED_SELL: Record<string, number> = { "HR-BRKT-WALL": 32 };
 
+/**
+ * What Tube Bending Ltd charge for each bend in our own 44.5 mm aluminium tube, excl. GST,
+ * by the number of bends in the job. From their rate sheet for Balustrading Concepts
+ * ("bending rates for non quoted jobs": tube we supply, pre-annealed T4, 80 mm centre-line
+ * radius, normal handrail bending). Dated 1 Aug 2025 and valid to 31 Jul 2026, so ask for
+ * the current sheet. Complex or compound bends may cost more.
+ */
+export const TUBE_BEND_CODE = "HR-BEND-AL";
+export const TUBE_BEND_RATES: [fromBends: number, costEach: number][] = [
+  [1, 150], [2, 95], [3, 75], [4, 64.5], [5, 58.5], [6, 54], [7, 50.5], [8, 47.25], [9, 45],
+  [10, 43.25], [11, 41.75], [12, 40.25], [13, 39.25], [14, 38.5], [15, 37.75], [16, 37.25],
+  [17, 36.75], [18, 36.25], [19, 35.75], [20, 35], [21, 34.75], [22, 34.5], [23, 34],
+  [24, 33.75], [25, 33.5], [30, 32.25], [50, 30],
+];
+/** Cost of each bend when the job has this many bends. */
+export function tubeBendCostEach(bends: number): number {
+  let each = 0;
+  for (const [from, cost] of TUBE_BEND_RATES) if (bends >= from) each = cost;
+  return each;
+}
+/** A price lookup that costs the job's tube bends at the bender's rate for that many bends. */
+export function withTubeBendCost(lookup: PriceLookup, lines: BomLine[]): PriceLookup {
+  const bends = lines.filter((l) => l.code === TUBE_BEND_CODE).reduce((sum, l) => sum + l.qty, 0);
+  return { ...lookup, componentEach: (code) => (code === TUBE_BEND_CODE ? tubeBendCostEach(bends) : lookup.componentEach(code)) };
+}
+
 /** Codes and rules. Placeholders are marked; change them here when Paynes and China prices land. */
 export interface HandrailParams {
   /**
@@ -150,6 +177,8 @@ export interface HandrailParams {
   postTopSlopeCode: string;
   /** Bend in a stainless tube, each (placeholder component). */
   stainlessBendCode: string;
+  /** Bend in our own aluminium tube, done by Tube Bending Ltd, each. */
+  aluminiumBendCode: string;
   /** Powder coat on mill tube, cost per metre (placeholder component). */
   coatCode: string;
   /** Wall plugs / screws per bracket (placeholder component). */
@@ -189,6 +218,7 @@ export const HANDRAIL_DEFAULTS: HandrailParams = {
   postTopFlatCode: "LRTT.P1",
   postTopSlopeCode: "LSST2.P1",
   stainlessBendCode: "HR-BEND-SS",
+  aluminiumBendCode: TUBE_BEND_CODE,
   coatCode: "HR-COAT-M",
   bracketFixingCode: "HR-FIX-WALL",
   anchorCode: "HR-ANCHOR-M10",
@@ -314,6 +344,7 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
   const vre = isVreFamily(input.family);
   const roundRail = !vre;
   const stainless = input.family === "wall" && tube.material === "stainless";
+  const ownTube = input.family === "wall" && tube.material === "aluminium";
   let slopeTops = 0;
   let flatTops = 0;
 
@@ -337,7 +368,8 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
       warnings.push({ code: "extensions", message: `${label}: straight rail, no 300 mm extensions. Accessible and commercial stairs need them at both ends.` });
     }
     if (isStair && run.extensions && roundRail) {
-      const code = stainless ? params.stainlessBendCode : unexBendCode(pitch);
+      // Our own tube is bent for us; the Unex rail on posts takes Unex stock bends.
+      const code = stainless ? params.stainlessBendCode : ownTube ? params.aluminiumBendCode : unexBendCode(pitch);
       bends.set(code, (bends.get(code) ?? 0) + 2);
     }
 
@@ -425,7 +457,7 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     add({ group: "hardware", code, description: "Bend in the rail for a level extension", qty, unit: "each", category: "hardware" });
   }
   if (!vre) {
-    add({ group: "hardware", code: stainless ? params.stainlessBendCode : params.returnBendCode, description: "90° bend for a return to the wall", qty: ends.return, unit: "each", category: "hardware" });
+    add({ group: "hardware", code: stainless ? params.stainlessBendCode : ownTube ? params.aluminiumBendCode : params.returnBendCode, description: "90° bend for a return to the wall", qty: ends.return, unit: "each", category: "hardware" });
     add({ group: "hardware", code: params.wallEndCode, description: "Wall connector at a wall end", qty: ends.wall, unit: "each", category: "hardware" });
   } else {
     add({ group: "hardware", code: params.vreWallPlateCode, description: "VRE wallplate at a wall end", qty: ends.wall, unit: "each", category: "hardware" });

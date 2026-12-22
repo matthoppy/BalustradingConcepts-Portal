@@ -87,7 +87,7 @@ import { cutGroups, cutListHtml, CUTLIST_CSS } from "./http/cutlist";
 import { setupSheet } from "./http/jig-sheet";
 import { designerView, printBar, quoteLinks } from "./http/views";
 import { handrailPage, parseHandrailQuery } from "./http/handrail";
-import { designHandrail, HANDRAIL_FIXED_SELL } from "./handrail/engine";
+import { designHandrail, HANDRAIL_FIXED_SELL, withTubeBendCost } from "./handrail/engine";
 import { fencePage, parseFenceQuery } from "./http/fence";
 import { designFence, FENCE_SUPPLY_MARKUP } from "./fence/engine";
 import { applyFixedSell, priceBom } from "./pricing";
@@ -555,7 +555,7 @@ app.get("/app/handrail", async (c) => {
   const result = designHandrail(input);
   const [lookup, settings] = await Promise.all([buildLookup(c.env.DB), loadSettings(c.env.DB)]);
   const markups = markupsOf(settings);
-  const priced = applyFixedSell(priceBom(result.lines, lookup, markups, 0, input.finishGroup), HANDRAIL_FIXED_SELL, markups.gst);
+  const priced = applyFixedSell(priceBom(result.lines, withTubeBendCost(lookup, result.lines), markups, 0, input.finishGroup), HANDRAIL_FIXED_SELL, markups.gst);
   return html(c, "Handrail calculator", handrailPage(q, input, result, priced, can(c.get("user"), "costs")));
 });
 

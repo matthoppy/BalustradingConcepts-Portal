@@ -11,6 +11,7 @@ import { applyBarrier } from "./designer/checks";
 import { applyStyleDefaults } from "./designer/form";
 import { render3d, renderElevation, renderPlan } from "./designer/svg";
 import orbitJs from "./http/orbit-draw.txt";
+import { installPage, loadInstall, saveInstallRecord, saveInstallSetout } from "./http/install";
 import { dashboardHtml, aucklandToday } from "./http/dashboard";
 import { assignedToJob, createSnag, finishVisit, resolveSnag, saveFieldFile, scheduleReturn, snagList, todayHtml, SNAG_CATEGORIES } from "./http/field";
 import { jobsPage, moveJobStage } from "./http/pipeline";
@@ -353,24 +354,28 @@ function setupPage(notice?: string): string {
   );
 }
 
-app.get("/app/login", async (c) => {
+async function loginPage(c: Context<AppVars>, notice?: string, email = "", status: 200 | 400 | 429 = 200): Promise<Response> {
   const staff = await one<{ n: number }>(c.env.DB, "SELECT COUNT(*) AS n FROM staff_users");
   const firstRun = (staff?.n ?? 0) === 0;
+  // After a wrong password the email stays filled in and the password box gets the focus.
   return c.html(
     page(
       "Log in",
       `<div class="login-card"><img src="/brand/logo.png" alt="Balustrading Concepts"><h1>Staff login</h1>
       <form method="post" action="/app/login" class="card grid">
-        <div><label>Email</label><input name="email" type="email" autocomplete="username" required></div>
-        <div><label>Password</label><input name="password" type="password" autocomplete="current-password" required></div>
+        <div><label>Email</label><input name="email" type="email" autocomplete="username" value="${esc(email)}" required${email ? "" : " autofocus"}></div>
+        <div><label>Password</label><input name="password" type="password" autocomplete="current-password" required${email ? " autofocus" : ""}></div>
         <div><button type="submit">Log in</button></div>
       </form>
       ${firstRun ? `<p class="muted">No staff account exists yet. An admin creates the first one at <a href="/setup">/setup</a>.</p>` : ""}</div>`,
       null,
-      c.req.query("notice"),
+      notice,
     ),
+    status,
   );
-});
+}
+
+app.get("/app/login", (c) => loginPage(c, c.req.query("notice")));
 
 app.post("/app/login", async (c) => {
   const secret = sessionSecret(c.env);
@@ -379,7 +384,7 @@ app.post("/app/login", async (c) => {
   const email = (body.email || "").trim().toLowerCase();
   const ip = clientIp(c);
   if (await isLocked(c.env.DB, [`ip:${ip}`, `email:${email}`])) {
-    return c.redirect(go("/app/login", "Too many attempts. Wait 15 minutes and try again."));
+    return loginPage(c, "Too many attempts. Wait 15 minutes and try again.", email, 429);
   }
   const user = await one<{ id: number; password_hash: string }>(
     c.env.DB,
@@ -388,7 +393,7 @@ app.post("/app/login", async (c) => {
   );
   if (!user || !(await verifyPassword(body.password || "", user.password_hash))) {
     await recordAttempt(c.env.DB, [`ip:${ip}`, `email:${email || "blank"}`]);
-    return c.redirect(go("/app/login", "Email or password is wrong."));
+    return loginPage(c, "Email or password is wrong.", email, 400);
   }
   await c.env.DB.prepare("DELETE FROM login_attempts WHERE bucket = ? OR bucket = ?").bind(`ip:${ip}`, `email:${email}`).run();
   setCookie(c, "bcl_session", await signSession(user.id, secret), {
@@ -895,6 +900,56 @@ app.post("/app/jobs/:id/snags/:snagId/return", async (c) => {
   return c.redirect(go(`/app/jobs/${jobId}`, problem || "Return visit booked."));
 });
 
+app.get("/app/install", (c) => html(c, "Install guide", installPage({ key: "default", jobNumber: null, jobId: null })));
+
+async function installJob(c: Context<AppVars>): Promise<{ id: number; number: string } | null> {
+  const job = await one<{ id: number; number: string }>(c.env.DB, "SELECT id, number FROM jobs WHERE id = ?", Number(c.req.param("id")));
+  if (!job) return null;
+  if (c.get("user").installer && !(await assignedToJob(c.env.DB, c.get("user").id, job.id))) return null;
+  return job;
+}
+
+async function installBody(c: Context<AppVars>): Promise<Record<string, unknown> | null> {
+  const raw = await c.req.text();
+  if (raw.length > 250_000) return null;
+  try {
+    const body = JSON.parse(raw);
+    return body && typeof body === "object" ? (body as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+app.get("/app/jobs/:id/install/data", async (c) => {
+  const job = await installJob(c);
+  if (!job) return c.json({ error: "Not found" }, 404);
+  return c.json(await loadInstall(c.env.DB, job.id));
+});
+
+app.post("/app/jobs/:id/install/setout", async (c) => {
+  const job = await installJob(c);
+  if (!job) return c.json({ error: "Not found" }, 404);
+  const body = await installBody(c);
+  if (!body) return c.json({ error: "Invalid JSON" }, 400);
+  const error = await saveInstallSetout(c.env.DB, job.id, body, c.get("user").name);
+  return error ? c.json({ error }, 400) : c.json({ ok: true });
+});
+
+app.post("/app/jobs/:id/install/record", async (c) => {
+  const job = await installJob(c);
+  if (!job) return c.json({ error: "Not found" }, 404);
+  const body = await installBody(c);
+  if (!body) return c.json({ error: "Invalid JSON" }, 400);
+  const error = await saveInstallRecord(c.env.DB, job.id, body, c.get("user").name);
+  return error ? c.json({ error }, 400) : c.json({ ok: true });
+});
+
+app.get("/app/jobs/:id/install", async (c) => {
+  const job = await installJob(c);
+  if (!job) return c.notFound();
+  return html(c, `Install guide ${job.number}`, installPage({ key: `job-${job.id}`, jobNumber: job.number, jobId: job.id }));
+});
+
 app.get("/app/jobs/:id", async (c) => {
   const job = await loadJob(c.env.DB, Number(c.req.param("id")));
   if (!job) return c.notFound();
@@ -948,7 +1003,7 @@ app.get("/app/jobs/:id", async (c) => {
     <p>${user.installer ? esc(job.customer) : `<a href="/app/customers/${job.customer_id}">${esc(job.customer)}</a>`} · ${statusPill(job.status)} · ${esc(job.job_type_name)}${value ? ` · ${value} incl GST` : ""}</p>
     ${measure ? `<p><strong>${measure}</strong></p>` : ""}
     ${latest?.status === "accepted" && !items.length ? `<div class="warn">${missingDesign}</div>` : ""}
-    <p class="row noprint">${user.installer ? "" : `<a class="button" href="/app/schedule/new?job=${job.id}">Book</a>`}${latest && !user.installer ? `<a class="button ghost" href="/app/jobs/${job.id}/quotes/${latest.version_id}">Open design</a>` : ""}</p></header>`;
+    <p class="row noprint">${user.installer ? "" : `<a class="button" href="/app/schedule/new?job=${job.id}">Book</a>`}${latest && !user.installer ? `<a class="button ghost" href="/app/jobs/${job.id}/quotes/${latest.version_id}">Open design</a>` : ""}<a class="button ghost" href="/app/jobs/${job.id}/install">Install guide</a></p></header>`;
   const schedule = `<h2>Schedule</h2><ul>${bookings.map((booking) => `<li><a href="/app/schedule/${booking.id}">${esc(kindMeta(booking.kind).label)}</a> ${esc(nzWhen(booking.starts_at))} ${esc(booking.address ?? "")}</li>`).join("") || "<li class='muted'>No bookings yet</li>"}</ul>`;
   const view3d = latest ? await jobOrbit(c.env.DB, job.id, latest.version_id) : "";
   // Model previews are private job files, not customer-specific source code or quote items.

@@ -111,13 +111,16 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$PREVIEW_DEMO_PASSWORD" ]; then
+            # No secret: keep the demo login's existing password, so it doesn't change on every deploy.
+            # A random one is only used if the demo login doesn't exist yet.
             PREVIEW_DEMO_PASSWORD=$(openssl rand -base64 18 | tr -d '\n' | tr '/+' 'Aa')
             export PREVIEW_DEMO_PASSWORD
+            export PREVIEW_KEEP_PASSWORD=1
             {
               echo "### Preview login"
               echo "Email: demo@balustrading.test"
-              echo "Password for this deploy: $PREVIEW_DEMO_PASSWORD"
-              echo "Set the PREVIEW_DEMO_PASSWORD repository secret to keep the same password on later deploys."
+              echo "Password: unchanged from the last deploy (the fixed preview password)."
+              echo "Only if the demo login was just created, its password is: $PREVIEW_DEMO_PASSWORD"
             } >> "$GITHUB_STEP_SUMMARY"
           else
             {

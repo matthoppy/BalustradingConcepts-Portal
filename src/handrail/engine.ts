@@ -99,14 +99,23 @@ export interface HandrailInput {
   runs: HandrailRun[];
   /** Adds the install estimate lines. Online it is shown as "from" until measured. */
   install: boolean;
+  /**
+   * How a wall rail in our own tube turns a corner: a fitted elbow or angle joint, tacked
+   * underneath by our welder if it needs it (Matt, 24 Dec 2026), or the tube sent out to be
+   * bent. Omitted is "elbow". The Unex rail on posts always takes Unex stock bends.
+   */
+  corners?: HandrailCorners;
 }
+export type HandrailCorners = "elbow" | "bend";
 
 /**
  * Items sold at a set price each rather than cost times the hardware markup.
  * The China wall bracket costs about $5 and sells at $30 to $35, priced against
  * retail brackets because the customer also gets the whole design (Matt, 22 Dec 2026).
+ * The elbow and angle joint prices are a first figure, not Matt's: about NZ$7.70 landed
+ * against $36.30 wholesale for a 90° joiner on the Opus list.
  */
-export const HANDRAIL_FIXED_SELL: Record<string, number> = { "HR-BRKT-WALL": 32 };
+export const HANDRAIL_FIXED_SELL: Record<string, number> = { "HR-BRKT-WALL": 32, "HR-ELBOW-90": 25, "HR-ELBOW-ANG": 25 };
 
 /**
  * What Tube Bending Ltd charge for each bend in our own 44.5 mm aluminium tube, excl. GST,
@@ -179,6 +188,12 @@ export interface HandrailParams {
   stainlessBendCode: string;
   /** Bend in our own aluminium tube, done by Tube Bending Ltd, each. */
   aluminiumBendCode: string;
+  /** 90° elbow for a return to the wall (ABLinox CC68T, cost in migration 0018). */
+  elbowCode: string;
+  /** Angle joint where a stair rail turns level (placeholder component, no supplier price yet). */
+  angleJointCode: string;
+  /** Fitting one elbow or angle joint, with a tack underneath where it needs one, minutes (an estimate). */
+  fitMinutesPerJoint: number;
   /** Powder coat on mill tube, cost per metre (placeholder component). */
   coatCode: string;
   /** Wall plugs / screws per bracket (placeholder component). */
@@ -221,6 +236,9 @@ export const HANDRAIL_DEFAULTS: HandrailParams = {
   postTopSlopeCode: "LSST2.P1",
   stainlessBendCode: "HR-BEND-SS",
   aluminiumBendCode: TUBE_BEND_CODE,
+  elbowCode: "HR-ELBOW-90",
+  angleJointCode: "HR-ELBOW-ANG",
+  fitMinutesPerJoint: 10,
   coatCode: "HR-COAT-M",
   bracketFixingCode: "HR-FIX-WALL",
   anchorCode: "HR-ANCHOR-M10",
@@ -348,6 +366,9 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
   const roundRail = !vre;
   const stainless = input.family === "wall" && tube.material === "stainless";
   const ownTube = input.family === "wall" && tube.material === "aluminium";
+  /** A wall rail in our own tube with fitted joints at its corners, not bends. */
+  const fitted = input.family === "wall" && (input.corners ?? "elbow") === "elbow";
+  let angleJoints = 0;
   let slopeTops = 0;
   let flatTops = 0;
 
@@ -370,7 +391,9 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     if (isStair && !run.extensions) {
       warnings.push({ code: "extensions", message: `${label}: straight rail, no 300 mm extensions. Accessible and commercial stairs need them at both ends.` });
     }
-    if (isStair && run.extensions && roundRail) {
+    if (isStair && run.extensions && fitted) {
+      angleJoints += 2;
+    } else if (isStair && run.extensions && roundRail) {
       // Our own tube is bent for us; the Unex rail on posts takes Unex stock bends.
       const code = stainless ? params.stainlessBendCode : ownTube ? params.aluminiumBendCode : unexBendCode(pitch);
       bends.set(code, (bends.get(code) ?? 0) + 2);
@@ -459,8 +482,10 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
   for (const [code, qty] of bends) {
     add({ group: "hardware", code, description: "Bend in the rail for a level extension", qty, unit: "each", category: "hardware" });
   }
+  add({ group: "hardware", code: params.angleJointCode, description: "Angle joint for a level extension", qty: angleJoints, unit: "each", category: "hardware" });
   if (!vre) {
-    add({ group: "hardware", code: stainless ? params.stainlessBendCode : ownTube ? params.aluminiumBendCode : params.returnBendCode, description: "90° bend for a return to the wall", qty: ends.return, unit: "each", category: "hardware" });
+    if (fitted) add({ group: "hardware", code: params.elbowCode, description: "90° elbow for a return to the wall", qty: ends.return, unit: "each", category: "hardware" });
+    else add({ group: "hardware", code: stainless ? params.stainlessBendCode : ownTube ? params.aluminiumBendCode : params.returnBendCode, description: "90° bend for a return to the wall", qty: ends.return, unit: "each", category: "hardware" });
     add({ group: "hardware", code: params.wallEndCode, description: "Wall connector at a wall end", qty: ends.wall, unit: "each", category: "hardware" });
   } else {
     add({ group: "hardware", code: params.vreWallPlateCode, description: "VRE wallplate at a wall end", qty: ends.wall, unit: "each", category: "hardware" });
@@ -484,7 +509,18 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     unit: "min",
     category: "labour",
   });
-  const tubeBends = input.family === "wall" ? [...bends.values()].reduce((sum, n) => sum + n, 0) + ends.return : 0;
+  const joints = fitted ? angleJoints + ends.return : 0;
+  if (joints > 0) {
+    add({
+      group: "labour",
+      code: "FAB",
+      description: "Fit elbows and angle joints, tacked underneath where needed",
+      qty: joints * params.fitMinutesPerJoint,
+      unit: "min",
+      category: "labour",
+    });
+  }
+  const tubeBends = input.family === "wall" && !fitted ? [...bends.values()].reduce((sum, n) => sum + n, 0) + ends.return : 0;
   if (tubeBends > 0) {
     add({
       group: "labour",

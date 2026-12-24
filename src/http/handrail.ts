@@ -1,5 +1,5 @@
 import { FINISHES } from "../designer/form";
-import { HANDRAIL_DEFAULTS, isWallFamily, pitchToRun, stepsToRun, TUBES, type HandrailEnd, type HandrailFamily, type HandrailInput, type HandrailResult, type HandrailRun, type TubeSize } from "../handrail/engine";
+import { HANDRAIL_DEFAULTS, isWallFamily, pitchToRun, stepsToRun, TUBES, type HandrailCorners, type HandrailEnd, type HandrailFamily, type HandrailInput, type HandrailResult, type HandrailRun, type TubeSize } from "../handrail/engine";
 import { runSvg } from "../handrail/svg";
 import type { PricedQuote } from "../pricing";
 import { esc, money } from "./html";
@@ -15,6 +15,11 @@ const ENDS: Array<[HandrailEnd, string]> = [
   ["cap", "End cap"],
   ["return", "Return to wall"],
   ["wall", "Into a wall"],
+];
+
+const CORNERS: Array<[HandrailCorners, string]> = [
+  ["elbow", "Elbows and angle joints"],
+  ["bend", "Tube bent at the bender"],
 ];
 
 type RunMode = "flat" | "steps" | "pitch";
@@ -72,6 +77,7 @@ export function parseHandrailQuery(q: Record<string, string>): HandrailInput {
     heightMm: num(q.height, 950),
     runs,
     install: q.install === "1",
+    corners: pick(q.corners, CORNERS, "elbow"),
   };
 }
 
@@ -108,13 +114,14 @@ export function handrailPage(
     <div class="grid">
       <div><label>Type</label><select name="family">${options(HANDRAIL_FAMILIES, input.family)}</select></div>
       <div><label>Tube (wall rail)</label><select name="tube">${options(TUBE_CHOICES, input.tube ?? "44")}</select><p class="help">Unex post-top connectors take 44.5 mm only.</p></div>
+      <div><label>Corners (wall rail)</label><select name="corners">${options(CORNERS, input.corners ?? "elbow")}</select><p class="help">Returns and level ends. Bending adds the bender's charge and a drive out.</p></div>
       <div><label>Finish</label><select name="finish">${options(FINISHES, input.finishGroup)}</select></div>
       <div><label>Top of rail, mm</label><input name="height" inputmode="numeric" value="${esc(String(input.heightMm))}"><p class="help">900 to 1000 above the floor or stair pitch line.</p></div>
       <div><label><input type="checkbox" name="install" value="1"${input.install ? " checked" : ""}> Supply and install</label><p class="help">Install is an estimate until measured.</p></div>
     </div>
-    <div style="overflow-x:auto"><table><thead><tr><th></th><th>Entered as</th><th>Length, mm</th><th>Pitch, °</th><th>Risers</th><th>Rise each</th><th>Going each</th><th>Start</th><th>End</th><th>300 ext. (2 bends)</th></tr></thead>
+    <div style="overflow-x:auto"><table><thead><tr><th></th><th>Entered as</th><th>Length, mm</th><th>Pitch, °</th><th>Risers</th><th>Rise each</th><th>Going each</th><th>Start</th><th>End</th><th>300 ext. (2 joints)</th></tr></thead>
     <tbody>${runRows}</tbody></table></div>
-    <p class="help">Flat: length. Steps: risers, rise and going (the pitch line runs through the nosings down to the bottom floor). A straight rail is the default; extensions and returns add bends, which cost extra. Stringer / pitch line: length along the slope and the pitch.</p>
+    <p class="help">Flat: length. Steps: risers, rise and going (the pitch line runs through the nosings down to the bottom floor). A straight rail is the default; extensions and returns add an elbow or angle joint each, or a bend if the tube is sent out. Stringer / pitch line: length along the slope and the pitch.</p>
     <p><button type="submit">Price it</button></p>
   </form>`;
 

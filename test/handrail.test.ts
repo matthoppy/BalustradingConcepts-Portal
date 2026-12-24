@@ -40,8 +40,10 @@ describe("wall rail", () => {
     expect(r.brackets).toBe(4 + 6);
     expect(qty(r, "HR-BRKT-WALL")).toBe(10);
     expect(qty(r, "LRWC.P1")).toBe(1); // one wall end
-    expect(qty(r, TUBE_BEND_CODE)).toBe(2 + 2); // two returns, and two level extensions on the stair
-    expect(r.lines.some((l) => l.code.startsWith("LRR-B"))).toBe(false); // our own tube is bent, not Unex bends
+    expect(qty(r, "HR-ELBOW-90")).toBe(2); // two returns to the wall
+    expect(qty(r, "HR-ELBOW-ANG")).toBe(2); // two level extensions on the stair
+    expect(qty(r, TUBE_BEND_CODE)).toBe(0); // fitted joints, so nothing goes to the bender
+    expect(r.lines.some((l) => l.code.startsWith("LRR-B"))).toBe(false); // and no Unex bends on our own tube
     expect(qty(r, "LCS")).toBe(3); // two returns + one cap
     expect(qty(r, "HR-COAT-M")).toBe(8);
     expect(r.warnings).toEqual([]);
@@ -88,7 +90,7 @@ describe("checks and pricing", () => {
       withTubeBendCost(
         {
           extrusionPerM: (code) => (code === "TU8620" ? 12 : null),
-          componentEach: (code) => ({ "HR-BRKT-WALL": 10, "LRWC.P1": 35, LCS: 8.96 } as Record<string, number>)[code] ?? null,
+          componentEach: (code) => ({ "HR-BRKT-WALL": 10, "HR-ELBOW-90": 7.7, "LRWC.P1": 35, LCS: 8.96 } as Record<string, number>)[code] ?? null,
           glassPerM2: () => null,
           labourPerHour: () => 60,
         },
@@ -126,7 +128,8 @@ describe("stair entry and tube choice", () => {
     const wall = designHandrail({ ...job("wall", [flat, stair]), tube: "38" });
     expect(qty(wall, "HR-SS38-M")).toBe(2);
     expect(qty(wall, "HR-COAT-M")).toBe(0); // stainless is not powder coated
-    expect(qty(wall, "HR-BEND-SS")).toBe(2 + 2); // two extensions, two returns
+    expect(qty(wall, "HR-ELBOW-90") + qty(wall, "HR-ELBOW-ANG")).toBe(2 + 2); // two returns, two extensions
+    expect(qty({ ...designHandrail({ ...job("wall", [flat, stair]), tube: "38", corners: "bend" }) }, "HR-BEND-SS")).toBe(2 + 2);
     const straight = designHandrail({ ...job("wall", [{ ...stair, extensions: false }]), tube: "44" });
     expect(straight.lines.some((l) => l.code.startsWith("LRR-B"))).toBe(false);
     const big = designHandrail({ ...job("wall", [flat]), tube: "51" });
@@ -180,7 +183,7 @@ describe("VRE on wall brackets", () => {
 
 describe("wall bracket sell price", () => {
   it("sells the China bracket at a set price each, whatever it costs", () => {
-    const r = designHandrail(job("wall", [flat]));
+    const r = designHandrail(job("wall", [{ ...flat, startEnd: "cap", endEnd: "cap" }])); // no elbows, so the bracket is the only set price
     const markups = { aluminium: 1.5, hardware: 2, glass: 1, labour: 1, gst: 0.15, maxDiscount: 0.2, edgePolishPerM: 0 };
     const base = priceBom(
       r.lines,
@@ -205,18 +208,19 @@ describe("tube bends", () => {
     expect([1, 2, 4, 25, 27, 30, 60].map(tubeBendCostEach)).toEqual([150, 95, 64.5, 33.5, 33.5, 32.25, 30]);
   });
   it("costs every bend in the job at the rate for the job's total", () => {
-    const r = designHandrail(job("wall", [flat, stair])); // four bends
+    const r = designHandrail({ ...job("wall", [flat, stair]), corners: "bend" }); // four bends
     const priced = priceBom(r.lines, withTubeBendCost(base, r.lines), markups, 0, "PC1");
     const bends = priced.lines.filter((l) => l.line.code === TUBE_BEND_CODE);
     expect(bends.reduce((s, l) => s + l.cost, 0)).toBe(4 * 64.5);
     expect(bends.every((l) => !l.missingPrice)).toBe(true);
-    const one = designHandrail(job("wall", [{ ...flat, endEnd: "cap" }]));
+    const one = designHandrail({ ...job("wall", [{ ...flat, endEnd: "cap" }]), corners: "bend" });
     const pricedOne = priceBom(one.lines, withTubeBendCost(base, one.lines), markups, 0, "PC1");
     expect(pricedOne.lines.find((l) => l.line.code === TUBE_BEND_CODE)?.cost).toBe(150);
   });
   it("adds one drive to the bender and back when our tube has bends, and none otherwise", () => {
-    expect(qty(designHandrail(job("wall", [flat, stair])), "DELIVER")).toBe(HANDRAIL_DEFAULTS.bendRunMinutes);
-    expect(qty(designHandrail({ ...job("wall", [flat]), tube: "38" }), "DELIVER")).toBe(HANDRAIL_DEFAULTS.bendRunMinutes);
+    expect(qty(designHandrail({ ...job("wall", [flat, stair]), corners: "bend" }), "DELIVER")).toBe(HANDRAIL_DEFAULTS.bendRunMinutes);
+    expect(qty(designHandrail({ ...job("wall", [flat]), tube: "38", corners: "bend" }), "DELIVER")).toBe(HANDRAIL_DEFAULTS.bendRunMinutes);
+    expect(qty(designHandrail(job("wall", [flat, stair])), "DELIVER")).toBe(0); // fitted elbows stay in the workshop
     expect(qty(designHandrail(job("wall", [{ ...flat, startEnd: "cap", endEnd: "cap" }])), "DELIVER")).toBe(0);
     expect(qty(designHandrail(job("post-round", [stair, flat])), "DELIVER")).toBe(0);
   });
@@ -224,5 +228,38 @@ describe("tube bends", () => {
     const r = designHandrail(job("post-round", [stair, flat]));
     expect(qty(r, TUBE_BEND_CODE)).toBe(0);
     expect(r.lines.some((l) => l.code.startsWith("LRR-B"))).toBe(true);
+  });
+});
+
+describe("elbows and angle joints", () => {
+  const markups = { aluminium: 1.5, hardware: 2, glass: 1, labour: 1, gst: 0.15, maxDiscount: 0.2, edgePolishPerM: 0 };
+  const lookup = { extrusionPerM: () => 12, componentEach: (code: string) => (code === "HR-ELBOW-90" ? 7.7 : code === "HR-ELBOW-ANG" ? null : 1), glassPerM2: () => null, labourPerHour: () => 60 };
+  it("is how a wall rail in tube turns a corner unless bending is asked for", () => {
+    for (const tube of ["38", "44", "51"] as const) {
+      const r = designHandrail({ ...job("wall", [flat, stair]), tube });
+      expect([qty(r, "HR-ELBOW-90"), qty(r, "HR-ELBOW-ANG")]).toEqual([2, 2]);
+      expect(r.lines.some((l) => /BEND|LRR-B/.test(l.code))).toBe(false);
+    }
+  });
+  it("allows fitting time for each joint and none on a straight capped rail", () => {
+    expect(qty(designHandrail(job("wall", [flat, stair])), "FAB")).toBe(4 * HANDRAIL_DEFAULTS.fitMinutesPerJoint);
+    expect(qty(designHandrail(job("wall", [{ ...flat, startEnd: "cap", endEnd: "cap" }])), "FAB")).toBe(0);
+    expect(qty(designHandrail({ ...job("wall", [flat, stair]), corners: "bend" }), "FAB")).toBe(0);
+  });
+  it("costs two returns at the elbow price, not two bends", () => {
+    const r = designHandrail(job("wall", [{ ...flat, startEnd: "return", endEnd: "return" }]));
+    const priced = applyFixedSell(priceBom(r.lines, withTubeBendCost(lookup, r.lines), markups, 0, "PC1"), HANDRAIL_FIXED_SELL, markups.gst);
+    const elbows = priced.lines.find((l) => l.line.code === "HR-ELBOW-90");
+    expect(elbows?.cost).toBeCloseTo(2 * 7.7, 2);
+    expect(elbows?.sell).toBe(2 * 25);
+  });
+  it("flags the angle joint as having no supplier price yet", () => {
+    const r = designHandrail(job("wall", [stair]));
+    const priced = priceBom(r.lines, lookup, markups, 0, "PC1");
+    expect(priced.lines.find((l) => l.line.code === "HR-ELBOW-ANG")?.missingPrice).toBe(true);
+  });
+  it("leaves the Unex rail on posts and the VRE rail alone", () => {
+    expect(qty(designHandrail(job("post-round", [stair, flat])), "HR-ELBOW-90")).toBe(0);
+    expect(qty(designHandrail(job("wall-vre", [stair, flat])), "HR-ELBOW-ANG")).toBe(0);
   });
 });

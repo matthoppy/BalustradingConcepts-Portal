@@ -68,9 +68,9 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
     residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1410, 1360, 1110] },
     fixings: FIX_FRAMED,
     unknown: [
-      "The quote still prices a VRL3 mid rail and a DIAP adaptor. The sheet names VRL2 and DIA.",
+      "Mid rail height and baluster length are not loaded (VD.05.06T). The baluster is still the Ascot H − 117 figure and marked HOLD.",
+      "The sheet names VRL2 and DIA. The price list has VRL3 PU and DIAP, so those are priced.",
       "The cap is still one length per section. It is not yet cut to each DRH piece.",
-      "Baluster length is still the Ascot H − 117 figure.",
     ],
   }),
   "safa-slat": build({
@@ -162,8 +162,8 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
     infill: "Toughened glass, recessed into the posts, with a gap under the top rail",
     fixings: FIX_FRAMED,
     unknown: [
-      "Glass height is still the V6 drop of 196 mm. The sheet points at a thickness table instead.",
       "DRH length still reuses the glazing-rail end formula.",
+      "Fabrication and install minutes are Avon placeholders.",
       "The cap is still one length per section.",
     ],
   }),

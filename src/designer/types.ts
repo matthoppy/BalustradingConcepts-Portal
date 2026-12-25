@@ -99,6 +99,10 @@ export interface CutoutSpec {
 export type LoadingClass = "N07" | "N03R" | "NPF";
 
 export interface DesignInput {
+  /** Measured down from FFL to the top edge of the Finline channel. */
+  finChannelDropMm?: number;
+  /** Trial distance from deck corner to fin centre on each leg, for layout reviews. */
+  finCornerInsetMm?: number;
   heightMm: number;
   /** Unex loading class for the post-centre check: N07 (N07C/N07R), N03R, or NPF (not preventing falls). Omitted skips it. */
   loadingClass?: LoadingClass;
@@ -268,6 +272,9 @@ export interface SystemDef {
 }
 
 export interface BomLine {
+  topStartRef?: string;
+  topEndRef?: string;
+  railOH?: number;
   landingCentres?: number[];
   bendMm?: number;
   rakeFirstMm?: number;
@@ -308,6 +315,7 @@ export interface InfillMark {
 }
 
 export interface BayDrawing {
+  pointCentres?: number[];
   sectionIndex: number;
   widthMm: number;
   pitchDeg: number;
@@ -357,6 +365,12 @@ export interface SectionDrawing {
 }
 
 export interface DrawingModel {
+  /** Layout trial only, NZBAL-D13.0. Distances are down from substrate level. */
+  arena?: { top:number; bottom:number; down:number; offset:number; page:number; glass:number; limit:number; end:number; wind:number };
+  finChannelDropMm?: number;
+  /** Trial distance from deck corner to fin centre on each leg, for layout reviews. */
+  finCornerInsetMm?: number;
+  panoramaSgp?: boolean;
   freeRailOverhangMm?: number;
   heightMm: number;
   /** False for a style with no bottom rail (glass held in the posts, such as Siena). */

@@ -1,3 +1,4 @@
+import { postlessReview } from "./http/postless-review";
 import { design as workshopDesign } from "./designer/engine";
 import { getSystem as workshopSystem } from "./designer/catalogue";
 import { profileImages } from "./http/section-assets";
@@ -497,6 +498,11 @@ app.post("/invite/:token", async (c) => {
 });
 
 // Read-only review snapshot. Never creates an approved run or modifies the quote.
+app.get("/app/workshop/postless", (c) => {
+  if (c.get("user").installer) return c.text("Not allowed",403);
+  return html(c, "System review", '<h1 class="noprint">System review</h1>' + printBar("drawings") + postlessReview(c.req.query()));
+});
+
 app.get("/app/workshop/suntory", (c) => {
   if (c.get("user").installer) return c.text("Not allowed", 403);
   const sample: DesignInput = {
@@ -535,7 +541,7 @@ app.get("/app/designer", async (c) => {
             ${reportVersion} AS version_id
      FROM jobs j ORDER BY j.updated_at DESC LIMIT 12`,
   );
-  const systems = `<p>${can(c.get("user"), "pricing_rules") ? `<a class="button ghost" href="/app/systems">System rules</a> ` : ""}<a class="button ghost" href="/app/fencing">Fence calculator</a></p>`;
+  const systems = `<p>${can(c.get("user"), "pricing_rules") ? `<a class="button ghost" href="/app/systems">System rules</a> ` : ""}<a class="button ghost" href="/app/fencing">Fence calculator</a> <a class="button ghost" href="/app/workshop/postless">Finline, Panorama &amp; standoffs</a></p>`;
   return html(
     c,
     "Designer",

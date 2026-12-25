@@ -1,3 +1,4 @@
+import { postlessSheet } from "./postless";
 import { capSize } from "./profiles";
 import type { BayDrawing, DrawingModel, SectionDrawing, StepMeasure } from "./types";
 
@@ -46,6 +47,8 @@ interface Ctx {
 const BOTTOM_RAIL_MM = 28;
 
 export function renderElevation(model: DrawingModel): string {
+  const specialSheet = postlessSheet(model);
+  if (specialSheet) return specialSheet;
   const postTop = model.postTopMm ?? model.heightMm;
   const capTop = model.capTopMm ?? postTop + (model.capAboveMm ?? 0);
   const base = model.bare ? 0 : (model.baseAboveMm ?? 0);
@@ -319,6 +322,7 @@ export function renderElevation(model: DrawingModel): string {
  * Each corner shows how far the run turns, and that angle can be edited.
  */
 export function renderPlan(model: DrawingModel): string {
+  if (model.postless && (model.systemName === "Finline" || model.systemName === "Panorama")) return "";
   if (model.bare || !model.sections.some((section) => section.cornerAfter)) return "";
   const pts: Array<{ x: number; y: number }> = [{ x: 0, y: 0 }];
   let heading = 0;

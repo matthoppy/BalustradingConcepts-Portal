@@ -1,4 +1,5 @@
 import type { DesignInput, Fixing, SystemDef } from "./types";
+import { EXTREME_POSTS, isExtreme } from "./extreme";
 import { capsForSystem } from "./unex";
 
 export const SUBSTRATES: Array<[string, string]> = [
@@ -24,7 +25,16 @@ export const FINISHES: Array<[string, string]> = [
 export const CAPS = ["VRR", "VRE", "VRT", "CRT", "CRR", "PRR"];
 export const POSTS = ["VPH2", "VPE", "VPM2", "APS", "APE", "APQ2"];
 
+/** Posts offered for a style, code and label. */
+export function postsFor(system: SystemDef): Array<[string, string]> {
+  if (system.code === "extreme") return EXTREME_POSTS;
+  if (system.code === "extreme-glass") return EXTREME_POSTS.filter(([code]) => code === "HPU2" || code === "EPU2");
+  return POSTS.map((code) => [code, code]);
+}
+
 export interface StyleShape {
+  /** The height is always overall, to the top of the rail. */
+  overallHeight: boolean;
   fixings: Fixing[];
   substrates: boolean;
   posts: boolean;
@@ -60,12 +70,13 @@ export function styleShape(system: SystemDef): StyleShape {
   else if (finline || topOnly || code === "keston") gap = "fins";
   else if (!glass && (system.defaults.gapMm > 0 || code === "ascot" || code === "windsor")) gap = "balusters";
   return {
+    overallHeight: isExtreme(code),
     fixings: channel ? ["face"] : topOnly ? ["top"] : ["top", "face"],
     substrates: !channel && !topOnly,
     posts: posted,
     wallEnds: finline,
     gap,
-    cap: !channel && code !== "vetro" && usesCap,
+    cap: !channel && code !== "vetro" && !isExtreme(code) && usesCap,
     post: posted && !finline && usesPost,
     glass,
     slats,
@@ -107,6 +118,18 @@ export function applyStyleDefaults(input: DesignInput, system: SystemDef, previo
   if (next.underspaceMm === shown("underspace", 68)) delete next.underspaceMm;
   if (next.deckingMm === shown("deckingMm", 20)) delete next.deckingMm;
   if (next.joistMm === shown("joistMm", 190)) delete next.joistMm;
+  // Extreme has its own posts and rails, so neither carries across in either direction.
+  if (isExtreme(system.code) || isExtreme(previous.code)) {
+    if (!postsFor(system).some(([code]) => code === next.postProfile)) next.postProfile = system.defaults.postProfile;
+    next.capProfile = system.defaults.capProfile;
+    next.fixingSpec = undefined;
+    next.fixingDetail = undefined;
+    if (isExtreme(system.code)) next.heightDatum = "cap";
+    else {
+      if (next.heightDatum === "cap") next.heightDatum = "post";
+      if (next.loadingClass === "N15" || next.loadingClass === "N20" || next.loadingClass === "N30") next.loadingClass = undefined;
+    }
+  }
   const shape = styleShape(system);
   if (!shape.fixings.includes(next.fixing)) next.fixing = system.defaults.fixing;
   if (!shape.glass) {

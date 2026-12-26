@@ -1,8 +1,9 @@
 import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
 import { evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
-import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
+import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
+import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
 import { capSize, colourHex, infillWidthMm } from "./profiles";
 import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
 import { applySurface, paneOutline, postTopSchedule, resolveSegments, roundAngle, surfaceSteps, type ResolvedSegment } from "./stairs";
@@ -188,6 +189,8 @@ function prepareInput(system: SystemDef, input: DesignInput): DesignInput {
 }
 
 export function design(system: SystemDef, input: DesignInput): DesignResult {
+  input = prepareExtreme(system, input);
+  system = extremeSystem(system, input);
   input = prepareMeasuredInput(system, prepareInput(system, input));
   const { sections, bays } = layout(system, input);
   const plates = resolvePlates(system.code, input);
@@ -327,7 +330,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       mitreEnd: endMitre ? 1 : 0,
     };
   });
-  chainMitreHoles(bayContexts, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
+  // Drilled rails have no stock pitch, so a chain over a bend uses the widest pitch the gap allows.
+  const drilledPitch = system.parameters.balusterWidth && system.parameters.maxClearGap ? system.parameters.balusterWidth + system.parameters.maxClearGap : undefined;
+  chainMitreHoles(bayContexts, system.parameters.punchedPitch ?? drilledPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
   const along = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
   const capClear = buildingClearanceMm(input, system);
   const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
@@ -676,7 +681,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
   if (!sections.some((_, i) => corner(i))) return lines;
   const cap = capSize(input.capProfile);
   // Face fix: the post stands on the fascia, so the balustrade line is half a post outside the deck edge.
-  const offset = input.fixing === "face" ? postAlongMm(input.postProfile, 0) / 2 : 0;
+  const offset = input.fixing === "face" ? postAcrossMm(input.postProfile) / 2 : 0;
   const past = (inset: number | undefined) => (inset ?? 0) + offset + cap.widthMm / 2;
   const out: BomLine[] = [];
   let innerCode = "";
@@ -751,7 +756,7 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
       });
       continue;
     }
-    if (tag?.bay && rake && line.role === "topInner" && line.lengthMm) {
+    if (tag?.bay && rake && (line.role === "topInner" || (!line.role && tag.rule.holes)) && line.lengthMm) {
       const scale = (v: number | undefined) => (v == null ? v : Math.round(v / rake.cos));
       const standard = Math.abs((line.holeSpacingMm ?? 0) / rake.cos - 115) < 1;
       out.push({
@@ -1080,7 +1085,7 @@ function emit(
   }
   if (rule.width) line.widthMm = Math.round(evalNumber(rule.width, ctx, label));
   if (rule.height) line.heightMm = Math.round(evalNumber(rule.height, ctx, label));
-  if (Number(ctx.railWorkshop) === 1 && (rule.role === "topInner" || rule.role === "bottomRail")) {
+  if (Number(ctx.railWorkshop) === 1 && (rule.holes ?? (rule.role === "topInner" || rule.role === "bottomRail"))) {
     const wallTop = rule.role === "topInner" && Number(ctx.railWall) === 1;
     if (wallTop) {
       line.wallEndCut = true;
@@ -1129,7 +1134,8 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
     const pattern = (n - 1) * pitch + width;
     const endGap = (opening - pattern) / 2;
     const offset = ctx.bayInfillOffset != null ? Number(ctx.bayInfillOffset) : (bayWidth - opening) / 2;
-    const chained = Number(ctx.holeChain) === 1;
+    // No stock punching: the holes are drilled at an even spacing worked out for the bay.
+    const chained = Number(ctx.holeChain) === 1 || ctx.punchedPitch == null;
     bay.infill = Array.from({ length: n }, (_, i) => ({
       xMm: chained ? offset + Number(ctx.holeFirst) + i * Number(ctx.holeSpacing ?? pitch) : offset + endGap + width / 2 + i * pitch,
       widthMm: width,
@@ -1279,7 +1285,7 @@ function toDrawing(
     colourHex: colourHex(input.colourName, input.finishGroup),
     capProfile: input.capProfile,
     postProfile: input.postProfile,
-    infillWidthMm: infillWidthMm(input),
+    infillWidthMm: infillWidthMm(input, system),
     systemName: system.name,
     finishGroup: input.finishGroup,
     startEnd: input.startEnd,
@@ -1289,6 +1295,7 @@ function toDrawing(
 
 function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
   const lines: BomLine[] = [];
+  const noWallPlate = isExtreme(system.code);
   const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
   const addWall = (where: string) => {
     lines.push({
@@ -1310,8 +1317,8 @@ function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
       });
     }
   };
-  if (input.startEnd === "wall") addWall("start");
-  if (input.finishEnd === "wall") addWall("finish");
+  if (input.startEnd === "wall" && !noWallPlate) addWall("start");
+  if (input.finishEnd === "wall" && !noWallPlate) addWall("finish");
   if (input.startEnd === "existing" || input.finishEnd === "existing") {
     lines.push({
       group: "note",

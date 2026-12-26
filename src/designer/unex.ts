@@ -13,6 +13,8 @@ const CAPS: CapProfile[] = [
   { code: "VRT", label: "VRT outer", stockMm: 6000, inserts: ["DRI2", "DRH", "DZT3"] },
   { code: "CRT", label: "CRT postless outer", stockMm: 6000, inserts: ["CRH"] },
   { code: "DRO", label: "DRO offset", stockMm: 6000, inserts: ["DRS"] },
+  { code: "HRT", label: "HRT Extreme X1500", stockMm: 6000, inserts: ["HRZ"] },
+  { code: "ERT", label: "ERT Extreme X3000", stockMm: 6000, inserts: ["ERZ"] },
 ];
 
 export function capsForInsert(inserts: string[]): CapProfile[] {
@@ -124,6 +126,30 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
     infill: "Split DRS rails on the infill panels",
     fixings: FIX_FRAMED,
     unknown: ["Span table was not loaded. Henley is not a current BCL quote."],
+  }),
+  extreme: build({
+    manual: "EX-BA.01",
+    insert: "HRZ",
+    insertByCap: { ERT: "ERZ" },
+    caps: capsForInsert(["HRZ", "ERZ"]),
+    capCut: "section",
+    bottom: "ARN",
+    posts: ["HPH", "HPU2", "EPE", "EPU2"],
+    infill: "DTH balusters, 98 apart at the most",
+    fixings: ["Top fix to concrete or steel. Side fix to concrete, steel, or timber with an EKT fascia plate."],
+    unknown: ["AIA length in a recess post with balusters is not given. Full height is assumed.", "Labour is a placeholder at the Ascot rates."],
+  }),
+  "extreme-glass": build({
+    manual: "EX-BA.01",
+    insert: "HRZ",
+    insertByCap: { ERT: "ERZ" },
+    caps: capsForInsert(["HRZ", "ERZ"]),
+    capCut: "section",
+    bottom: "ARN",
+    posts: ["HPU2", "EPU2"],
+    infill: "8 mm toughened glass, held on 4 edges",
+    fixings: ["Top fix to concrete or steel. Side fix to concrete, steel, or timber with an EKT fascia plate."],
+    unknown: ["Labour is a placeholder at the Avon rates."],
   }),
   avon: build({
     manual: "NZBAL-B13.1",

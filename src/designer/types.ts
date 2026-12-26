@@ -96,7 +96,8 @@ export interface CutoutSpec {
   heightMm: number;
 }
 
-export type LoadingClass = "N07" | "N03R" | "NPF";
+/** N15, N20 and N30 are the crowd classes. Only Extreme has tables for them. */
+export type LoadingClass = "N07" | "N03R" | "NPF" | "N15" | "N20" | "N30";
 
 export interface DesignInput {
   heightMm: number;
@@ -189,6 +190,8 @@ export interface Rule {
   height?: string;
   when?: string;
   unit: "mm" | "each" | "m" | "m2" | "min" | "pane";
+  /** Print the baluster holes on this line. Omitted: top inner and bottom rails do, nothing else. */
+  holes?: boolean;
   role?: string;
   draw?: "punched" | "even" | "glass" | "slats";
   category?: LineCategory;

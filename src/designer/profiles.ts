@@ -61,7 +61,7 @@ export function capSize(code: string | undefined): CapSize {
 export function infillWidthMm(input: Pick<DesignInput, "slatCode" | "slatAxis" | "heightMm">, system?: { code: string }): number {
   if (input.slatCode === "STH") return 70;
   if (input.slatCode === "SAF") return 50;
-  void system;
+  if (system?.code === "extreme") return 19; // DTH
   return 16;
 }
 

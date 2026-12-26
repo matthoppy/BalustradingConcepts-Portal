@@ -308,7 +308,7 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
   const input: DesignInput = {
     heightMm: num(body.height) || 1000,
     sides: body.sides === "2" ? 2 : 1,
-    loadingClass: body.loading_class === "N07" || body.loading_class === "N03R" || body.loading_class === "NPF" ? body.loading_class : undefined,
+    loadingClass: (["N07", "N03R", "NPF", "N15", "N20", "N30"] as const).find((name) => name === body.loading_class),
     windSpeedMs: num(body.wind_speed) || undefined,
     fixingSpec: (body.fixing_spec ?? "").trim() || undefined,
     fixingDetail: (body.fixing_detail ?? "").trim() || undefined,

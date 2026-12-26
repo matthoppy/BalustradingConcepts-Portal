@@ -1,3 +1,4 @@
+import { extremeSpanLimitMm, isExtreme } from "./extreme";
 import type { DesignInput, EndKind, MeasureRef, SectionInput, SystemDef } from "./types";
 import { evenSlatCount, evenSlatGap, punchedCount } from "./formula";
 import { plateFootprintMm, resolvePlates } from "./plates";
@@ -18,7 +19,16 @@ export const WALL_PLATE_MM = 6;
 
 export function postAlongMm(profile: string, posted: number): number {
   if (profile === "VPM2") return 40;
+  if (profile === "HPH") return 50;
+  if (profile === "HPU2" || profile === "EPE" || profile === "EPU2") return 60;
   return posted > 0 ? posted : 50;
+}
+
+/** Post size square to the rail. Extreme posts are deeper that way. */
+export function postAcrossMm(profile: string): number {
+  if (profile === "HPH" || profile === "HPU2") return 70;
+  if (profile === "EPE" || profile === "EPU2") return 90;
+  return postAlongMm(profile, 0);
 }
 
 export function plateAlongMm(system: SystemDef): number {
@@ -102,6 +112,7 @@ export function measureLabel(measure: MeasureRef | undefined): string {
 }
 
 export function spanLimitMm(system: SystemDef, input: DesignInput): number | null {
+  if (isExtreme(system.code)) return extremeSpanLimitMm(system.code, input);
   if (!system.sMaxMm) return null;
   const key = system.sharedBlocks.includes("safa-slats") ? input.slatCode || "SAF" : input.postProfile || "VPH2";
   const table = system.sMaxMm[key] ?? system.sMaxMm.VPH2 ?? system.sMaxMm.SAF;

@@ -576,6 +576,136 @@ const safa: SystemDef = {
   ],
 };
 
+const EXTREME_PARAMS = {
+  ...POST_PARAMS,
+  /** Set per series in extreme.ts: 44 and 14 for X1500, 50 and 16 for X3000. */
+  postCapDeductMm: 44,
+  basePlateMm: 14,
+  stairPlateMm: 14,
+  series: 1500,
+  sideDepthMm: 240,
+  underspace: 88,
+  innerDeduct: 0,
+  joistMm: 240,
+  /** Past the outside face of an end post, as on the framed styles. */
+  railEndOverhangMm: 25,
+  /** ARN lower rail, mouth down under balusters and mouth up under glass. */
+  arnHeightMm: 30,
+  postWidthForCount: 60,
+};
+
+/** Shared by both Extreme infills. H here is the post top: the overall height less the 44 or 50 rail. */
+function extremeCommon(rivetCentres: number): Rule[] {
+  const top = (sub: string) => `fixing == "top" && substrate == "${sub}"`;
+  const side = (sub: string) => `fixing == "face" && substrate == "${sub}"`;
+  const timber = '(substrate == "timber" || substrate == "single_joist" || substrate == "double_joist" || substrate == "triple_joist")';
+  const each = (id: string, code: string, description: string, qty: string, when?: string, notes?: string): Rule => ({ id: `ext-${id}`, scope: "run", group: "hardware", code, description, qty, unit: "each", when, notes });
+  return [
+    { id: "ext-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail, outer", qty: "1", length: "capLength", unit: "mm", role: "cap", notes: "One length over a straight section. Unex p64: put joins about a quarter of the way across a panel." },
+    { id: "ext-hrz", scope: "bay", group: "cut", code: "HRZ", description: "Top rail, inner", qty: "1", length: "railLength", when: "series == 1500", unit: "mm", role: "topInner", holes: false, notes: "Joins over the centre of the post (Unex p46-47)." },
+    { id: "ext-erz", scope: "bay", group: "cut", code: "ERZ", description: "Top rail, inner", qty: "1", length: "railLength", when: "series == 3000", unit: "mm", role: "topInner", holes: false, notes: "Joins over the centre of the post (Unex p49-50)." },
+    { id: "ext-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: "postLength + pla", unit: "mm", role: "post", notes: "Unex p46-50: on a base plate, H - 58 (X1500, 14 plate) or H - 66 (X3000, 16 plate). Side fixed, the foot finishes level with the bottom of the fascia plate or fixing zone. Mill a 5 x 5 drain slot at the plate." },
+    { id: "ext-plate", scope: "run", group: "hardware", productFrom: "inlinePlate", description: "Base plate", qty: "posts", when: 'inlinePlate != "NONE"', unit: "each" },
+    each("plate-screw", "FV10-45.T1", "10G x 45 CSK, base plate to post", 'posts * (inlinePlate == "BHSP" ? 10 : inlinePlate == "BISP" ? 12 : 16)', 'inlinePlate == "BHSP" || inlinePlate == "BISP" || inlinePlate == "BUTV"', "Unex p8 and p59: a screw in every hole. Other screws void the producer statement."),
+    each("rod-10", "FE10-120", "M10 x 120 S/S rod, into epoxy", "4 * posts", `${top("concrete")} && series == 1500`, "Unex F.33.31: 90 deep in the concrete. Longer if there is a topping."),
+    each("dome-10", "FN10D", "M10 S/S dome nut", "4 * posts", `${top("concrete")} && series == 1500`),
+    each("rod-12", "FE12-150", "M12 x 150 S/S rod, into epoxy", "4 * posts", `${top("concrete")} && series == 3000`, "Unex F.33.51: 120 deep in the concrete. Longer if there is a topping."),
+    each("dome-12", "FN12D", "M12 S/S dome nut", "4 * posts", `${top("concrete")} && series == 3000`),
+    each("epoxy-top", "TEC5", "Epoxy cartridge, 600 ml", "ceil(4 * posts / (series == 1500 ? 41 : 27))", top("concrete"), "Unex p63 gives about 41 M10 x 120 or 27 M12 x 150 rods a cartridge. It names Epcon C6. The price list has G5, so check with Unex."),
+    each("bolt-10", "FB10-60", "M10 x 60 S/S bolt through the flange", "4 * posts", `${top("steel")} && series == 1500`, "Unex F.53.31. Check the length against the flange."),
+    each("nut-10", "FN10N", "M10 nyloc nut", "4 * posts", `${top("steel")} && series == 1500`),
+    each("bolt-12", "FB12-50", "M12 x 50 S/S bolt through the flange", "4 * posts", `${top("steel")} && series == 3000`, "Unex F.53.51. Check the length against the flange."),
+    each("nut-12", "FN12N", "M12 nyloc nut", "4 * posts", `${top("steel")} && series == 3000`),
+    each("washer-10", "FW10-21", "M10 S/S washer", "(substrate == \"steel\" ? 8 : 4) * posts", `(${top("concrete")} || ${top("steel")}) && series == 1500`),
+    each("poly-10", "FWP10-22G", "M10 polymer washer", "4 * posts", `(${top("concrete")} || ${top("steel")}) && series == 1500`),
+    each("washer-12", "FW12-24", "M12 S/S washer", "(substrate == \"steel\" ? 8 : 4) * posts", `(${top("concrete")} || ${top("steel")}) && series == 3000`),
+    each("poly-12", "FWP12-24G", "M12 polymer washer", "4 * posts", `(${top("concrete")} || ${top("steel")}) && series == 3000`),
+    each("ekt-024", "EKT-024", "Fascia plate, 240 deep", "posts", `fixing == "face" && ${timber} && series == 1500`, "Unex F.18.31 and p60."),
+    each("ekt-029", "EKT-029", "Fascia plate, 290 deep", "posts", `fixing == "face" && ${timber} && series == 3000`, "Unex F.18.51 and p60."),
+    each("fm-90", "FM10-90S", "M10 x 90 CSK screw, dome nut and washers, plate to post", "3 * posts", `fixing == "face" && ${timber} && series == 1500`, "Goes in from behind before the plate is fixed."),
+    each("fm-110", "FM10-110S", "M10 x 110 CSK screw, dome nut and washers, plate to post", "3 * posts", `fixing == "face" && ${timber} && series == 3000`, "Goes in from behind before the plate is fixed."),
+    each("coach", "FC8-165", "M8 x 165 coach screw and washer", "6 * posts", `fixing == "face" && ${timber}`, "Wet timber: bond them with TASG (Unex F.28)."),
+    each("tape", "TTAH", "Teflon tape, on the screws through the post", "1", `fixing == "face" && ${timber}`, "Unex p60."),
+    each("side-rod-1500", "FE10-200", "M10 x 200 S/S rod, into epoxy", "3 * posts", `${side("concrete")} && series == 1500`, "Unex F.34.31."),
+    each("side-rod-3000", "FE10-220", "M10 x 220 S/S rod, into epoxy", "3 * posts", `${side("concrete")} && series == 3000`, "Unex F.34.51."),
+    each("side-dome", "FN10D", "M10 S/S dome nut", "3 * posts", side("concrete")),
+    each("epoxy-side", "TEC5", "Epoxy cartridge, 600 ml", "ceil(3 * posts / 41)", side("concrete"), "About 41 M10 rods a cartridge (Unex p63)."),
+    each("side-bolt-1500", "FB10-100", "M10 x 100 S/S bolt through the post", "3 * posts", `${side("steel")} && series == 1500`, "Unex F.54.31. Check the length against the web."),
+    each("side-bolt-3000", "FB10-120", "M10 x 120 S/S bolt through the post", "3 * posts", `${side("steel")} && series == 3000`, "Unex F.54.51. Check the length against the web."),
+    each("side-nut", "FN10N", "M10 nyloc nut", "3 * posts", side("steel")),
+    each("side-washer", "FW10-21", "M10 S/S washer", "(substrate == \"steel\" ? 6 : 3) * posts", `${side("concrete")} || ${side("steel")}`),
+    each("side-poly", "FWP10-22G", "M10 polymer washer", "3 * posts", `${side("concrete")} || ${side("steel")}`),
+    each("gasket-50", "SG42-12", "Side fix gasket, 42 wide x 1200", "ceil(posts / floor(1200 / sideDepthMm))", 'fixing == "face" && postProfile == "HPH"'),
+    each("gasket-60", "SG50-12", "Side fix gasket, 50 wide x 1200", "ceil(posts / floor(1200 / sideDepthMm))", 'fixing == "face" && postProfile != "HPH"'),
+    each("blank-hph", "HAPSS", "Post blank and screws, side fixed", "posts", 'fixing == "face" && postProfile == "HPH"'),
+    each("blank-hpu", "HAESS", "Post blank and screws, side fixed", "posts", 'fixing == "face" && postProfile == "HPU2"', "Unex p57: all 6 screws, it carries the AIA."),
+    each("blank-ep", "EAESS", "Post blank and screws, side fixed", "posts", 'fixing == "face" && series == 3000', "Unex p57: all 6 screws, it carries the AIA."),
+    each("ang", "ANGG", "Lower rail connector", "2 * panelCount"),
+    each("ang-screw", "FT10-32.T1", "10G x 32 pan, connector to post", "4 * panelCount", undefined, "Drill 4.1, 2 holes at 20 centres, with a drill guide."),
+    each("inner-screw", "FV10-19.T1", "10G x 19 CSK, inner rail to post", "8 * posts", undefined, "Drill 5.5. 8 a post."),
+    { id: "ext-rivet", scope: "bay", group: "hardware", code: "FS4-4", description: `Rivet, inner rail to top rail (pair within 150 of each panel end, ${rivetCentres} max between)`, qty: `2 * (1 + max(1, ceil((bay - 300) / ${rivetCentres})))`, unit: "each", notes: "Drill 3.3. Add a pair either side of any top rail joint." },
+    each("end-cap", "", "Top rail end cap", "endCaps"),
+    each("end-screw", "FV8-19", "8G x 19 CSK, end cap to inner rail", "2 * endCaps"),
+    each("gusset", "DNS90", "Corner gusset, inner rail", "corners", "corners > 0", "Unex p61-62: 4 rivets each. The gap between the two corner posts stays under 100."),
+    each("gusset-rivet", "FS5-4", "Rivet, corner gusset", "4 * corners", "corners > 0"),
+  ].map((rule) => (rule.id === "ext-end-cap" ? { ...rule, code: undefined, productFrom: "endCapCode" } : rule)) as Rule[];
+}
+
+const extreme: SystemDef = {
+  code: "extreme",
+  name: "Extreme baluster",
+  family: "framed_baluster",
+  active: true,
+  completeness: "partial",
+  postless: false,
+  usesGlass: false,
+  summary: "Heavy balusters for crowd loads. HPH and HPU posts are X1500, EPE and EPU are X3000.",
+  decisionNotes: "Built from Unex Extreme Barriers EX-BA.01 (Matt's scans, 27 Dec 2026), styles 01.31 and 01.51. The height is overall, to the top of the rail. Unex uses the hollow post on a top fix and the recess post on a side fix. Balusters sit 98 apart at the most, 2 under the 100 limit (p65). Still partial: labour is a placeholder at the Ascot rates, and the AIA in a recess post is taken as full height.",
+  sharedBlocks: ["extreme"],
+  defaults: { heightMm: 1100, gapMm: 0, fixing: "top", posts: 3, wallEnds: 0, plaMm: 0, capProfile: "HRT", postProfile: "HPH", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
+  parameters: { ...EXTREME_PARAMS, balusterWidth: 19, maxClearGap: 98, balusterDrop: 28 },
+  rules: [
+    ...extremeCommon(750),
+    { id: "ext-arn", scope: "bay", group: "cut", code: "ARN", description: "Lower rail, mouth down", qty: "1", length: "bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "The clear gap between the posts, no gap at the ends (Unex p67). Drill 4.1, two holes a baluster." },
+    { id: "ext-dia", scope: "bay", group: "cut", code: "DIA", description: "Insert in the inner top rail, takes the balusters", qty: "1", length: "bay - bayPostDeduct", unit: "mm", holes: true, notes: "Slides into the inner rail between the posts. Grooved side to the balusters. Drill 4.1, two holes a baluster." },
+    { id: "ext-dth", scope: "bay", group: "cut", code: "DTH", description: "Baluster, 19 square", qty: "evenSlatCount(bottomRail, balusterWidth, maxClearGap)", length: "H - underspace - balusterDrop", unit: "mm", role: "infill", draw: "punched", notes: "Unex p46 and p49: BH = H - U - 72 (X1500) or H - U - 78 (X3000)." },
+    { id: "ext-aia", scope: "run", group: "cut", code: "AIA", description: "Insert closing both recesses of the post, full height", qty: "2 * posts", length: "postLength + pla", unit: "mm", when: 'postProfile == "HPU2" || postProfile == "EPU2"', notes: "Unex SS.01.31 and SS.01.51 list AIA but give no length. Full height is assumed. Fit it before drilling for the lower rail connectors." },
+    { id: "ext-bal-screw", scope: "run", pass: 2, group: "hardware", code: "FV6-19", description: "6G x 19 CSK, balusters to the rails", qty: "4 * infillCount", unit: "each", notes: "2 each end, one each side of the rail centreline." },
+    { id: "ext-drill", scope: "run", pass: 2, group: "milling", code: "DRILL-HOLE-BAL", description: "Drill baluster holes", qty: "4 * infillCount", unit: "each" },
+    { id: "ext-fab", scope: "run", pass: 2, group: "labour", code: "FAB", description: "Fabrication", qty: "max(0, 8 * infillCount - 7 * posts)", unit: "min", notes: "Placeholder at the Ascot rates." },
+    { id: "ext-install", scope: "run", pass: 2, group: "labour", code: "INSTALL", description: "Installation", qty: "max(0, 10 * infillCount - 14 * posts)", unit: "min", notes: "Placeholder at the Ascot rates." },
+  ],
+};
+
+const extremeGlass: SystemDef = {
+  code: "extreme-glass",
+  name: "Extreme 4 edge glass",
+  family: "framed_glass",
+  active: true,
+  completeness: "partial",
+  postless: false,
+  usesGlass: true,
+  summary: "Glass held on all four edges, for crowd loads. HPU posts are X1500, EPU are X3000.",
+  decisionNotes: "Built from Unex Extreme Barriers EX-BA.01 (Matt's scans, 27 Dec 2026), styles 26.31 and 26.51. The height is overall, to the top of the rail. Glass goes 20 into each post and is 20 taller than the opening. 8 mm toughened at the least, 50 m/s at the most. Unex says to measure the glass once the frame is up. Still partial: labour is a placeholder at the Avon rates.",
+  sharedBlocks: ["extreme"],
+  defaults: { heightMm: 1100, gapMm: 0, fixing: "top", posts: 3, wallEnds: 0, plaMm: 0, capProfile: "HRT", postProfile: "HPU2", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
+  parameters: { ...EXTREME_PARAMS, glazingCover: 20, glassDrop: 10 },
+  rules: [
+    ...extremeCommon(1000),
+    { id: "exg-arn", scope: "bay", group: "cut", code: "ARN", description: "Lower rail, mouth up", qty: "1", length: "bay - bayPostDeduct", unit: "mm", role: "bottomRail", holes: false, exportAs: "bottomRail", notes: "The clear gap between the posts. Outdoors, drill a 5.5 drain hole at mid span." },
+    { id: "exg-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Toughened glass, held on 4 edges", qty: "1", width: "bay - bayPostDeduct + 2 * glazingCover", height: "H - underspace - glassDrop", unit: "pane", draw: "glass", notes: "Unex p47 and p50: GH = H - U - 54 (X1500) or H - U - 60 (X3000), 20 into each post. Unex says to measure once the frame is up." },
+    { id: "exg-aia", scope: "bay", group: "cut", code: "AIA", description: "Insert in the post recess under the glass", qty: "2", length: 'fixing == "face" ? underspace + 21 + faceDown + pla : underspace + 21 - basePlateMm', unit: "mm", notes: "Unex p47 and p50: U + 7 (X1500) or U + 5 (X3000) on the base plate. Side fixed, it runs down to the blank at the post foot. Cut it exactly, or it fouls the glass." },
+    { id: "exg-air", scope: "run", group: "cut", code: "AIR", description: "Infill, full height in the open recess of each end post", qty: "endCaps", length: "postLength + pla", unit: "mm", when: 'endCaps > 0 && (postProfile == "HPU2" || postProfile == "EPU2")', notes: "Unex p66." },
+    { id: "exg-aia-screw", scope: "run", group: "hardware", code: "FV10-45.T1", description: "10G x 45 CSK, locks the AIA to the base plate before drilling", qty: "2 * panelCount", when: 'fixing == "top"', unit: "each", notes: "Unex p55." },
+    { id: "exg-sbh", scope: "run", group: "hardware", code: "SBH", description: "Setting block, 30 from each end of the lower rail", qty: "2 * panelCount", unit: "each" },
+    { id: "exg-srd", scope: "run", group: "hardware", code: "SRD", description: "Retained double seal, both faces in the inner top rail", qty: "2 * sumBottomRail / 1000", unit: "m" },
+    ...glazingSeals("exg", "(sumBottomRail + 2 * panelCount * (H - underspace - glassDrop)) / 1000", "posts and lower rail"),
+    { id: "exg-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "20 * panelCount", unit: "min", notes: "Placeholder." },
+    { id: "exg-fab", scope: "run", group: "labour", code: "FAB", description: "Fabrication", qty: "45 * panelCount - 5 * posts", unit: "min", notes: "Placeholder at the Avon rates." },
+    { id: "exg-install", scope: "run", group: "labour", code: "INSTALL", description: "Installation", qty: "71 * panelCount - 15.5 * posts", unit: "min", notes: "Placeholder at the Avon rates." },
+  ],
+};
+
 function shell(code: string, name: string, family: string, active: boolean, summary: string): SystemDef {
   return {
     code,
@@ -608,7 +738,8 @@ export const SYSTEMS: SystemDef[] = [
   vetro,
   panorama,
   shell("boundaryline", "Boundaryline", "bcl", true, "BCL's own boundary fence. Rules not in the Unex extract."),
-  shell("extreme", "Extreme", "bcl", true, "BCL heavy-duty barrier. Rules not in the Unex extract."),
+  extreme,
+  extremeGlass,
   shell("handrail", "Handrail", "bcl", true, "Handrail only. Price it as a manual line until rules are added."),
   shell("camden", "Camden", "framed_glass", false, "Supplier style. One V6 entry; not current at BCL."),
   shell("metropolis", "Metropolis", "framed_glass", false, "Quoted in 2025 only. Inactive until Matt confirms."),

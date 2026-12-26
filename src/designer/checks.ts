@@ -308,7 +308,7 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
   // Unex maximum post centres (S max): the lesser of the style and the fixing specification.
   if (input.loadingClass) {
     const span = spanMax(system.code, input);
-    const fix = fixingMax(input);
+    const fix = fixingMax(input, system.code);
     const limits = [span, fix].filter((r): r is Extract<typeof r, { ok: true }> => r.ok);
     for (const r of [span, fix]) if (!r.ok && r.reason !== "no table") warnings.push({ severity: r.reason.includes("does not allow") ? "warning" : "info", code: "post-centres", message: r.reason });
     if (limits.length > 0) {

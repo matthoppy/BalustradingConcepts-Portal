@@ -61,3 +61,35 @@ describe("Spectra end posts", () => {
     expect(glass?.heightMm).toBe(1000 - 88 - 90 - 2);
   });
 });
+
+import { spanMax } from "../src/designer/spans";
+import { fixingMax, fixingSpecsFor } from "../src/designer/fixings";
+
+describe("Vetro to Unex NZBAL-C12.0", () => {
+  const input = {
+    ...base, heightMm: 1000, fixing: "face" as const, substrate: "timber", posts: 3, gapMm: 0,
+    capProfile: "", postProfile: "APS", glassCode: "12EVA", glassThicknessMm: 12, sections: [{ lengthMm: 2400 }],
+    loadingClass: "N07" as const, windSpeedMs: 50,
+  };
+  it("reads SS.35.00 by post and glass", () => {
+    expect(spanMax("vetro", input)).toMatchObject({ ok: true, maxMm: 1390 });
+    expect(spanMax("vetro", { ...input, postProfile: "APE", glassThicknessMm: 15 })).toMatchObject({ ok: true, maxMm: 1770 });
+    // 1.05 m is half way between 1.26 and 1.39 at 1.1 and 1.0.
+    expect(spanMax("vetro", { ...input, heightMm: 1050 })).toMatchObject({ ok: true, maxMm: Math.round((1.39 + 1.26) / 2 * 1000) });
+  });
+  it("offers the Vetro-only fixing pages only on Vetro and reads them", () => {
+    expect(fixingSpecsFor("vetro").some((f) => f.id === "vetro-timber-side")).toBe(true);
+    expect(fixingSpecsFor("spectra").some((f) => f.id === "vetro-timber-side")).toBe(false);
+    expect(fixingMax({ ...input, fixingSpec: "vetro-timber-side", fixingDetail: "190" } as any, "vetro")).toMatchObject({ ok: true, maxMm: 1390 });
+    expect(fixingMax({ ...input, fixingSpec: "vetro-timber-side", fixingDetail: "140" } as any, "vetro")).toMatchObject({ ok: true, maxMm: 970 });
+    expect(fixingMax({ ...input, fixingSpec: "vetro-timber-side" } as any, "spectra").ok).toBe(false);
+    expect(fixingMax({ ...input, fixingSpec: "vetro-dkg2", fixingDetail: "150", heightMm: 1100 } as any, "vetro").ok).toBe(false);
+  });
+  it("adds the AS.35.00 parts", () => {
+    const r = design(getSystem("vetro")!, input as any);
+    expect(qty(r, "ACPR")).toBe(3);
+    expect(qty(r, "AKS2")).toBe(4);
+    expect(qty(r, "SRG40")).toBeCloseTo(2 * 2 * (1000 - 68) / 1000, 2);
+    expect(qty(r, "TASV60C")).toBe(1); // 3.73 m of edge
+  });
+});

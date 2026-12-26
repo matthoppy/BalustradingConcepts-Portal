@@ -190,6 +190,8 @@ function prepareInput(system: SystemDef, input: DesignInput): DesignInput {
 
 export function design(system: SystemDef, input: DesignInput): DesignResult {
   input = prepareExtreme(system, input);
+  // Topline's height is already overall, and its fin drop takes the rail off.
+  if (system.code === "topline") input = { ...input, heightDatum: "post" };
   system = extremeSystem(system, input);
   input = prepareMeasuredInput(system, prepareInput(system, input));
   const { sections, bays } = layout(system, input);
@@ -1168,6 +1170,7 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
     bay.infill = Array.from({ length: n }, (_, i) => ({
       xMm: ((i + 1) * bayWidth) / lights,
       widthMm: width,
+      ...(line.lengthMm ? { lengthMm: line.lengthMm } : {}),
     }));
   }
 }
@@ -1260,6 +1263,8 @@ function toDrawing(
   const choice = resolvePlates(system.code, input);
   const footprint = plateFootprintMm(choice.inline);
   const gap = input.underspaceMm ?? system.parameters.underspace ?? 68;
+  // Topline height is overall: 16 top rail, the fin, then the 12 mounting rail on its 10 packer (Unex VD.74.15T).
+  const topline = system.code === "topline" ? { rail: 16, mount: (system.parameters.finDrop ?? 38) - 16 } : undefined;
   return {
     heightMm: input.heightMm,
     bottomRail: system.rules.some((rule) => rule.role === "bottomRail"),
@@ -1268,10 +1273,11 @@ function toDrawing(
     underspaceMm: gap,
     faceDownMm: input.fixing === "face" ? deck + joistDepth : 0,
     capAboveMm: capAllowanceMm(system),
-    postTopMm: postTopAbovePitchMm(input, system),
-    capTopMm: capTopAbovePitchMm(input, system),
+    postTopMm: topline ? input.heightMm - topline.rail : postTopAbovePitchMm(input, system),
+    capTopMm: topline ? input.heightMm : capTopAbovePitchMm(input, system),
+    ...(topline ? { mountRailMm: topline.mount } : {}),
     baseAboveMm: baseAbovePitchMm(input),
-    heightDatum: input.heightDatum ?? "post",
+    heightDatum: topline ? "cap" : input.heightDatum ?? "post",
     startLabel: endLabel(input.startEnd),
     finishLabel: endLabel(input.finishEnd),
     startPost: !postless && keepsEndPost(input.startEnd),
@@ -1281,7 +1287,7 @@ function toDrawing(
     deckingMm: deck,
     joistMm: joistDepth,
     postWidthMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
-    plateCode: choice.inline,
+    plateCode: postless ? undefined : choice.inline,
     plateAlongMm: footprint?.along,
     plateAcrossMm: footprint?.across,
     plateThickMm: input.fixing === "top" ? topPlateMm(input, system) : 0,

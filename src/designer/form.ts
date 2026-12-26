@@ -70,9 +70,9 @@ export function styleShape(system: SystemDef): StyleShape {
   else if (finline || topOnly || code === "keston") gap = "fins";
   else if (!glass && (system.defaults.gapMm > 0 || code === "ascot" || code === "windsor")) gap = "balusters";
   return {
-    overallHeight: isExtreme(code),
+    overallHeight: isExtreme(code) || topOnly,
     fixings: channel ? ["face"] : topOnly ? ["top"] : ["top", "face"],
-    substrates: !channel && !topOnly,
+    substrates: !channel,
     posts: posted,
     wallEnds: finline,
     gap,

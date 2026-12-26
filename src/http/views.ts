@@ -3,6 +3,7 @@ import { WORKSHOP_CSS } from "./workshop-style";
 import type { BomLine, DesignInput, DesignResult, SectionInput, SystemDef } from "../designer/types";
 import { design } from "../designer/engine";
 import { spanLimitMm } from "../designer/ends";
+import { isExtreme } from "../designer/extreme";
 import { FINISHES, postsFor, SUBSTRATES, styleShape, type StyleShape } from "../designer/form";
 import { capsForSystem } from "../designer/unex";
 import { render3d, renderElevation, renderPlan } from "../designer/svg";
@@ -88,7 +89,7 @@ export function designerView(opts: {
         <h2>How it is built</h2>
         <div class="grid">
           ${box("Height (mm)", `<input name="height" value="${input.heightMm}" inputmode="decimal" ${lock}>`, shape.overallHeight ? "Overall, to the top of the rail." : "Deck default: to the top of the post, above FFL. A stair can be measured to the top of the cap, above the pitch line.")}
-          ${shape.overallHeight ? hidden("height_to", "cap") : box("Height is measured to", `<select name="height_to" ${lock}>${option("post", "Top of the post", (input.heightDatum ?? "post") === "post")}${option("cap", "Top of the cap", input.heightDatum === "cap")}</select>`, "The deck default is the top of the post. Choose the top of the cap when the height is to the top of the handrail.")}
+          ${shape.overallHeight ? hidden("height_to", system.code === "topline" ? "post" : "cap") : box("Height is measured to", `<select name="height_to" ${lock}>${option("post", "Top of the post", (input.heightDatum ?? "post") === "post")}${option("cap", "Top of the cap", input.heightDatum === "cap")}</select>`, "The deck default is the top of the post. Choose the top of the cap when the height is to the top of the handrail.")}
           ${box("Base above pitch line or FFL (mm)", `<input name="base_above" value="${input.baseAbovePitchMm ?? 0}" inputmode="decimal" ${lock}>`, "Vertical distance from the pitch line, or from FFL, up to the surface the posts fix to. A deck is 0. The Suntory stringer is 70.")}
           ${fixingField(shape, input, lock)}
           ${shape.substrates ? box("What it fixes to", `<select name="substrate" ${lock}>${choices(SUBSTRATES, input.substrate)}</select>`) : hidden("substrate", input.substrate)}
@@ -100,7 +101,7 @@ export function designerView(opts: {
           ${shape.post ? box("Post", `<select name="post" ${lock}>${choices(postsFor(system), input.postProfile)}</select>`) : hidden("post", input.postProfile)}
           ${shape.glass ? glassFields(opts.fills, input, shape, lock) : hiddenGlass(input)}
           ${box("Finish", `<select name="finish" ${lock}>${choices(FINISHES, input.finishGroup)}</select>`)}
-          ${box("Loading class", `<select name="loading_class" ${lock}>${option("", shape.overallHeight ? "Heaviest for the post" : "Don't check post centres", !input.loadingClass)}${option("N07", "N07C / N07R", input.loadingClass === "N07")}${shape.overallHeight ? option("N15", "N15 (C1/C2 and D)", input.loadingClass === "N15") + option("N20", "N20 (C5)", input.loadingClass === "N20") + option("N30", "N30 (C5)", input.loadingClass === "N30") : ""}${option("N03R", "N03R", input.loadingClass === "N03R")}${option("NPF", "Not preventing falls", input.loadingClass === "NPF")}</select>`, "Checks the bay widths against the Unex maximum post centres (S max) where the style has a table.")}
+          ${box("Loading class", `<select name="loading_class" ${lock}>${option("", isExtreme(system.code) ? "Heaviest for the post" : "Don't check post centres", !input.loadingClass)}${option("N07", "N07C / N07R", input.loadingClass === "N07")}${shape.overallHeight ? option("N15", "N15 (C1/C2 and D)", input.loadingClass === "N15") + option("N20", "N20 (C5)", input.loadingClass === "N20") + option("N30", "N30 (C5)", input.loadingClass === "N30") : ""}${option("N03R", "N03R", input.loadingClass === "N03R")}${option("NPF", "Not preventing falls", input.loadingClass === "NPF")}</select>`, "Checks the bay widths against the Unex maximum post centres (S max) where the style has a table.")}
           ${box("Design wind speed (m/s)", `<input name="wind_speed" value="${input.windSpeedMs ?? ""}" inputmode="decimal" ${lock}>`, "From the wind zone, manual pp63-64. Not needed for N03R.")}
           ${fixingSpecsFor(system.code).length ? box("Fixing (Unex spec)", `<select name="fixing_spec" ${lock}>${option("", "Don't check the fixing", !input.fixingSpec)}${fixingSpecsFor(system.code).map((f) => option(f.id, `${f.label} (${f.spec})`, input.fixingSpec === f.id)).join("")}</select>`, "The check takes the lesser of the style and fixing S max.") : ""}
           ${fixingSpecsFor(system.code).length ? box("Fixing detail", `<input name="fixing_detail" value="${esc(input.fixingDetail ?? "")}" list="fixing-details" ${lock}><datalist id="fixing-details">${[...new Set(FIXING_SPECS.flatMap((f) => f.details ?? []))].map((d) => `<option value="${d}">`).join("")}</datalist>`, (FIXING_SPECS.find((f) => f.id === input.fixingSpec)?.detailLabel ?? "t, joist or slab depth, embedment, studs or fastener") + ". Sizes in between use the next size down.") : ""}

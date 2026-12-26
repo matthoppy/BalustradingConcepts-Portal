@@ -310,6 +310,8 @@ export interface InfillMark {
   /** "up" is a vertical member. "across" is a horizontal slat at yMm. */
   axis?: "up" | "across";
   yMm?: number;
+  /** A postless fin's cut length, drawn down from the rail. */
+  lengthMm?: number;
 }
 
 export interface BayDrawing {
@@ -407,6 +409,8 @@ export interface DrawingModel {
   colourHex?: string;
   capProfile?: string;
   postProfile?: string;
+  /** Postless, top fixed: packer plus mounting rail under the fins, mm. */
+  mountRailMm?: number;
   /** Infill member width along the rail, mm (16 mm DTS3, 19 mm DTH, slat face). */
   infillWidthMm?: number;
   systemName?: string;

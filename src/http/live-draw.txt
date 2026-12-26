@@ -263,6 +263,7 @@
         }
         if (top) metal.push(line(x0, yOf(y0 + top.lift(x0), postTop), x1, yOf(y1 + top.lift(x1), postTop), "rail raked"));
         else metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
+        if (model.mountRailMm) metal.push(railBand(ctx, x0, y0, x1, y1, base, base + model.mountRailMm, "rail-bottom"));
         const capStart = capExtend(section, model, "start", sectionIndex);
         const capEnd = capExtend(section, model, "end", sectionIndex);
         const prev = model.sections[sectionIndex - 1];
@@ -759,8 +760,8 @@
         const k = x1 - x0 > 0.5 ? (y1 - y0) / (x1 - x0) : 0;
         const l = p.rise - k * w / 2;
         const r2 = p.rise + k * w / 2;
-        const lo = railUp + rail;
         const hi = postTop;
+        const lo = infill.lengthMm ? hi - infill.lengthMm : railUp + rail;
         const tl = topLine ? p.rise + topLine.lift(p.x) - topLine.k * w / 2 : l;
         const tr = topLine ? p.rise + topLine.lift(p.x) + topLine.k * w / 2 : r2;
         metal.push(`<polygon class="infill" points="${n(p.x - w / 2)},${n(yOf(tl, hi))} ${n(p.x + w / 2)},${n(yOf(tr, hi))} ${n(p.x + w / 2)},${n(yOf(r2, lo))} ${n(p.x - w / 2)},${n(yOf(l, lo))}" />`);
@@ -902,8 +903,9 @@
     const chips = [];
     const chipY = y + font * 2.9;
     const gapText = `${gap} mm under ${model.bottomRail === false ? "the glass" : "bottom rail"}`;
-    chips.push(chip(ctx, x, chipY, gapText, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
-    let chipX = x + textWidth(gapText, font) + font * 2;
+    const hasGap = model.bottomRail !== false || model.sections.some((section) => section.bays.some((bay) => bay.glass));
+    if (hasGap) chips.push(chip(ctx, x, chipY, gapText, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
+    let chipX = hasGap ? x + textWidth(gapText, font) + font * 2 : x;
     if (base > 0) {
       const text = `${Math.round(base)} mm stringer above pitch line`;
       chips.push(chip(ctx, chipX, chipY, text, { "data-edit": "base", "data-value": String(base) }, "start"));
@@ -4555,6 +4557,7 @@
   }
   function design(system, input) {
     input = prepareExtreme(system, input);
+    if (system.code === "topline") input = { ...input, heightDatum: "post" };
     system = extremeSystem(system, input);
     input = prepareMeasuredInput(system, prepareInput(system, input));
     const { sections, bays } = layout(system, input);
@@ -5432,7 +5435,8 @@
       const lights = n2 + 1;
       bay.infill = Array.from({ length: n2 }, (_, i) => ({
         xMm: (i + 1) * bayWidth / lights,
-        widthMm: width
+        widthMm: width,
+        ...line2.lengthMm ? { lengthMm: line2.lengthMm } : {}
       }));
     }
   }
@@ -5515,6 +5519,7 @@
     const choice = resolvePlates(system.code, input);
     const footprint = plateFootprintMm(choice.inline);
     const gap = input.underspaceMm ?? system.parameters.underspace ?? 68;
+    const topline2 = system.code === "topline" ? { rail: 16, mount: (system.parameters.finDrop ?? 38) - 16 } : void 0;
     return {
       heightMm: input.heightMm,
       bottomRail: system.rules.some((rule) => rule.role === "bottomRail"),
@@ -5523,10 +5528,11 @@
       underspaceMm: gap,
       faceDownMm: input.fixing === "face" ? deck2 + joistDepth : 0,
       capAboveMm: capAllowanceMm(system),
-      postTopMm: postTopAbovePitchMm(input, system),
-      capTopMm: capTopAbovePitchMm(input, system),
+      postTopMm: topline2 ? input.heightMm - topline2.rail : postTopAbovePitchMm(input, system),
+      capTopMm: topline2 ? input.heightMm : capTopAbovePitchMm(input, system),
+      ...topline2 ? { mountRailMm: topline2.mount } : {},
       baseAboveMm: baseAbovePitchMm(input),
-      heightDatum: input.heightDatum ?? "post",
+      heightDatum: topline2 ? "cap" : input.heightDatum ?? "post",
       startLabel: endLabel(input.startEnd),
       finishLabel: endLabel(input.finishEnd),
       startPost: !postless && keepsEndPost(input.startEnd),
@@ -5536,7 +5542,7 @@
       deckingMm: deck2,
       joistMm: joistDepth,
       postWidthMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
-      plateCode: choice.inline,
+      plateCode: postless ? void 0 : choice.inline,
       plateAlongMm: footprint?.along,
       plateAcrossMm: footprint?.across,
       plateThickMm: input.fixing === "top" ? topPlateMm(input, system) : 0,

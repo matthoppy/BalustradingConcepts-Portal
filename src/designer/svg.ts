@@ -166,6 +166,7 @@ export function renderElevation(model: DrawingModel): string {
       }
       if (top) metal.push(line(x0, yOf(y0 + top.lift(x0), postTop), x1, yOf(y1 + top.lift(x1), postTop), "rail raked"));
       else metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
+      if (model.mountRailMm) metal.push(railBand(ctx, x0, y0, x1, y1, base, base + model.mountRailMm, "rail-bottom"));
       const capStart = capExtend(section, model, "start", sectionIndex);
       const capEnd = capExtend(section, model, "end", sectionIndex);
       const prev = model.sections[sectionIndex - 1];
@@ -737,8 +738,8 @@ function drawBay(
       const k = x1 - x0 > 0.5 ? (y1 - y0) / (x1 - x0) : 0;
       const l = p.rise - (k * w) / 2;
       const r = p.rise + (k * w) / 2;
-      const lo = railUp + rail;
       const hi = postTop;
+      const lo = infill.lengthMm ? hi - infill.lengthMm : railUp + rail;
       // Under a raked top over a level landing, the baluster reaches up to the rake and its top is cut to it.
       const tl = topLine ? p.rise + topLine.lift(p.x) - (topLine.k * w) / 2 : l;
       const tr = topLine ? p.rise + topLine.lift(p.x) + (topLine.k * w) / 2 : r;
@@ -922,8 +923,10 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const chips: string[] = [];
   const chipY = y + font * 2.9;
   const gapText = `${gap} mm under ${model.bottomRail === false ? "the glass" : "bottom rail"}`;
-  chips.push(chip(ctx, x, chipY, gapText, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
-  let chipX = x + textWidth(gapText, font) + font * 2;
+  // Fins have no bottom rail and no glass, so there is no gap to set.
+  const hasGap = model.bottomRail !== false || model.sections.some((section) => section.bays.some((bay) => bay.glass));
+  if (hasGap) chips.push(chip(ctx, x, chipY, gapText, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
+  let chipX = hasGap ? x + textWidth(gapText, font) + font * 2 : x;
   if (base > 0) {
     const text = `${Math.round(base)} mm stringer above pitch line`;
     chips.push(chip(ctx, chipX, chipY, text, { "data-edit": "base", "data-value": String(base) }, "start"));

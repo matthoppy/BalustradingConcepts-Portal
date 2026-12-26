@@ -117,6 +117,18 @@ describe("Vetro to Unex NZBAL-C12.0", () => {
 });
 
 describe("Topline to Unex NZBAL-E13.0", () => {
+  it("draws the fin between the top rail and the mounting rail, and adds up to the overall height", () => {
+    const system = getSystem("topline")!;
+    for (const heightDatum of ["post", "cap"]) {
+      const r = design(system, { ...system.defaults, heightMm: 1000, heightDatum, sections: [{ lengthMm: 3000 }] } as any);
+      const fin = r.lines.find((l) => l.ruleId === "top-fin")!.lengthMm!;
+      expect(fin).toBe(962);
+      expect(r.drawing.sections[0]!.bays[0]!.infill[0]!.lengthMm).toBe(fin);
+      expect(16 + fin + r.drawing.mountRailMm!).toBe(r.drawing.capTopMm);
+      expect(r.drawing.capTopMm).toBe(1000);
+    }
+  });
+
   const input = {
     ...base, heightMm: 1000, gapMm: 100, fixing: "top" as const, posts: 0, wallEnds: 0, capProfile: "CRT", postProfile: "",
     glassCode: "", glassThicknessMm: 0, substrate: "concrete", sections: [{ lengthMm: 3000 }], startEnd: "open", finishEnd: "open",

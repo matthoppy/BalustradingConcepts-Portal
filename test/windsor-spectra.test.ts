@@ -1,0 +1,117 @@
+import { describe, expect, it } from "vitest";
+import { getSystem } from "../src/designer/catalogue";
+import { design } from "../src/designer/engine";
+
+const base = {
+  wallEnds: 0,
+  plaMm: 0,
+  glassLaminated: false,
+  glassInterlayer: "none",
+  finishGroup: "PC1",
+  occupancy: "housing" as const,
+  childrenPresent: true,
+  edgework: "flat polish",
+};
+
+const qty = (r: ReturnType<typeof design>, code: string, length?: number) =>
+  r.lines.filter((l) => l.code === code && (length == null || l.lengthMm === length)).reduce((s, l) => s + l.qty, 0);
+
+describe("Windsor to Unex AS.05.06T", () => {
+  // 3 bays at 900 centres, 4 VPH2 posts, 1100 high, top fixed on concrete, free posts both ends.
+  const r = design(getSystem("windsor")!, {
+    ...base, heightMm: 1100, fixing: "top", substrate: "concrete", posts: 4, gapMm: 115,
+    capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, sections: [{ lengthMm: 2700 }],
+  });
+
+  it("cuts lower and mid rail to the post faces, with a DIAP in each", () => {
+    const lower = r.lines.filter((l) => l.code === "VRL3 PU");
+    // Second way: 1200 centres less half a 50 post at each end = the clear gap.
+    const clear = 900 - 50;
+    expect(qty(r, "VPH2")).toBe(4);
+    expect(lower.every((l) => l.lengthMm === clear)).toBe(true);
+    expect(qty(r, "VRL3 PU")).toBe(6); // lower + mid, 3 panels
+    expect(qty(r, "DIAP", clear)).toBe(6);
+    expect(r.lines.find((l) => l.code === "DTS3")?.notes).toContain("HOLD");
+  });
+
+  it("counts the AS.05.06T hardware", () => {
+    expect(qty(r, "ANGG")).toBe(12); // 4 a panel
+    expect(qty(r, "SCREW-10G-PAN")).toBe(24); // 2 a connector
+    expect(qty(r, "SCREW-10G-CSK-25")).toBe(16); // 4 a post
+    expect(qty(r, "FS4-4")).toBe(3 * 2 * 2); // 900 bay: a pair near each end
+    const bal = qty(r, "DTS3");
+    expect(bal).toBeGreaterThan(0);
+    expect(qty(r, "SCREW-6G-CSK")).toBe(2 * bal);
+    // Balusters and gaps fill the clear opening: n x 16 + (n + 1) gaps, each gap under 100.
+    const perBay = bal / 3;
+    const gap = (850 - perBay * 16) / (perBay + 1);
+    expect(gap).toBeLessThan(100);
+  });
+});
+
+describe("Spectra end posts", () => {
+  const r = design(getSystem("spectra")!, {
+    ...base, heightMm: 1000, fixing: "face", substrate: "timber", posts: 3, gapMm: 0,
+    capProfile: "VRR", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, sections: [{ lengthMm: 2400 }],
+  });
+  it("adds a full-height AIR in each end post's open recess and face-fix coach screws", () => {
+    expect(qty(r, "AIR", 1000)).toBe(2);
+    expect(qty(r, "BCSM608165")).toBe(12);
+    const glass = r.lines.find((l) => l.group === "glass");
+    expect(glass?.heightMm).toBe(1000 - 88 - 90 - 2);
+  });
+});
+
+import { spanMax } from "../src/designer/spans";
+import { fixingMax, fixingSpecsFor } from "../src/designer/fixings";
+
+describe("Vetro to Unex NZBAL-C12.0", () => {
+  const input = {
+    ...base, heightMm: 1000, fixing: "face" as const, substrate: "timber", posts: 3, gapMm: 0,
+    capProfile: "", postProfile: "APS", glassCode: "12EVA", glassThicknessMm: 12, sections: [{ lengthMm: 2400 }],
+    loadingClass: "N07" as const, windSpeedMs: 50,
+  };
+  it("reads SS.35.00 by post and glass", () => {
+    expect(spanMax("vetro", input)).toMatchObject({ ok: true, maxMm: 1390 });
+    expect(spanMax("vetro", { ...input, postProfile: "APE", glassThicknessMm: 15 })).toMatchObject({ ok: true, maxMm: 1770 });
+    // 1.05 m is half way between 1.26 and 1.39 at 1.1 and 1.0.
+    expect(spanMax("vetro", { ...input, heightMm: 1050 })).toMatchObject({ ok: true, maxMm: Math.round((1.39 + 1.26) / 2 * 1000) });
+  });
+  it("offers the Vetro-only fixing pages only on Vetro and reads them", () => {
+    expect(fixingSpecsFor("vetro").some((f) => f.id === "vetro-timber-side")).toBe(true);
+    expect(fixingSpecsFor("spectra").some((f) => f.id === "vetro-timber-side")).toBe(false);
+    expect(fixingMax({ ...input, fixingSpec: "vetro-timber-side", fixingDetail: "190" } as any, "vetro")).toMatchObject({ ok: true, maxMm: 1390 });
+    expect(fixingMax({ ...input, fixingSpec: "vetro-timber-side", fixingDetail: "140" } as any, "vetro")).toMatchObject({ ok: true, maxMm: 970 });
+    expect(fixingMax({ ...input, fixingSpec: "vetro-timber-side" } as any, "spectra").ok).toBe(false);
+    expect(fixingMax({ ...input, fixingSpec: "vetro-dkg2", fixingDetail: "150", heightMm: 1100 } as any, "vetro").ok).toBe(false);
+  });
+  it("adds the AS.35.00 parts", () => {
+    const r = design(getSystem("vetro")!, input as any);
+    expect(qty(r, "ACPR")).toBe(3);
+    expect(qty(r, "AKS2")).toBe(4);
+    expect(qty(r, "SRG40")).toBeCloseTo(2 * 2 * 912 / 1000, 2);
+    expect(qty(r, "TASV60C")).toBe(1); // 3.65 m of edge
+  });
+  it("cuts to VD.35.00", () => {
+    const r = design(getSystem("vetro")!, { ...input, fixing: "top", substrate: "concrete" } as any);
+    const glass = r.lines.find((l) => l.group === "glass");
+    expect(glass?.heightMm).toBe(912); // H - U
+    // Second way: 1200 centres, less a 50 APS, plus 16 into each recess, less 2 clearance.
+    expect(glass?.widthMm).toBe(1200 - 50 + 2 * 16 - 2);
+    expect(qty(r, "APS", 990)).toBe(3); // H + TE - 12
+    expect(qty(r, "AIA", 70)).toBe(4); // U - 18, two a panel
+  });
+  it("warns on the DKG2 bracket height", () => {
+    const codes = (fixingSpec?: string) => design(getSystem("vetro")!, { ...input, fixingSpec } as any).warnings.map((w) => w.code);
+    expect(codes("vetro-dkg2-res")).toContain("vetro-dkg2-height");
+    expect(codes("vetro-timber-side")).not.toContain("vetro-dkg2-height");
+  });
+  it("uses the stair glass support kit on a rake (p155)", () => {
+    const flat = design(getSystem("vetro")!, input as any);
+    expect(qty(flat, "AKS2")).toBe(4);
+    expect(qty(flat, "AAPS")).toBe(3); // side fix blank, p154
+    const stair = design(getSystem("vetro")!, { ...input, sections: [{ lengthMm: 2400, pitchDeg: 35, lengthKind: "slope", bays: 2 }] } as any);
+    expect(qty(stair, "AKSVS.BK")).toBe(4);
+    expect(qty(stair, "AKS2")).toBe(0);
+  });
+});

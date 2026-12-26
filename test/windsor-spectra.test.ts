@@ -101,4 +101,12 @@ describe("Vetro to Unex NZBAL-C12.0", () => {
     expect(qty(r, "APS", 990)).toBe(3); // H + TE - 12
     expect(qty(r, "AIA", 70)).toBe(4); // U - 18, two a panel
   });
+  it("uses the stair glass support kit on a rake (p155)", () => {
+    const flat = design(getSystem("vetro")!, input as any);
+    expect(qty(flat, "AKS2")).toBe(4);
+    expect(qty(flat, "AAPS")).toBe(3); // side fix blank, p154
+    const stair = design(getSystem("vetro")!, { ...input, sections: [{ lengthMm: 2400, pitchDeg: 35, lengthKind: "slope", bays: 2 }] } as any);
+    expect(qty(stair, "AKSVS.BK")).toBe(4);
+    expect(qty(stair, "AKS2")).toBe(0);
+  });
 });

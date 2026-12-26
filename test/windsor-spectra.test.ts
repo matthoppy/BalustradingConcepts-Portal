@@ -115,3 +115,42 @@ describe("Vetro to Unex NZBAL-C12.0", () => {
     expect(qty(stair, "AKS2")).toBe(0);
   });
 });
+
+describe("Topline to Unex NZBAL-E13.0", () => {
+  const input = {
+    ...base, heightMm: 1000, gapMm: 100, fixing: "top" as const, posts: 0, wallEnds: 0, capProfile: "CRT", postProfile: "",
+    glassCode: "", glassThicknessMm: 0, substrate: "concrete", sections: [{ lengthMm: 3000 }], startEnd: "open", finishEnd: "open",
+  };
+  it("concrete, 1000 high, 3000 run", () => {
+    const r = design(getSystem("topline")!, input as any);
+    const fins = qty(r, "CTL", 962); // VD.74.15T: H - 38
+    expect(fins).toBe(29);
+    expect(qty(r, "CSL")).toBe(0); // none at 1.0 m
+    // Rows: gaps 1, 2, 27, 28 plus every 2nd gap 4..26 = 4 + 12.
+    expect(qty(r, "PK075-090BTW")).toBe(16);
+    expect(qty(r, "NTDM610")).toBe(16);
+    expect(qty(r, "TEC5")).toBe(1);
+    expect(qty(r, "CBB75", 2975)).toBe(1);
+    expect(qty(r, "FV10-19.T1")).toBe(2 * fins);
+    expect(qty(r, "FVHT10-50.T1")).toBe(2 * fins);
+    expect(qty(r, "FS4-4")).toBe(8); // pairs at 150, 1150, 2150, 2850
+    expect(qty(r, "CCT")).toBe(2);
+  });
+  it("timber, 1200 high, wall at the start", () => {
+    const r = design(getSystem("topline")!, { ...input, heightMm: 1200, gapMm: 75, substrate: "double_joist", startEnd: "wall" } as any);
+    const ctl = qty(r, "CTL", 1162);
+    const csl = qty(r, "CSL", 1162);
+    expect(csl).toBe(4); // 4 solid fins at the one free end
+    const gaps = ctl + csl - 1;
+    // Second way: rows at gaps 1, 2, g-1, g and every 3rd gap from 5.
+    let rows = 0;
+    for (let g = 1; g <= gaps; g++) if (g <= 2 || g >= gaps - 1 || (g > 2 && (g - 2) % 3 === 0 && g < gaps - 1)) rows++;
+    expect(qty(r, "PK090-100BTJ")).toBe(rows);
+    expect(qty(r, "BCSM608165")).toBe(2 * rows);
+    expect(qty(r, "CBB90")).toBe(1);
+    expect(qty(r, "CBB75")).toBe(0);
+    expect(qty(r, "CWT")).toBe(1);
+    expect(qty(r, "CCT")).toBe(1);
+    expect(qty(r, "CCL")).toBe(0);
+  });
+});

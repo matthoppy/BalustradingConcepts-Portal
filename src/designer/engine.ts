@@ -227,6 +227,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     plateStuds: studsPerPlate(plates.inline),
     endCapCode: endCapFor(input.capProfile),
     endCaps: endCapCount(input),
+    startOpen: input.startEnd === "wall" || input.startEnd === "existing" ? 0 : 1,
+    finishOpen: input.finishEnd === "wall" || input.finishEnd === "existing" ? 0 : 1,
     capEndStart: capEndDeduct(input.startEnd, input, system),
     capEndFinish: capEndDeduct(input.finishEnd, input, system),
     slatCode: input.slatCode || "SAF",
@@ -236,6 +238,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     infillCount: 0,
     sumBottomRail: 0,
     sumTopInner: 0,
+    sumFixRows: 0,
   };
 
   const railGap = input.underspaceMm ?? system.parameters.underspace ?? 68;
@@ -359,10 +362,12 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     base.infillCount = infillCount;
     base.sumBottomRail = sums.bottomRail ?? 0;
     base.sumTopInner = sums.topInner ?? 0;
+    base.sumFixRows = sums.fixRows ?? 0;
     for (const ctx of [...bayContexts, ...sectionContexts]) {
       ctx.infillCount = infillCount;
       ctx.sumBottomRail = sums.bottomRail ?? 0;
       ctx.sumTopInner = sums.topInner ?? 0;
+      ctx.sumFixRows = sums.fixRows ?? 0;
     }
   };
 
@@ -1037,7 +1042,8 @@ function placeChain(chain: FormulaContext[], pitch: number, width: number, maxCl
 }
 
 function addExport(sums: Record<string, number>, name: string, line: BomLine): void {
-  const length = line.lengthMm ?? 0;
+  // A line with no length (hardware) adds its count.
+  const length = line.lengthMm ?? 1;
   sums[name] = (sums[name] ?? 0) + length * line.qty;
 }
 

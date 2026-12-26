@@ -41,7 +41,7 @@ const END_CAPS: Record<string, string> = {
   VRR: "VRCT",
   VRT: "VCT",
   CRR: "PRCT",
-  CRT: "CCL",
+  CRT: "CCT", // Unex NZBAL-E13.0 p17
 };
 
 export function endCapFor(capProfile: string): string {

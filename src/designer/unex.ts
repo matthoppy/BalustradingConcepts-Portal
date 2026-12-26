@@ -201,7 +201,7 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
     posts: [],
     residentialSpanMm: { CTL: [110, 100, 75] },
     fixings: ["Top fix only. The mounting rail and the packer depend on the fixing detail."],
-    unknown: ["Which mounting rail and packer go with each substrate is not in the quote yet.", "Solid CSL fins at a free end are not generated."],
+    unknown: ["Labour is a placeholder at the Finline per-fin rates.", "Wet timber (TASG on the coach screws) is not a separate choice."],
   }),
   vetro: build({
     manual: "NZBAL-C13.1",

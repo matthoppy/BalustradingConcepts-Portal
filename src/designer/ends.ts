@@ -504,6 +504,8 @@ export function railBuildingClearanceMm(input: DesignInput, system: SystemDef): 
 
 export function wallPlateCode(capProfile: string): string {
   if (capProfile === "VRR" || capProfile === "VRT") return "VRWT";
-  if (capProfile === "CRT" || capProfile === "CRR") return "CCL";
+  // Unex NZBAL-E13.0 p17: CWT is the CRT wallplate. CCL is the fin cap.
+  if (capProfile === "CRT") return "CWT";
+  if (capProfile === "CRR") return "CCL";
   return "PRWT";
 }

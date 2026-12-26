@@ -9,7 +9,7 @@ Barrier height is the vertical distance from finished floor, or from the pitch l
 | Style | Rule | Starting value |
 | --- | --- | --- |
 | Finline fin, face fix | height + addition | +173 mm |
-| Topline fin | height − drop | 8 mm |
+| Topline fin | height − drop | 38 mm (Unex VD.74.15T; V6 used 8) |
 | Avon glass | depends on the top rail | PRR −86, VRE −105, VRR −119 |
 | Panorama glass | height + addition | +93 mm |
 | Spectra glass | height − drop | 196 mm |

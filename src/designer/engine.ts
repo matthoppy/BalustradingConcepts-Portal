@@ -213,6 +213,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     gap: input.gapMm,
     pla: input.plaMm || 0,
     postLength: postCutMm(input, system),
+    // Post below the deck surface on a face fix: decking plus joist, or longer for the bolt pattern.
+    faceDown: input.fixing === "face" ? faceDropMm(input.deckingMm ?? system.parameters.deckingMm ?? 20, input.joistMm ?? system.parameters.joistMm ?? 190, system).down : 0,
     fixing: input.fixing,
     substrate: input.substrate || "",
     postProfile: input.postProfile,

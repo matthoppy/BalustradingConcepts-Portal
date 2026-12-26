@@ -24,6 +24,8 @@ export interface CutRow {
   lastHoleMm?: number;
   holeCount?: number;
   note: string;
+  /** Pieces per run, when the quote has more than one. */
+  runs?: Map<number, number>;
 }
 
 export interface CutGroup {
@@ -64,11 +66,23 @@ function markFor(index: number): string {
 }
 
 /** Aluminium cuts grouped by profile, identical cuts merged, lettered longest first. */
-export function cutGroups(lines: BomLine[]): CutGroup[] {
+export function cutGroups(lines: BomLine[], runOf?: Map<BomLine, number>): CutGroup[] {
   const groups = new Map<string, CutGroup>();
+  // The same section can do two jobs in one quote (ARN is mouth down under balusters, mouth up under glass).
+  const jobs = new Map<string, Set<string>>();
   for (const line of lines) {
     if (line.category !== "aluminium" || !line.lengthMm || line.qty <= 0) continue;
-    const { name, note } = splitDescription(line.description);
+    const names = jobs.get(line.code) ?? new Set<string>();
+    names.add(splitDescription(line.description).name);
+    jobs.set(line.code, names);
+  }
+  for (const line of lines) {
+    if (line.category !== "aluminium" || !line.lengthMm || line.qty <= 0) continue;
+    const split = splitDescription(line.description);
+    const mixed = jobs.get(line.code)!.size > 1 && line.code === "ARN";
+    const name = mixed ? "Lower rail" : split.name;
+    const note = mixed ? [split.name.replace(/^Lower rail, /, "").replace(/^m/, "M"), split.note].filter(Boolean).join(" · ") : split.note;
+    const run = runOf?.get(line);
     const group = groups.get(line.code) ?? { code: line.code, name, rows: [] };
     const row: CutRow = {
       mark: "",
@@ -82,12 +96,15 @@ export function cutGroups(lines: BomLine[]): CutGroup[] {
       holeCount: line.balusterQty,
       firstHoleMm: line.holeSpacingMm != null ? line.firstCutMm : undefined,
       note,
+      ...(run != null ? { runs: new Map([[run, line.qty]]) } : {}),
     };
     const same = group.rows.find(
       (r) => r.lengthMm === row.lengthMm && r.leftDeg === row.leftDeg && r.rightDeg === row.rightDeg && r.holes === row.holes && r.note === row.note,
     );
-    if (same) same.qty += row.qty;
-    else group.rows.push(row);
+    if (same) {
+      same.qty += row.qty;
+      if (run != null) same.runs = new Map(same.runs).set(run, (same.runs?.get(run) ?? 0) + line.qty);
+    } else group.rows.push(row);
     groups.set(line.code, group);
   }
   for (const group of groups.values()) {
@@ -123,7 +140,9 @@ function capShape(w: number, h: number, ellipse: boolean): Shape {
     const d = `M0,${h} V${ry} A${w / 2},${ry} 0 0 1 ${w},${ry} V${h} H${w - foot} V${h - t} H${w - t} V${ry} A${w / 2 - t},${ry - t} 0 0 0 ${t},${ry} V${h - t} H${foot} V${h} Z`;
     return { w, h, d, extra: pipes.replace(/cy="5"/g, `cy="${h * 0.3}"`) };
   }
-  const d = `M0,0 H${w} V${h} H${w - foot} V${h - t} H${w - t} V${t} H${t} V${h - t} H${foot} V${h} H0 Z`;
+  // The Extreme caps are slightly domed (EX-BA.01 p7).
+  const dome = w >= 80 && h >= 44 ? 6 : 0;
+  const d = `M0,${dome} Q${w / 2},${-dome} ${w},${dome} V${h} H${w - foot} V${h - t} H${w - t} V${dome + t} Q${w / 2},${t - dome} ${t},${dome + t} V${h - t} H${foot} V${h} H0 Z`;
   return { w, h, d, extra: pipes };
 }
 
@@ -149,6 +168,24 @@ function postShape(w: number, h: number, pockets: number): Shape {
   return { w, h, d };
 }
 
+/** Extreme glazing post: a pocket in each side, glass running left to right, two webs up the middle (EX-BA.01 p5). */
+function recessPost(w: number, h: number, depth: number): Shape {
+  const t = 2.4;
+  const mouth = 19.6;
+  const a = (h - mouth) / 2;
+  const web = w / 2 - depth;
+  const side = (x: (v: number) => number) =>
+    `M${x(0)},0 H${x(w / 2)} V${t} H${x(t)} V${a - t} H${x(9)} V${a} H${x(0)} Z M${x(0)},${h} H${x(w / 2)} V${h - t} H${x(t)} V${h - a + t} H${x(9)} V${h - a} H${x(0)} Z M${x(depth)},${t} H${x(depth + Math.min(t, web))} V${h - t} H${x(depth)} Z`;
+  return { w, h, d: `${side((v) => v)} ${side((v) => w - v)}` };
+}
+
+/** Extreme inner top rail: glazing pocket facing down with a clip flange each side (EX-BA.01 p7). */
+function hatRail(w: number, h: number): Shape {
+  const t = 2.4;
+  const a = (w - 19.6) / 2 - t;
+  return { w, h, d: `M0,${h - 5} H${t} V${h - t} H${a} V0 H${w - a} V${h - t} H${w - t} V${h - 5} H${w} V${h} H${w - a - t} V${t} H${a + t} V${h} H0 Z` };
+}
+
 function shapeFor(code: string, name: string): Shape | null {
   const key = code.trim().toUpperCase().replace(/\s+(P|PU)$/, "").trim();
   const cap = CAP_SIZES[key];
@@ -167,6 +204,7 @@ function shapeFor(code: string, name: string): Shape | null {
     const m = 19.6;
     const a = (w - m) / 2;
     const t = 2.4;
+    if (/mouth down/i.test(name)) return { w, h, d: `M0,${h} H${a} V${h - t} H${t} V${t} H${w - t} V${h - t} H${w - a} V${h} H${w} V0 H0 Z` };
     return { w, h, d: `M0,0 H${a} V${t} H${t} V${h - t} H${w - t} V${t} H${w - a} V0 H${w} V${h} H0 Z` };
   }
   if (key === "DTS3") return { w: 19, h: 16, d: hollow(19, 16, 1.4) };
@@ -179,6 +217,12 @@ function shapeFor(code: string, name: string): Shape | null {
   if (key === "VPM2") return postShape(40, 50, 0);
   if (key === "APS" || key === "APS2") return postShape(50, 50, 1);
   if (key === "APE" || key === "APE2" || key === "API" || key === "API2") return postShape(60, 50, /API/.test(key) ? 2 : 1);
+  if (key === "HPH") return postShape(50, 70, 0);
+  if (key === "EPE") return postShape(60, 90, 0);
+  if (key === "HPU" || key === "HPU2") return recessPost(60, 70, 22);
+  if (key === "EPU" || key === "EPU2") return recessPost(60, 90, 22.3);
+  if (key === "HRZ") return hatRail(74, 28);
+  if (key === "ERZ") return hatRail(94, 28);
   if (key === "APQ2" || key === "APT") return postShape(50, 40, 1);
   return null;
 }
@@ -253,7 +297,7 @@ export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference:
     const rows = group.rows.map(r => `<tr>
       <td><b>${r.mark}</b></td><td class="mm">${r.lengthMm}</td><td class="qty">${r.qty}</td>
       <td>${angleWord(r.leftDeg)}</td><td>${angleWord(r.rightDeg)}</td>
-      <td class="detail">${missing.has(r.mark) ? "<b>HOLD · Check stock length</b><br>" : ""}${endDetail(r)}${esc(r.holes)}${r.holes && r.note ? "<br>" : ""}${esc(r.note) || (r.holes ? "" : "—")}</td>
+      <td class="detail">${missing.has(r.mark) ? "<b>HOLD · Check stock length</b><br>" : ""}${endDetail(r)}${esc(r.holes)}${r.holes && r.note ? "<br>" : ""}${esc(r.note) || (r.holes || r.runs ? "" : "—")}${r.runs ? `${r.holes || r.note ? "<br>" : ""}<b>${[...r.runs].map(([run, qty]) => `Run ${run}${r.runs!.size > 1 ? ` × ${qty}` : ""}`).join(" · ")}</b>` : ""}</td>
       <td><span class="tick"></span></td></tr>`).join("");
     return `<section class="cut-profile"><table class="work-cuts"><thead><tr><th colspan="7">
       <div class="profile-id">${sectionSvg(group.code,group.name)}

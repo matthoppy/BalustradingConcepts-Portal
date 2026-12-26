@@ -543,7 +543,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       message: `A wall end keeps the wall-bracket deduction on that top rail. The ${freeOverhang} mm end overhang and the ${system.parameters.railJointGapMm ?? 3} mm joint gap are not applied there, and First cut is omitted on that piece.`,
     });
   }
-  if (system.parameters.railEndOverhangMm != null) {
+  // A glass style has no baluster holes to place.
+  if (system.parameters.railEndOverhangMm != null && !(system.rules ?? []).some((rule) => rule.group === "glass")) {
     const width = system.parameters.balusterWidth;
     const pitch = system.parameters.punchedPitch;
     const maxClear = system.parameters.maxClearGap;
@@ -1086,7 +1087,7 @@ function emit(
   if (rule.width) line.widthMm = Math.round(evalNumber(rule.width, ctx, label));
   if (rule.height) line.heightMm = Math.round(evalNumber(rule.height, ctx, label));
   if (Number(ctx.railWorkshop) === 1 && (rule.holes ?? (rule.role === "topInner" || rule.role === "bottomRail"))) {
-    const wallTop = rule.role === "topInner" && Number(ctx.railWall) === 1;
+    const wallTop = (rule.role === "topInner" || rule.length === "railLength") && Number(ctx.railWall) === 1;
     if (wallTop) {
       line.wallEndCut = true;
       line.notes = [line.notes, "Wall end: this top-rail length still uses the wall-bracket deduction. The overhang and joint gap are not applied, and First cut is omitted."].filter(Boolean).join(" ");
@@ -1098,11 +1099,14 @@ function emit(
       const centred = Number(ctx.bottomRailCentres) ? 0 : Number(ctx.postAlong) / 2;
       const insetStart = ctx.holeInsetStart != null ? Number(ctx.holeInsetStart) : centred;
       const insetEnd = ctx.holeInsetEnd != null ? Number(ctx.holeInsetEnd) : centred;
-      const start = rule.role === "topInner" ? bottomStart + Number(ctx.railStartExt) + insetStart : bottomStart;
-      const end = rule.role === "topInner" ? bottomEnd + Number(ctx.railEndExt) + insetEnd : bottomEnd;
+      // An insert cut to the inner top rail's length is measured from the same ends as that rail.
+      const onTop = rule.role === "topInner" || rule.length === "railLength";
+      const start = onTop ? bottomStart + Number(ctx.railStartExt) + insetStart : bottomStart;
+      const end = onTop ? bottomEnd + Number(ctx.railEndExt) + insetEnd : bottomEnd;
       line.firstCutMm = Math.round(start);
       line.firstCutEndMm = Math.round(end);
-      line.holeSpacingMm = Math.round(Number(ctx.holeSpacing));
+      // Drilled holes keep the decimal, so the pitch does not creep over a long rail.
+      line.holeSpacingMm = ctx.punchedPitch == null ? Math.round(Number(ctx.holeSpacing) * 10) / 10 : Math.round(Number(ctx.holeSpacing));
       line.balusterQty = Math.round(Number(ctx.holeCount));
     }
   }
@@ -1124,6 +1128,7 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
       xMm: (bayWidth - line.widthMm) / 2,
       widthMm: line.widthMm,
       heightMm: line.heightMm,
+      ...(ctx.glassUpMm != null ? { upMm: Number(ctx.glassUpMm) } : {}),
     };
   }
   if (rule.draw === "punched" && line.qty > 0) {

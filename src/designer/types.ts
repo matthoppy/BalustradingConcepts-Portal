@@ -317,7 +317,8 @@ export interface BayDrawing {
   widthMm: number;
   pitchDeg: number;
   infill: InfillMark[];
-  glass?: { xMm: number; widthMm: number; heightMm: number };
+  /** upMm: glass foot above the underside of the bottom rail, when it sits down inside the rail. */
+  glass?: { xMm: number; widthMm: number; heightMm: number; upMm?: number };
   bottomRailMm?: number;
   postAtStart?: boolean;
   postAtEnd?: boolean;

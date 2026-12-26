@@ -60,14 +60,19 @@ describe("Extreme (Unex EX-BA.01)", () => {
     const b = run("extreme"); // 2 x 1200, HPH is 50 along the rail
     expect(len(b, "ext-arn")).toBe(1150);
     expect(2 * 1150 + 2 * 50).toBe(2400);
-    expect(len(b, "ext-dia")).toBe(1150);
+    // The DIA runs the length of the inner rail: 25 half post + 25 past it at the end, 25 less the 3 joint at the middle post.
+    expect(len(b, "ext-dia")).toBe(1150 + 75 + 22);
+    expect(len(b, "ext-dia")).toBe(len(b, "ext-hrz"));
     const n = b.drawing.sections[0]!.bays[0]!.infill.length;
     const gap = (1150 - n * 19) / (n + 1);
     expect(gap).toBeLessThanOrEqual(98);
     expect((1150 - (n - 1) * 19) / n).toBeGreaterThan(98); // one fewer would be too wide
     expect(qty(b, "DTH")).toBe(2 * n);
-    expect(line(b, "ext-arn")[0]).toMatchObject({ firstCutMm: Math.round(gap + 9.5), holeSpacingMm: Math.round(gap + 19), balusterQty: n });
-    expect(line(b, "ext-dia")[0]!.firstCutMm).toBe(line(b, "ext-arn")[0]!.firstCutMm);
+    expect(line(b, "ext-arn")[0]).toMatchObject({ firstCutMm: Math.round(gap + 9.5), holeSpacingMm: Math.round((gap + 19) * 10) / 10, balusterQty: n });
+    const [dia, arn] = [line(b, "ext-dia")[0]!, line(b, "ext-arn")[0]!];
+    // Its first hole lines up with the lower rail's, 75 further in. Holes and ends close on the piece.
+    expect(dia.firstCutMm).toBe(arn.firstCutMm! + 75);
+    for (const l of [dia, arn]) expect(Math.abs(l.firstCutMm! + (l.balusterQty! - 1) * l.holeSpacingMm! + l.firstCutEndMm! - l.lengthMm!)).toBeLessThanOrEqual(1);
     expect(line(b, "ext-hrz").every((l) => l.firstCutMm == null)).toBe(true);
     const marks = b.drawing.sections[0]!.bays[0]!.infill;
     expect(marks[0]!.xMm).toBeCloseTo(25 + gap + 9.5, 0);
@@ -144,5 +149,9 @@ describe("Extreme (Unex EX-BA.01)", () => {
   it("does not take an empty stored row as an edit", () => {
     const known = getSystem("extreme")!;
     expect(mergeStoredSystem({ ...known, parameterEdits: {} }, known).parameters).toEqual(known.parameters);
+  });
+
+  it("does not ask for baluster holes on the glass style", () => {
+    expect(run("extreme-glass").warnings.some((w) => w.code === "rail-holes")).toBe(false);
   });
 });

@@ -666,8 +666,8 @@ const extreme: SystemDef = {
   parameters: { ...EXTREME_PARAMS, balusterWidth: 19, maxClearGap: 98, balusterDrop: 28 },
   rules: [
     ...extremeCommon(750),
-    { id: "ext-arn", scope: "bay", group: "cut", code: "ARN", description: "Lower rail, mouth down", qty: "1", length: "bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "The clear gap between the posts, no gap at the ends (Unex p67). Drill 4.1, two holes a baluster." },
-    { id: "ext-dia", scope: "bay", group: "cut", code: "DIA", description: "Insert in the inner top rail, takes the balusters", qty: "1", length: "bay - bayPostDeduct", unit: "mm", holes: true, notes: "Slides into the inner rail between the posts. Grooved side to the balusters. Drill 4.1, two holes a baluster." },
+    { id: "ext-arn", scope: "bay", group: "cut", code: "ARN", description: "Lower rail, mouth down (2 x 4.1 holes a baluster, 10 apart across the rail)", qty: "1", length: "bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "The clear gap between the posts, no gap at the ends (Unex p67). Drill 4.1, two holes a baluster." },
+    { id: "ext-dia", scope: "bay", group: "cut", code: "DIA", description: "Insert in the inner top rail, takes the balusters (2 x 4.1 holes a baluster, 10 apart across the rail)", qty: "1", length: "railLength", unit: "mm", holes: true, notes: "Slides into the inner rail and runs the same length, joined over the centre of the post (Unex p46). Grooved side to the balusters. Drill 4.1, two holes a baluster." },
     { id: "ext-dth", scope: "bay", group: "cut", code: "DTH", description: "Baluster, 19 square", qty: "evenSlatCount(bottomRail, balusterWidth, maxClearGap)", length: "H - underspace - balusterDrop", unit: "mm", role: "infill", draw: "punched", notes: "Unex p46 and p49: BH = H - U - 72 (X1500) or H - U - 78 (X3000)." },
     { id: "ext-aia", scope: "run", group: "cut", code: "AIA", description: "Insert closing both recesses of the post, full height", qty: "2 * posts", length: "postLength + pla", unit: "mm", when: 'postProfile == "HPU2" || postProfile == "EPU2"', notes: "Unex SS.01.31 and SS.01.51 list AIA but give no length. Full height is assumed. Fit it before drilling for the lower rail connectors." },
     { id: "ext-bal-screw", scope: "run", pass: 2, group: "hardware", code: "FV6-19", description: "6G x 19 CSK, balusters to the rails", qty: "4 * infillCount", unit: "each", notes: "2 each end, one each side of the rail centreline." },
@@ -689,7 +689,7 @@ const extremeGlass: SystemDef = {
   decisionNotes: "Built from Unex Extreme Barriers EX-BA.01 (Matt's scans, 27 Dec 2026), styles 26.31 and 26.51. The height is overall, to the top of the rail. Glass goes 20 into each post and is 20 taller than the opening. 8 mm toughened at the least, 50 m/s at the most. Unex says to measure the glass once the frame is up. Still partial: labour is a placeholder at the Avon rates.",
   sharedBlocks: ["extreme"],
   defaults: { heightMm: 1100, gapMm: 0, fixing: "top", posts: 3, wallEnds: 0, plaMm: 0, capProfile: "HRT", postProfile: "HPU2", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
-  parameters: { ...EXTREME_PARAMS, glazingCover: 20, glassDrop: 10 },
+  parameters: { ...EXTREME_PARAMS, glazingCover: 20, glassDrop: 10, glassUpMm: 23 },
   rules: [
     ...extremeCommon(1000),
     { id: "exg-arn", scope: "bay", group: "cut", code: "ARN", description: "Lower rail, mouth up", qty: "1", length: "bay - bayPostDeduct", unit: "mm", role: "bottomRail", holes: false, exportAs: "bottomRail", notes: "The clear gap between the posts. Outdoors, drill a 5.5 drain hole at mid span." },

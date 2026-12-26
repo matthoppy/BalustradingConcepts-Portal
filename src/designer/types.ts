@@ -255,6 +255,8 @@ export interface SystemDef {
   };
   parameters: Record<string, number>;
   glassHeightByCap?: Record<string, number>;
+  /** Parameters staff changed on the systems page, kept over catalogue values. */
+  parameterEdits?: Record<string, number>;
   /**
    * How the public Unex sheets build this style. Numbers are the residential
    * barrier spans. Wind, fixing details, and crowd loadings can be tighter.

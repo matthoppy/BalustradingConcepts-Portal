@@ -101,6 +101,11 @@ describe("Vetro to Unex NZBAL-C12.0", () => {
     expect(qty(r, "APS", 990)).toBe(3); // H + TE - 12
     expect(qty(r, "AIA", 70)).toBe(4); // U - 18, two a panel
   });
+  it("warns on the DKG2 bracket height", () => {
+    const codes = (fixingSpec?: string) => design(getSystem("vetro")!, { ...input, fixingSpec } as any).warnings.map((w) => w.code);
+    expect(codes("vetro-dkg2-res")).toContain("vetro-dkg2-height");
+    expect(codes("vetro-timber-side")).not.toContain("vetro-dkg2-height");
+  });
   it("uses the stair glass support kit on a rake (p155)", () => {
     const flat = design(getSystem("vetro")!, input as any);
     expect(qty(flat, "AKS2")).toBe(4);

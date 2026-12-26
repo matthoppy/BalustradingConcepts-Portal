@@ -14,6 +14,11 @@ Barrier height is the vertical distance from finished floor, or from the pitch l
 | Panorama glass | height + addition | +93 mm |
 | Spectra glass | height − drop | 196 mm |
 | Siena glass | height − drop | 86 mm |
+| Extreme post (X1500 / X3000) | overall height − drop, on the base plate | 58 / 66 mm (Unex EX-BA.01 p46-50) |
+| Extreme baluster (X1500 / X3000) | overall height − bottom gap − drop | 72 / 78 mm |
+| Extreme 4 edge glass (X1500 / X3000) | overall height − bottom gap − drop | 54 / 60 mm, 20 into each post |
+
+Extreme heights are to the top of the rail, not the top of the post. Assumed, not from Unex: 25 mm end overhang as on the framed styles, labour at the Ascot and Avon rates, and a full-height AIA in a recess post under balusters.
 
 Finline's supplier figure is +164 mm. The +173 mm figure is the one that matched the stored job. Set `finAddFace` to 164 on the Finline system if Matt wants the supplier figure.
 

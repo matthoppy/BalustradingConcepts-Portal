@@ -49,7 +49,7 @@ function holesText(line: BomLine): string {
   if (line.firstCutEndMm != null) parts.push("Last centre " + line.firstCutEndMm + " from RIGHT");
   if (line.holeSpacingMm != null || line.balusterQty != null) {
     const punched = /\bpunched\b/i.test(line.description) || /\sP(U)?$/.test(line.code);
-    const qty = line.balusterQty != null ? line.balusterQty + " holes" : "Holes";
+    const qty = line.balusterQty != null ? line.balusterQty + (/holes a baluster/.test(line.description) ? " balusters" : " holes") : "Holes";
     parts.push((punched ? "Pre-punched · " : "") + qty + (line.holeSpacingMm != null ? " at " + line.holeSpacingMm + " c/c" : ""));
   }
   return parts.join(" · ");
@@ -101,7 +101,15 @@ export function cutGroups(lines: BomLine[], runOf?: Map<BomLine, number>): CutGr
     const same = group.rows.find(
       (r) => r.lengthMm === row.lengthMm && r.leftDeg === row.leftDeg && r.rightDeg === row.rightDeg && r.holes === row.holes && r.note === row.note,
     );
-    if (same) {
+    // Turned end for end it is the same piece: one mark, not two.
+    const turned = same ? undefined : group.rows.find(
+      (r) => r.lengthMm === row.lengthMm && !r.leftDeg && !r.rightDeg && !row.leftDeg && !row.rightDeg && r.note === row.note && r.holeCount === row.holeCount
+        && r.firstHoleMm != null && r.firstHoleMm === row.lastHoleMm && r.lastHoleMm === row.firstHoleMm && r.holes.replace(/\d+ from (LEFT|RIGHT)/g, "") === row.holes.replace(/\d+ from (LEFT|RIGHT)/g, ""),
+    );
+    if (turned) {
+      turned.qty += row.qty;
+      if (run != null) turned.runs = new Map(turned.runs).set(run, (turned.runs?.get(run) ?? 0) + line.qty);
+    } else if (same) {
       same.qty += row.qty;
       if (run != null) same.runs = new Map(same.runs).set(run, (same.runs?.get(run) ?? 0) + line.qty);
     } else group.rows.push(row);

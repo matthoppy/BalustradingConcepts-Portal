@@ -5,6 +5,7 @@ import { extremeSpan } from "../src/designer/extreme";
 import { applyStyleDefaults, postsFor, styleShape } from "../src/designer/form";
 import type { DesignInput, DesignResult } from "../src/designer/types";
 import { mergeStoredSystem } from "../src/http/calc";
+import { cutGroups } from "../src/http/cutlist";
 
 const run = (code: string, extra: Partial<DesignInput> = {}): DesignResult => {
   const system = getSystem(code)!;
@@ -153,5 +154,15 @@ describe("Extreme (Unex EX-BA.01)", () => {
 
   it("does not ask for baluster holes on the glass style", () => {
     expect(run("extreme-glass").warnings.some((w) => w.code === "rail-holes")).toBe(false);
+  });
+
+  it("lists mirrored inserts as one mark, and says which way up each lower rail goes", () => {
+    const lines = [...run("extreme").lines, ...run("extreme-glass").lines];
+    const groups = cutGroups(lines);
+    const dia = groups.find((g) => g.code === "DIA")!;
+    expect(dia.rows.map((r) => r.qty)).toEqual([2]);
+    const arn = groups.find((g) => g.code === "ARN")!;
+    expect(arn.rows.map((r) => r.note.split(" · ")[0]).sort()).toEqual(["Mouth down", "Mouth up"]);
+    expect(arn.rows.reduce((sum, r) => sum + r.qty, 0)).toBe(4);
   });
 });

@@ -154,3 +154,23 @@ describe("Topline to Unex NZBAL-E13.0", () => {
     expect(qty(r, "CCL")).toBe(0);
   });
 });
+
+import { mergeStoredSystem } from "../src/http/calc";
+import { SEEDED_PARAMETERS } from "../src/http/seed-params";
+describe("stored systems rows", () => {
+  it("a seeded row does not hide catalogue changes, a real edit is kept", () => {
+    const vetro = getSystem("vetro")!;
+    const seededVetro = { ...vetro, completeness: "partial", parameters: { ...SEEDED_PARAMETERS.vetro!.parameters } } as any;
+    const merged = mergeStoredSystem(seededVetro, vetro);
+    expect(merged.parameters.underspace).toBe(88); // VD.35.00, not the seeded 68
+    expect(merged.completeness).toBe(vetro.completeness);
+    const ascot = getSystem("ascot")!;
+    const editedAscot = { ...ascot, parameters: { ...SEEDED_PARAMETERS.ascot!.parameters, capDeduct: 30 } } as any;
+    expect(mergeStoredSystem(editedAscot, ascot).parameters.capDeduct).toBe(30);
+    const topline = getSystem("topline")!;
+    expect(mergeStoredSystem({ ...topline, parameters: { ...SEEDED_PARAMETERS.topline!.parameters } } as any, topline).parameters.finDrop).toBe(38);
+    // Saved from the systems page: only parameterEdits count.
+    expect(mergeStoredSystem({ ...topline, parameters: { finDrop: 8 }, parameterEdits: {} } as any, topline).parameters.finDrop).toBe(38);
+    expect(mergeStoredSystem({ ...topline, parameters: { finDrop: 8 }, parameterEdits: { finDrop: 30 } } as any, topline).parameters.finDrop).toBe(30);
+  });
+});

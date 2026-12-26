@@ -1671,12 +1671,22 @@ app.post("/app/systems/:code", async (c) => {
   const code = c.req.param("code");
   const system = await loadSystem(c.env.DB, code);
   const body = await formOf(c);
+  const catalogue = workshopSystem(code);
+  const edits: Record<string, number> = { ...(system.parameterEdits ?? {}) };
   for (const [key, value] of Object.entries(body)) {
-    if (key.startsWith("p_") && key.slice(2) in system.parameters) system.parameters[key.slice(2)] = Number(value);
+    if (key.startsWith("p_") && key.slice(2) in system.parameters) {
+      const name = key.slice(2);
+      const num = Number(value);
+      system.parameters[name] = num;
+      // Keep only what differs from the catalogue, so later catalogue changes still show.
+      if (catalogue && catalogue.parameters[name] === num) delete edits[name];
+      else edits[name] = num;
+    }
     if (key.startsWith("g_") && system.glassHeightByCap && key.slice(2) in system.glassHeightByCap) {
       system.glassHeightByCap[key.slice(2)] = Number(value);
     }
   }
+  system.parameterEdits = edits;
   await run(
     c.env.DB,
     "UPDATE systems SET definition_json = ?, name = ?, summary = ?, decision_notes = ?, active = ?, completeness = ? WHERE code = ?",

@@ -89,7 +89,16 @@ describe("Vetro to Unex NZBAL-C12.0", () => {
     const r = design(getSystem("vetro")!, input as any);
     expect(qty(r, "ACPR")).toBe(3);
     expect(qty(r, "AKS2")).toBe(4);
-    expect(qty(r, "SRG40")).toBeCloseTo(2 * 2 * (1000 - 68) / 1000, 2);
-    expect(qty(r, "TASV60C")).toBe(1); // 3.73 m of edge
+    expect(qty(r, "SRG40")).toBeCloseTo(2 * 2 * 912 / 1000, 2);
+    expect(qty(r, "TASV60C")).toBe(1); // 3.65 m of edge
+  });
+  it("cuts to VD.35.00", () => {
+    const r = design(getSystem("vetro")!, { ...input, fixing: "top", substrate: "concrete" } as any);
+    const glass = r.lines.find((l) => l.group === "glass");
+    expect(glass?.heightMm).toBe(912); // H - U
+    // Second way: 1200 centres, less a 50 APS, plus 16 into each recess, less 2 clearance.
+    expect(glass?.widthMm).toBe(1200 - 50 + 2 * 16 - 2);
+    expect(qty(r, "APS", 990)).toBe(3); // H + TE - 12
+    expect(qty(r, "AIA", 70)).toBe(4); // U - 18, two a panel
   });
 });

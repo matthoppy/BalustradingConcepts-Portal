@@ -212,8 +212,7 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
     infill: "Glass in the post recesses. No top rail.",
     fixings: ["Top fix and side fix. Face fix on a double joist uses a base plate; other face fix does not."],
     unknown: [
-      "Glass size is still bay − 44 by H − 68 from the earlier V6 figures. The vertical dimensions page is not loaded.",
-      "The VRE side rail version (AS.35.08S, LBWN8 brackets) is not generated.",
+      "The VRE side rail (AS.35.08S, LBWN8) and LRR side rail (AS.35.14S, LRWN8) versions are not generated.",
     ],
   }),
   panorama: build({

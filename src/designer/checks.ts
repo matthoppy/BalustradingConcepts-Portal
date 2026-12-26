@@ -270,11 +270,11 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
   }
 
   if (system.code === "vetro" && (input.fixingSpec === "vetro-dkg2" || input.fixingSpec === "vetro-dkg2-res")) {
-    // Matt (27 Dec 2026), on Unex FS.1S.07.05: the top of the DKG2 bracket sits no more than 300 above FFL.
+    // Matt (27 Dec 2026), on Unex FS.1S.07.05: the top of the DKG2 bracket sits no more than 300 below FFL.
     warnings.push({
       severity: "warning",
       code: "vetro-dkg2-height",
-      message: "DKG2 bracket: the top of the bracket must be no more than 300 mm above FFL.",
+      message: "DKG2 bracket: the top of the bracket must be no more than 300 mm below FFL.",
     });
   }
 

@@ -36,4 +36,19 @@ describe("stored systems rows", () => {
     expect(mergeStoredSystem(seeded("vetro", { parameterEdits: {} }), known).parameters.underspace).toBe(88);
     expect(mergeStoredSystem(seeded("vetro", { parameterEdits: { underspace: 80 } }), known).parameters.underspace).toBe(80);
   });
+
+  it("side fixed, the AIA runs down to the blank at the post foot", () => {
+    // 20 decking + 190 joist below the deck. The glass must sit at the same level either way.
+    for (const code of ["spectra", "vetro"]) {
+      const known = getSystem(code)!;
+      const cut = (fixing: "top" | "face", id: string) =>
+        design(known, { ...known.defaults, fixing, heightMm: 1000, posts: 3, deckingMm: 20, joistMm: 190, sections: [{ lengthMm: 2400 }] } as unknown as DesignInput).lines.find((line) => line.ruleId === `${code}-${id}`)!.lengthMm!;
+      expect(cut("top", "aia")).toBe(70);
+      expect(cut("face", "aia")).toBe(292); // 88 - 6 + 210
+      // AIA top above the deck: 12 plate + 70, and 292 - 210.
+      expect(12 + cut("top", "aia")).toBe(cut("face", "aia") - 210);
+      // Both posts finish at the same height: 12 on the plate, 210 down the side.
+      expect(cut("face", "post") - 210).toBe(cut("top", "post") + 12);
+    }
+  });
 });

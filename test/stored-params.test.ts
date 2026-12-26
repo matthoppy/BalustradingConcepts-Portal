@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getSystem } from "../src/designer/catalogue";
+import { applyStyleDefaults } from "../src/designer/form";
 import { design } from "../src/designer/engine";
 import type { DesignInput, SystemDef } from "../src/designer/types";
 import { mergeStoredSystem } from "../src/http/calc";
@@ -50,5 +51,15 @@ describe("stored systems rows", () => {
       // Both posts finish at the same height: 12 on the plate, 210 down the side.
       expect(cut("face", "post") - 210).toBe(cut("top", "post") + 12);
     }
+  });
+
+  it("changing style in the form takes the new style's gap, and keeps a typed one", () => {
+    const ascot = getSystem("ascot")!;
+    const vetro = getSystem("vetro")!;
+    // The form posts every field, so Ascot's 68 arrives with the change to Vetro.
+    const posted = { ...ascot.defaults, underspaceMm: 68, deckingMm: 20, joistMm: 190, posts: 3, sections: [{ lengthMm: 2400 }] } as unknown as DesignInput;
+    const glass = (input: DesignInput) => design(vetro, input).lines.find((line) => line.group === "glass")!.heightMm;
+    expect(glass({ ...applyStyleDefaults(posted, vetro, ascot), heightMm: 1000 })).toBe(912);
+    expect(glass({ ...applyStyleDefaults({ ...posted, underspaceMm: 80 }, vetro, ascot), heightMm: 1000 })).toBe(920);
   });
 });

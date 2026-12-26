@@ -1,5 +1,6 @@
 import { optimiseCuts } from "../cutting";
 import { getSystem } from "../designer/catalogue";
+import { SEEDED_PARAMETERS } from "./seed-params";
 import { design } from "../designer/engine";
 import { parseSteps } from "../designer/stairs";
 import type { DesignInput, DesignResult, SectionInput, SurfaceInput, SystemDef } from "../designer/types";
@@ -47,21 +48,34 @@ export async function loadSettings(db: D1Database): Promise<SettingsRow> {
 /**
  * Saved rows keep parameter edits. The rules come from the catalogue, so a
  * style saved before a formula change still calculates with the current rules.
+ * Only real edits are kept: a row saved from the systems page lists them in
+ * parameterEdits; an older row counts a value as edited only where it differs
+ * from what migration 0003 seeded. Otherwise a catalogue change (for example a
+ * Unex figure) would stay hidden behind the seeded copy.
  */
 export function mergeStoredSystem(stored: SystemDef, known: SystemDef): SystemDef {
   const merged: SystemDef = {
     ...known,
     active: stored.active,
-    completeness: stored.completeness || known.completeness,
     parameters: { ...known.parameters },
     glassHeightByCap: known.glassHeightByCap ? { ...known.glassHeightByCap } : undefined,
   };
-  for (const [key, value] of Object.entries(stored.parameters ?? {})) {
-    if (key in merged.parameters && typeof value === "number" && Number.isFinite(value)) merged.parameters[key] = value;
+  const seed = SEEDED_PARAMETERS[known.code];
+  const edits = stored.parameterEdits;
+  const editedParam = (key: string, value: number) =>
+    edits ? key in edits : !(seed && seed.parameters[key] === value);
+  const applied: Record<string, number> = {};
+  for (const [key, value] of Object.entries(edits ? edits : (stored.parameters ?? {}))) {
+    if (key in merged.parameters && typeof value === "number" && Number.isFinite(value) && editedParam(key, value)) {
+      merged.parameters[key] = value;
+      applied[key] = value;
+    }
   }
+  merged.parameterEdits = applied;
   if (merged.glassHeightByCap && stored.glassHeightByCap) {
     for (const [key, value] of Object.entries(stored.glassHeightByCap)) {
-      if (key in merged.glassHeightByCap && typeof value === "number" && Number.isFinite(value)) merged.glassHeightByCap[key] = value;
+      const seeded = seed?.glassHeightByCap?.[key] === value;
+      if (key in merged.glassHeightByCap && typeof value === "number" && Number.isFinite(value) && !seeded) merged.glassHeightByCap[key] = value;
     }
   }
   return merged;

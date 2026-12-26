@@ -122,7 +122,7 @@ export function designerView(opts: {
         ${shape.posts ? box("Decking (mm)", `<input name="decking" value="${input.deckingMm ?? system.parameters.deckingMm ?? 20}" inputmode="decimal" ${lock}>`, "Face (side) fix only. Added to the joist for the post below FFL.") : ""}
         ${shape.posts ? box("Joist (mm)", `<input name="joist" value="${input.joistMm ?? system.parameters.joistMm ?? 190}" inputmode="decimal" ${lock}>`, "Face (side) fix only. 20 mm decking plus 190 mm joist is 210 mm below FFL.") : ""}
         ${shape.posts ? box("Plate clearance past the edge (mm)", `<input name="plate_clearance" value="${input.plateClearanceMm ?? 0}" inputmode="decimal" ${lock}>`, "Used when an end is the stringer or deck edge. 0 keeps the base plate flush with the end. The post centre sits back by half the plate.") : ""}
-        ${box("Bottom rail gap (mm)", `<input name="underspace" value="${input.underspaceMm ?? system.parameters.underspace ?? 68}" inputmode="decimal" ${lock}>`, "Vertical gap from the fixing surface up to the bottom rail. The deck default is 68. This is not the height of the stringer.")}
+        ${box("Bottom rail gap (mm)", `<input name="underspace" value="${input.underspaceMm ?? system.parameters.underspace ?? 68}" inputmode="decimal" ${lock}>`, `Vertical gap from the fixing surface up to the bottom rail or the glass. The default for this style is ${system.parameters.underspace ?? 68}. This is not the height of the stringer.`)}
       </section>
       <details class="card">
         <summary>Advanced</summary>

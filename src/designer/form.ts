@@ -101,6 +101,12 @@ export function applyStyleDefaults(input: DesignInput, system: SystemDef, previo
     glassThicknessMm: same(input.glassThicknessMm, previous.defaults.glassThicknessMm, system.defaults.glassThicknessMm),
     finishGroup: same(input.finishGroup, previous.defaults.finishGroup, system.defaults.finishGroup),
   };
+  // The form posts these even when they were only showing the old style's default.
+  // Cleared, the new style uses its own: 88 under the glass styles, not Ascot's 68.
+  const shown = (key: string, fallback: number) => previous.parameters?.[key] ?? fallback;
+  if (next.underspaceMm === shown("underspace", 68)) delete next.underspaceMm;
+  if (next.deckingMm === shown("deckingMm", 20)) delete next.deckingMm;
+  if (next.joistMm === shown("joistMm", 190)) delete next.joistMm;
   const shape = styleShape(system);
   if (!shape.fixings.includes(next.fixing)) next.fixing = system.defaults.fixing;
   if (!shape.glass) {

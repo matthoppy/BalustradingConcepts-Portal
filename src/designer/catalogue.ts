@@ -461,6 +461,73 @@ const vetro: SystemDef = {
   ],
 };
 
+/** Panorama lengths and glass that can't be cut yet print HOLD: at a corner, or where Unex has no height for it. */
+function holdWhen(rule: Rule, hold: string, why: string): Rule[] {
+  const and = (extra: string) => (rule.when ? `(${rule.when}) && ${extra}` : extra);
+  return [
+    { ...rule, ownName: true, when: and(`${hold} == 0`) },
+    { ...rule, ownName: true, id: `${rule.id}-hold`, when: and(`${hold} > 0`), description: `${rule.description} (HOLD, DON'T CUT: ${why})` },
+  ];
+}
+
+const PAN_TIMBER = 'substrate == "timber" || substrate == "single_joist" || substrate == "double_joist" || substrate == "triple_joist"';
+const PAN_CONCRETE = 'substrate == "concrete" || substrate == "masonry"';
+
+function panoramaRules(): Rule[] {
+  const each = (id: string, code: string, description: string, qty: string, when?: string, notes?: string, pass?: 2): Rule => ({ id: `pan-${id}`, scope: "run", group: "hardware", code, description, qty, unit: "each", when, notes, ...(pass ? { pass } : {}) });
+  const clamp = (size: number, when: string): Rule[] => (["C", "D"] as const).map((type) => ({
+    id: `pan-clamp-${size}${type.toLowerCase()}`, scope: "bay", group: "hardware", code: `AGS-${size}-020${type}`,
+    description: `Glass clamp set, ${type === "C" ? "one centre fixing" : "two fixings"}`, qty: "clampCount", unit: "each",
+    when: `${when} && ${type === "D" ? `(${PAN_TIMBER})` : `!(${PAN_TIMBER})`}`, exportAs: "clamps",
+    notes: "Unex guide 3.3: first and last clamp 200 from the ends of the pane, the rest even. Unex pp90-93: D sets on timber, C sets on concrete and steel.",
+  }));
+  // Seals run in the channel, and again in a top rail. Priced by the 25 m roll.
+  const roll = (code: string, description: string, when: string): Rule => each(code.toLowerCase(), code, `${description}, 25 m roll`, "ceil(L * (railTop ? 2 : 1) / 25000)", when, "Unex AS.61 and guide 5.3. The wedge goes on the deck side.");
+  return [
+    ...holdWhen({ id: "pan-back", scope: "section", group: "cut", code: "ABS150-13R", description: "Back channel, pre-drilled", qty: "1", length: "sectionLength", unit: "mm", notes: "Unex guide 2.1: place the cuts so the clamps land on the drilled holes, or drill new ones at the clamp centres." }, "cornerEnds", "corner end"),
+    ...holdWhen({ id: "pan-cover", scope: "section", group: "cut", code: "AVS150-13", description: "Front cover", qty: "1", length: "sectionLength", unit: "mm", notes: "Unex p152: AVS150-13 is the front, ABS150-13R the back." }, "cornerEnds", "corner end"),
+    ...holdWhen({ id: "pan-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: "sectionLength", when: "railTop == 1", unit: "mm", role: "cap", notes: "Unex guide 1.6: keep its joins away from joins in the inner rail." }, "cornerEnds", "corner end"),
+    ...holdWhen({ id: "pan-pzt", scope: "section", group: "cut", code: "PZT", description: "Inner top rail, siliconed to the glass", qty: "1", length: "sectionLength", when: "railTop == 1", unit: "mm" }, "cornerEnds", "corner end"),
+    ...holdWhen({ id: "pan-side", scope: "section", group: "cut", code: "VRE", description: "Side rail", qty: "1", length: "sectionLength", when: "railSide == 1", unit: "mm" }, "cornerEnds", "corner end"),
+    ...holdWhen({ id: "pan-side-drh", scope: "section", group: "cut", code: "DRH", description: "Inner side rail", qty: "1", length: "sectionLength", when: "railSide == 1", unit: "mm" }, "cornerEnds", "corner end"),
+    ...holdWhen({ id: "pan-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, into the channel", qty: "1", width: "bay - glassWidthDeduct", height: "H + glassInChannel - channelUp - railTopDrop", unit: "pane", draw: "glass", notes: "Unex VD.61.00 and VD.61.08T: H + 98 with no rail, H + 98 - 12 under a VRE top rail." }, "glassHold", "see the notes"),
+    ...clamp(12, "glassT < 13"),
+    ...clamp(13, "glassT >= 13 && glassT < 14"),
+    ...clamp(14, "glassT >= 14 && glassT < 14.8"),
+    ...clamp(15, "glassT >= 14.8 && glassT < 15.8"),
+    ...clamp(16, "glassT >= 15.8"),
+    each("screw", "FCP8-165", "M8 x 165 S/S coach screw kit, clamps to the edge joist", "2 * sumClamps", PAN_TIMBER, "Unex p90 and p91: 2 a clamp, 60 below the top of the channel. Edge joist 90 minimum dry with 86 of thread in, 135 minimum wet with 100 of thread in and Sika Supergrip 2 hour. M8 rod right through is the other way.", 2),
+    each("stud", "FE12-150", "M12 x 150 S/S stud, clamps to the slab", "sumClamps", PAN_CONCRETE, "Unex p92: 1 a clamp, 110 into the concrete, 60 below the top, slab 130 minimum. Sticks out 24 at most. Longer if there is anything between the channel and the concrete.", 2),
+    each("stud-nut", "FN12", "M12 nut", "sumClamps", PAN_CONCRETE, undefined, 2),
+    each("epoxy", "TEC5", "Chemset: Epcon G5 Xtrem 600 ml epoxy cartridge, M12 studs", "ceil(sumClamps / 27)", PAN_CONCRETE, "Unex p92 names Epcon C6 Plus (TEC2), which is not in the price list. 27 studs a cartridge is the Extreme manual's figure for M12 x 150.", 2),
+    each("nozzle", "TEN2", "Chemset mixing nozzle", "2 * ceil(sumClamps / 27)", PAN_CONCRETE, undefined, 2),
+    each("bolt", "FB12-40", "M12 x 40 S/S bolt, clamps to the steel", "sumClamps", 'substrate == "steel"', "Unex p93: 1 a clamp, 60 minimum below the top of a PFC at least 150 deep.", 2),
+    each("bolt-nut", "FN12N", "M12 nyloc nut", "sumClamps", 'substrate == "steel"', undefined, 2),
+    each("tape", "TSS90", "Separation tape 90 mm, channel to steel", "ceil(L / 25000)", 'substrate == "steel"', "Unex p93. A 25 m roll is assumed."),
+    each("washer", "FW12-24", "M12 S/S washer", 'sumClamps * (substrate == "steel" ? 2 : 1)', `${PAN_CONCRETE} || substrate == "steel"`, undefined, 2),
+    each("washer-p", "FWP12-24G", "M12 polymer washer", "sumClamps", `${PAN_CONCRETE} || substrate == "steel"`, "Unex p92 and p93: under the S/S washer on the clamp.", 2),
+    each("packer", "PK050-120BSV", "Spacer behind the channel", `sumClamps * ((${PAN_TIMBER}) ? 2 : 1)`, `(${PAN_TIMBER} && substrate != "triple_joist") || ${PAN_CONCRETE}`, "Unex p90: 2 a clamp on dry timber. P92 draws one behind the channel on concrete.", 2),
+    roll("SRG40-25", "Retained gasket, 12 mm glass", "glassT < 13"),
+    roll("SRG30-25", "Retained gasket, 13.52 and 14.28 mm glass", "glassT >= 13 && glassT < 14.8"),
+    roll("SRG20-25", "Retained gasket, 15 and 16.28 mm glass", "glassT >= 14.8"),
+    roll("SWE35-25", "Wedge, 12 mm glass", "glassT < 13"),
+    roll("SWE30-25", "Wedge, 13.52 mm glass", "glassT >= 13 && glassT < 14"),
+    roll("SWE25-25", "Wedge, 14.28 and 15 mm glass", "glassT >= 14 && glassT < 15.8"),
+    roll("SWE20-25", "Wedge, 16.28 mm glass", "glassT >= 15.8"),
+    { id: "pan-sbc", scope: "bay", group: "hardware", code: "SBC", description: "Setting block in the top rail, 500 centres", qty: "ceil(bay / 500) + 1", when: "railTop == 1", unit: "each", notes: "Unex AS.61.08T." },
+    { id: "pan-lbwg", scope: "bay", group: "hardware", code: "LBWG.PF", description: "Side rail bracket, 150 in from each end of the pane", qty: "2", when: "railSide == 1", unit: "each", notes: "Unex guide 5.2: at least 2 a pane." },
+    { id: "pan-lbwg-screw", scope: "bay", group: "hardware", code: "SCREW-10G-CSK-25", description: "Screw, bracket to inner side rail (drill 4.1)", qty: "4", when: "railSide == 1", unit: "each", notes: "Unex AS.61.08S: 2 a bracket." },
+    { id: "pan-rivet", scope: "section", group: "hardware", code: "FS4-4", description: "Rivet, inner rail to rail (pair 150 from each end, 1000 max between)", qty: "2 * (1 + max(1, ceil((sectionLength - 300) / 1000)))", when: "railTop == 1 || railSide == 1", unit: "each", notes: "Unex AS.61: drill 3.3." },
+    { id: "pan-cover-screw", scope: "section", group: "hardware", code: "FTH10-19", description: "Self drilling screw, front cover, 1000 centres between clamps", qty: "ceil(sectionLength / 1000) + 1", unit: "each", notes: "Unex guide 5.1." },
+    { id: "pan-joiner", scope: "section", group: "hardware", code: "AIVS3-02", description: "Front cover joiner", qty: "ceil(sectionLength / 6000) - 1", when: "sectionLength > 6000", unit: "each", notes: "Unex guide 5.1 calls it AVIS-02." },
+    each("end", "ACS-13", "Channel end cap", "endCaps", "endCaps > 0", "Unex guide 5.4: every free end."),
+    each("end-screw", "FV8-19", "Screw, end cap", "2 * endCaps", "endCaps > 0", "Unex guide 5.4: 2 an end cap."),
+    each("silicone", "TASV60C", "Structural silicone (Bostik V60), glass joints and top rail bead", "ceil((glassJoints * H + (railTop ? L : 0)) / 1000 / 4)", "glassJoints > 0 || railTop == 1", "Unex guide 4.2 and 5.2. About 4 m a cartridge is our estimate."),
+    { id: "pan-fab", scope: "run", group: "labour", code: "FAB", description: "Fabrication", qty: "20 * panelCount", unit: "min", notes: "Placeholder until Matt gives a time." },
+    { id: "pan-install", scope: "run", pass: 2, group: "labour", code: "INSTALL", description: "Installation, channel, clamps and glass", qty: "10 * sumClamps + 20 * panelCount", unit: "min", notes: "Placeholder until Matt gives a time." },
+  ];
+}
+
 const panorama: SystemDef = {
   code: "panorama",
   name: "Panorama",
@@ -469,16 +536,19 @@ const panorama: SystemDef = {
   completeness: "partial",
   postless: true,
   usesGlass: true,
-  summary: "Postless channel. Glass drops into the side-fixed channel.",
-  decisionNotes: "Glass height defaults to the V6 figure H + 93. The supplier sheet is H + 98. Channel AZS and cover are the full segment length. Glass width is the segment length − 10.",
+  summary: "Frameless glass clamped in a side fixed channel (Unex AZS3). No posts. With no rail, or a top rail or side rail on the glass.",
+  decisionNotes: "Built from Unex NZBAL-D13.0 (Matt's photos, 27 Dec 2026). The height is overall, above the deck. Glass is H + 98 with no rail (VD.61.00) and H + 86 under a VRE top rail (VD.61.08T), replacing the V6 H + 93. Clamps go 200 in from each end of a pane, then even, inside the Unex centres for the height and wind. Panes have a 6 mm silicone joint. Still partial: corners, slopes, the side rail glass height and ART and PRR heights are on HOLD, and the workshop and install minutes are placeholders.",
   sharedBlocks: [],
-  defaults: { heightMm: 1000, gapMm: 0, fixing: "face", posts: 0, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "", glassCode: "12CLTGH", glassThicknessMm: 12, substrate: "concrete", finishGroup: "PC1" },
-  parameters: { ...POST_PARAMS, glassWidthDeduct: 10, glassHeightDrop: -93 },
-  rules: [
-    { id: "pan-azs", scope: "section", group: "cut", code: "AZS", description: "Face-fix channel", qty: "1", length: "sectionLength", unit: "mm" },
-    { id: "pan-cover", scope: "section", group: "cut", code: "AVS150-13", description: "Front cover", qty: "1", length: "sectionLength", unit: "mm" },
-    { id: "pan-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, into the channel", qty: "1", width: "bay - glassWidthDeduct", height: "H - glassHeightDrop", unit: "pane", draw: "glass" },
-  ],
+  defaults: { heightMm: 1000, gapMm: 0, fixing: "face", posts: 0, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "", glassCode: "013.52  SEN TGH LAM", glassThicknessMm: 13.52, substrate: "concrete", finishGroup: "PC1" },
+  parameters: {
+    ...POST_PARAMS,
+    underspace: 0,
+    /** 3 off each side of a pane, so two panes meet with the 6 silicone joint. */
+    glassWidthDeduct: 6,
+    /** Unex VD.61: the glass goes 98 down into the 150 channel. */
+    glassInChannel: 98,
+  },
+  rules: panoramaRules(),
 };
 
 const SAFA_SPAN_SAF: Array<[number, number]> = [

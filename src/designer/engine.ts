@@ -5,6 +5,7 @@ import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, c
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
+import { channelUpMm, clampCentres, clampLimit, PANORAMA_CHANNEL_MM, panoramaPanes, panoramaRail, panoramaWarnings } from "./panorama";
 import { capSize, colourHex, infillWidthMm } from "./profiles";
 import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
 import { applySurface, paneOutline, postTopSchedule, resolveSegments, roundAngle, surfaceSteps, type ResolvedSegment } from "./stairs";
@@ -80,6 +81,9 @@ function layout(system: SystemDef, input: DesignInput): { sections: BuiltSection
     } else if (section.source.bays && section.source.bays > 0) {
       const w = section.slopeMm / section.source.bays;
       planned.push({ section, widths: Array.from({ length: section.source.bays }, () => w) });
+    } else if (system.code === "panorama") {
+      const n = panoramaPanes(section.slopeMm, input);
+      planned.push({ section, widths: Array.from({ length: n }, () => section.slopeMm / n) });
     } else if (sections.length === 1 && !system.postless) {
       const n = Math.max(1, input.posts - 1);
       const w = section.slopeMm / n;
@@ -195,6 +199,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   if (system.code === "topline") input = { ...input, heightDatum: "post" };
   // Unex VD.05: the Windsor height is overall, to the top of the rail.
   if (system.code === "windsor") input = { ...input, heightDatum: "cap" };
+  // Unex VD.61: overall, to the top of the glass or the rail. A side rail and a top rail don't go together.
+  if (system.code === "panorama") input = { ...input, heightDatum: "cap", capProfile: input.sideRail ? "" : input.capProfile };
   system = extremeSystem(system, input);
   input = prepareMeasuredInput(system, prepareInput(system, input));
   const { sections, bays } = layout(system, input);
@@ -267,6 +273,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     sumBottomRail: 0,
     sumTopInner: 0,
     sumFixRows: 0,
+    sumClamps: 0,
+    ...(system.code === "panorama" ? panoramaContext(input, sections.length, bays.length) : {}),
   };
 
   const railGap = input.underspaceMm ?? system.parameters.underspace ?? 68;
@@ -283,6 +291,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   let infillCount = 0;
   const raw: BomLine[] = [];
   const bayDraw = new Map<number, BayDrawing>();
+  const clamps = system.code === "panorama" ? clampLimit(input) : undefined;
   const bayContexts: FormulaContext[] = bays.map((bay) => {
     bayDraw.set(bay.index, {
       sectionIndex: bay.sectionIndex,
@@ -324,6 +333,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
     return {
       ...base,
+      ...(clamps ? { clampCount: clampCentres(bay.widthMm - system.parameters.glassWidthDeduct!, clamps.maxMm).length } : {}),
+      ...(clamps && ((bay.isFirstInSection && previous?.cornerAfter) || (bay.isLastInSection && sections[bay.sectionIndex]?.cornerAfter)) ? { glassHold: 1 } : {}),
       bay: bay.widthMm,
       finCount,
       bayPostDeduct,
@@ -397,6 +408,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     base.sumBottomRail = sums.bottomRail ?? 0;
     base.sumTopInner = sums.topInner ?? 0;
     base.sumFixRows = sums.fixRows ?? 0;
+    base.sumClamps = sums.clamps ?? 0;
     for (const ctx of [...bayContexts, ...sectionContexts]) {
       ctx.infillCount = infillCount;
       ctx.sumBottomRail = sums.bottomRail ?? 0;
@@ -618,7 +630,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
           : `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. A plumb post is assumed: the landing rail is cut square and the stair rail at its own pitch. Include that post in the post count.`,
     });
   }
-  if (sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
+  if (system.code === "panorama") warnings.push(...panoramaWarnings(system, input, sections, bays.map((bay) => bay.widthMm - (system.parameters.glassWidthDeduct ?? 0))));
+  else if (sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
     warnings.push({
       severity: "info",
       code: "section-bays",
@@ -1404,6 +1417,10 @@ function toDrawing(
   const footprint = plateFootprintMm(choice.inline);
   const gap = input.underspaceMm ?? system.parameters.underspace ?? 68;
   // Topline height is overall: 16 top rail, the fin, then the 12 mounting rail on its 10 packer (Unex VD.74.15T).
+  const panorama = system.code === "panorama";
+  const railMm = panorama && input.capProfile ? capSize(input.capProfile).heightMm : 0;
+  const limit = panorama ? clampLimit(input) : undefined;
+  const glassLess = system.parameters.glassWidthDeduct ?? 0;
   const topline = system.code === "topline" ? { rail: 16, mount: (system.parameters.finDrop ?? 38) - 16 } : undefined;
   return {
     heightMm: input.heightMm,
@@ -1419,9 +1436,27 @@ function toDrawing(
     ...(topline ? { mountRailMm: topline.mount } : {}),
     ...(system.code === "finline" && input.fixing === "face" ? { finLineOutMm: finDeckLineMm(system) } : {}),
     baseAboveMm: baseAbovePitchMm(input),
+    ...(limit ? {
+      postTopMm: input.heightMm - railMm,
+      capTopMm: input.heightMm,
+      capAboveMm: railMm,
+      glassChannel: {
+        topMm: baseAbovePitchMm(input) + channelUpMm(input),
+        depthMm: PANORAMA_CHANNEL_MM,
+        clampsMm: drawn.map((section) => {
+          let from = 0;
+          return section.bays.flatMap((bay) => {
+            const at = clampCentres(bay.widthMm - glassLess, limit.maxMm).map((x) => from + glassLess / 2 + x);
+            from += bay.widthMm;
+            return at;
+          });
+        }),
+        ...(input.sideRail ? { sideRail: true } : {}),
+      },
+    } : {}),
     heightDatum: topline ? "cap" : input.heightDatum ?? "post",
-    startLabel: endLabel(input.startEnd),
-    finishLabel: endLabel(input.finishEnd),
+    startLabel: panorama ? (input.startEnd === "wall" ? "Wall" : "Free end") : endLabel(input.startEnd),
+    finishLabel: panorama ? (input.finishEnd === "wall" ? "wall" : "free end") : endLabel(input.finishEnd),
     startPost: !postless && keepsEndPost(input.startEnd),
     finishPost: !postless && keepsEndPost(input.finishEnd),
     fixing: input.fixing,
@@ -1446,9 +1481,26 @@ function toDrawing(
   };
 }
 
+/** Values the Panorama rules read. */
+function panoramaContext(input: DesignInput, sectionCount: number, paneCount: number): FormulaContext {
+  const rail = panoramaRail(input);
+  const up = channelUpMm(input);
+  return {
+    railTop: rail === "top" ? 1 : 0,
+    railSide: rail === "side" ? 1 : 0,
+    // Unex VD.61.08T: the glass stops 12 below the top of a VRE. Another rail moves that by its height over the same inner rail.
+    railTopDrop: rail === "top" ? 12 + capSize(input.capProfile).heightMm - capSize("VRE").heightMm : 0,
+    channelUp: up,
+    glassUpMm: up - 98,
+    glassJoints: paneCount - sectionCount,
+    glassHold: rail === "side" || (rail === "top" && input.capProfile !== "VRE") || up > 0 || input.sections.some((s) => s.pitchEntry === "steps" || Math.abs(s.pitchDeg ?? 0) > 0.5) ? 1 : 0,
+  };
+}
+
 function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
   const lines: BomLine[] = [];
-  const noWallPlate = isExtreme(system.code);
+  // Panorama with no top rail has nothing to fix to the wall.
+  const noWallPlate = isExtreme(system.code) || (system.code === "panorama" && !input.capProfile);
   const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
   const addWall = (where: string) => {
     lines.push({

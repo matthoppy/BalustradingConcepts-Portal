@@ -1311,7 +1311,7 @@
       const b = { x: at.x + ux * edge, y: at.y + uy * edge, z: at.z + section.riseMm };
       runs.push({ a: at, b, ux, uy, section });
       at = b;
-      if (section.cornerAfter) heading -= (section.cornerDeg ?? 90) * Math.PI / 180;
+      if (section.cornerAfter) heading += (section.cornerDeg ?? 90) * Math.PI / 180;
     }
     let sumNx = 0;
     let sumNy = 0;
@@ -1319,7 +1319,10 @@
       sumNx += -r2.uy * r2.section.horizontalMm;
       sumNy += r2.ux * r2.section.horizontalMm;
     }
-    const view = Math.atan2(sumNy, sumNx) + Math.PI;
+    const side = runs.some((r2, i) => r2.section.cornerAfter && runs[i + 1]) ? 0 : Math.PI;
+    let view = Math.atan2(sumNy, sumNx) + side;
+    const nearer = (p) => p.x * (Math.cos(-view - Math.PI / 4) + Math.sin(-view - Math.PI / 4)) + p.y * (Math.cos(-view - Math.PI / 4) - Math.sin(-view - Math.PI / 4));
+    if (side === 0 && runs.reduce((sum, r2) => sum + (nearer(r2.b) - nearer(r2.a)) * (r2.b.z - r2.a.z), 0) > 0) view += Math.PI;
     const turn = -view - Math.PI / 4 + (view3d.turn ?? 0);
     const ct = Math.cos(turn);
     const st = Math.sin(turn);
@@ -1488,8 +1491,8 @@
       const run = runs[c.index];
       const prev = i > 0 && runs[c.index - 1].section.cornerAfter ? capRuns[i - 1] : void 0;
       const next = run.section.cornerAfter ? capRuns[i + 1] : void 0;
-      const edge = (side) => {
-        const o = side * capW / 2;
+      const edge = (side2) => {
+        const o = side2 * capW / 2;
         const p0 = off(c.start, c.nx, c.ny, o);
         const p1 = off(c.end, c.nx, c.ny, o);
         const dir = { x: c.dirx, y: c.diry };
@@ -1513,9 +1516,9 @@
         const sides = [[lo[0], lo[1], hi[1], hi[0]], [lo[2], lo[3], hi[3], hi[2]]];
         if (k === 0 && !prev) sides.push([lo[3], lo[0], hi[0], hi[3]]);
         if (k === slices - 1 && !next) sides.push([lo[1], lo[2], hi[2], hi[1]]);
-        sides.forEach((face, side) => {
+        sides.forEach((face, side2) => {
           const mid2 = lerp(face[0], face[1], 0.5);
-          const outward = side < 2 ? rot({ x: side === 0 ? -c.nx : c.nx, y: side === 0 ? -c.ny : c.ny, z: 0 }) : rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
+          const outward = side2 < 2 ? rot({ x: side2 === 0 ? -c.nx : c.nx, y: side2 === 0 ? -c.ny : c.ny, z: 0 }) : rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
           if (outward.x + outward.y > 1e-3) poly(face, "cap3d face-side slice", 1e9);
         });
         poly(hi, "cap3d face-top slice", 1e9 + 0.5);

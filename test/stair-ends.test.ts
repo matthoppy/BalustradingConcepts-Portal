@@ -64,6 +64,33 @@ describe("a stair wall mounted into the landing's straight run", () => {
   });
 });
 
+describe("the landing's own run where a stair rail mounts", () => {
+  it("stops the cap in line with the side of the stair rail, end cap included", () => {
+    const landing: Partial<DesignInput> = { sections: [{ lengthMm: 2400 }], finishEnd: "post" };
+    const plain = run(landing);
+    const r = run({ ...landing, finishStairHere: true });
+    const cap = (x: typeof r) => x.lines.find((l) => l.code === "VRR")!.lengthMm!;
+    const inner = (x: typeof r) => x.lines.filter((l) => l.code === "DRI2 P").reduce((sum, l) => sum + l.lengthMm! * l.qty, 0);
+    // Both ends 25 past a 50 post: 2400 + 50 + 50. Half a 64 rail is 32 past the centre, less the 4 end cap.
+    expect(cap(plain)).toBe(2500);
+    expect(cap(r)).toBe(2400 + 50 + 28);
+    // The inner rail is shorter by the same 22, and the end posts and holes stay put.
+    expect(inner(plain) - inner(r)).toBe(22);
+    expect(r.lines.some((l) => /HOLD/.test(l.description))).toBe(false);
+    const both = run({ ...landing, startEnd: "post", startStairHere: true, finishStairHere: true });
+    expect(cap(both)).toBe(2456);
+    const holes = (x: typeof r) => x.lines.filter((l) => l.code === "VRL3 PU").map((l) => [l.lengthMm, l.firstCutMm, l.qty]);
+    expect(holes(both)).toEqual(holes(plain));
+    // Avon's inner rail has a set end length, which would stick out.
+    const avon = getSystem("avon")!;
+    const a = design(avon, { ...(avon.defaults as DesignInput), sections: [{ lengthMm: 2400 }], finishEnd: "post", finishStairHere: true });
+    expect(a.lines.filter((l) => /HOLD, DON'T CUT: too long/.test(l.description)).map((l) => [l.code, l.qty])).toEqual([["PZT", 1]]);
+    expect([qty(r, "VPH2"), qty(r, "VRCT")]).toEqual([qty(plain, "VPH2"), qty(plain, "VRCT")]);
+    const form = parseDesignForm({ system: "ascot", start_end: "stair", s0_length: "2400" } as never);
+    expect(form.input).toMatchObject({ startEnd: "post", startStairHere: true });
+  });
+});
+
 describe("stair dimensions", () => {
   it("draws slope lengths along the slope, over the posts", () => {
     const svg = renderElevation(run().drawing);

@@ -2,7 +2,7 @@ import { workshopSheet } from "./workshop";
 import { WORKSHOP_CSS } from "./workshop-style";
 import type { BomLine, DesignInput, DesignResult, SectionInput, SystemDef } from "../designer/types";
 import { design } from "../designer/engine";
-import { onRun, spanLimitMm } from "../designer/ends";
+import { onRun, spanLimitMm, stairHere } from "../designer/ends";
 import { isExtreme } from "../designer/extreme";
 import { FINISHES, postsFor, SUBSTRATES, PANORAMA_SUBSTRATES, styleShape, type StyleShape } from "../designer/form";
 import { capsForSystem } from "../designer/unex";
@@ -114,12 +114,12 @@ export function designerView(opts: {
         <h2>The run</h2>
         <p class="help">${system.code === "panorama" ? "Add each straight piece in the order you walk it. A corner goes between two pieces." : "Add each straight piece in the order you walk it. Start at the top post, add the flat landing, then a stair that descends. A positive angle still rises when Direction is Rises."}</p>
         ${box("Sides", `<select name="sides" ${lock}>${option("1", "One side", (input.sides ?? 1) !== 2)}${option("2", "Both sides of the stair (x 2)", input.sides === 2)}</select>`, "Both sides builds the same run again on the other side as a mirror image, so every part and the price double.")}
-        ${shape.posts ? endSelect("start_end", "Start of the run", onRun(input, "start") ? "run" : input.startEnd, lock) : system.code === "panorama" ? glassEnd("start_end", "Start of the run", input.startEnd, lock) : ""}
+        ${shape.posts ? endSelect("start_end", "Start of the run", onRun(input, "start") ? "run" : stairHere(input, "start") ? "stair" : input.startEnd, lock) : system.code === "panorama" ? glassEnd("start_end", "Start of the run", input.startEnd, lock) : ""}
         ${sections.map((section, index) => sectionCard(section, index, sections.length, lock, system.code)).join("")}
         ${opts.editable ? `<p class="row noprint"><button type="button" id="add-flat">Add flat section</button><button type="button" class="ghost" id="add-stair">Add stair section</button></p>
         <template id="tpl-flat">${sectionCard({ lengthMm: 0 }, "INDEX", 2, "", system.code)}</template>
         <template id="tpl-stair">${sectionCard({ lengthMm: 0, pitchEntry: "steps", pitchDeg: 1 }, "INDEX", 2, "", system.code)}</template>` : ""}
-        ${shape.posts ? endSelect("finish_end", "End of the run", onRun(input, "finish") ? "run" : input.finishEnd, lock) : system.code === "panorama" ? glassEnd("finish_end", "End of the run", input.finishEnd, lock) : ""}
+        ${shape.posts ? endSelect("finish_end", "End of the run", onRun(input, "finish") ? "run" : stairHere(input, "finish") ? "stair" : input.finishEnd, lock) : system.code === "panorama" ? glassEnd("finish_end", "End of the run", input.finishEnd, lock) : ""}
         ${shape.posts ? `<div class="run-height">${box("Landing balustrade height (mm)", `<input name="landing_run_height" value="${input.landingRunHeightMm ?? 1000}" inputmode="decimal" ${lock}>`, "Above the landing floor. The stair keeps its own height, and its top rail has to land on the post below the landing's top rail.")}</div>` : ""}
         ${shape.posts ? box("Building to outside of post (mm)", `<input name="wall_setoff" value="${input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55}" inputmode="decimal" ${lock}>`, "Used when an end is a building with the post set off. Measured to the outside face of the post.") : ""}
         ${shape.posts ? box("Building end clearance (mm)", `<input name="building_clearance" value="${input.buildingEndClearanceMm ?? system.parameters.buildingEndClearanceMm ?? 20}" inputmode="decimal" ${lock}>`, "The cap stops this far off the wall. The top rail stops 1 mm closer.") : ""}
@@ -201,6 +201,7 @@ const ENDS: Array<[string, string]> = [
   ["building", "Building, post set off"],
   ["wall", "Wall bracket"],
   ["run", "Top rail wall mounted to the landing's straight run"],
+  ["stair", "End post with a stair rail mounted to it"],
   ["corner", "Corner, shared with another run"],
   ["existing", "Existing balustrade"],
   ["open", "Open end"],

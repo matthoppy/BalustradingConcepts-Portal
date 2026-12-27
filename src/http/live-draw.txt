@@ -1402,13 +1402,13 @@
       if (model.startOnRun) return -postW / 2 / cosOf(section);
       if (model.startEnd === "wall" || model.startEnd === "existing" || model.startEnd === "corner") return 0;
       if (model.startPost === false) return 0;
-      return postW / 2 / (free ? cosOf(section) : 1) + overhang;
+      return postW / 2 / (free ? cosOf(section) : 1) + (model.stairHere?.start ?? overhang);
     }
     if (!last) return 0;
     if (model.finishOnRun) return -postW / 2 / cosOf(section);
     if (model.finishEnd === "wall" || model.finishEnd === "existing" || model.finishEnd === "corner") return 0;
     if (model.finishPost === false) return 0;
-    return postW / 2 / (free ? cosOf(section) : 1) + overhang;
+    return postW / 2 / (free ? cosOf(section) : 1) + (model.stairHere?.finish ?? overhang);
   }
   function lengthChip(model, section, index) {
     const typed = Math.round(section.typedLengthMm ?? section.lengthMm);
@@ -3958,6 +3958,13 @@
     const landing = { ...input, heightMm: input.landingRunHeightMm && input.landingRunHeightMm > 0 ? input.landingRunHeightMm : 1e3 };
     return { heightMm: landing.heightMm, postTopMm: postTopAbovePitchMm(landing, system), capTopMm: capTopAbovePitchMm(landing, system) };
   }
+  function stairHere(input, end) {
+    return end === "start" ? (input.startEnd ?? "post") === "post" && !!input.startStairHere : (input.finishEnd ?? "post") === "post" && !!input.finishStairHere;
+  }
+  var END_CAP_MM = 4;
+  function stairCapPastPostMm(input, system) {
+    return Math.max(0, capSize(input.capProfile).widthMm / 2 - postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2 - END_CAP_MM);
+  }
   function endCapCount(input) {
     const want = (kind) => {
       const end = kind ?? "post";
@@ -4174,16 +4181,16 @@
       return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
     }
     const half = opts.postAlongMm / 2;
-    const extension = (atRunEnd, mitre, kind) => {
+    const extension = (atRunEnd, mitre, kind, own) => {
       if (mitre) return 0;
       if (!atRunEnd) return -opts.jointGapMm;
       const end = kind ?? "post";
       if (end === "corner" || end === "existing") return -opts.jointGapMm;
       if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
-      return half + opts.overhangMm;
+      return half + (own ?? opts.overhangMm);
     };
-    const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd);
-    const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd);
+    const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startOverhangMm);
+    const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishOverhangMm);
     return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
   }
   function balusterHoles(openingMm, pitchMm, widthMm, maxClearMm, cos = 1, extra = 0) {
@@ -5474,8 +5481,8 @@
       endCaps: endCapCount(input),
       startOpen: input.startEnd === "wall" || input.startEnd === "existing" ? 0 : 1,
       finishOpen: input.finishEnd === "wall" || input.finishEnd === "existing" ? 0 : 1,
-      capEndStart: capEndDeduct(input.startEnd, input, system),
-      capEndFinish: capEndDeduct(input.finishEnd, input, system),
+      capEndStart: capEndDeduct(input.startEnd, input, system, stairHere(input, "start")),
+      capEndFinish: capEndDeduct(input.finishEnd, input, system, stairHere(input, "finish")),
       slatCode: input.slatCode || "SAF",
       slatAxis: input.slatAxis || "horizontal",
       slatFace: (input.slatCode === "STH" ? system.parameters.slatFaceSth : system.parameters.slatFaceSaf) ?? 50,
@@ -5530,6 +5537,8 @@
         finishEnd: input.finishEnd,
         postAlongMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
         overhangMm: freeOverhang + alongBay / 2 * (projection(bay.pitchDeg) - 1),
+        ...stairHere(input, "start") ? { startOverhangMm: stairCapPastPostMm(input, system) } : {},
+        ...stairHere(input, "finish") ? { finishOverhangMm: stairCapPastPostMm(input, system) } : {},
         jointGapMm: system.parameters.railJointGapMm ?? 3,
         innerDeductMm: Number(base.innerDeduct ?? 0),
         wallSetoffMm: input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55,
@@ -5585,10 +5594,11 @@
     const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
     const joint = system.parameters.railJointGapMm ?? 3;
     const overhang = freeOverhang;
-    const capExt = (atRunEnd, mitre, kind, pitch, mounted = false) => {
+    const capExt = (atRunEnd, mitre, kind, pitch, mounted = false, stair = false) => {
       if (mitre) return 0;
       if (!atRunEnd) return -joint;
       if (mounted) return -(along / 2 + wallPlateMm(system)) * projection(pitch);
+      if (stair) return along / 2 + stairCapPastPostMm(input, system);
       const end = kind ?? "post";
       const half = along / 2;
       if (end === "building") return setoffMm + half - capClear;
@@ -5612,7 +5622,7 @@
         cornerEnds: (previous?.cornerAfter ? 1 : 0) + (section.cornerAfter && !section.isLast ? 1 : 0),
         // Panorama channel ends at a corner that is not worked out.
         cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
-        capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg, onRun(input, "start")) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg, onRun(input, "finish"))
+        capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg, onRun(input, "start"), stairHere(input, "start")) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg, onRun(input, "finish"), stairHere(input, "finish"))
       };
     });
     const syncAggregates = () => {
@@ -5708,6 +5718,11 @@
       const at = (end) => onRun(input, end) && (tag.bay ? tag.bay.index === (end === "start" ? bays[0] : bays[bays.length - 1]).index : tag.section === (end === "start" ? 0 : sections.length - 1));
       if (at("start") || at("finish")) line2.description = withNote(line2.description, "HOLD, DON'T CUT: wall mounted to the landing's straight run");
     }
+    for (const line2 of raw) {
+      const tag = tags.get(line2);
+      if (!tag?.bay || !line2.lengthMm || tag.rule.role !== "topInner" || !String(tag.rule.length).includes("isEnd")) continue;
+      if (stairHere(input, "start") && tag.bay.isFirst || stairHere(input, "finish") && tag.bay.isLast) line2.description = withNote(line2.description, "HOLD, DON'T CUT: too long for the short cap at the stair rail");
+    }
     const topped = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
     const raked = isFinStyle(system) ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system) : applyDeckCorners(topped, tags, sections, input, system);
     const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
@@ -5744,6 +5759,13 @@
     if (landingHold) warnings.push({ severity: "warning", code: "landing-review", message: landingHold });
     const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
     const setoff = deckEdge ? system.parameters.cornerSetbackMm ?? 50 : input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+    if (stairHere(input, "start") || stairHere(input, "finish")) {
+      warnings.push({
+        severity: "info",
+        code: "stair-here",
+        message: `The top cap stops in line with the side of the stair rail, ${stairCapPastPostMm(input, system)} past the end post instead of ${freeOverhang}, plus the ${END_CAP_MM} end cap. That is for a stair rail with the same cap, centred on the post.`
+      });
+    }
     if (onRun(input, "start") || onRun(input, "finish")) {
       warnings.push({
         severity: "warning",
@@ -5952,7 +5974,7 @@
     return out;
   }
   var CAP_END_OVERHANG_MM = 25;
-  function capEndDeduct(kind, input, system) {
+  function capEndDeduct(kind, input, system, stair = false) {
     const end = kind ?? "post";
     if (end === "wall") return wallPlateMm(system);
     if (end === "open" || end === "existing" || end === "corner") return 0;
@@ -5962,7 +5984,7 @@
       const setoff = deckEdge ? system.parameters.cornerSetbackMm ?? 50 : input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
       return -(half + Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system))));
     }
-    return -(half + CAP_END_OVERHANG_MM);
+    return -(half + (stair ? stairCapPastPostMm(input, system) : CAP_END_OVERHANG_MM));
   }
   function applyDeckCorners(lines, tags, sections, input, system) {
     const corner = (i) => sections[i]?.source.measure === "deck_edge" && !!sections[i]?.cornerAfter && !!sections[i + 1];
@@ -6653,6 +6675,10 @@
       finishEnd: input.finishEnd,
       ...onRun(input, "start") ? { startOnRun: true } : {},
       ...onRun(input, "finish") ? { finishOnRun: true } : {},
+      ...stairHere(input, "start") || stairHere(input, "finish") ? { stairHere: {
+        ...stairHere(input, "start") ? { start: stairCapPastPostMm(input, system) } : {},
+        ...stairHere(input, "finish") ? { finish: stairCapPastPostMm(input, system) } : {}
+      } } : {},
       ...onRun(input, "start") || onRun(input, "finish") ? { landingRun: landingRunHeights(input, system) } : {}
     };
   }
@@ -6857,6 +6883,8 @@
     };
     if (body.start_end === "run") input.startOnRun = true;
     if (body.finish_end === "run") input.finishOnRun = true;
+    if (body.start_end === "stair") input.startStairHere = true;
+    if (body.finish_end === "stair") input.finishStairHere = true;
     if ((input.startOnRun || input.finishOnRun) && num2(body.landing_run_height) > 0) input.landingRunHeightMm = num2(body.landing_run_height);
     if ((body.wall_setoff ?? "").trim()) input.wallSetoffMm = num2(body.wall_setoff);
     if ((body.building_clearance ?? "").trim()) input.buildingEndClearanceMm = num2(body.building_clearance);
@@ -6899,6 +6927,7 @@
   }
   function endOf(value) {
     if (value === "run") return "corner";
+    if (value === "stair") return "post";
     if (value === "post" || value === "wall" || value === "building" || value === "corner" || value === "existing" || value === "open" || value === "edge") return value;
     return void 0;
   }

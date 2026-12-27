@@ -211,6 +211,7 @@ export function renderElevation(model: DrawingModel): string {
       }
       if (!top) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
       if (model.bottomRail !== false) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
+      if (model.midRailDownMm) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next, model.midRailDownMm);
       if (section.topRakeOption && !model.bare) {
         // Tap the top over a landing to switch it between level and following the stair.
         const on = !!top;
@@ -886,8 +887,10 @@ function drawBay(
       const k = x1 - x0 > 0.5 ? (y1 - y0) / (x1 - x0) : 0;
       const l = p.rise - (k * w) / 2;
       const r = p.rise + (k * w) / 2;
-      const hi = postTop;
-      const lo = infill.lengthMm ? hi - infill.lengthMm : railUp + rail;
+      // With a mid rail the baluster stops 4 up inside it, and it stands on the lower rail.
+      const mid = ctx.model.midRailDownMm;
+      const hi = mid ? postTop - mid - rail / Math.max(Math.cos(Math.atan(k)), 0.2) + 4 : postTop;
+      const lo = infill.lengthMm && !mid ? hi - infill.lengthMm : railUp + rail;
       // Under a raked top over a level landing, the baluster reaches up to the rake and its top is cut to it.
       const tl = topLine ? p.rise + topLine.lift(p.x) - (topLine.k * w) / 2 : l;
       const tr = topLine ? p.rise + topLine.lift(p.x) + (topLine.k * w) / 2 : r;
@@ -896,13 +899,14 @@ function drawBay(
   }
 }
 
-function bottomRun(ctx: Ctx, metal: string[], section: SectionDrawing, x0: number, x1: number, y0: number, y1: number, slope: number, prev?: SectionDrawing, next?: SectionDrawing): void {
+function bottomRun(ctx: Ctx, metal: string[], section: SectionDrawing, x0: number, x1: number, y0: number, y1: number, slope: number, prev?: SectionDrawing, next?: SectionDrawing, midDownMm?: number): void {
   const { base, underGap, postW } = ctx;
   const raked = Math.abs(section.pitchDeg) > 0.5 ? " raked" : "";
-  const up = base + (section.underspaceMm ?? underGap);
   // Same section square to the rail on a rake, so it reads taller on the drawing.
   const hOf = (s: SectionDrawing) => ctx.bottomRailH / cosOf(s);
   const h = hOf(section);
+  // A mid rail is the same piece, hung down from the post top.
+  const up = midDownMm != null ? ctx.postTop - midDownMm - h : base + (section.underspaceMm ?? underGap);
   const k = kOf(section);
   const cls = `rail-bottom${raked}`;
   if (section.bays.length === 0) {
@@ -1055,6 +1059,25 @@ function bayDims(ctx: Ctx, dims: string[], section: SectionDrawing, sectionIndex
   });
 }
 
+/** The level clear gaps, widest of each kind: post to first baluster, and baluster to baluster. */
+function balusterGaps(model: DrawingModel): string {
+  let post = 0;
+  let between = 0;
+  for (const section of model.sections) {
+    const cos = cosOf(section);
+    for (const bay of section.bays) {
+      const marks = bay.infill;
+      const first = marks[0];
+      const last = marks[marks.length - 1];
+      if (!first || !last) continue;
+      const half = (model.postWidthMm ?? 50) / 2;
+      post = Math.max(post, first.xMm * cos - first.widthMm / 2 - half, (bay.widthMm - last.xMm) * cos - last.widthMm / 2 - half);
+      marks.slice(1).forEach((mark, i) => { between = Math.max(between, (mark.xMm - marks[i]!.xMm) * cos - mark.widthMm); });
+    }
+  }
+  return between > 0 ? `Gaps ${Math.round(post)} at posts, ${Math.round(between)} between balusters` : "";
+}
+
 function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const { model, font, underGap, base, coat } = ctx;
   const fixing = model.fixing === "face" ? "Face fix" : model.fixing === "top" ? "Top fix" : "";
@@ -1063,7 +1086,8 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const ends = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
-  const parts = [model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends]
+  const parts = [model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends,
+  ]
     .filter(Boolean)
     .join(" · ");
   const sw = font * 1.9;
@@ -1085,6 +1109,12 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
     chips.push(chip(ctx, chipX, chipY, both ? "x 2, one each side of the stair" : "One side", { "data-edit": "sides", "data-value": both ? "2" : "1" }, "start"));
   }
   void right;
+  if (model.midRailDownMm) {
+    const raked = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
+    const sides = raked ? textWidth(model.sides === 2 ? "x 2, one each side of the stair" : "One side", font) + font * 2 : 0;
+    const text = raked ? balusterGaps(model) : [`${model.midRailDownMm} clear under top rail`, balusterGaps(model)].filter(Boolean).join(" · ");
+    chips.push(`<text class="note" x="${n(chipX + sides)}" y="${n(chipY + font * 0.25)}">${xml(text)}</text>`);
+  }
   return `<line class="dimline" x1="${n(x)}" y1="${n(y - font * 1.3)}" x2="${n(right)}" y2="${n(y - font * 1.3)}" />
   <rect x="${n(x)}" y="${n(y - font * 0.95)}" width="${n(sw)}" height="${n(sw)}" rx="${n(font * 0.3)}" fill="${coat}" stroke="${ctx.edge}" stroke-width="${n(Math.max(1, font / 30))}" />
   <text class="title" x="${n(x + sw + font * 0.6)}" y="${n(y)}">${xml(title || "Balustrade")}</text>
@@ -1343,7 +1373,20 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
       if (bay.glass) {
         poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
       }
-      if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
+      const midTop = model.midRailDownMm ? base + capTop - capH - model.midRailDownMm : undefined;
+      if (midTop == null) {
+        if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
+      } else {
+        // One slice of rail per baluster, so each baluster sorts over the lower rail and under the mid rail.
+        const marks = bay.infill.map((m) => m.xMm);
+        const cuts = [postW / 2, ...marks.slice(1).map((x, i) => (x + marks[i]!) / 2), bay.widthMm - postW / 2];
+        cuts.slice(1).forEach((to, i) => {
+          const s0 = toPlan(along + cuts[i]!);
+          const s1 = toPlan(along + to);
+          box(s0, s1, 36, base + under, base + under + railH, "metal3d slice", -20);
+          box(s0, s1, 36, midTop - railH, midTop, "metal3d slice", 30);
+        });
+      }
       for (const mark of bay.infill) {
         const m = toPlan(along + mark.xMm);
         const w = mark.widthMm || 16;
@@ -1351,7 +1394,7 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
         const diry = (b.y - a.y) / len;
         const m0 = { x: m.x - dirx * w / 2, y: m.y - diry * w / 2, z: m.z };
         const m1 = { x: m.x + dirx * w / 2, y: m.y + diry * w / 2, z: m.z };
-        const top3d = base + capTop - capH;
+        const top3d = midTop != null ? midTop - railH : base + capTop - capH;
         if (finned && mark.lengthMm) box(m0, m1, FIN_ACROSS_MM, top3d - mark.lengthMm, top3d, "metal3d", 3);
         else box(m0, m1, 19, base + under + railH, top3d, "metal3d", 3);
       }
@@ -1503,6 +1546,8 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d.face-top, .metal3d.face-top, .cap3d.face-top { fill: ${mixWhite(coat, 0.35)}; }
     .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
+    .metal3d.face-side.slice { stroke: ${coat}; stroke-opacity: 1; }
+    .metal3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; stroke-opacity: 1; }
     .cap3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; }
     .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}

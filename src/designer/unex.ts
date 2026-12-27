@@ -70,8 +70,8 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
     residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1410, 1360, 1110] },
     fixings: FIX_FRAMED,
     unknown: [
-      "Mid rail height and baluster length are not loaded (VD.05.06T). The baluster is still the Ascot H − 117 figure and marked HOLD.",
-      "The sheet names VRL2 and DIA. The price list has VRL3 PU and DIAP, so those are priced.",
+      "The VD.05 height tables are for level runs on 12 mm base plates. Balusters on a slope are marked HOLD.",
+      "The sheet names VRL2 and DIA. The price list has VRL3 and DIAP, so those are priced: VRL3 PU lower, plain VRL3 mid.",
       "The cap is still one length per section. It is not yet cut to each DRH piece.",
     ],
   }),

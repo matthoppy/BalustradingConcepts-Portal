@@ -1,3 +1,4 @@
+import { capSize } from "./profiles";
 import { cornerTan, finDeckLineMm, isFinStyle } from "./finCorners";
 import { extremeSpanLimitMm, isExtreme } from "./extreme";
 import type { DesignInput, EndKind, MeasureRef, SectionInput, SystemDef } from "./types";
@@ -464,7 +465,9 @@ export function topPlateMm(input: DesignInput, system: SystemDef): number {
   return base;
 }
 
-export function capAllowanceMm(system: SystemDef): number {
+/** Top rail above the post top. Windsor takes the real rail height (Unex VD.05 pages); the rest use one figure. */
+export function capAllowanceMm(system: SystemDef, input: Pick<DesignInput, "capProfile">): number {
+  if (system.parameters.capAllowanceFromRail) return capSize(input.capProfile).heightMm;
   return system.parameters.postCapDeductMm ?? 0;
 }
 
@@ -475,14 +478,14 @@ export function baseAbovePitchMm(input: DesignInput): number {
 
 /** Top of the post extrusion above the pitch line. A cap datum takes the cap allowance off the typed height. */
 export function postTopAbovePitchMm(input: DesignInput, system: SystemDef): number {
-  const cap = input.heightDatum === "cap" ? capAllowanceMm(system) : 0;
+  const cap = input.heightDatum === "cap" ? capAllowanceMm(system, input) : 0;
   return input.heightMm - cap;
 }
 
 /** Top of the cap above the pitch line. */
 export function capTopAbovePitchMm(input: DesignInput, system: SystemDef): number {
   if (input.heightDatum === "cap") return input.heightMm;
-  return input.heightMm + capAllowanceMm(system);
+  return input.heightMm + capAllowanceMm(system, input);
 }
 
 /** Top of the post above the fixing surface. */
@@ -507,7 +510,7 @@ export function ruleHeightMm(input: DesignInput, system: SystemDef): number {
  */
 export function postCutMm(input: DesignInput, system: SystemDef): number {
   const alreadyAtPostTop = input.heightDatum === "cap";
-  const cap = alreadyAtPostTop ? 0 : capAllowanceMm(system);
+  const cap = alreadyAtPostTop ? 0 : capAllowanceMm(system, input);
   const top = postTopAboveBaseMm(input, system);
   if (input.fixing === "face") {
     const decking = input.deckingMm ?? system.parameters.deckingMm ?? 20;

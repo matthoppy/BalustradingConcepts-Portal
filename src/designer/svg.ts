@@ -840,8 +840,8 @@ function stringerDepth(section: SectionDrawing, base: number): number {
 function wallMark(ctx: Ctx, x: number, rise: number): string {
   const { model, yOf, font } = ctx;
   const top = (model.capTopMm ?? model.heightMm) + font;
-  // With a piece to the wall the whole wall shows, down to the floor the bottom rail mounts beside.
-  const height = model.wallPiece ? yOf(rise, 0) - yOf(rise, top) : font * 8;
+  // With a piece to the wall, or rails mounted on it, the whole wall shows down to the floor.
+  const height = model.wallPiece || model.startEnd === "wall" || model.finishEnd === "wall" ? yOf(rise, 0) - yOf(rise, top) : font * 8;
   return `<rect class="hatch" x="${n(x)}" y="${n(yOf(rise, top))}" width="${n(font * 1.1)}" height="${n(height)}" />`;
 }
 
@@ -1374,10 +1374,13 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const fixing = model.fixing === "face" ? "Face fix" : model.fixing === "top" ? "Top fix" : "";
   const fascia = model.fixing === "face" && /timber|joist/.test(model.substrate ?? "") ? { HP: "EKT-024 plate", EP: "EKT-029 plate" }[(model.postProfile ?? "").slice(0, 2)] : "";
   const plate = model.plateCode && model.plateCode !== "NONE" ? `${model.plateCode} plate` : fascia;
-  const ends = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
+  const between = !model.postless && model.startEnd === "wall" && model.finishEnd === "wall";
+  const ends = between ? "Rails mounted between walls or existing posts" : [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
+  // One bay between two walls has none of our posts, so no post or post fixing to name.
+  const noPosts = between && model.sections.length === 1 && model.sections[0]!.bays.length === 1;
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
-  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate), plate, ends,
+  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless && !noPosts ? `${model.postProfile} posts` : "", noPosts ? "" : fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : noPosts ? "" : substrateLabel(model.substrate), noPosts ? "" : plate, ends,
   ]
     .filter(Boolean)
     .join(" · ");

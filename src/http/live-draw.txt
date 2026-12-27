@@ -1115,7 +1115,7 @@
   function wallMark(ctx, x, rise) {
     const { model, yOf, font } = ctx;
     const top = (model.capTopMm ?? model.heightMm) + font;
-    const height = model.wallPiece ? yOf(rise, 0) - yOf(rise, top) : font * 8;
+    const height = model.wallPiece || model.startEnd === "wall" || model.finishEnd === "wall" ? yOf(rise, 0) - yOf(rise, top) : font * 8;
     return `<rect class="hatch" x="${n(x)}" y="${n(yOf(rise, top))}" width="${n(font * 1.1)}" height="${n(height)}" />`;
   }
   function pieceRoom(model, side) {
@@ -1546,15 +1546,17 @@
     const fixing = model.fixing === "face" ? "Face fix" : model.fixing === "top" ? "Top fix" : "";
     const fascia = model.fixing === "face" && /timber|joist/.test(model.substrate ?? "") ? { HP: "EKT-024 plate", EP: "EKT-029 plate" }[(model.postProfile ?? "").slice(0, 2)] : "";
     const plate = model.plateCode && model.plateCode !== "NONE" ? `${model.plateCode} plate` : fascia;
-    const ends2 = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
+    const between = !model.postless && model.startEnd === "wall" && model.finishEnd === "wall";
+    const ends2 = between ? "Rails mounted between walls or existing posts" : [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
+    const noPosts = between && model.sections.length === 1 && model.sections[0].bays.length === 1;
     const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
     const title = [model.systemName, finish].filter(Boolean).join(" \xB7 ");
     const parts = [
       model.glassChannel ? model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail" : model.capProfile ? `${model.capProfile} cap` : "",
-      model.postProfile && !model.postless ? `${model.postProfile} posts` : "",
-      fixing,
-      model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate),
-      plate,
+      model.postProfile && !model.postless && !noPosts ? `${model.postProfile} posts` : "",
+      noPosts ? "" : fixing,
+      model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : noPosts ? "" : substrateLabel(model.substrate),
+      noPosts ? "" : plate,
       ends2
     ].filter(Boolean).join(" \xB7 ");
     const sw = font * 1.9;
@@ -2533,7 +2535,7 @@
       { id: "ascot-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", unit: "each", notes: "The top-fix worked example still carries coach screws. Confirm before switching concrete top-fix to rod." },
       { id: "ascot-washer", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", unit: "each" },
       { id: "ascot-cap-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
-      { id: "ascot-grub", scope: "run", group: "hardware", code: "ANGG", description: "Grub screw", qty: "2 * panelCount", unit: "each" },
+      { id: "ascot-grub", scope: "run", group: "hardware", code: "ANGG", description: "Grub screw", qty: "2 * panelCount - railsOnWall", unit: "each" },
       { id: "ascot-screw", scope: "run", pass: 2, group: "hardware", code: "SCREW-6G-CSK", description: "Baluster screw", qty: "2 * infillCount", unit: "each" },
       { id: "ascot-drill", scope: "run", pass: 2, group: "milling", code: "DRILL-HOLE-BAL", description: "Drill baluster hole", qty: "2 * infillCount", unit: "each" },
       { id: "ascot-fab", scope: "run", pass: 2, group: "labour", code: "FAB", description: "Fabrication", qty: "8 * infillCount - 7 * posts", unit: "min", notes: "Approximate. Placeholder rate." },
@@ -2731,7 +2733,7 @@
       ...plates(),
       { id: "wind-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", unit: "each", notes: "Same as Ascot." },
       { id: "wind-washer", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", unit: "each" },
-      { id: "wind-ang", scope: "run", group: "hardware", code: "ANGG", description: "Rail connector, lower and mid rail", qty: "4 * panelCount", unit: "each", notes: "Unex AS.05.06T: an ANG connector at each end of the lower and mid rails." },
+      { id: "wind-ang", scope: "run", group: "hardware", code: "ANGG", description: "Rail connector, lower and mid rail", qty: "4 * panelCount - 2 * railsOnWall", unit: "each", notes: "Unex AS.05.06T: an ANG connector at each end of the lower and mid rails." },
       { id: "wind-ang-screw", scope: "run", group: "hardware", code: "SCREW-10G-PAN", description: "10G pan screw (FT10-32.T1), connectors to posts, drill 4.1", qty: "8 * panelCount", unit: "each", notes: "Unex AS.05.06T: 2 per connector." },
       { id: "wind-fv10", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "Screw, inner top rail to post (drill 5.5)", qty: "4 * posts", unit: "each", notes: "Unex AS.05.06T: 4 per post. BCL uses the Anzor 10G x 1in CSK (Matt)." },
       { id: "wind-rivet", scope: "bay", group: "hardware", code: "FS4-4", description: "Rivet, inner rail to top rail (pair within 150 of each panel end, 1000 max between)", qty: "2 * (1 + max(1, ceil((bay - 300) / 1000)))", unit: "each", notes: "Unex AS.05.06T: FS4-4, drill 3.3. Add a pair either side of any top rail joint." },
@@ -4045,7 +4047,7 @@
   function endLabel(kind) {
     switch (kind ?? "post") {
       case "wall":
-        return "Wall";
+        return "Wall or existing post";
       case "building":
         return "Building, post set off";
       case "corner":
@@ -5546,6 +5548,7 @@
       glassHeightDrop,
       postAlong: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
       panelCount: bays.length,
+      railsOnWall: (input.startEnd === "wall" ? 1 : 0) + (input.finishEnd === "wall" ? 1 : 0),
       inlinePlate: plates2.inline,
       cornerPlate: plates2.corner,
       plateStuds: studsPerPlate(plates2.inline),
@@ -6752,6 +6755,7 @@
       const plain = (section.source.measure ?? "centres") === "centres";
       if (system.code === "panorama" && plain) return "long";
       if (plain && (onRun(input, "start") && index === 0 || onRun(input, "finish") && index === sections.length - 1)) return "to landing post centre";
+      if (plain && !system.postless && sections.length === 1 && input.startEnd === "wall" && input.finishEnd === "wall") return "between the two faces";
       return plain && !system.postless && !section.cornerAfter && (kink(index) || kink(index - 1)) ? "to the change of slope" : measureLabel(section.source.measure);
     };
     const drawn = sections.map((section, index) => ({
@@ -6882,6 +6886,7 @@
     const lines = [];
     const noWallPlate = isExtreme(system.code) || system.code === "panorama" && (!input.capProfile || isLinkRail(input));
     const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
+    const mid = system.rules.some((rule) => rule.role === "midRail");
     const addWall = (where, topOnly = false) => {
       lines.push({
         group: "hardware",
@@ -6895,8 +6900,8 @@
         lines.push({
           group: "hardware",
           code: "AWL",
-          description: `Bottom rail wall plate, ${where}`,
-          qty: 1,
+          description: `${mid ? "Lower and mid rail" : "Bottom rail"} wall plate, ${where}`,
+          qty: mid ? 2 : 1,
           unit: "each",
           category: "hardware"
         });

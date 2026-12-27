@@ -308,6 +308,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     glassHeightDrop,
     postAlong: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
     panelCount: bays.length,
+    railsOnWall: (input.startEnd === "wall" ? 1 : 0) + (input.finishEnd === "wall" ? 1 : 0),
     inlinePlate: plates.inline,
     cornerPlate: plates.corner,
     plateStuds: studsPerPlate(plates.inline),
@@ -1666,6 +1667,7 @@ function toDrawing(
     const plain = (section.source.measure ?? "centres") === "centres";
     if (system.code === "panorama" && plain) return "long";
     if (plain && ((onRun(input, "start") && index === 0) || (onRun(input, "finish") && index === sections.length - 1))) return "to landing post centre";
+    if (plain && !system.postless && sections.length === 1 && input.startEnd === "wall" && input.finishEnd === "wall") return "between the two faces";
     return plain && !system.postless && !section.cornerAfter && (kink(index) || kink(index - 1)) ? "to the change of slope" : measureLabel(section.source.measure);
   };
   const drawn: SectionDrawing[] = sections.map((section, index) => ({
@@ -1805,6 +1807,7 @@ function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
   // Panorama with no top rail has nothing to fix to the wall.
   const noWallPlate = isExtreme(system.code) || (system.code === "panorama" && (!input.capProfile || isLinkRail(input)));
   const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
+  const mid = system.rules.some((rule) => rule.role === "midRail");
   const addWall = (where: string, topOnly = false) => {
     lines.push({
       group: "hardware",
@@ -1818,8 +1821,8 @@ function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
       lines.push({
         group: "hardware",
         code: "AWL",
-        description: `Bottom rail wall plate, ${where}`,
-        qty: 1,
+        description: `${mid ? "Lower and mid rail" : "Bottom rail"} wall plate, ${where}`,
+        qty: mid ? 2 : 1,
         unit: "each",
         category: "hardware",
       });

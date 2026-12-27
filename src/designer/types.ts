@@ -184,6 +184,11 @@ export interface DesignInput {
    */
   startCapFlush?: boolean;
   finishCapFlush?: boolean;
+  /**
+   * Face fix only: the posts, by their number on the drawing, whose fixing holes go through their other two faces, so the
+   * drill fits beside a stringer or the next post. Matt, 28 Dec 2026: "just should be an option to switch fixing direction".
+   */
+  turnedPosts?: number[];
   /** Height of the landing's own balustrade above its floor, measured the same way as heightMm. Omitted means 1000. */
   landingRunHeightMm?: number;
   /**
@@ -436,6 +441,8 @@ export interface DrawingModel {
   underspaceMm?: number;
   /** Clear space from the post top down to a mid rail. */
   midRailDownMm?: number;
+  /** Posts whose face fixing is switched to go along the run, by drawn number. */
+  turnedPosts?: number[];
   /** Post continuing below FFL on a face fix. */
   faceDownMm?: number;
   /** Cap allowance drawn above the post. This is the 26 mm cut allowance, not a measured profile. */

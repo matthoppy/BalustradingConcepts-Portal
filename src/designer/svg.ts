@@ -1,5 +1,6 @@
 import { CHANNEL_REACH_MM, CHANNEL_WIDE_MM, GLASS_LINE_MM, type GlassCorner } from "./panorama";
 import { CHANNEL_CAP_MM, FIN_WIDTH_MM, CRT_WIDE_MM, FIN_BACKING_DEEP_MM, FIN_ACROSS_MM, FIN_CHANNEL_DEEP_MM, FIN_LINE_OFF_BACK_MM, type FinCorner } from "./finCorners";
+import { cornerGap } from "./posts";
 import { capSize } from "./profiles";
 import type { BayDrawing, DrawingModel, SectionDrawing, StepMeasure } from "./types";
 
@@ -290,7 +291,7 @@ export function renderElevation(model: DrawingModel): string {
         const chipY = yOf((highAtStart ? y0 : y1) + (top ? top.lift(postX) : 0), capTop) - font * 1.5;
         topChips.push(on
           ? chip(ctx, postX + (highAtStart ? font * 1.1 : -font * 1.1), chipY, "Top follows stair", attrs, highAtStart ? "start" : "end", 0, true)
-          : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, "Level top", attrs, "middle", 0, true));
+          : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.75, "Level top", attrs, "middle", 0, true));
       }
       if (sectionIndex === 0) wallPiece(ctx, metal, dims, "start", x0, y0);
       if (sectionIndex === model.sections.length - 1) wallPiece(ctx, metal, dims, "finish", x1, y1);
@@ -349,6 +350,10 @@ export function renderElevation(model: DrawingModel): string {
     .rail { stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1.5, font / 18))}; fill: none; }
     .screw { stroke: #c9cdd1; stroke-width: ${n(Math.max(1, font / 34))}; stroke-dasharray: ${n(font * 0.18)} ${n(font * 0.12)}; }
     .post { stroke: ${ctx.edge}; stroke-opacity: .55; stroke-width: ${n(Math.max(1, font / 40))}; stroke-dasharray: ${n(font * 0.6)} ${n(font * 0.2)} ${n(font * 0.1)} ${n(font * 0.2)}; }
+    .tag-tap { fill: transparent; }
+    .post-tag.edit .tag { stroke: #2f6fd6; }
+    .post-tag.turned .tag { fill: #d08a2e; stroke: #7a4b0d; }
+    .turned-mark path { fill: none; stroke: #b86e12; stroke-width: ${n(Math.max(2, font / 9))}; stroke-linecap: round; stroke-linejoin: round; }
     .run-mount { fill: #d08a2e; stroke: #7a4b0d; stroke-width: ${n(Math.max(1, font / 30))}; }
     .run-end { fill: ${mixWhite(coat, 0.55)}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; }
     .glass-channel { fill: ${mixWhite(coat, 0.45)}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; }
@@ -794,14 +799,6 @@ function finSpacing(model: DrawingModel, index: number): number {
   return fins.length > 1 ? fins[1]!.xMm - fins[0]!.xMm : 0;
 }
 
-/** The run opened up at a split-post corner: the previous face's set-back plus this face's. */
-function cornerGap(model: DrawingModel, index: number): number {
-  if (index === 0) return 0;
-  const prev = model.sections[index - 1]!;
-  if (!prev.cornerAfter || prev.finCorner) return 0;
-  return Math.max(0, (prev.insetEndMm ?? 0) + (model.sections[index]!.insetStartMm ?? 0));
-}
-
 function deck(ctx: Ctx, x0: number, x1: number, rise: number): string {
   const { model, yOf } = ctx;
   const decking = model.deckingMm ?? 20;
@@ -1044,7 +1041,11 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   const climb = Math.abs(Math.tan((pitch * Math.PI) / 180)) * (postW / 2 + font * 0.62);
   const tagY = Math.min(top, yOf(rise + lift, ctx.capTop + climb + (topLine ? Math.abs(topLine.k) * (postW / 2 + font * 0.62) : 0))) - font * 1.15;
   const r = font * 0.62;
-  const tag = `<g class="post-tag"><circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
+  // On a face fix, tapping the number switches that post's fixing direction.
+  const turned = !!model.turnedPosts?.includes(index);
+  const tap = model.fixing === "face" ? `<circle class="tag-tap" cx="${n(x)}" cy="${n(tagY)}" r="${n(font * 1.8)}" />` : "";
+  const mark = turned ? turnedMark(x, yOf(rise, -faceDown), postW, font) : "";
+  const tag = `${mark}<g class="post-tag${turned ? " turned" : ""}${tap ? " edit" : ""}"${tap ? ` data-edit="turn_post" data-value="${index}"` : ""}>${tap}<circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
   if (plated && Math.abs(pitch) > 0.5) {
     // Top fix on a raked stringer: a flat plate lies on the stringer, the post foot is
     // cut to the pitch and sits flush on it, and the screw holes are angled so the
@@ -1081,6 +1082,15 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   return `${plate}<rect class="post-body" x="${n(x - postW / 2)}" y="${n(top)}" width="${n(postW)}" height="${n(bottom - top)}" />
   ${line(x, bottom, x, top, "post")}
   ${tag}`;
+}
+
+/** Under the foot of a post whose fixing is switched: which way the screws go, along the run. */
+function turnedMark(x: number, foot: number, postW: number, font: number): string {
+  const y = foot + font * 0.75;
+  const reach = postW / 2 + font * 0.7;
+  const head = font * 0.28;
+  const arrow = (side: number) => `<path d="M${n(x + side * (reach - head))} ${n(y - head)}L${n(x + side * reach)} ${n(y)}L${n(x + side * (reach - head))} ${n(y + head)}" />`;
+  return `<g class="turned-mark"><path d="M${n(x - reach)} ${n(y)}L${n(x + reach)} ${n(y)}" />${arrow(-1)}${arrow(1)}</g>`;
 }
 
 /** A flat plate. On a rake it lies on the stringer: same thickness, square ends, turned to the pitch. */
@@ -1410,7 +1420,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const noPosts = noOwnPosts(model);
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
-  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless && !noPosts ? `${model.postProfile} posts` : "", noPosts ? "" : fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : noPosts ? "" : substrateLabel(model.substrate), noPosts ? "" : plate, ends,
+  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless && !noPosts ? `${model.postProfile} posts` : "", noPosts ? "" : fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : noPosts ? "" : substrateLabel(model.substrate), noPosts ? "" : plate, model.turnedPosts?.length ? `${model.turnedPosts.map((p) => `P${p}`).join(", ")} drilled side to side (orange arrows)` : "", ends,
   ]
     .filter(Boolean)
     .join(" · ");

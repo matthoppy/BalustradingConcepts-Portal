@@ -96,7 +96,8 @@ export interface CutoutSpec {
   heightMm: number;
 }
 
-export type LoadingClass = "N07" | "N03R" | "NPF";
+/** N15, N20 and N30 are the crowd classes. Only Extreme has tables for them. */
+export type LoadingClass = "N07" | "N03R" | "NPF" | "N15" | "N20" | "N30";
 
 export interface DesignInput {
   heightMm: number;
@@ -189,6 +190,8 @@ export interface Rule {
   height?: string;
   when?: string;
   unit: "mm" | "each" | "m" | "m2" | "min" | "pane";
+  /** Print the baluster holes on this line. Omitted: top inner and bottom rails do, nothing else. */
+  holes?: boolean;
   role?: string;
   draw?: "punched" | "even" | "glass" | "slats";
   category?: LineCategory;
@@ -255,6 +258,8 @@ export interface SystemDef {
   };
   parameters: Record<string, number>;
   glassHeightByCap?: Record<string, number>;
+  /** Parameters staff changed on the systems page, kept over catalogue values. */
+  parameterEdits?: Record<string, number>;
   /**
    * How the public Unex sheets build this style. Numbers are the residential
    * barrier spans. Wind, fixing details, and crowd loadings can be tighter.
@@ -305,6 +310,8 @@ export interface InfillMark {
   /** "up" is a vertical member. "across" is a horizontal slat at yMm. */
   axis?: "up" | "across";
   yMm?: number;
+  /** A postless fin's cut length, drawn down from the rail. */
+  lengthMm?: number;
 }
 
 export interface BayDrawing {
@@ -312,7 +319,8 @@ export interface BayDrawing {
   widthMm: number;
   pitchDeg: number;
   infill: InfillMark[];
-  glass?: { xMm: number; widthMm: number; heightMm: number };
+  /** upMm: glass foot above the underside of the bottom rail, when it sits down inside the rail. */
+  glass?: { xMm: number; widthMm: number; heightMm: number; upMm?: number };
   bottomRailMm?: number;
   postAtStart?: boolean;
   postAtEnd?: boolean;
@@ -401,6 +409,8 @@ export interface DrawingModel {
   colourHex?: string;
   capProfile?: string;
   postProfile?: string;
+  /** Postless, top fixed: packer plus mounting rail under the fins, mm. */
+  mountRailMm?: number;
   /** Infill member width along the rail, mm (16 mm DTS3, 19 mm DTH, slat face). */
   infillWidthMm?: number;
   systemName?: string;

@@ -378,6 +378,7 @@ body.collapsed .side-nav a { justify-content:center; }
   .kpis { grid-template-columns:1fr 1fr; }
   .span-2 { grid-column:auto; }
   .logo { height:36px; }
+  .tight th, .tight td { padding:.5rem .35rem; }
 }
 .print-only { display:none; }
 .print-bar { gap:.6rem; align-items:center; }

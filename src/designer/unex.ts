@@ -13,6 +13,8 @@ const CAPS: CapProfile[] = [
   { code: "VRT", label: "VRT outer", stockMm: 6000, inserts: ["DRI2", "DRH", "DZT3"] },
   { code: "CRT", label: "CRT postless outer", stockMm: 6000, inserts: ["CRH"] },
   { code: "DRO", label: "DRO offset", stockMm: 6000, inserts: ["DRS"] },
+  { code: "HRT", label: "HRT Extreme X1500", stockMm: 6000, inserts: ["HRZ"] },
+  { code: "ERT", label: "ERT Extreme X3000", stockMm: 6000, inserts: ["ERZ"] },
 ];
 
 export function capsForInsert(inserts: string[]): CapProfile[] {
@@ -68,9 +70,9 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
     residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1410, 1360, 1110] },
     fixings: FIX_FRAMED,
     unknown: [
-      "The quote still prices a VRL3 mid rail and a DIAP adaptor. The sheet names VRL2 and DIA.",
+      "Mid rail height and baluster length are not loaded (VD.05.06T). The baluster is still the Ascot H − 117 figure and marked HOLD.",
+      "The sheet names VRL2 and DIA. The price list has VRL3 PU and DIAP, so those are priced.",
       "The cap is still one length per section. It is not yet cut to each DRH piece.",
-      "Baluster length is still the Ascot H − 117 figure.",
     ],
   }),
   "safa-slat": build({
@@ -125,6 +127,30 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
     fixings: FIX_FRAMED,
     unknown: ["Span table was not loaded. Henley is not a current BCL quote."],
   }),
+  extreme: build({
+    manual: "EX-BA.01",
+    insert: "HRZ",
+    insertByCap: { ERT: "ERZ" },
+    caps: capsForInsert(["HRZ", "ERZ"]),
+    capCut: "section",
+    bottom: "ARN",
+    posts: ["HPH", "HPU2", "EPE", "EPU2"],
+    infill: "DTH balusters, 98 apart at the most",
+    fixings: ["Top fix to concrete or steel. Side fix to concrete, steel, or timber with an EKT fascia plate."],
+    unknown: ["AIA length in a recess post with balusters is not given. Full height is assumed.", "Labour is a placeholder at the Ascot rates."],
+  }),
+  "extreme-glass": build({
+    manual: "EX-BA.01",
+    insert: "HRZ",
+    insertByCap: { ERT: "ERZ" },
+    caps: capsForInsert(["HRZ", "ERZ"]),
+    capCut: "section",
+    bottom: "ARN",
+    posts: ["HPU2", "EPU2"],
+    infill: "8 mm toughened glass, held on 4 edges",
+    fixings: ["Top fix to concrete or steel. Side fix to concrete, steel, or timber with an EKT fascia plate."],
+    unknown: ["Labour is a placeholder at the Avon rates."],
+  }),
   avon: build({
     manual: "NZBAL-B13.1",
     insert: "PZT",
@@ -162,8 +188,8 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
     infill: "Toughened glass, recessed into the posts, with a gap under the top rail",
     fixings: FIX_FRAMED,
     unknown: [
-      "Glass height is still the V6 drop of 196 mm. The sheet points at a thickness table instead.",
       "DRH length still reuses the glazing-rail end formula.",
+      "Fabrication and install minutes are Avon placeholders.",
       "The cap is still one length per section.",
     ],
   }),
@@ -201,7 +227,7 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
     posts: [],
     residentialSpanMm: { CTL: [110, 100, 75] },
     fixings: ["Top fix only. The mounting rail and the packer depend on the fixing detail."],
-    unknown: ["Which mounting rail and packer go with each substrate is not in the quote yet.", "Solid CSL fins at a free end are not generated."],
+    unknown: ["Labour is a placeholder at the Finline per-fin rates.", "Wet timber (TASG on the coach screws) is not a separate choice."],
   }),
   vetro: build({
     manual: "NZBAL-C13.1",
@@ -212,8 +238,7 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
     infill: "Glass in the post recesses. No top rail.",
     fixings: ["Top fix and side fix. Face fix on a double joist uses a base plate; other face fix does not."],
     unknown: [
-      "The semi-frameless manual was not parsed page by page, so post spans and glass thickness by wind are not loaded.",
-      "Glass size is still bay − 44 by H − 68 from the earlier V6 figures.",
+      "The VRE side rail (AS.35.08S, LBWN8) and LRR side rail (AS.35.14S, LRWN8) versions are not generated.",
     ],
   }),
   panorama: build({

@@ -1,3 +1,4 @@
+import { isExtreme } from "./extreme";
 import type { DesignInput, LoadingClass } from "./types";
 
 /**
@@ -483,6 +484,80 @@ export const STEEL_SIDE: FixRow[] = [
 const N07_SPEEDS = [50, 52, 54, 56, 58, 60, 62, 64];
 const NPF_SPEEDS = [38, 40, 42, 44, 46, 48, 50, 52, 54, 56];
 
+/** NZBAL-C12.0 Vetro-only fixing tables (Matt's photos, unex/photos 97-103). The pages say they apply to Vetro only. */
+/** FS.1S.04.05 Vetro (no rail), residential, dry timber, side screws into a 90 edge joist, F 0-20. Key = post@joist (190 = 190+, 240 = 240+). */
+export const VETRO_SIDE: FixRow[] = [
+  row(1.0, "APS@140", "3 x FC8-165", "0.97 0.97 0.93 0.87 0.81 0.75 0.71 0.66", "2.09", "1.49 1.49 1.49 1.40 1.28 1.18 1.09 1.00 0.93 0.87"),
+  row(1.0, "APS@190", "4 x FC8-165", "1.39 1.39 1.39 1.34 1.25 1.16 1.09 1.02", "2.97", "2.23 2.23 2.23 2.16 1.98 1.82 1.68 1.55 1.44 1.34"),
+  row(1.0, "APE@140", "3 x FC8-165", "1.01 1.01 1.00 0.93 0.86 0.81 0.76 0.71", "2.17", "1.54 1.54 1.54 1.50 1.37 1.26 1.16 1.07 1.00 0.93"),
+  row(1.0, "APE@190", "4 x FC8-165", "1.60 1.60 1.60 1.53 1.43 1.34 1.25 1.17", "3.43", "2.37 2.37 2.37 2.37 2.27 2.09 1.92 1.78 1.65 1.53"),
+  row(1.0, "APE@240", "4 x FC8-165", "1.83 1.83 1.83 1.76 1.64 1.53 1.44 1.35", "3.92", "2.94 2.94 2.94 2.85 2.61 2.40 2.21 2.04 1.89 1.76"),
+  row(1.1, "APS@140", "3 x FC8-165", "0.91 0.84 0.78 0.72 0.67 0.63 0.59 0.55", "2.09", "1.25 1.25 1.25 1.17 1.07 0.98 0.91 0.84 0.78 0.72"),
+  row(1.1, "APS@190", "4 x FC8-165", "1.39 1.29 1.20 1.12 1.04 0.97 0.91 0.85", "2.97", "1.86 1.86 1.86 1.81 1.65 1.52 1.40 1.29 1.20 1.12"),
+  row(1.1, "APE@140", "3 x FC8-165", "0.97 0.90 0.83 0.77 0.72 0.68 0.63 0.59", "2.17", "1.30 1.30 1.30 1.26 1.15 1.05 0.97 0.90 0.83 0.77"),
+  row(1.1, "APE@190", "4 x FC8-165", "1.60 1.49 1.38 1.28 1.19 1.12 1.04 0.98", "3.43", "2.01 2.01 2.01 2.01 1.90 1.74 1.61 1.49 1.38 1.28"),
+  row(1.1, "APE@240", "4 x FC8-165", "1.83 1.70 1.58 1.47 1.37 1.28 1.20 1.12", "3.92", "2.45 2.45 2.45 2.38 2.18 2.00 1.84 1.70 1.58 1.47"),
+  row(1.2, "APS@140", "3 x FC8-165", "0.77 0.71 0.66 0.61 0.57 0.53 0.50 0.47", "2.09", "1.07 1.07 1.07 0.99 0.91 0.84 0.77 0.71 0.66 0.61"),
+  row(1.2, "APS@190", "4 x FC8-165", "1.19 1.10 1.02 0.95 0.88 0.83 0.77 0.73", "2.97", "1.57 1.57 1.57 1.53 1.40 1.29 1.19 1.10 1.02 0.95"),
+  row(1.2, "APE@140", "3 x FC8-165", "0.83 0.76 0.71 0.66 0.61 0.57 0.54 0.50", "2.17", "1.11 1.11 1.11 1.07 0.97 0.90 0.83 0.76 0.71 0.66"),
+  row(1.2, "APE@190", "4 x FC8-165", "1.36 1.26 1.17 1.09 1.01 0.95 0.89 0.83", "3.43", "1.73 1.73 1.73 1.73 1.61 1.48 1.36 1.26 1.17 1.09"),
+  row(1.2, "APE@240", "4 x FC8-165", "1.56 1.44 1.34 1.25 1.16 1.09 1.02 0.95", "3.92", "2.08 2.08 2.08 2.02 1.85 1.70 1.56 1.44 1.34 1.25"),
+];
+/** FS.2S.04.05 Vetro (no rail), residential, WET timber, side screws into a 90 edge joist, TASG bonded. */
+export const VETRO_WET_SIDE: FixRow[] = [
+  row(1.0, "APS@190", "4 x FC8-165", "1.26 1.26 1.22 1.14 1.06 0.99 0.93 0.87", "2.70", "1.88 1.88 1.88 1.84 1.69 1.55 1.43 1.32 1.22 1.14"),
+  row(1.0, "APS@240", "4 x FC8-165", "1.28 1.28 1.28 1.27 1.19 1.11 1.04 0.98", "2.75", "2.23 2.23 2.23 2.06 1.89 1.73 1.60 1.48 1.37 1.27"),
+  row(1.0, "APE@190", "4 x FC8-165", "1.30 1.30 1.26 1.18 1.10 1.02 0.96 0.90", "2.79", "1.94 1.94 1.94 1.90 1.74 1.60 1.47 1.36 1.26 1.18"),
+  row(1.0, "APE@240", "4 x FC8-165", "1.69 1.69 1.69 1.66 1.55 1.45 1.36 1.27", "3.62", "2.57 2.57 2.57 2.57 2.47 2.27 2.09 1.93 1.79 1.66"),
+  row(1.0, "APE@290", "4 x FC8-165", "1.69 1.69 1.69 1.66 1.55 1.45 1.36 1.27", "3.62", "2.94 2.94 2.94 2.70 2.47 2.27 2.09 1.93 1.79 1.66"),
+  row(1.1, "APS@190", "4 x FC8-165", "1.20 1.11 1.03 0.95 0.89 0.83 0.78 0.73", "2.70", "1.59 1.59 1.59 1.55 1.41 1.30 1.20 1.11 1.03 0.95"),
+  row(1.1, "APS@240", "4 x FC8-165", "1.28 1.23 1.14 1.06 0.99 0.93 0.87 0.81", "2.75", "1.86 1.86 1.86 1.72 1.58 1.45 1.33 1.23 1.14 1.06"),
+  row(1.1, "APE@190", "4 x FC8-165", "1.24 1.14 1.06 0.99 0.92 0.86 0.80 0.75", "2.79", "1.64 1.64 1.64 1.60 1.46 1.34 1.24 1.14 1.06 0.99"),
+  row(1.1, "APE@240", "4 x FC8-165", "1.69 1.61 1.49 1.39 1.29 1.21 1.13 1.06", "3.62", "2.19 2.19 2.19 2.19 2.06 1.89 1.74 1.61 1.49 1.39"),
+  row(1.1, "APE@290", "4 x FC8-165", "1.69 1.61 1.49 1.39 1.30 1.21 1.13 1.06", "3.62", "2.46 2.46 2.46 2.25 2.06 1.89 1.74 1.61 1.49 1.39"),
+  row(1.2, "APS@190", "4 x FC8-165", "1.02 0.94 0.87 0.81 0.76 0.71 0.66 0.62", "2.70", "1.37 1.37 1.37 1.31 1.20 1.10 1.02 0.94 0.87 0.81"),
+  row(1.2, "APS@240", "4 x FC8-165", "1.13 1.05 0.97 0.90 0.84 0.78 0.74 0.69", "2.75", "1.57 1.57 1.57 1.46 1.34 1.23 1.13 1.05 0.97 0.90"),
+  row(1.2, "APE@190", "4 x FC8-165", "1.05 0.97 0.90 0.84 0.78 0.73 0.68 0.64", "2.79", "1.41 1.41 1.41 1.36 1.24 1.14 1.05 0.97 0.90 0.84"),
+  row(1.2, "APE@240", "4 x FC8-165", "1.48 1.36 1.27 1.18 1.10 1.02 0.96 0.90", "3.62", "1.88 1.88 1.88 1.88 1.74 1.60 1.48 1.36 1.27 1.18"),
+  row(1.2, "APE@290", "4 x FC8-165", "1.48 1.37 1.27 1.18 1.10 1.03 0.96 0.90", "3.62", "2.08 2.08 2.08 1.91 1.75 1.60 1.48 1.37 1.27 1.18"),
+];
+/** FS.2T.02.00 Vetro (no rail), residential, WET timber, top fix 115 x 105 plate, fasteners 90 c/c, TASG bonded. Key = t or bolts. */
+export const VETRO_WET_TOP_90: FixRow[] = [
+  row(1.0, "19", "4 x FC8-165", "1.68 1.68 1.62 1.51 1.41 1.31 1.23 1.16", "3.61", "2.84 2.84 2.68 2.44 2.24 2.05 1.89 1.75 1.62 1.51"),
+  row(1.0, "25", "4 x FC8-165", "1.62 1.62 1.56 1.45 1.35 1.27 1.19 1.11", "3.47", "2.73 2.73 2.58 2.35 2.15 1.98 1.82 1.68 1.56 1.45"),
+  row(1.0, "32", "4 x FC8-165", "1.54 1.54 1.49 1.39 1.29 1.21 1.13 1.06", "3.31", "2.61 2.61 2.46 2.24 2.05 1.89 1.74 1.61 1.49 1.39"),
+  row(1.0, "bolts", "4 x M8 bolts", "2.05 2.05 1.98 1.84 1.71 1.60 1.50 1.41", "4.39", "3.46 3.46 3.27 2.98 2.72 2.50 2.31 2.13 1.98 1.84"),
+  row(1.1, "19", "4 x FC8-165", "1.56 1.45 1.34 1.25 1.16 1.09 1.02 0.96", "3.61", "2.35 2.35 2.22 2.02 1.85 1.70 1.56 1.45 1.34 1.25"),
+  row(1.1, "25", "4 x FC8-165", "1.51 1.39 1.29 1.20 1.12 1.05 0.98 0.92", "3.47", "2.26 2.26 2.13 1.94 1.78 1.63 1.51 1.39 1.29 1.20"),
+  row(1.1, "32", "4 x FC8-165", "1.44 1.33 1.23 1.14 1.07 1.00 0.93 0.88", "3.31", "2.15 2.15 2.04 1.85 1.70 1.56 1.44 1.33 1.23 1.14"),
+  row(1.1, "bolts", "4 x M8 bolts", "1.91 1.76 1.63 1.52 1.42 1.32 1.24 1.16", "4.39", "2.86 2.86 2.70 2.46 2.25 2.07 1.91 1.76 1.63 1.52"),
+  row(1.2, "19", "4 x FC8-165", "1.31 1.22 1.13 1.05 0.98 0.91 0.86 0.80", "3.16", "1.97 1.97 1.86 1.70 1.55 1.43 1.31 1.22 1.13 1.05"),
+  row(1.2, "25", "4 x FC8-165", "1.27 1.17 1.08 1.01 0.94 0.88 0.82 0.77", "3.04", "1.90 1.90 1.79 1.63 1.50 1.37 1.27 1.17 1.08 1.01"),
+  row(1.2, "32", "4 x FC8-165", "1.21 1.12 1.03 0.96 0.90 0.84 0.78 0.74", "2.90", "1.81 1.81 1.71 1.56 1.43 1.31 1.21 1.12 1.03 0.96"),
+  row(1.2, "bolts", "4 x M8 bolts", "1.60 1.48 1.37 1.28 1.19 1.11 1.04 0.98", "3.84", "2.40 2.40 2.27 2.07 1.89 1.74 1.60 1.48 1.37 1.28"),
+];
+/** FS.1S.07.03 (dry timber) and FS.4S.07.03 (concrete, epoxy M8 rod): Vetro DKG2 gutter bracket, 1.0 m only. Key = post@t, F 14-60. */
+export const VETRO_DKG2: FixRow[] = [
+  row(1.0, "APS@100", "4 x FC8-165", "1.12 1.12 1.12 1.12 1.12 1.06 0.99 0.93", "1.60", "1.60 1.60 1.60 1.53 1.46 1.40 1.34 1.28 1.23 1.18"),
+  row(1.0, "APE@100", "4 x FC8-165", "1.30 1.30 1.30 1.28 1.23 1.18 1.14 1.09", "1.65", "1.65 1.65 1.65 1.61 1.55 1.50 1.44 1.38 1.33 1.28"),
+  row(1.0, "APS@150", "4 x FC8-165", "1.00 1.00 1.00 1.00 1.00 0.97 0.91 0.85", "1.60", "1.60 1.58 1.51 1.44 1.37 1.31 1.25 1.19 1.13 1.08"),
+  row(1.0, "APE@150", "4 x FC8-165", "1.17 1.17 1.17 1.17 1.14 1.09 1.04 1.00", "1.65", "1.65 1.65 1.60 1.54 1.48 1.40 1.35 1.30 1.25 1.19"),
+  row(1.0, "APE@200", "4 x FC8-165", "1.05 1.05 1.05 1.05 1.04 0.99 0.94 0.90", "1.65", "1.65 1.60 1.54 1.46 1.40 1.33 1.27 1.20 1.15 1.10"),
+  row(1.0, "APE@250", "4 x FC8-165", "0.95 0.95 0.95 0.95 0.94 0.89 0.84 0.80", "1.65", "1.60 1.52 1.45 1.37 1.30 1.24 1.17 1.11 1.05 0.99"),
+  row(1.0, "APE@300", "4 x FC8-165", "0.85 0.85 0.85 0.85 0.84 0.79 0.75 0.70", "1.65", "1.52 1.44 1.36 1.28 1.21 1.13 1.07 1.01 0.95 0.89"),
+];
+/** FS.1S.07.05 (timber) and FS.3S.07.05 (concrete): Vetro (no rail) DKG2, residential only, 1.0 m only. */
+export const VETRO_DKG2_RES: FixRow[] = [
+  row(1.0, "APS@100", "4 x FC8-165", "1.34 1.28 1.23 1.18 1.13 1.06 0.99 0.93", "1.60", "1.60 1.60 1.60 1.53 1.46 1.40 1.34 1.28 1.23 1.18"),
+  row(1.0, "APE@100", "4 x FC8-165", "1.42 1.36 1.31 1.26 1.21 1.17 1.12 1.08", "1.65", "1.65 1.65 1.65 1.59 1.53 1.47 1.42 1.36 1.31 1.26"),
+  row(1.0, "APS@150", "4 x FC8-165", "1.25 1.19 1.13 1.08 1.03 0.97 0.91 0.85", "1.60", "1.60 1.58 1.51 1.44 1.37 1.31 1.25 1.19 1.13 1.08"),
+  row(1.0, "APE@150", "4 x FC8-165", "1.33 1.27 1.22 1.17 1.12 1.07 1.02 0.98", "1.65", "1.65 1.65 1.58 1.51 1.45 1.38 1.33 1.27 1.22 1.17"),
+  row(1.0, "APE@200", "4 x FC8-165", "1.24 1.18 1.13 1.07 1.02 0.97 0.92 0.88", "1.65", "1.64 1.57 1.50 1.43 1.36 1.30 1.24 1.18 1.13 1.07"),
+  row(1.0, "APE@250", "4 x FC8-165", "1.14 1.08 1.03 0.97 0.92 0.87 0.83 0.79", "1.65", "1.56 1.48 1.41 1.33 1.27 1.21 1.14 1.08 1.03 0.97"),
+  row(1.0, "APE@300", "4 x FC8-165", "1.05 0.98 0.93 0.88 0.83 0.78 0.74 0.70", "1.65", "1.47 1.39 1.32 1.24 1.17 1.10 1.05 0.98 0.93 0.88"),
+  row(1.0, "APE@350", "4 x FC8-165", "0.94 0.89 0.83 0.78 0.74 - - -", "1.65", "1.39 1.30 1.22 1.15 1.08 1.01 0.94 0.89 0.83 0.78"),
+];
+
 /** How the row key is built: "detail" = the detail as typed (t, studs, fastener); "post@size" = post + the largest table size not over the job's size; "post@detail" = post + detail exactly; "post" = post only. */
 type KeyMode = "detail" | "post@size" | "post@detail" | "post";
 
@@ -496,10 +571,17 @@ export interface FixingSpec {
   detailLabel?: string;
   details?: string[];
   note?: string;
+  /** Only offered for these systems (the Unex page names the style). */
+  systems?: string[];
 }
 
 const T = ["19", "25", "32", "bolts"];
 export const FIXING_SPECS: FixingSpec[] = [
+  { id: "vetro-timber-side", label: "Vetro: timber (dry), side fix screws, 90 edge joist, residential", spec: "FS.1S.04.05", rows: VETRO_SIDE, mode: "post@size", detailLabel: "Joist depth (mm)", details: ["140", "190", "240"], systems: ["vetro"] },
+  { id: "vetro-wet-side", label: "Vetro: timber (wet), side fix screws, 90 edge joist, residential", spec: "FS.2S.04.05", rows: VETRO_WET_SIDE, mode: "post@size", detailLabel: "Joist depth (mm)", details: ["190", "240", "290"], note: "FC8-165 bonded with TASG.", systems: ["vetro"] },
+  { id: "vetro-wet-top-90", label: "Vetro: timber (wet), top fix, 115 x 105 plate, 90 crs, residential", spec: "FS.2T.02.00 (C12)", rows: VETRO_WET_TOP_90, mode: "detail", detailLabel: "t (19 / 25 / 32 mm) or bolts", details: T, note: "FC8-165 bonded with TASG.", systems: ["vetro"] },
+  { id: "vetro-dkg2", label: "Vetro: DKG2 gutter bracket (dry timber or concrete)", spec: "FS.1S.07.03 / FS.4S.07.03", rows: VETRO_DKG2, mode: "post@size", detailLabel: "t (mm)", details: ["100", "150", "200", "250", "300"], note: "Concrete: 4 x M8 316 rod in Epcon C6. 1.0 m high only.", systems: ["vetro"] },
+  { id: "vetro-dkg2-res", label: "Vetro: DKG2 gutter bracket, residential (timber or concrete)", spec: "FS.1S.07.05 / FS.3S.07.05", rows: VETRO_DKG2_RES, mode: "post@size", detailLabel: "t (mm)", details: ["100", "150", "200", "250", "300", "350"], note: "Concrete: 4 x M8 316 rod in Epcon C6. 1.0 m high only.", systems: ["vetro"] },
   { id: "timber-top-65", label: "Timber (dry), top fix, 65 crs plate", spec: "FS.1T.01.00", rows: TOP_65, mode: "detail", detailLabel: "t (19 / 25 / 32 mm) or bolts", details: T },
   { id: "timber-top-90", label: "Timber (dry), top fix, 90 crs plate", spec: "FS.1T.02.00", rows: TOP_90, mode: "detail", detailLabel: "t (19 / 25 / 32 mm) or bolts", details: T },
   { id: "timber-side", label: "Timber (dry), side fix screws, 90 edge joist", spec: "FS.1S.02.01 / FS.1S.04.03", rows: SIDE, mode: "post@size", detailLabel: "Joist depth (mm)", details: ["140", "190", "240"] },
@@ -540,8 +622,15 @@ function postCode(p: string): string {
 }
 
 /** S max (mm) from the Unex fixing specification for this job, or why there isn't one. 0 in the table means the fixing is not allowed. */
-export function fixingMax(input: DesignInput): FixingResult {
+/** The fixing specifications offered for a system: shared ones plus any written for that style. */
+export function fixingSpecsFor(code: string): FixingSpec[] {
+  if (isExtreme(code)) return []; // One fixing per series and substrate, so the design picks it.
+  return FIXING_SPECS.filter((f) => !f.systems || f.systems.includes(code));
+}
+
+export function fixingMax(input: DesignInput, systemCode?: string): FixingResult {
   const fx = FIXING_SPECS.find((f) => f.id === input.fixingSpec);
+  if (fx?.systems && systemCode && !fx.systems.includes(systemCode)) return { ok: false, reason: `Unex ${fx.spec} is for ${fx.systems.join(", ")} only. Choose another fixing.`, spec: fx.spec };
   const cls = input.loadingClass;
   if (!fx || !cls) return { ok: false, reason: "no table" };
   const speed = input.windSpeedMs ?? 0;

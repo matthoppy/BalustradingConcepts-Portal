@@ -911,7 +911,7 @@ app.get("/app/jobs/:id", async (c) => {
     "SELECT status, note, actor_name, created_at FROM job_events WHERE job_id = ? ORDER BY id DESC LIMIT 20",
     job.id,
   );
-  const files = await many<{ id: number; filename: string }>(c.env.DB, "SELECT id, filename FROM job_files WHERE job_id = ? ORDER BY id", job.id);
+  const files = await many<{ id: number; filename: string; content_type: string | null }>(c.env.DB, "SELECT id, filename, content_type FROM job_files WHERE job_id = ? ORDER BY id", job.id);
   const bookings = await many<{ id: number; kind: string; starts_at: string; completed_at?: string | null; address: string | null }>(
     c.env.DB,
     "SELECT * FROM schedule_bookings WHERE job_id = ? ORDER BY starts_at",
@@ -951,6 +951,13 @@ app.get("/app/jobs/:id", async (c) => {
     <p class="row noprint">${user.installer ? "" : `<a class="button" href="/app/schedule/new?job=${job.id}">Book</a>`}${latest && !user.installer ? `<a class="button ghost" href="/app/jobs/${job.id}/quotes/${latest.version_id}">Open design</a>` : ""}</p></header>`;
   const schedule = `<h2>Schedule</h2><ul>${bookings.map((booking) => `<li><a href="/app/schedule/${booking.id}">${esc(kindMeta(booking.kind).label)}</a> ${esc(nzWhen(booking.starts_at))} ${esc(booking.address ?? "")}</li>`).join("") || "<li class='muted'>No bookings yet</li>"}</ul>`;
   const view3d = latest ? await jobOrbit(c.env.DB, job.id, latest.version_id) : "";
+  // Model previews are private job files, not customer-specific source code or quote items.
+  const combinedModel = files.filter((file) => file.content_type === "application/vnd.bcl.job-model+html").at(-1);
+  const modelPreview = combinedModel
+    ? `<section class="card" aria-label="Combined job design"><h2 style="margin-top:0">Job design · 3D model</h2>
+      <iframe title="Combined job 3D model" sandbox="allow-scripts" referrerpolicy="no-referrer" src="/app/jobs/${job.id}/files/${combinedModel.id}" style="width:100%;height:740px;border:0;display:block;background:white" loading="eager"></iframe>
+      <p class="muted">Concept design preview. Existing quote and approved manufacturing drawings remain separate.</p></section>`
+    : "";
   const design = `<h2>Design</h2>${view3d}${items.length ? `<ul>${items.map((item) => `<li>${esc(item.system_code ?? "")} ${esc(item.description ?? "")}</li>`).join("")}</ul>` : `<div class="empty"><strong>No design yet</strong><p>Lines appear here after a quote is drawn.</p></div>`}`;
   const pricing = user.installer
     ? ""
@@ -972,7 +979,7 @@ app.get("/app/jobs/:id", async (c) => {
     <p><button class="danger" type="submit">Log snag</button></p><p class="save-state muted"></p></form>`;
   if (user.installer) {
     return html(c, job.number, `${header}<nav class="tabs"><a href="#overview">Overview</a><a href="#design">Design</a><a href="#files">Photos</a><a href="#activity">Activity</a></nav>
-      <section id="overview">${schedule}${snagHtml}${snagForm}</section><section id="design">${design}</section><section id="files">${fileList}</section><section id="activity">${activity}</section>`);
+      ${modelPreview}<section id="overview">${schedule}${snagHtml}${snagForm}</section><section id="design">${design}</section><section id="files">${fileList}</section><section id="activity">${activity}</section>`);
   }
   const form = await jobEditor(c, job, []);
   return html(
@@ -980,7 +987,7 @@ app.get("/app/jobs/:id", async (c) => {
     job.number,
     `${header}
     <nav class="tabs"><a href="#overview">Overview</a><a href="#design">Design</a><a href="#pricing">Pricing</a><a href="#files">Files</a><a href="#activity">Activity</a><a href="#orders">Orders</a></nav>
-    <section id="overview">${schedule}${form}${contactsHtml(job.customer_id, contacts)}</section>
+    ${modelPreview}<section id="overview">${schedule}${form}${contactsHtml(job.customer_id, contacts)}</section>
     <section id="design">${design}</section>
     <section id="pricing">${pricing}</section>
     <section id="files">${fileList}</section>
@@ -1015,6 +1022,18 @@ app.get("/app/jobs/:id/files/:fileId", async (c) => {
   if (!bucket) return c.text("File storage is not connected.", 404);
   const object = await bucket.get(file.r2_key);
   if (!object) return c.notFound();
+  // Only dedicated model files may render as HTML. A sandboxed unique origin and
+  // explicit CSP prevent access to the session, parent DOM, network, or forms.
+  if (file.content_type === "application/vnd.bcl.job-model+html") {
+    return new Response(object.body, { headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      "cache-control": "private, no-store",
+      "content-disposition": "inline",
+    } });
+  }
   return new Response(object.body, {
     headers: {
       "content-type": object.httpMetadata?.contentType || file.content_type || "application/octet-stream",
@@ -1354,18 +1373,22 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
   if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
   const settings = await loadSettings(c.env.DB);
-  const scheduled = await many<{ result_json: string; system_code: string }>(
-    c.env.DB, "SELECT result_json, system_code FROM quote_items WHERE version_id = ? ORDER BY sort_order, id", ctx.version.id,
+  const scheduled = await many<{ result_json: string; system_code: string; description: string | null }>(
+    c.env.DB, "SELECT result_json, system_code, description FROM quote_items WHERE version_id = ? ORDER BY sort_order, id", ctx.version.id,
   );
   const results = scheduled.map(item => JSON.parse(item.result_json) as DesignResult);
   const finishes = Array.from(new Set(results.map(r => [r.drawing?.colourName, r.drawing?.finishGroup].filter(Boolean).join(" / ") || "Finish unconfirmed")));
   const mixed = finishes.length > 1;
   const finish = finishes.join(" · ");
-  const groups = cutGroups(results.flatMap(result => result.lines));
+  const runOf = results.length > 1 ? new Map(results.flatMap((result, i) => result.lines.map(line => [line, i + 1] as const))) : undefined;
+  const groups = cutGroups(results.flatMap(result => result.lines), runOf);
+  const runKey = results.length > 1 ? scheduled.map((item, i) => `Run ${i + 1}: ${item.description || "Run"}`).join(" · ") : "";
+  const panes = results.reduce((sum, r) => sum + r.lines.filter(l => l.category === "glass" && l.widthMm).reduce((n, l) => n + l.qty, 0), 0);
   const plans = mixed ? [] : await cutPlans(c.env.DB, ctx.version.id, settings);
   const ref = [ctx.job.number, ctx.quote.number, revLabel(ctx.version.version_no), ctx.version.status.toUpperCase()].join(" · ");
   const holds = [
     ...(ctx.version.status !== "accepted" ? ["Review copy only · This revision has not been accepted for cutting."] : []),
+    ...Array.from(new Set(scheduled.map((item) => workshopSystem(item.system_code)).filter((s) => s?.completeness === "partial").map((s) => `HOLD · ${s!.name} is not fully set up in the Portal yet. Check the sizes against the Unex pages before cutting.`))),
     ...(mixed ? ["HOLD · Multiple finishes. Separate the runs by finish before planning stock."] : []),
     ...Array.from(new Set(results.flatMap(r => (r.warnings ?? []).filter(w => w.severity === "warning").map(w => w.message)))),
   ];
@@ -1388,6 +1411,8 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
       <b>${esc(ref)} · ${esc(finish)}</b>
       <p>All lengths in mm · Saw angles from square · Keep offcuts ≥ ${settings.min_offcut_mm} mm</p>
       <p>Sections are schematic. Match the stock code before cutting. Use the table for dimensions.</p>
+      ${runKey ? `<p><b>${esc(runKey)}</b></p>` : ""}
+      ${panes ? `<p><b>Aluminium only.</b> The ${panes} glass pane${panes === 1 ? " is" : "s are"} on the Glass PDF.</p>` : ""}
       ${holds.map(message => `<div class="hold">${esc(message)}</div>`).join("")}</div>
       ${mixed ? "" : cutListHtml(groups, plans, ref, finish, settings.kerf_mm)}
       ${mixed ? "" : results.map((r,i) => setupSheet(r,ref,i+1,scheduled[i]?.system_code ?? "")).join("")}
@@ -1652,12 +1677,22 @@ app.post("/app/systems/:code", async (c) => {
   const code = c.req.param("code");
   const system = await loadSystem(c.env.DB, code);
   const body = await formOf(c);
+  const catalogue = workshopSystem(code);
+  const edits: Record<string, number> = { ...(system.parameterEdits ?? {}) };
   for (const [key, value] of Object.entries(body)) {
-    if (key.startsWith("p_") && key.slice(2) in system.parameters) system.parameters[key.slice(2)] = Number(value);
+    if (key.startsWith("p_") && key.slice(2) in system.parameters) {
+      const name = key.slice(2);
+      const num = Number(value);
+      system.parameters[name] = num;
+      // Keep only what differs from the catalogue, so later catalogue changes still show.
+      if (catalogue && catalogue.parameters[name] === num) delete edits[name];
+      else edits[name] = num;
+    }
     if (key.startsWith("g_") && system.glassHeightByCap && key.slice(2) in system.glassHeightByCap) {
       system.glassHeightByCap[key.slice(2)] = Number(value);
     }
   }
+  system.parameterEdits = edits;
   await run(
     c.env.DB,
     "UPDATE systems SET definition_json = ?, name = ?, summary = ?, decision_notes = ?, active = ?, completeness = ? WHERE code = ?",

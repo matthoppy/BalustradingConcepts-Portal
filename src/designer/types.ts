@@ -387,7 +387,7 @@ export interface DrawingModel {
   /** Finline: the rail line stands this far out from the deck face. */
   finLineOutMm?: number;
   /** Panorama: the channel on the deck face, its top above FFL, and the clamp centres along each section. */
-  glassChannel?: { topMm: number; depthMm: number; clampsMm: number[][]; sideRail?: boolean; corners?: Array<GlassCorner | undefined> };
+  glassChannel?: { topMm: number; gapMm: number; depthMm: number; clampsMm: number[][]; sideRail?: boolean; corners?: Array<GlassCorner | undefined> };
   freeRailOverhangMm?: number;
   heightMm: number;
   /** False for a style with no bottom rail (glass held in the posts, such as Siena). */

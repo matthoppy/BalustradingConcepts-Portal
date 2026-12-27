@@ -600,7 +600,7 @@ function glassCornerDetail(model: DrawingModel, corner: GlassCorner, index: numb
   out.push(`<circle class="dot" cx="0" cy="0" r="5" />`, text(-14, 26, "Measured deck corner", "t", "end"));
   // Deck edge to the glass centreline.
   const at = LEG * S - 50;
-  out.push(seg(0, at, lineMm * S, at), seg(0, at - 6, 0, at + 6), seg(lineMm * S, at - 6, lineMm * S, at + 6), text(-10, at, `${label(lineMm)} to glass centre`, "t", "end"));
+  out.push(seg(0, at, lineMm * S, at), seg(0, at - 6, 0, at + 6), seg(lineMm * S, at - 6, lineMm * S, at + 6), text(-10, at, `${label(lineMm)} to glass centre${packing > 0 ? `, ${label(packing)} packing` : ""}`, "t", "end"));
   out.push(text(-LEG * S + 14, -(packing + CHANNEL_WIDE_MM) * S + 24, `Section ${index + 1}`, "t", "start"), text(col + 14, LEG * S - 20, `Section ${index + 2}`, "t name", "start"));
   const minX = -LEG * S - 20;
   const maxX = col + 190;
@@ -1289,7 +1289,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   if (model.glassChannel) {
     const clamps = model.glassChannel.clampsMm.reduce((sum, at) => sum + at.length, 0);
     const centres = clampSpacings(model);
-    chips.push(`<text class="note" x="${n(x)}" y="${n(chipY + font * 0.25)}">${xml(`Glass goes ${GLASS_IN_CHANNEL_MM} into the ${model.glassChannel.depthMm} channel · ${clamps} clamps, shown dashed${centres}`)}</text>`);
+    chips.push(`<text class="note" x="${n(x)}" y="${n(chipY + font * 0.25)}">${xml(`Glass ${GLASS_IN_CHANNEL_MM} into the ${model.glassChannel.depthMm} channel · ${model.glassChannel.gapMm} clear between panes · ${clamps} clamps, shown dashed${centres}`)}</text>`);
   }
   if (model.midRailDownMm) {
     const raked = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
@@ -1556,15 +1556,19 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
       if (channel && bay.glass) {
         // The channel fixes to the fascia. Glass stands 34 out from the back of it, and shows above it.
         const pane = (d: number) => off(edgeAt(along + d), nx, ny, -34);
-        const c0 = off(edgeAt(along), nx, ny, -37.5);
-        const c1 = off(edgeAt(along + bay.widthMm), nx, ny, -37.5);
+        // Carry the channel round a corner so the two pieces close up.
+        const which = model.sections.indexOf(section);
+        const over0 = along === 0 && model.sections[which - 1]?.cornerAfter ? CHANNEL_WIDE_MM : 0;
+        const over1 = bay === section.bays[section.bays.length - 1] && section.cornerAfter && model.sections[which + 1] ? CHANNEL_WIDE_MM : 0;
+        const c0 = off(edgeAt(along - over0), nx, ny, -CHANNEL_WIDE_MM / 2);
+        const c1 = off(edgeAt(along + bay.widthMm + over1), nx, ny, -CHANNEL_WIDE_MM / 2);
         const foot = channel.topMm;
         const head = bareGlass(model) ? capTop : capTop - capH;
         const q0 = pane(bay.glass.xMm);
         const q1 = pane(bay.glass.xMm + bay.glass.widthMm);
         poly([up(q0, foot), up(q1, foot), up(q1, head), up(q0, head)], "glass3d", 1e6);
         if (channel.sideRail) box(off(q0, nx, ny, 30), off(q1, nx, ny, 30), 45, SIDE_RAIL_DRAWN_MM, SIDE_RAIL_DRAWN_MM + 45, "metal3d", 9e5);
-        box(c0, c1, 75, foot - channel.depthMm, foot, "channel3d", facing ? -300 : -1.6e9);
+        box(c0, c1, CHANNEL_WIDE_MM, foot - channel.depthMm, foot, "channel3d", facing ? -300 : -1.6e9);
       } else if (bay.glass) {
         poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
       }

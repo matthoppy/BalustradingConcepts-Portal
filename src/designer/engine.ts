@@ -1541,6 +1541,7 @@ function toDrawing(
       glassChannel: {
         topMm: baseAbovePitchMm(input),
         depthMm: PANORAMA_CHANNEL_MM,
+        gapMm: system.parameters.paneGapMm ?? 0,
         clampsMm: panes.map((section) => channelClamps(section, limit.maxMm)),
         corners: sections.map((_, i) => glassCornerAt(input, sections, i, system.parameters.paneGapMm)),
         ...(input.sideRail ? { sideRail: true } : {}),

@@ -149,11 +149,13 @@
         const at2 = model.sections.indexOf(section);
         const short0 = model.sections[at2 - 1]?.finCorner?.after.bottomShortMm ?? 0;
         const short1 = section.finCorner?.before.bottomShortMm ?? 0;
+        const cap0 = model.sections[at2 - 1]?.finCorner?.after.capMm ?? 0;
+        const cap1 = section.finCorner?.before.capMm ?? 0;
         const finMm = section.bays[0]?.infill[0]?.lengthMm;
         if (model.finLineOutMm != null && finMm) {
           const foot = base + capTop - capH - finMm;
           const back = (p) => off(p, nx, ny, FIN_LINE_OFF_BACK_MM - FIN_CHANNEL_DEEP_MM / 2);
-          box(back(toPlan(short0)), back(toPlan(slopeLen - short1)), FIN_CHANNEL_DEEP_MM, foot, foot + 180, "channel3d", facing ? -1e8 : -16e8);
+          box(back(toPlan(short0 - cap0)), back(toPlan(slopeLen - short1 + cap1)), FIN_CHANNEL_DEEP_MM, foot, foot + 180, "channel3d", facing ? -1e8 : -16e8);
         } else if (model.mountRailMm) box(toPlan(Math.abs(short0)), toPlan(slopeLen - short1), section.finCorner?.railMm ?? 75, base + 10, base + model.mountRailMm, "metal3d", -300);
       }
       section.bays.forEach((bay) => {

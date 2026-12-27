@@ -1,4 +1,4 @@
-import { CRT_WIDE_MM, FIN_ACROSS_MM, FIN_CHANNEL_DEEP_MM, FIN_LINE_OFF_BACK_MM, type FinCorner } from "./finCorners";
+import { CHANNEL_CAP_MM, CRT_WIDE_MM, FIN_BACKING_DEEP_MM, FIN_ACROSS_MM, FIN_CHANNEL_DEEP_MM, FIN_LINE_OFF_BACK_MM, type FinCorner } from "./finCorners";
 import { capSize } from "./profiles";
 import type { BayDrawing, DrawingModel, SectionDrawing, StepMeasure } from "./types";
 
@@ -172,7 +172,10 @@ export function renderElevation(model: DrawingModel): string {
         // Finline channel, 180 high, behind the fins and level with the bottom of them.
         // Unfolded, the two channels meet at the corner. The corner close-up shows which one runs through.
         const foot = postTop - finMm;
-        if (!raked) metal.unshift(railBand(ctx, x0, y0, x1, y1, foot, foot + 180, "fin-channel"));
+        // At a run end the channel stops 25 short of the top rail (channelDeduct is both ends together).
+        const from = sectionIndex === 0 ? x0 + 25 : x0;
+        const to = sectionIndex === model.sections.length - 1 ? x1 - 25 : x1;
+        if (!raked) metal.unshift(railBand(ctx, from, y0, to, y1, foot, foot + 180, "fin-channel"));
       }
       if (model.mountRailMm) metal.push(railBand(ctx, x0, y0, x1, y1, base, base + model.mountRailMm, "rail-bottom"));
       const capStart = capExtend(section, model, "start", sectionIndex);
@@ -508,7 +511,11 @@ function finCornerDetail(model: DrawingModel, corner: FinCorner, index: number):
     if (finline) {
       const back = -FIN_LINE_OFF_BACK_MM;
       const face = -FIN_ACROSS_MM / 2;
-      out.push(shape([P(l, l.leg.bottomShortMm, back), P(l, LEG, back), P(l, LEG, face), P(l, l.leg.bottomShortMm, face)], "channel"));
+      const front = back + FIN_BACKING_DEEP_MM;
+      const end = l.leg.bottomShortMm;
+      out.push(shape([P(l, end, back), P(l, LEG, back), P(l, LEG, front), P(l, end, front)], "channel"));
+      out.push(shape([P(l, end, front), P(l, LEG, front), P(l, LEG, face), P(l, end, face)], "front"));
+      if (l.leg.capMm) out.push(shape([P(l, end - l.leg.capMm, back), P(l, end, back), P(l, end, face), P(l, end - l.leg.capMm, face)], "endcap"));
     } else out.push(mitred(l, corner.railMm ?? 75, "channel"));
   }
   const spacing = legs.map((l) => finSpacing(model, index + (l.next ? 1 : 0)));
@@ -534,8 +541,18 @@ function finCornerDetail(model: DrawingModel, corner: FinCorner, index: number):
       out.push(lead(l.leg.finMm + spacing[k]!, 20), mark(l.leg.finMm + spacing[k]!));
       out.push(text(P(l, l.leg.finMm + spacing[k]! / 2, row + 22), String(Math.round(spacing[k]! * 10) / 10), "t", side));
     }
-    out.push(text(P(l, LEG - 60, -112), l.name, "t name"));
+    out.push(text(P(l, l.next ? LEG - 24 : LEG - 60, l.next ? -118 : -84), l.name, "t name"));
   });
+  if (finline) {
+    // Name the pieces from inside the deck, where there is room.
+    const a = legs[0]!;
+    const b = legs[1]!;
+    const capped = a.leg.capMm ? a : b;
+    const cap = P(capped, capped.leg.bottomShortMm - CHANNEL_CAP_MM / 2, -38);
+    const at = { x: -112, y: 150 };
+    out.push(`<line class="call" x1="${n(at.x)}" y1="${n(at.y)}" x2="${n(cap.x)}" y2="${n(cap.y)}" />`, `<circle class="dot" cx="${n(cap.x)}" cy="${n(cap.y)}" r="2.6" />`);
+    out.push(text({ x: at.x - 6, y: at.y + 4 }, `End cap ${CHANNEL_CAP_MM}, flush`, "t big", "end"));
+  }
   const foot = Math.max(...legs.flatMap((l) => [P(l, LEG, 80).y, P(l, LEG, -80).y, 0]));
   const minX = -LEG - 20;
   const maxX = Math.max(P(legs[1]!, LEG, 110).x + 90, 210);
@@ -543,7 +560,9 @@ function finCornerDetail(model: DrawingModel, corner: FinCorner, index: number):
   const words = finline
     ? `Section ${corner.through === "this" ? index + 1 : index + 2} channel through, section ${corner.through === "this" ? index + 2 : index + 1} butts`
     : "Mounting rail and top rails mitred";
-  const wordsY = foot + 48;
+  const stop = finline ? `Channel stops ${FIN_CHANNEL_DEEP_MM - CHANNEL_CAP_MM} past the back of the other one` : "";
+  const wordsY = foot + (stop ? 76 : 48);
+  if (stop) out.push(text({ x: (minX + maxX) / 2, y: foot + 42 }, stop, "t"));
   const wide = textWidth(words, font) + 28;
   const mid = (minX + maxX) / 2;
   const chipAttrs = finline ? ` data-edit="corner_through" data-section="${index}" data-value="${corner.through}"` : "";
@@ -557,6 +576,10 @@ function finCornerDetail(model: DrawingModel, corner: FinCorner, index: number):
   <style>${scoped(id, `
     .deck { fill: #eee3d0; stroke: #a08a6c; stroke-width: 1.5; }
     .channel { fill: ${mixWhite(coat, 0.6)}; stroke: #222; stroke-width: 1.2; }
+    .front { fill: ${mixWhite(coat, 0.25)}; stroke: #222; stroke-width: 0.8; }
+    .endcap { fill: #f0a030; stroke: #222; stroke-width: 0.8; }
+    .call { stroke: #222; stroke-width: 1; }
+    .dot { fill: #222; }
     .fin { fill: ${coat}; stroke: #111; stroke-width: 0.8; }
     .rail { fill: none; stroke: #2f3a42; stroke-width: 1.4; stroke-dasharray: 7 4; }
     .dim { stroke: #333; stroke-width: 1.2; }
@@ -1297,12 +1320,14 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
       const at = model.sections.indexOf(section);
       const short0 = model.sections[at - 1]?.finCorner?.after.bottomShortMm ?? 0;
       const short1 = section.finCorner?.before.bottomShortMm ?? 0;
+      const cap0 = model.sections[at - 1]?.finCorner?.after.capMm ?? 0;
+      const cap1 = section.finCorner?.before.capMm ?? 0;
       const finMm = section.bays[0]?.infill[0]?.lengthMm;
       if (model.finLineOutMm != null && finMm) {
         // Finline channel, 180 high with the fins ending at the bottom of it.
         const foot = base + capTop - capH - finMm;
         const back = (p: P3) => off(p, nx, ny, FIN_LINE_OFF_BACK_MM - FIN_CHANNEL_DEEP_MM / 2);
-        box(back(toPlan(short0)), back(toPlan(slopeLen - short1)), FIN_CHANNEL_DEEP_MM, foot, foot + 180, "channel3d", facing ? -1e8 : -1.6e9);
+        box(back(toPlan(short0 - cap0)), back(toPlan(slopeLen - short1 + cap1)), FIN_CHANNEL_DEEP_MM, foot, foot + 180, "channel3d", facing ? -1e8 : -1.6e9);
       } else if (model.mountRailMm) box(toPlan(Math.abs(short0)), toPlan(slopeLen - short1), section.finCorner?.railMm ?? 75, base + 10, base + model.mountRailMm, "metal3d", -300);
     }
     section.bays.forEach((bay) => {

@@ -51,16 +51,22 @@ describe("corners on Topline and Finline (Matt, 27 Dec 2026)", () => {
   it("butts one Finline channel up to the other, and swaps when asked", () => {
     const at = (through: "this" | "next") => run("finline", [leg(3000, { cornerAfter: true, cornerThrough: through }), leg(2000)]);
     const one = at("this");
-    // Channels are square. Through: 20 short of the rail corner. Butt: 59 short. 25 a run end comes off both ways already.
-    expect(cuts(one, "CBC")).toEqual([[2955, 0, 0], [1916, 0, 0]]);
+    // Channels are square. Through: 26 short of the rail corner (20 to the other face, 6 end cap). Butt: 59 short. 25 a run end comes off both ways already.
+    expect(cuts(one, "CBC")).toEqual([[2949, 0, 0], [1916, 0, 0]]);
     expect(cuts(one, "CFC")).toEqual(cuts(one, "CBC"));
     const two = at("next");
-    expect(cuts(two, "CBC")).toEqual([[2916, 0, 0], [1955, 0, 0]]);
-    // Swapping moves one channel thickness, 39, from one leg to the other.
-    expect(2955 + 1916).toBe(2916 + 1955);
-    expect(2955 - 2916).toBe(39);
+    expect(cuts(two, "CBC")).toEqual([[2916, 0, 0], [1949, 0, 0]]);
+    // Swapping moves one channel depth less the end cap, 39 - 6, from one leg to the other.
+    expect(2949 + 1916).toBe(2916 + 1949);
+    expect(2949 - 2916).toBe(39 - 6);
+    // Channel end plus cap lands on the face of the other front channel, 20 inside the rail line.
+    const { bottomShortMm, capMm } = one.drawing.sections[0]!.finCorner!.before;
+    expect(bottomShortMm - capMm!).toBe(20);
+    expect(one.drawing.sections[0]!.finCorner!.after.capMm).toBeUndefined();
+    expect(qty(one, "CCC")).toBe(1);
+    expect(qty(one, "FV8-19")).toBe(2);
     expect(cuts(one, "CRT").map((c) => [c[1], c[2]])).toEqual([[0, 45], [45, 0]]);
-    for (const [r, d1, d2] of [[one, 26, 65], [two, 65, 26]] as const) {
+    for (const [r, d1, d2] of [[one, 32, 65], [two, 65, 32]] as const) {
       const a = marks(r, 0);
       expect(3000 - a[a.length - 1]!).toBeCloseTo(d1);
       expect(marks(r, 1)[0]).toBeCloseTo(d2);
@@ -88,8 +94,8 @@ describe("corners on Topline and Finline (Matt, 27 Dec 2026)", () => {
   it("works from the deck edge on an outside corner", () => {
     const deck = (length: number, more: Partial<SectionInput> = {}) => leg(length, { measure: "deck_edge", ...more });
     const r = run("finline", [deck(3000, { cornerAfter: true }), deck(2000, { cornerAfter: true }), deck(3000)]);
-    // Middle leg: butts the first channel at the deck corner, runs 39 past the other corner over the third.
-    expect(cuts(r, "CBC")[1]).toEqual([2039, 0, 0]);
+    // Middle leg: butts the first channel at the deck corner, runs 33 past the other corner over the third, then the 6 cap.
+    expect(cuts(r, "CBC")[1]).toEqual([2033, 0, 0]);
     // Its rail line is 59 out from the deck at each end.
     expect(r.drawing.sections[1]!.lengthMm).toBeCloseTo(2118);
     expect(cuts(r, "CRT")[1]).toEqual([2168, 45, 45]);

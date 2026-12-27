@@ -28,9 +28,9 @@ These are the business's rules for how the designer measures, sets out, cuts and
 
 ## Topline and Finline corners (Matt, 27 Dec 2026)
 - The last fin on each leg always sits as close to the corner as it can. The rest are spaced evenly, inside the maximum centres.
-- Finline's bottom channels are not mitred. One runs through and the other butts up to it, and which one is picked at each corner when the run is measured (default: the section before the corner runs through). Only the top rails are mitred.
-- Rail corner to fin centre at 90°: Topline 28 both legs (26 is touching, plus 2 clearance, `cornerFinClearMm`). Finline 26 on the through leg and 65 on the butting leg, because that fin has to clear the open end of the through channel.
-- Our assumptions, not Matt's: Topline's mounting rail is mitred, the Finline channel sits hard on the deck face (`channelPackerMm` 0), corners are outside corners, and an end cap (CCC) closes the open channel end. A Finline corner that isn't square is on HOLD.
+- Finline's bottom channels are not mitred. One runs through over the end of the other with an end cap on it (CCC, 6 thick, Unex p17). Both pieces of the through channel stop 33 past the back of the other channel, so the end cap finishes flush with the other front channel (Matt, 27 Dec 2026). Which one is picked at each corner when the run is measured (default: the section before the corner runs through). Only the top rails are mitred.
+- Rail corner to fin centre at 90°: Topline 28 both legs (26 is touching, plus 2 clearance, `cornerFinClearMm`). Finline 32 on the through leg (fin at the very end of the channel, behind the cap) and 65 on the butting leg, because that fin has to clear the end cap.
+- Our assumptions, not Matt's: Topline's mounting rail is mitred, the Finline channel sits hard on the deck face (`channelPackerMm` 0), and corners are outside corners. A Finline corner that isn't square is on HOLD.
 
 ## Drawings
 - Show renders to Matt and get his OK before anything goes live. Drawings show the powder coat colour.

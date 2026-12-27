@@ -44,6 +44,8 @@
   var FIN_WIDTH_MM = 12;
   var FIN_ACROSS_MM = 40;
   var FIN_CHANNEL_DEEP_MM = 39;
+  var CHANNEL_CAP_MM = 6;
+  var FIN_BACKING_DEEP_MM = 37;
   var FIN_LINE_OFF_BACK_MM = FIN_CHANNEL_DEEP_MM + FIN_ACROSS_MM / 2;
   var CRT_WIDE_MM = 50;
   var CRH_WIDE_MM = 44;
@@ -72,7 +74,8 @@
     }
     const settled = Math.abs(deg - 90) < 0.01;
     const rad = deg * Math.PI / 180;
-    const throughLeg = { finMm: touching, bottomShortMm: settled ? FIN_ACROSS_MM / 2 : 0 };
+    const throughEnd = FIN_ACROSS_MM / 2 + CHANNEL_CAP_MM;
+    const throughLeg = settled ? { finMm: Math.max(touching, throughEnd + half), bottomShortMm: throughEnd, capMm: CHANNEL_CAP_MM } : { finMm: touching, bottomShortMm: 0 };
     const buttAt = settled ? FIN_LINE_OFF_BACK_MM : (FIN_LINE_OFF_BACK_MM - FIN_ACROSS_MM / 2 * Math.cos(rad)) / Math.sin(rad);
     const buttLeg = { finMm: buttAt + half, bottomShortMm: settled ? FIN_LINE_OFF_BACK_MM : FIN_LINE_OFF_BACK_MM * t };
     const through = section.cornerThrough === "next" ? "next" : "this";
@@ -318,7 +321,9 @@
         const finMm = section.bays[0]?.infill[0]?.lengthMm;
         if (model.finLineOutMm != null && finMm) {
           const foot = postTop - finMm;
-          if (!raked) metal.unshift(railBand(ctx, x0, y0, x1, y1, foot, foot + 180, "fin-channel"));
+          const from = sectionIndex === 0 ? x0 + 25 : x0;
+          const to = sectionIndex === model.sections.length - 1 ? x1 - 25 : x1;
+          if (!raked) metal.unshift(railBand(ctx, from, y0, to, y1, foot, foot + 180, "fin-channel"));
         }
         if (model.mountRailMm) metal.push(railBand(ctx, x0, y0, x1, y1, base, base + model.mountRailMm, "rail-bottom"));
         const capStart = capExtend(section, model, "start", sectionIndex);
@@ -617,7 +622,11 @@
       if (finline2) {
         const back = -FIN_LINE_OFF_BACK_MM;
         const face = -FIN_ACROSS_MM / 2;
-        out.push(shape([P(l, l.leg.bottomShortMm, back), P(l, LEG, back), P(l, LEG, face), P(l, l.leg.bottomShortMm, face)], "channel"));
+        const front = back + FIN_BACKING_DEEP_MM;
+        const end = l.leg.bottomShortMm;
+        out.push(shape([P(l, end, back), P(l, LEG, back), P(l, LEG, front), P(l, end, front)], "channel"));
+        out.push(shape([P(l, end, front), P(l, LEG, front), P(l, LEG, face), P(l, end, face)], "front"));
+        if (l.leg.capMm) out.push(shape([P(l, end - l.leg.capMm, back), P(l, end, back), P(l, end, face), P(l, end - l.leg.capMm, face)], "endcap"));
       } else out.push(mitred(l, corner.railMm ?? 75, "channel"));
     }
     const spacing = legs.map((l) => finSpacing(model, index + (l.next ? 1 : 0)));
@@ -642,14 +651,25 @@
         out.push(lead(l.leg.finMm + spacing[k], 20), mark(l.leg.finMm + spacing[k]));
         out.push(text(P(l, l.leg.finMm + spacing[k] / 2, row2 + 22), String(Math.round(spacing[k] * 10) / 10), "t", side));
       }
-      out.push(text(P(l, LEG - 60, -112), l.name, "t name"));
+      out.push(text(P(l, l.next ? LEG - 24 : LEG - 60, l.next ? -118 : -84), l.name, "t name"));
     });
+    if (finline2) {
+      const a = legs[0];
+      const b = legs[1];
+      const capped = a.leg.capMm ? a : b;
+      const cap = P(capped, capped.leg.bottomShortMm - CHANNEL_CAP_MM / 2, -38);
+      const at = { x: -112, y: 150 };
+      out.push(`<line class="call" x1="${n(at.x)}" y1="${n(at.y)}" x2="${n(cap.x)}" y2="${n(cap.y)}" />`, `<circle class="dot" cx="${n(cap.x)}" cy="${n(cap.y)}" r="2.6" />`);
+      out.push(text({ x: at.x - 6, y: at.y + 4 }, `End cap ${CHANNEL_CAP_MM}, flush`, "t big", "end"));
+    }
     const foot = Math.max(...legs.flatMap((l) => [P(l, LEG, 80).y, P(l, LEG, -80).y, 0]));
     const minX = -LEG - 20;
     const maxX = Math.max(P(legs[1], LEG, 110).x + 90, 210);
     const minY = -160;
     const words = finline2 ? `Section ${corner.through === "this" ? index + 1 : index + 2} channel through, section ${corner.through === "this" ? index + 2 : index + 1} butts` : "Mounting rail and top rails mitred";
-    const wordsY = foot + 48;
+    const stop = finline2 ? `Channel stops ${FIN_CHANNEL_DEEP_MM - CHANNEL_CAP_MM} past the back of the other one` : "";
+    const wordsY = foot + (stop ? 76 : 48);
+    if (stop) out.push(text({ x: (minX + maxX) / 2, y: foot + 42 }, stop, "t"));
     const wide = textWidth(words, font) + 28;
     const mid = (minX + maxX) / 2;
     const chipAttrs = finline2 ? ` data-edit="corner_through" data-section="${index}" data-value="${corner.through}"` : "";
@@ -661,6 +681,10 @@
   <style>${scoped(id, `
     .deck { fill: #eee3d0; stroke: #a08a6c; stroke-width: 1.5; }
     .channel { fill: ${mixWhite(coat, 0.6)}; stroke: #222; stroke-width: 1.2; }
+    .front { fill: ${mixWhite(coat, 0.25)}; stroke: #222; stroke-width: 0.8; }
+    .endcap { fill: #f0a030; stroke: #222; stroke-width: 0.8; }
+    .call { stroke: #222; stroke-width: 1; }
+    .dot { fill: #222; }
     .fin { fill: ${coat}; stroke: #111; stroke-width: 0.8; }
     .rail { fill: none; stroke: #2f3a42; stroke-width: 1.4; stroke-dasharray: 7 4; }
     .dim { stroke: #333; stroke-width: 1.2; }
@@ -1261,11 +1285,13 @@
         const at2 = model.sections.indexOf(section);
         const short0 = model.sections[at2 - 1]?.finCorner?.after.bottomShortMm ?? 0;
         const short1 = section.finCorner?.before.bottomShortMm ?? 0;
+        const cap0 = model.sections[at2 - 1]?.finCorner?.after.capMm ?? 0;
+        const cap1 = section.finCorner?.before.capMm ?? 0;
         const finMm = section.bays[0]?.infill[0]?.lengthMm;
         if (model.finLineOutMm != null && finMm) {
           const foot = base + capTop - capH - finMm;
           const back = (p) => off(p, nx, ny, FIN_LINE_OFF_BACK_MM - FIN_CHANNEL_DEEP_MM / 2);
-          box(back(toPlan(short0)), back(toPlan(slopeLen - short1)), FIN_CHANNEL_DEEP_MM, foot, foot + 180, "channel3d", facing ? -1e8 : -16e8);
+          box(back(toPlan(short0 - cap0)), back(toPlan(slopeLen - short1 + cap1)), FIN_CHANNEL_DEEP_MM, foot, foot + 180, "channel3d", facing ? -1e8 : -16e8);
         } else if (model.mountRailMm) box(toPlan(Math.abs(short0)), toPlan(slopeLen - short1), section.finCorner?.railMm ?? 75, base + 10, base + model.mountRailMm, "metal3d", -300);
       }
       section.bays.forEach((bay) => {
@@ -2043,7 +2069,8 @@
       { id: "fin-cfc", scope: "section", group: "cut", code: "CFC", description: "Front cover channel", qty: "1", length: ends("channelDeduct"), unit: "mm" },
       { id: "fin-ctl", scope: "bay", group: "cut", code: "CTL", description: "Fin", qty: "finCount", length: 'H + (fixing == "face" ? finAddFace : finAddTop)', unit: "mm", role: "infill", draw: "even" },
       ...FIN_GUSSETS,
-      { id: "fin-ccc", scope: "run", group: "hardware", code: "CCC", description: "End cap for the open end of the channel that runs through a corner", qty: "corners", when: "corners > 0", unit: "each", notes: "Unex price list: end cap for CBC/CFC." },
+      { id: "fin-ccc", scope: "run", group: "hardware", code: "CCC", description: "Channel end cap, 6 thick, on the open end of the channel that runs through a corner", qty: "corners", when: "corners > 0", unit: "each", notes: "Unex p17." },
+      { id: "fin-ccc-screw", scope: "run", group: "hardware", code: "FV8-19", description: "Screw, channel end cap to the CFC, 2 a cap", qty: "2 * corners", when: "corners > 0", unit: "each", notes: "Unex p17." },
       { id: "fin-post", scope: "run", group: "cut", code: "APQ2", description: "End post", qty: "extrusionPosts", length: "H + pla", unit: "mm", role: "post" },
       { id: "fin-air", scope: "run", group: "cut", code: "AIR", description: "Post insert", qty: "extrusionPosts", length: "H", unit: "mm" },
       { id: "fin-zpr", scope: "run", pass: 2, group: "hardware", code: "ZPR", description: "Punch rail", qty: "2 * infillCount", unit: "each" },
@@ -5289,7 +5316,7 @@
     const butts = corner.through === "this" ? index + 2 : index + 1;
     const packer = system.parameters.channelPackerMm ?? 0;
     const deck2 = input.sections.some((section) => section.measure === "deck_edge") ? ` Worked out for an outside corner with the channel ${packer > 0 ? `${packer} mm off` : "hard against"} the deck face.` : " Worked out for an outside corner.";
-    return { severity: "info", code: "fin-corner", message: `${at}: section ${through}'s channel runs through and section ${butts}'s butts up to it. Top rails are mitred. ${fins}${deck2}` };
+    return { severity: "info", code: "fin-corner", message: `${at}: section ${through}'s channel runs through over the end of section ${butts}'s. It stops ${FIN_CHANNEL_DEEP_MM - CHANNEL_CAP_MM} mm past the back of the other channel, so the ${CHANNEL_CAP_MM} mm end cap finishes flush with the other front channel. Top rails are mitred. ${fins}${deck2}` };
   }
   function applyFinCorners(lines, tags, sections, bays, corners, marks, system) {
     if (!corners.some(Boolean)) return lines;
@@ -5317,12 +5344,12 @@
         ...a0 != null ? { endAngleDeg: a0 } : {},
         ...a1 != null ? { endAngle2Deg: a1 } : {}
       };
-      const words = [`Section ${i + 1}`];
+      const words = [`Section ${i + 1}${channel ? " seen from the deck" : ""}`];
       if (channel) {
         const says = (corner, side, where) => {
           if (!corner) return;
           if (!corner.settled) words.push(`HOLD ${where}: not a square corner, cut on site`);
-          else words.push(corner.through === side ? `${where} runs through the corner` : `${where} butts up to the other channel`);
+          else words.push(corner.through === side ? `${where} is the corner end, runs through, ${line2.code === "CFC" ? `one ${CHANNEL_CAP_MM} mm thick end cap (CCC) screws on here` : `cut short to leave room for the ${CHANNEL_CAP_MM} mm thick end cap`}` : `${where} is the corner end, butts up to the other channel`);
         };
         says(start, "next", "LEFT");
         says(end, "this", "RIGHT");
@@ -5334,7 +5361,7 @@
         next.firstCutEndMm = Math.round(legMm - fins[fins.length - 1] + p1);
         if (fins.length > 1) next.holeSpacingMm = Math.round((fins[1] - fins[0]) * 10) / 10;
         next.balusterQty = fins.length;
-        words.push(channel ? "fin centres" : "at the mitred end the fin centre is from the long point");
+        words.push(channel ? "fin centres put the corner fin flush with the end of the channel" : "at the mitred end the fin centre is from the long point");
         if (system.code === "topline") words.unshift("HOLD, check these fin centres against the holes in the bar");
       }
       next.description = withNote(line2.description, words.join(", "));

@@ -3,7 +3,7 @@ import { complianceWarnings } from "./checks";
 import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
 import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
-import { CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCentres, finCornerAt, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
+import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCentres, finCornerAt, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
 import { capSize, colourHex, infillWidthMm } from "./profiles";
 import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
@@ -796,7 +796,7 @@ function finCornerWarning(corner: FinCorner, index: number, system: SystemDef, i
   const deck = input.sections.some((section) => section.measure === "deck_edge")
     ? ` Worked out for an outside corner with the channel ${packer > 0 ? `${packer} mm off` : "hard against"} the deck face.`
     : " Worked out for an outside corner.";
-  return { severity: "info", code: "fin-corner", message: `${at}: section ${through}'s channel runs through and section ${butts}'s butts up to it. Top rails are mitred. ${fins}${deck}` };
+  return { severity: "info", code: "fin-corner", message: `${at}: section ${through}'s channel runs through over the end of section ${butts}'s. It stops ${FIN_CHANNEL_DEEP_MM - CHANNEL_CAP_MM} mm past the back of the other channel, so the ${CHANNEL_CAP_MM} mm end cap finishes flush with the other front channel. Top rails are mitred. ${fins}${deck}` };
 }
 
 /**
@@ -833,12 +833,12 @@ function applyFinCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, sections
       ...(a0 != null ? { endAngleDeg: a0 } : {}),
       ...(a1 != null ? { endAngle2Deg: a1 } : {}),
     };
-    const words: string[] = [`Section ${i + 1}`];
+    const words: string[] = [`Section ${i + 1}${channel ? " seen from the deck" : ""}`];
     if (channel) {
       const says = (corner: FinCorner | undefined, side: "this" | "next", where: string) => {
         if (!corner) return;
         if (!corner.settled) words.push(`HOLD ${where}: not a square corner, cut on site`);
-        else words.push(corner.through === side ? `${where} runs through the corner` : `${where} butts up to the other channel`);
+        else words.push(corner.through === side ? `${where} is the corner end, runs through, ${line.code === "CFC" ? `one ${CHANNEL_CAP_MM} mm thick end cap (CCC) screws on here` : `cut short to leave room for the ${CHANNEL_CAP_MM} mm thick end cap`}` : `${where} is the corner end, butts up to the other channel`);
       };
       says(start, "next", "LEFT");
       says(end, "this", "RIGHT");
@@ -850,7 +850,7 @@ function applyFinCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, sections
       next.firstCutEndMm = Math.round(legMm - fins[fins.length - 1]! + p1);
       if (fins.length > 1) next.holeSpacingMm = Math.round((fins[1]! - fins[0]!) * 10) / 10;
       next.balusterQty = fins.length;
-      words.push(channel ? "fin centres" : "at the mitred end the fin centre is from the long point");
+      words.push(channel ? "fin centres put the corner fin flush with the end of the channel" : "at the mitred end the fin centre is from the long point");
       if (system.code === "topline") words.unshift("HOLD, check these fin centres against the holes in the bar");
     }
     next.description = withNote(line.description, words.join(", "));

@@ -1273,7 +1273,7 @@ function splitPostTops(lines: BomLine[], bays: BuiltBay[], system: SystemDef, in
       ...(long ? { lengthMm: Math.round(line.lengthMm! + half * Math.tan((group.topCutDeg * Math.PI) / 180)) } : {}),
       endAngleDeg: 0,
       endAngle2Deg: group.topCutDeg,
-      description: group.topCutDeg > 0.05 ? `${line.description} (top cut ${group.topCutDeg}°${long ? ", to the long point" : ""})` : plain,
+      description: group.topCutDeg > 0.05 ? `${line.description} (top cut ${group.topCutDeg}°${long ? ", to the long point" : input.fixing === "face" ? ", to the middle of the top" : ""})` : plain,
     };
   };
   const out: BomLine[] = [];

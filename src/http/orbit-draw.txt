@@ -1,5 +1,11 @@
 "use strict";
 (() => {
+  // src/designer/finCorners.ts
+  var FIN_ACROSS_MM = 40;
+  var FIN_CHANNEL_DEEP_MM = 39;
+  var FIN_LINE_OFF_BACK_MM = FIN_CHANNEL_DEEP_MM + FIN_ACROSS_MM / 2;
+  var CRT_WIDE_MM = 50;
+
   // src/designer/svg.ts
   var drawingCount = 0;
   function scoped(id, css) {
@@ -7,6 +13,26 @@
       const scopedSelectors = selectors.split(",").map((part) => `#${id} ${part.trim()}`).join(", ");
       return `${start}${indent}${scopedSelectors} {`;
     });
+  }
+  function cosOf(section) {
+    return Math.max(0.2, Math.cos(section.pitchDeg * Math.PI / 180));
+  }
+  function capExtend(section, model, side, index) {
+    const postW = model.postWidthMm ?? 50;
+    const free = (side === "start" ? model.startEnd : model.finishEnd) !== "building" && model.freeRailOverhangMm != null;
+    const overhang = free ? model.freeRailOverhangMm ?? 35 : 25;
+    const last = index === model.sections.length - 1;
+    const first = index === 0;
+    if (side === "start") {
+      if (!first) return 0;
+      if (model.startEnd === "wall" || model.startEnd === "existing" || model.startEnd === "corner") return 0;
+      if (model.startPost === false) return 0;
+      return postW / 2 / (free ? cosOf(section) : 1) + overhang;
+    }
+    if (!last) return 0;
+    if (model.finishEnd === "wall" || model.finishEnd === "existing" || model.finishEnd === "corner") return 0;
+    if (model.finishPost === false) return 0;
+    return postW / 2 / (free ? cosOf(section) : 1) + overhang;
   }
   function n(value) {
     if (!Number.isFinite(value)) return "0";
@@ -19,8 +45,9 @@
     const base = model.baseAboveMm ?? 0;
     const postTop = model.postTopMm ?? model.heightMm;
     const capTop = model.capTopMm ?? postTop + 26;
-    const capH = 30;
-    const capW = 64;
+    const finned = model.finLineOutMm != null || model.mountRailMm != null;
+    const capH = finned ? 16 : 30;
+    const capW = finned ? CRT_WIDE_MM : 64;
     const postW = model.postWidthMm ?? 50;
     const under = model.underspaceMm ?? 68;
     const railH = 28;
@@ -32,7 +59,7 @@
     for (const section of model.sections) {
       const ux = Math.cos(heading);
       const uy = Math.sin(heading);
-      const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+      const edge = section.horizontalMm + inset3d(section, "start") + inset3d(section, "end");
       const b = { x: at.x + ux * edge, y: at.y + uy * edge, z: at.z + section.riseMm };
       runs.push({ a: at, b, ux, uy, section });
       at = b;
@@ -85,9 +112,9 @@
         const mid2 = lerp(face[0], face[1], 0.5);
         const centre = lerp(lerp(lo[0], lo[2], 0.5), mid2, 0);
         const outward = rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
-        if (outward.x + outward.y > 1e-3) poly(face, `${cls} side`, bias);
+        if (outward.x + outward.y > 1e-3) poly(face, `${cls} face-side`, bias);
       }
-      poly(hi, `${cls} top`, bias + 0.5);
+      poly(hi, `${cls} face-top`, bias + 0.5);
     };
     const ends = runs.flatMap((r) => [r.a, r.b]);
     const mid = { x: ends.reduce((s, p) => s + p.x, 0) / ends.length, y: ends.reduce((s, p) => s + p.y, 0) / ends.length };
@@ -114,10 +141,21 @@
       if (model.bare) continue;
       let along = 0;
       const slopeLen = section.lengthMm || len;
-      const inset0 = section.insetStartMm ?? 0;
-      const shift = model.fixing === "face" ? postW / 2 + 6 : 0;
+      const inset0 = inset3d(section, "start");
+      const shift = model.finLineOutMm ?? (model.fixing === "face" ? postW / 2 + 6 : 0);
       const edgeAt = (d2) => lerp(a, b, (inset0 + d2 / slopeLen * section.horizontalMm) / len);
       const toPlan = (d2) => off(edgeAt(d2), nx, ny, -shift);
+      if (finned) {
+        const at2 = model.sections.indexOf(section);
+        const short0 = model.sections[at2 - 1]?.finCorner?.after.bottomShortMm ?? 0;
+        const short1 = section.finCorner?.before.bottomShortMm ?? 0;
+        const finMm = section.bays[0]?.infill[0]?.lengthMm;
+        if (model.finLineOutMm != null && finMm) {
+          const foot = base + capTop - capH - finMm;
+          const back = (p) => off(p, nx, ny, FIN_LINE_OFF_BACK_MM - FIN_CHANNEL_DEEP_MM / 2);
+          box(back(toPlan(short0)), back(toPlan(slopeLen - short1)), FIN_CHANNEL_DEEP_MM, foot, foot + 180, "channel3d", facing ? -1e8 : -16e8);
+        } else if (model.mountRailMm) box(toPlan(Math.abs(short0)), toPlan(slopeLen - short1), section.finCorner?.railMm ?? 75, base + 10, base + model.mountRailMm, "metal3d", -300);
+      }
       section.bays.forEach((bay) => {
         const p0 = toPlan(along);
         const p1 = toPlan(along + bay.widthMm);
@@ -134,7 +172,9 @@
           const diry2 = (b.y - a.y) / len;
           const m0 = { x: m2.x - dirx2 * w2 / 2, y: m2.y - diry2 * w2 / 2, z: m2.z };
           const m1 = { x: m2.x + dirx2 * w2 / 2, y: m2.y + diry2 * w2 / 2, z: m2.z };
-          box(m0, m1, 19, base + under + railH, base + capTop - capH, "metal3d", 3);
+          const top3d = base + capTop - capH;
+          if (finned && mark.lengthMm) box(m0, m1, FIN_ACROSS_MM, top3d - mark.lengthMm, top3d, "metal3d", 3);
+          else box(m0, m1, 19, base + under + railH, top3d, "metal3d", 3);
         }
         along += bay.widthMm;
         void p0;
@@ -161,7 +201,7 @@
           box(p0, p1, postW, 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
         }
       }
-      capRuns.push({ index: runs.indexOf(r), nx, ny, dirx, diry, shift, start: toPlan(-postW / 2 - 25), end: toPlan(slopeLen + postW / 2 + 25) });
+      capRuns.push({ index: runs.indexOf(r), nx, ny, dirx, diry, shift, start: toPlan(-capExtend(section, model, "start", model.sections.indexOf(section))), end: toPlan(slopeLen + capExtend(section, model, "end", model.sections.indexOf(section))) });
     }
     const meet = (p, d, q, e) => {
       const cross = d.x * e.y - d.y * e.x;
@@ -198,12 +238,12 @@
         const sides = [[lo[0], lo[1], hi[1], hi[0]], [lo[2], lo[3], hi[3], hi[2]]];
         if (k === 0 && !prev) sides.push([lo[3], lo[0], hi[0], hi[3]]);
         if (k === slices - 1 && !next) sides.push([lo[1], lo[2], hi[2], hi[1]]);
-        for (const face of sides) {
+        sides.forEach((face, side) => {
           const mid2 = lerp(face[0], face[1], 0.5);
-          const outward = rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
-          if (outward.x + outward.y > 1e-3) poly(face, "cap3d side slice", 1e9);
-        }
-        poly(hi, "cap3d top slice", 1e9 + 0.5);
+          const outward = side < 2 ? rot({ x: side === 0 ? -c.nx : c.nx, y: side === 0 ? -c.ny : c.ny, z: 0 }) : rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
+          if (outward.x + outward.y > 1e-3) poly(face, "cap3d face-side slice", 1e9);
+        });
+        poly(hi, "cap3d face-top slice", 1e9 + 0.5);
       }
       const line = (pts) => {
         const ps = pts.map(proj);
@@ -280,10 +320,11 @@
     .fascia { fill: #d8c7a8; stroke: #a08a6c; stroke-width: ${stroke}; }
     .deck { fill: #eee3d0; fill-opacity: .82; stroke: #c9b79a; stroke-width: ${stroke}; }
     .glass3d { fill: #bfe0ea; fill-opacity: .45; stroke: #6f97a8; stroke-width: ${stroke}; }
+    .channel3d { fill: ${mixWhite(coat, 0.2)}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
-    .post3d.top, .metal3d.top, .cap3d.top { fill: ${mixWhite(coat, 0.35)}; }
+    .post3d.face-top, .metal3d.face-top, .cap3d.face-top { fill: ${mixWhite(coat, 0.35)}; }
     .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
-    .cap3d.top.slice { stroke: ${mixWhite(coat, 0.35)}; }
+    .cap3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; }
     .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
   </style>
@@ -291,6 +332,9 @@
   <text class="label" x="${n(minX + font * 0.6)}" y="${n(minY + font * 1.2)}">3D view</text>
   ${faces.map((f) => f.svg).join("\n  ")}
 </svg>`;
+  }
+  function inset3d(section, end) {
+    return end === "start" ? section.deckInsetStartMm ?? section.insetStartMm ?? 0 : section.deckInsetEndMm ?? section.insetEndMm ?? 0;
   }
   function mixWhite(hex, t) {
     const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());

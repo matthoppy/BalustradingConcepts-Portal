@@ -1,3 +1,4 @@
+import type { FinCorner } from "./finCorners";
 export type Fixing = "face" | "top";
 /** Deck default is the top of the post. A stair can be measured to the top of the cap. */
 export type HeightDatum = "post" | "cap";
@@ -72,6 +73,8 @@ export interface SectionInput {
   surface?: SurfaceInput;
   /** Plan turn at a corner after this section, degrees. Omitted is 90. Positive turns left. */
   cornerDeg?: number;
+  /** Finline: whose bottom channel runs through at the corner after this section. The other butts up to it. Omitted is this one. */
+  cornerThrough?: "this" | "next";
   /**
    * A level landing whose top (cap, top rail, post tops) carries on up the rake of the
    * stair it meets at a mitre kink. Only the bottom rail doglegs. The far post rises by the
@@ -356,6 +359,11 @@ export interface SectionDrawing {
   surfaceMode?: "steps" | "each_step" | "rise_going" | "angle";
   /** Plan turn after this section, degrees. */
   cornerDeg?: number;
+  /** Topline and Finline: how the fins, rails and channels meet at the corner after this section. */
+  finCorner?: FinCorner;
+  /** Finline: rail corner back to the deck corner, for a length measured to the rail line. */
+  deckInsetStartMm?: number;
+  deckInsetEndMm?: number;
   /** The top follows this rake over a level landing: the top rises this many mm per mm away from the kink. */
   topLiftPerMm?: number;
   /** The kink the top rake comes from is at the end of this section. */
@@ -365,6 +373,8 @@ export interface SectionDrawing {
 }
 
 export interface DrawingModel {
+  /** Finline: the rail line stands this far out from the deck face. */
+  finLineOutMm?: number;
   freeRailOverhangMm?: number;
   heightMm: number;
   /** False for a style with no bottom rail (glass held in the posts, such as Siena). */

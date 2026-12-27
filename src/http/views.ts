@@ -6,7 +6,7 @@ import { spanLimitMm } from "../designer/ends";
 import { isExtreme } from "../designer/extreme";
 import { FINISHES, postsFor, SUBSTRATES, styleShape, type StyleShape } from "../designer/form";
 import { capsForSystem } from "../designer/unex";
-import { render3d, renderElevation, renderPlan } from "../designer/svg";
+import { render3d, renderElevation, renderFinCorners, renderPlan } from "../designer/svg";
 import { colourHex, POWDER_COATS } from "../designer/profiles";
 import { stepsText } from "../designer/stairs";
 import { FIXING_SPECS, fixingSpecsFor } from "../designer/fixings";
@@ -113,10 +113,10 @@ export function designerView(opts: {
         <p class="help">Add each straight piece in the order you walk it. Start at the top post, add the flat landing, then a stair that descends. A positive angle still rises when Direction is Rises.</p>
         ${box("Sides", `<select name="sides" ${lock}>${option("1", "One side", (input.sides ?? 1) !== 2)}${option("2", "Both sides of the stair (x 2)", input.sides === 2)}</select>`, "Both sides builds the same run again on the other side as a mirror image, so every part and the price double.")}
         ${shape.posts ? endSelect("start_end", "Start of the run", input.startEnd, lock) : ""}
-        ${sections.map((section, index) => sectionCard(section, index, sections.length, lock)).join("")}
+        ${sections.map((section, index) => sectionCard(section, index, sections.length, lock, system.code)).join("")}
         ${opts.editable ? `<p class="row noprint"><button type="button" id="add-flat">Add flat section</button><button type="button" class="ghost" id="add-stair">Add stair section</button></p>
-        <template id="tpl-flat">${sectionCard({ lengthMm: 0 }, "INDEX", 2, "")}</template>
-        <template id="tpl-stair">${sectionCard({ lengthMm: 0, pitchEntry: "steps", pitchDeg: 1 }, "INDEX", 2, "")}</template>` : ""}
+        <template id="tpl-flat">${sectionCard({ lengthMm: 0 }, "INDEX", 2, "", system.code)}</template>
+        <template id="tpl-stair">${sectionCard({ lengthMm: 0, pitchEntry: "steps", pitchDeg: 1 }, "INDEX", 2, "", system.code)}</template>` : ""}
         ${shape.posts ? endSelect("finish_end", "End of the run", input.finishEnd, lock) : ""}
         ${shape.posts ? box("Building to outside of post (mm)", `<input name="wall_setoff" value="${input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55}" inputmode="decimal" ${lock}>`, "Used when an end is a building with the post set off. Measured to the outside face of the post.") : ""}
         ${shape.posts ? box("Building end clearance (mm)", `<input name="building_clearance" value="${input.buildingEndClearanceMm ?? system.parameters.buildingEndClearanceMm ?? 20}" inputmode="decimal" ${lock}>`, "The cap stops this far off the wall. The top rail stops 1 mm closer.") : ""}
@@ -151,7 +151,7 @@ export function designerView(opts: {
 function livePlan(system: SystemDef, input: DesignInput, result: DesignResult | null): string {
   try {
     const drawing = result?.drawing ?? design(system, input).drawing;
-    return renderPlan(drawing) + render3d(drawing);
+    return renderPlan(drawing) + renderFinCorners(drawing) + render3d(drawing);
   } catch {
     return "";
   }
@@ -323,7 +323,7 @@ function pitchEntryOf(section: SectionInput): string {
   return section.pitchEntry === "steps" ? "steps" : "angle";
 }
 
-function sectionCard(section: SectionInput, index: number | string, total: number, lock: string): string {
+function sectionCard(section: SectionInput, index: number | string, total: number, lock: string, style = ""): string {
   const stair = isStair(section);
   const last = typeof index === "number" && index === total - 1;
   const open = section.transitionAfter === "mitre" || section.cornerAfter || section.bays != null;
@@ -374,6 +374,7 @@ function sectionCard(section: SectionInput, index: number | string, total: numbe
         ${stair ? "" : box("Top over this landing", `<select name="s${i}_top_rake" ${lock}>${option("0", "Level", !section.topRake)}${option("1", "Follows the stair rake", !!section.topRake)}</select>`, "Following the rake runs the cap and top rail straight on to the landing post, which is cut taller. Only the bottom rail doglegs. Needs a mitre join with no post at the top of the stair. Tap the top rail on the drawing to switch.")}
         ${box("Corner in plan", `<select name="s${i}_corner" ${lock}>${option("0", "No, straight on", !section.cornerAfter)}${option("1", "Yes, it turns", !!section.cornerAfter)}</select>`)}
         ${box("Corner angle (degrees)", `<input name="s${i}_corner_deg" value="${section.cornerDeg ?? 90}" inputmode="decimal" ${lock}>`, "How far the run turns in plan. 90 is square. Tap the angle on the plan to change it.")}
+        ${style === "finline" ? box("Bottom channel at the corner", `<select name="s${i}_corner_through" ${lock}>${option("this", "This one runs through", section.cornerThrough !== "next")}${option("next", "Next one runs through", section.cornerThrough === "next")}</select>`, "The channels are not mitred: the other one butts up to it. Tap the blue wording under the corner drawing to swap.") : hidden(`s${i}_corner_through`, section.cornerThrough ?? "this")}
         ${hidden(`s${i}_widths`, section.bayWidthsMm?.join(",") ?? "")}
         ${box("Panel count", `<input name="s${i}_bays" value="${section.bays ?? ""}" inputmode="numeric" ${lock} placeholder="Automatic">`, "Leave blank. The style splits the length into equal panels. A mitre does not get a post unless the span needs one.")}
         </div>

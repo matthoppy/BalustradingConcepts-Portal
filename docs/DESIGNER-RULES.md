@@ -26,6 +26,12 @@ These are the business's rules for how the designer measures, sets out, cuts and
 - Corners are split posts: two posts, each 50 mm in from the corner to the edge of the post. The post at the house is 50 mm off the wall to its edge.
 - Siena has no bottom rail; its gap chip reads "under the glass".
 
+## Topline and Finline corners (Matt, 27 Dec 2026)
+- The last fin on each leg always sits as close to the corner as it can. The rest are spaced evenly, inside the maximum centres.
+- Finline's bottom channels are not mitred. One runs through and the other butts up to it, and which one is picked at each corner when the run is measured (default: the section before the corner runs through). Only the top rails are mitred.
+- Rail corner to fin centre at 90°: Topline 28 both legs (26 is touching, plus 2 clearance, `cornerFinClearMm`). Finline 26 on the through leg and 65 on the butting leg, because that fin has to clear the open end of the through channel.
+- Our assumptions, not Matt's: Topline's mounting rail is mitred, the Finline channel sits hard on the deck face (`channelPackerMm` 0), corners are outside corners, and an end cap (CCC) closes the open channel end. A Finline corner that isn't square is on HOLD.
+
 ## Drawings
 - Show renders to Matt and get his OK before anything goes live. Drawings show the powder coat colour.
 - A run with corners gets a 3D view: the cap is mitred and sits over the posts, and face-fix posts run down the fascia on every face.

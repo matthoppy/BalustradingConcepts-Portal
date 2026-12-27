@@ -194,6 +194,13 @@ const avon: SystemDef = {
   ],
 };
 
+/** Mitred inner rails are held by a gusset on top, riveted from below (Unex NZBAL-E13.0 p47). */
+const FIN_GUSSETS: SystemDef["rules"] = [
+  { id: "fin-dnp90", scope: "run", group: "hardware", code: "DNP90", description: "Corner gusset for the CRH inner rail, 90°", qty: "cornersSquare", when: "cornersSquare > 0", unit: "each", notes: "Unex p47." },
+  { id: "fin-dnp135", scope: "run", group: "hardware", code: "DNP135", description: "Corner gusset for the CRH inner rail, DNP135 or similar to suit the angle", qty: "corners - cornersSquare", when: "corners > cornersSquare", unit: "each", notes: "Unex p47." },
+  { id: "fin-fs510", scope: "run", group: "hardware", code: "FS5-10", description: "Rivet, corner gusset to inner rail (drill 4.1), 4 a corner", qty: "4 * corners", when: "corners > 0", unit: "each", notes: "Unex p47." },
+];
+
 const finline: SystemDef = {
   code: "finline",
   name: "Finline",
@@ -213,7 +220,9 @@ const finline: SystemDef = {
     { id: "fin-crh", scope: "section", group: "cut", code: "CRH", description: "Top rail, inner", qty: "1", length: "sectionLength", unit: "mm" },
     { id: "fin-cbc", scope: "section", group: "cut", code: "CBC", description: "Backing channel", qty: "1", length: ends("channelDeduct"), unit: "mm" },
     { id: "fin-cfc", scope: "section", group: "cut", code: "CFC", description: "Front cover channel", qty: "1", length: ends("channelDeduct"), unit: "mm" },
-    { id: "fin-ctl", scope: "bay", group: "cut", code: "CTL", description: "Fin", qty: "balusterCount(bay, postWidthForCount, gap, endGapMin, endGapMax)", length: 'H + (fixing == "face" ? finAddFace : finAddTop)', unit: "mm", role: "infill", draw: "even" },
+    { id: "fin-ctl", scope: "bay", group: "cut", code: "CTL", description: "Fin", qty: "finCount", length: 'H + (fixing == "face" ? finAddFace : finAddTop)', unit: "mm", role: "infill", draw: "even" },
+    ...FIN_GUSSETS,
+    { id: "fin-ccc", scope: "run", group: "hardware", code: "CCC", description: "End cap for the open end of the channel that runs through a corner", qty: "corners", when: "corners > 0", unit: "each", notes: "Unex price list: end cap for CBC/CFC." },
     { id: "fin-post", scope: "run", group: "cut", code: "APQ2", description: "End post", qty: "extrusionPosts", length: "H + pla", unit: "mm", role: "post" },
     { id: "fin-air", scope: "run", group: "cut", code: "AIR", description: "Post insert", qty: "extrusionPosts", length: "H", unit: "mm" },
     { id: "fin-zpr", scope: "run", pass: 2, group: "hardware", code: "ZPR", description: "Punch rail", qty: "2 * infillCount", unit: "each" },
@@ -348,7 +357,7 @@ const TOPLINE_TIMBER = 'substrate == "timber" || substrate == "single_joist" || 
 const TOPLINE_NOT_TIMBER = 'substrate != "timber" && substrate != "single_joist" && substrate != "double_joist" && substrate != "triple_joist"';
 const TOPLINE_CSL = "(H > 1100 ? 4 : (H > 1000 ? 2 : 0))";
 const TOPLINE_CSL_HERE = `((isFirst ? startOpen : 0) + (isLast ? finishOpen : 0)) * ${TOPLINE_CSL}`;
-const TOPLINE_GAPS = "max(0, balusterCount(bay, postWidthForCount, gap, endGapMin, endGapMax) - 1)";
+const TOPLINE_GAPS = "max(0, finCount - 1)";
 // SS.74.15T: rows between fins 1-2 and 2-3 at each end, then every 2nd gap (every 3rd at 1.2 m).
 const TOPLINE_ROWS = `(min(${TOPLINE_GAPS}, 4) + max(0, floor((${TOPLINE_GAPS} - 4) / (H > 1100 ? 3 : 2))))`;
 
@@ -364,14 +373,14 @@ const topline: SystemDef = {
   decisionNotes: "Built from Unex NZBAL-E13.0 (Matt's scans, 27 Dec 2026). Fin is H − 38 (VD.74.15T), replacing the V6 H − 8. CBB90 mounting rail and double hole packers on timber, CBB75 and single hole packers on concrete, masonry and steel (FS.1T.20.74, FS.3T.19.74, FS.5T.17.74). Fixing rows per SS.74.15T: centred between fins 1 and 2 and fins 2 and 3 at each end, then every 2nd gap (every 3rd at 1.2 m). Solid CSL fins at each free end: none at 1.0 m, 2 at 1.1 m, 4 at 1.2 m. Labour is a placeholder at the Finline per-fin rates.",
   sharedBlocks: ["equal-gap-count", "fin-centres"],
   defaults: { heightMm: 1000, gapMm: 100, fixing: "top", posts: 0, wallEnds: 0, plaMm: 0, capProfile: "CRT", postProfile: "", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
-  parameters: { ...POST_PARAMS, finDrop: 38, angleDeduct: 25, endGapMin: 55, endGapMax: 100, postWidthForCount: 50, finWidth: 12 },
+  parameters: { ...POST_PARAMS, finDrop: 38, angleDeduct: 25, endGapMin: 55, endGapMax: 100, postWidthForCount: 50, finWidth: 12, cornerFinClearMm: 2 },
   finCentresMax: [[1000, 110], [1100, 100], [1200, 75]],
   rules: [
     { id: "top-crt", scope: "section", group: "cut", code: "CRT", description: "Top rail, outer", qty: "1", length: "sectionLength", unit: "mm", role: "cap" },
     { id: "top-crh", scope: "section", group: "cut", code: "CRHP", description: "Top rail, inner, drilled for the fins", qty: "1", length: "sectionLength", unit: "mm" },
     { id: "top-cbb90", scope: "section", group: "cut", code: "CBBN90", description: "Mounting rail 90 x 12, drilled for the fins (timber)", qty: "1", length: ends("angleDeduct"), when: TOPLINE_TIMBER, unit: "mm", notes: "Unex FS.1T.20.74." },
     { id: "top-cbb75", scope: "section", group: "cut", code: "CBBN75", description: "Mounting rail 75 x 12, drilled for the fins (concrete or steel)", qty: "1", length: ends("angleDeduct"), when: TOPLINE_NOT_TIMBER, unit: "mm", notes: "Unex FS.3T.19.74 / FS.5T.17.74." },
-    { id: "top-fin", scope: "bay", group: "cut", code: "CTL", description: "Fin, light", qty: `max(0, balusterCount(bay, postWidthForCount, gap, endGapMin, endGapMax) - ${TOPLINE_CSL_HERE})`, length: "H - finDrop", unit: "mm", role: "infill", draw: "even", notes: "Unex VD.74.15T: FH = H − 38." },
+    { id: "top-fin", scope: "bay", group: "cut", code: "CTL", description: "Fin, light", qty: `max(0, finCount - ${TOPLINE_CSL_HERE})`, length: "H - finDrop", unit: "mm", role: "infill", draw: "even", notes: "Unex VD.74.15T: FH = H − 38." },
     { id: "top-csl", scope: "bay", group: "cut", code: "CSL", description: "Fin, solid 40 x 12, at a free end", qty: TOPLINE_CSL_HERE, length: "H - finDrop", unit: "mm", notes: "Unex SS.74.15T: 2 at 1.1 m, 4 at 1.2 m at each free end. Drill per p51 (2 x 4.3 blind 20 deep top, 2 x 4.3 blind 43 deep bottom)." },
     { id: "top-packer-j", scope: "bay", group: "hardware", code: "PK090-100BTJ", description: "Packer 90 x 100 x 10, 2 holes (timber), centred on each pair of coach screws", qty: TOPLINE_ROWS, when: TOPLINE_TIMBER, exportAs: "fixRows", unit: "each", notes: "Manual calls it PK090-090BTJ; the price list has PK090-100BTJ." },
     { id: "top-coach", scope: "bay", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw, 2 per fixing row", qty: `2 * ${TOPLINE_ROWS}`, when: TOPLINE_TIMBER, unit: "each", notes: "Unex FC8-165 (FS.1T.20.74). BCL buys coach screws from Anzor." },
@@ -388,9 +397,9 @@ const topline: SystemDef = {
     { id: "top-tape", scope: "run", group: "hardware", code: "TSS75", description: "Separation tape 75 mm x 25 m, rail to steel", qty: "ceil(L / 25000)", when: 'substrate == "steel"', unit: "each", notes: "Rolls of 25 m." },
     { id: "top-fv10", scope: "run", pass: 2, group: "hardware", code: "FV10-19.T1", description: "Screw, inner top rail to fin (drill 5.5 in the rail)", qty: "2 * infillCount", unit: "each", notes: "Unex AS.74.15T: 2 per fin." },
     { id: "top-fvht", scope: "run", pass: 2, group: "hardware", code: "FVHT10-50.T1", description: "Screw, mounting rail to fin (5.5 clearance hole in the rail)", qty: "2 * infillCount", unit: "each", notes: "Unex AS.74.15T / p48: 2 per fin, Unex screws only." },
-    { id: "top-rivet", scope: "section", group: "hardware", code: "FS4-4", description: "Rivet, outer top rail to inner (drill 3.3)", qty: "2 * (1 + max(1, ceil((sectionLength - 300) / 1000)))", unit: "each", notes: "Unex AS.74.15T: a pair within 150 of each end and at 1000 max between. Add a pair each side of any joint." },
+    { id: "top-rivet", scope: "section", group: "hardware", code: "FS4-4", description: "Rivet, outer top rail to inner (drill 3.3)", qty: "2 * (1 + max(1, ceil((sectionLength - 300) / 1000)) + cornerEnds)", unit: "each", notes: "Unex AS.74.15T: a pair within 150 of each end, 2 pairs at a corner end (p47) and at 1000 max between. Add a pair each side of any joint." },
     { id: "top-cct", scope: "run", group: "hardware", productFrom: "endCapCode", description: "End cap for the CRT top rail", qty: "endCaps", when: "endCaps > 0", unit: "each" },
-    { id: "top-dnp90", scope: "run", group: "hardware", code: "DNP90", description: "Corner gusset for the CRH inner rail (with 4 FS5-10 rivets)", qty: "corners", when: "corners > 0", unit: "each", notes: "Unex p47." },
+    ...FIN_GUSSETS,
     { id: "top-fab", scope: "run", pass: 2, group: "labour", code: "FAB", description: "Fabrication", qty: "3 * infillCount", unit: "min", notes: "Estimate. Matt, 27 Dec 2026: the rails come drilled, so it is cut the fins and put the screws in, probably the easiest style to make. About half the Ascot minutes a metre." },
     { id: "top-install", scope: "run", pass: 2, group: "labour", code: "INSTALL", description: "Installation", qty: "5 * infillCount + 5 * sumFixRows", unit: "min", notes: "Placeholder: Finline per-fin rate plus 5 min a fixing." },
   ],

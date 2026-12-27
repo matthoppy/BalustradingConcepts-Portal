@@ -1,3 +1,4 @@
+import { CRT_WIDE_MM, FIN_ACROSS_MM, FIN_CHANNEL_DEEP_MM, FIN_LINE_OFF_BACK_MM, type FinCorner } from "./finCorners";
 import { capSize } from "./profiles";
 import type { BayDrawing, DrawingModel, SectionDrawing, StepMeasure } from "./types";
 
@@ -166,6 +167,13 @@ export function renderElevation(model: DrawingModel): string {
       }
       if (top) metal.push(line(x0, yOf(y0 + top.lift(x0), postTop), x1, yOf(y1 + top.lift(x1), postTop), "rail raked"));
       else metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
+      const finMm = section.bays[0]?.infill[0]?.lengthMm;
+      if (model.finLineOutMm != null && finMm) {
+        // Finline channel, 180 high, behind the fins and level with the bottom of them.
+        // Unfolded, the two channels meet at the corner. The corner close-up shows which one runs through.
+        const foot = postTop - finMm;
+        if (!raked) metal.unshift(railBand(ctx, x0, y0, x1, y1, foot, foot + 180, "fin-channel"));
+      }
       if (model.mountRailMm) metal.push(railBand(ctx, x0, y0, x1, y1, base, base + model.mountRailMm, "rail-bottom"));
       const capStart = capExtend(section, model, "start", sectionIndex);
       const capEnd = capExtend(section, model, "end", sectionIndex);
@@ -218,7 +226,7 @@ export function renderElevation(model: DrawingModel): string {
           : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, "Level top", attrs, "middle", 0, true));
       }
       const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
-      dims.push(sectionDim(ctx, section, sectionIndex, x0 - (section.insetStartMm ?? 0), x1 + (section.insetEndMm ?? 0), dimRowTop - font * 1.9 + row));
+      dims.push(sectionDim(ctx, section, sectionIndex, x0 - (model.sections[sectionIndex - 1]?.finCorner ? 0 : section.insetStartMm ?? 0), x1 + (section.finCorner ? 0 : section.insetEndMm ?? 0), dimRowTop - font * 1.9 + row));
       if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1, structureDrop));
       dims.push(stairDims(ctx, section, sectionIndex, x0, y0));
       if (section.bays.length > 1) bayDims(ctx, dims, section, sectionIndex, x0, x1, y0, y1, structureDrop);
@@ -268,6 +276,7 @@ export function renderElevation(model: DrawingModel): string {
     .rail { stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1.5, font / 18))}; fill: none; }
     .screw { stroke: #c9cdd1; stroke-width: ${n(Math.max(1, font / 34))}; stroke-dasharray: ${n(font * 0.18)} ${n(font * 0.12)}; }
     .post { stroke: ${ctx.edge}; stroke-opacity: .55; stroke-width: ${n(Math.max(1, font / 40))}; stroke-dasharray: ${n(font * 0.6)} ${n(font * 0.2)} ${n(font * 0.1)} ${n(font * 0.2)}; }
+    .fin-channel { fill: ${mixWhite(coat, 0.45)}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; }
     .cap, .rail-bottom, .post-body, .infill, .plate { fill: ${coat}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; stroke-linejoin: round; }
     .glass { fill: url(#${id}-glassfill); stroke: #6f97a8; stroke-width: ${n(Math.max(1, font / 30))}; }
     .glint { stroke: #ffffff; stroke-opacity: .65; stroke-width: ${n(Math.max(2, font / 10))}; }
@@ -435,8 +444,8 @@ function structure(ctx: Ctx, pitched: boolean, origin: number): string {
     const raked = Math.abs(section.pitchDeg) > 0.5;
     const extend = endExtension(model, section, index);
     // A deck-edge length: the deck runs on past the posts to the corner or the house.
-    const d0 = x0 - (section.insetStartMm ?? 0);
-    const d1 = x1 + (section.insetEndMm ?? 0);
+    const d0 = x0 - Math.max(0, section.insetStartMm ?? 0);
+    const d1 = x1 + Math.max(0, section.insetEndMm ?? 0);
     const xEnd = x1 + extend.dx;
     const yEnd = y1 + extend.dy;
     if (raked && slab) {
@@ -462,12 +471,122 @@ function structure(ctx: Ctx, pitched: boolean, origin: number): string {
   return out.join("\n  ");
 }
 
+/**
+ * A close-up plan of each Topline and Finline corner: where the last fin on each leg sits, how the
+ * rails meet, and on Finline which channel runs through. Tap the wording to swap it.
+ */
+export function renderFinCorners(model: DrawingModel): string {
+  if (model.bare) return "";
+  return model.sections.map((section, i) => (section.finCorner?.settled ? finCornerDetail(model, section.finCorner, i) : "")).join("");
+}
+
+function finCornerDetail(model: DrawingModel, corner: FinCorner, index: number): string {
+  const coat = model.colourHex ?? "#2f3a42";
+  const LEG = 300;
+  const font = 20;
+  const rad = (corner.deg * Math.PI) / 180;
+  const t = Math.tan(rad / 2);
+  const finline = corner.kind === "finline";
+  // The corner is the origin. "Along" runs away from it down a leg, "out" is towards the outside of the deck.
+  const legs = [
+    { d: { x: -1, y: 0 }, o: { x: 0, y: -1 }, leg: corner.before, name: `Section ${index + 1}`, next: false },
+    { d: { x: Math.cos(rad), y: Math.sin(rad) }, o: { x: Math.sin(rad), y: -Math.cos(rad) }, leg: corner.after, name: `Section ${index + 2}`, next: true },
+  ];
+  type Leg = (typeof legs)[number];
+  const P = (l: Leg, along: number, out: number) => ({ x: l.d.x * along + l.o.x * out, y: l.d.y * along + l.o.y * out });
+  const shape = (pts: Array<{ x: number; y: number }>, cls: string) => `<polygon class="${cls}" points="${pts.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" />`;
+  // A strip down a leg, cut on the mitre line at the corner.
+  const mitred = (l: Leg, w: number, cls: string) => shape([P(l, (-w / 2) * t, w / 2), P(l, LEG, w / 2), P(l, LEG, -w / 2), P(l, (w / 2) * t, -w / 2)], cls);
+  const out: string[] = [];
+  const text = (p: { x: number; y: number }, s: string, cls = "t", anchor = "middle") => `<text class="${cls}" x="${n(p.x)}" y="${n(p.y + font * 0.35)}" text-anchor="${anchor}">${xml(s)}</text>`;
+  const deckLine = finline ? -(model.finLineOutMm ?? FIN_LINE_OFF_BACK_MM) : 75;
+  const deckAt = (l: Leg, along: number) => P(l, along, deckLine);
+  const meet = P(legs[0]!, -deckLine * t, deckLine);
+  const inner = { x: -LEG, y: Math.max(P(legs[1]!, LEG, 0).y, 0) };
+  out.push(shape([deckAt(legs[0]!, LEG), meet, deckAt(legs[1]!, LEG), inner], "deck"));
+  for (const l of legs) {
+    if (finline) {
+      const back = -FIN_LINE_OFF_BACK_MM;
+      const face = -FIN_ACROSS_MM / 2;
+      out.push(shape([P(l, l.leg.bottomShortMm, back), P(l, LEG, back), P(l, LEG, face), P(l, l.leg.bottomShortMm, face)], "channel"));
+    } else out.push(mitred(l, corner.railMm ?? 75, "channel"));
+  }
+  const spacing = legs.map((l) => finSpacing(model, index + (l.next ? 1 : 0)));
+  legs.forEach((l, k) => {
+    for (let at = l.leg.finMm; at < LEG - 6; at += spacing[k] || LEG) {
+      out.push(shape([P(l, at - 6, 20), P(l, at + 6, 20), P(l, at + 6, -20), P(l, at - 6, -20)], "fin"));
+    }
+  });
+  for (const l of legs) out.push(mitred(l, CRT_WIDE_MM, "rail"));
+  // The corner point and the size to each corner fin, on the outside.
+  legs.forEach((l, k) => {
+    const row = 62;
+    const a = P(l, 0, row);
+    const b = P(l, l.leg.finMm, row);
+    const c = P(l, l.leg.finMm + (spacing[k] || 0), row);
+    const mark = (at: number) => `<line class="dim" x1="${n(P(l, at, row - 7).x)}" y1="${n(P(l, at, row - 7).y)}" x2="${n(P(l, at, row + 7).x)}" y2="${n(P(l, at, row + 7).y)}" />`;
+    const lead = (at: number, from: number) => `<line class="lead" x1="${n(P(l, at, from).x)}" y1="${n(P(l, at, from).y)}" x2="${n(P(l, at, row).x)}" y2="${n(P(l, at, row).y)}" />`;
+    out.push(lead(0, 0), lead(l.leg.finMm, 20));
+    out.push(`<line class="dim" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(spacing[k] ? c.x : b.x)}" y2="${n(spacing[k] ? c.y : b.y)}" />`, mark(0), mark(l.leg.finMm));
+    const side = l.next && Math.abs(l.o.x) > 0.5 ? "start" : "middle";
+    out.push(text(P(l, l.leg.finMm / 2, row + 22), String(Math.round(l.leg.finMm)), "t big", side));
+    if (spacing[k]) {
+      out.push(lead(l.leg.finMm + spacing[k]!, 20), mark(l.leg.finMm + spacing[k]!));
+      out.push(text(P(l, l.leg.finMm + spacing[k]! / 2, row + 22), String(Math.round(spacing[k]! * 10) / 10), "t", side));
+    }
+    out.push(text(P(l, LEG - 60, -112), l.name, "t name"));
+  });
+  const foot = Math.max(...legs.flatMap((l) => [P(l, LEG, 80).y, P(l, LEG, -80).y, 0]));
+  const minX = -LEG - 20;
+  const maxX = Math.max(P(legs[1]!, LEG, 110).x + 90, 210);
+  const minY = -130;
+  const words = finline
+    ? `Section ${corner.through === "this" ? index + 1 : index + 2}'s channel runs through, section ${corner.through === "this" ? index + 2 : index + 1}'s butts up to it`
+    : "Mounting rail and top rails mitred";
+  const wordsY = foot + 48;
+  const wide = textWidth(words, font) + 28;
+  const mid = (minX + maxX) / 2;
+  const chipAttrs = finline ? ` data-edit="corner_through" data-section="${index}" data-value="${corner.through}"` : "";
+  out.push(finline
+    ? `<g class="chip edit"${chipAttrs}><rect x="${n(mid - wide / 2)}" y="${n(wordsY - 15)}" width="${n(wide)}" height="30" rx="15" />${text({ x: mid, y: wordsY }, words, "chiptext")}</g>`
+    : text({ x: mid, y: wordsY }, words, "t name"));
+  drawingCount += 1;
+  const id = `fincorner${drawingCount}`;
+  const h = wordsY + 30 - minY;
+  return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan fin-corner" viewBox="${n(minX)} ${n(minY)} ${n(maxX - minX)} ${n(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Corner close-up, section ${index + 1} to ${index + 2}">
+  <style>${scoped(id, `
+    .deck { fill: #eee3d0; stroke: #a08a6c; stroke-width: 1.5; }
+    .channel { fill: ${mixWhite(coat, 0.6)}; stroke: #222; stroke-width: 1.2; }
+    .fin { fill: ${coat}; stroke: #111; stroke-width: 0.8; }
+    .rail { fill: none; stroke: #2f3a42; stroke-width: 1.4; stroke-dasharray: 7 4; }
+    .dim { stroke: #333; stroke-width: 1.2; }
+    .lead { stroke: #777; stroke-width: 0.8; }
+    .t { fill: #222; font: 500 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .t.big { font-weight: 700; }
+    .t.name { fill: #4b535b; }
+    .label { fill: #6b6357; font: italic ${font}px system-ui, sans-serif; }
+    .chip rect { fill: #e8f1fd; stroke: #2f6fd6; stroke-width: 1; }
+    .chiptext { fill: #1452b8; font: 600 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .edit { cursor: pointer; }`)}
+  </style>
+  <rect x="${n(minX)}" y="${n(minY)}" width="${n(maxX - minX)}" height="${n(h)}" fill="#fbfaf7" />
+  ${out.join("\n  ")}
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 20)}">Corner ${index + 1} from above, mm. Top rail dashed.</text>
+</svg>`;
+}
+
+/** Fin centres next to a corner, from the set-out itself. */
+function finSpacing(model: DrawingModel, index: number): number {
+  const fins = model.sections[index]?.bays[0]?.infill ?? [];
+  return fins.length > 1 ? fins[1]!.xMm - fins[0]!.xMm : 0;
+}
+
 /** The run opened up at a split-post corner: the previous face's set-back plus this face's. */
 function cornerGap(model: DrawingModel, index: number): number {
   if (index === 0) return 0;
   const prev = model.sections[index - 1]!;
-  if (!prev.cornerAfter) return 0;
-  return (prev.insetEndMm ?? 0) + (model.sections[index]!.insetStartMm ?? 0);
+  if (!prev.cornerAfter || prev.finCorner) return 0;
+  return Math.max(0, (prev.insetEndMm ?? 0) + (model.sections[index]!.insetStartMm ?? 0));
 }
 
 function deck(ctx: Ctx, x0: number, x1: number, rise: number): string {
@@ -1060,8 +1179,9 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
   const base = model.baseAboveMm ?? 0;
   const postTop = model.postTopMm ?? model.heightMm;
   const capTop = model.capTopMm ?? postTop + 26;
-  const capH = 30;
-  const capW = 64;
+  const finned = model.finLineOutMm != null || model.mountRailMm != null;
+  const capH = finned ? 16 : 30;
+  const capW = finned ? CRT_WIDE_MM : 64;
   const postW = model.postWidthMm ?? 50;
   const under = model.underspaceMm ?? 68;
   const railH = 28;
@@ -1074,7 +1194,7 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
   for (const section of model.sections) {
     const ux = Math.cos(heading);
     const uy = Math.sin(heading);
-    const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+    const edge = section.horizontalMm + inset3d(section, "start") + inset3d(section, "end");
     const b = { x: at.x + ux * edge, y: at.y + uy * edge, z: at.z + section.riseMm };
     runs.push({ a: at, b, ux, uy, section });
     at = b;
@@ -1132,9 +1252,9 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
       const mid = lerp(face[0]!, face[1]!, 0.5);
       const centre = lerp(lerp(lo[0]!, lo[2]!, 0.5), mid, 0);
       const outward = rot({ x: mid.x - centre.x, y: mid.y - centre.y, z: 0 });
-      if (outward.x + outward.y > 0.001) poly(face, `${cls} side`, bias);
+      if (outward.x + outward.y > 0.001) poly(face, `${cls} face-side`, bias);
     }
-    poly(hi, `${cls} top`, bias + 0.5);
+    poly(hi, `${cls} face-top`, bias + 0.5);
   };
   // The deck is on the side of the run towards the middle of the shape.
   const ends = runs.flatMap((r) => [r.a, r.b]);
@@ -1166,12 +1286,24 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     if (model.bare) continue;
     let along = 0;
     const slopeLen = section.lengthMm || len;
-    const inset0 = section.insetStartMm ?? 0;
+    const inset0 = inset3d(section, "start");
     // Along the rail to a point on the deck edge, past the set-back at the start.
     // Face-fixed posts stand off the fascia, so the whole balustrade line sits just outside the deck edge.
-    const shift = model.fixing === "face" ? postW / 2 + 6 : 0;
+    const shift = model.finLineOutMm ?? (model.fixing === "face" ? postW / 2 + 6 : 0);
     const edgeAt = (d: number) => lerp(a, b, (inset0 + (d / slopeLen) * section.horizontalMm) / len);
     const toPlan = (d: number) => off(edgeAt(d), nx, ny, -shift);
+    if (finned) {
+      const at = model.sections.indexOf(section);
+      const short0 = model.sections[at - 1]?.finCorner?.after.bottomShortMm ?? 0;
+      const short1 = section.finCorner?.before.bottomShortMm ?? 0;
+      const finMm = section.bays[0]?.infill[0]?.lengthMm;
+      if (model.finLineOutMm != null && finMm) {
+        // Finline channel, 180 high with the fins ending at the bottom of it.
+        const foot = base + capTop - capH - finMm;
+        const back = (p: P3) => off(p, nx, ny, FIN_LINE_OFF_BACK_MM - FIN_CHANNEL_DEEP_MM / 2);
+        box(back(toPlan(short0)), back(toPlan(slopeLen - short1)), FIN_CHANNEL_DEEP_MM, foot, foot + 180, "channel3d", facing ? -1e8 : -1.6e9);
+      } else if (model.mountRailMm) box(toPlan(Math.abs(short0)), toPlan(slopeLen - short1), section.finCorner?.railMm ?? 75, base + 10, base + model.mountRailMm, "metal3d", -300);
+    }
     section.bays.forEach((bay) => {
       const p0 = toPlan(along);
       const p1 = toPlan(along + bay.widthMm);
@@ -1188,7 +1320,9 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
         const diry = (b.y - a.y) / len;
         const m0 = { x: m.x - dirx * w / 2, y: m.y - diry * w / 2, z: m.z };
         const m1 = { x: m.x + dirx * w / 2, y: m.y + diry * w / 2, z: m.z };
-        box(m0, m1, 19, base + under + railH, base + capTop - capH, "metal3d", 3);
+        const top3d = base + capTop - capH;
+        if (finned && mark.lengthMm) box(m0, m1, FIN_ACROSS_MM, top3d - mark.lengthMm, top3d, "metal3d", 3);
+        else box(m0, m1, 19, base + under + railH, top3d, "metal3d", 3);
       }
       along += bay.widthMm;
       void p0;
@@ -1256,12 +1390,15 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
       const sides: P3[][] = [[lo[0]!, lo[1]!, hi[1]!, hi[0]!], [lo[2]!, lo[3]!, hi[3]!, hi[2]!]];
       if (k === 0 && !prev) sides.push([lo[3]!, lo[0]!, hi[0]!, hi[3]!]);
       if (k === slices - 1 && !next) sides.push([lo[1]!, lo[2]!, hi[2]!, hi[1]!]);
-      for (const face of sides) {
+      sides.forEach((face, side) => {
         const mid = lerp(face[0]!, face[1]!, 0.5);
-        const outward = rot({ x: mid.x - centre.x, y: mid.y - centre.y, z: 0 });
-        if (outward.x + outward.y > 0.001) poly(face, "cap3d side slice", 1e9);
-      }
-      poly(hi, "cap3d top slice", 1e9 + 0.5);
+        // The long faces look straight out across the cap. Next to a mitre the slices are skewed, so their middles don't say which way that is.
+        const outward = side < 2
+          ? rot({ x: side === 0 ? -c.nx : c.nx, y: side === 0 ? -c.ny : c.ny, z: 0 })
+          : rot({ x: mid.x - centre.x, y: mid.y - centre.y, z: 0 });
+        if (outward.x + outward.y > 0.001) poly(face, "cap3d face-side slice", 1e9);
+      });
+      poly(hi, "cap3d face-top slice", 1e9 + 0.5);
     }
     // Outline the cap over its slices: the top, the bottom edge turned to the viewer, and square ends.
     const line = (pts: P3[]) => {
@@ -1331,10 +1468,11 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     .fascia { fill: #d8c7a8; stroke: #a08a6c; stroke-width: ${stroke}; }
     .deck { fill: #eee3d0; fill-opacity: .82; stroke: #c9b79a; stroke-width: ${stroke}; }
     .glass3d { fill: #bfe0ea; fill-opacity: .45; stroke: #6f97a8; stroke-width: ${stroke}; }
+    .channel3d { fill: ${mixWhite(coat, 0.2)}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
-    .post3d.top, .metal3d.top, .cap3d.top { fill: ${mixWhite(coat, 0.35)}; }
+    .post3d.face-top, .metal3d.face-top, .cap3d.face-top { fill: ${mixWhite(coat, 0.35)}; }
     .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
-    .cap3d.top.slice { stroke: ${mixWhite(coat, 0.35)}; }
+    .cap3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; }
     .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
   </style>
@@ -1342,6 +1480,11 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
   <text class="label" x="${n(minX + font * 0.6)}" y="${n(minY + font * 1.2)}">3D view</text>
   ${faces.map((f) => f.svg).join("\n  ")}
 </svg>`;
+}
+
+/** Rail end back to the end of the deck edge. A Finline length taken on the rail line runs past the deck. */
+function inset3d(section: SectionDrawing, end: "start" | "end"): number {
+  return end === "start" ? section.deckInsetStartMm ?? section.insetStartMm ?? 0 : section.deckInsetEndMm ?? section.insetEndMm ?? 0;
 }
 
 function mixWhite(hex: string, t: number): string {

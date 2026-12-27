@@ -260,16 +260,26 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
     expect(wallRail?.wallEndCut).toBeUndefined();
     expect(wallRail?.lengthMm).toBe(2000 - 6 + 50);
     expect(walled.lines.find((item) => item.role === "cap")?.lengthMm).toBe(wallRail?.lengthMm);
+    // "It is a style actually to wall mount the top rail and the bottom rail into existing wooden posts" (Matt, 28 Dec 2026).
+    const between = (code: string) => design(getSystem(code)!, { ...getSystem(code)!.defaults, startEnd: "wall", finishEnd: "wall", sections: [{ lengthMm: 1200, bays: 1 }] } as never);
+    const ascot = between("ascot");
+    expect(ascot.lines.filter((item) => ["DRI2 P", "VRL3 PU", "VRR", "AIR"].includes(item.code!)).map((item) => item.lengthMm)).toEqual([1188, 1188, 1188, 1188]);
+    expect(ascot.lines.some((item) => item.role === "post" || /BCSM|WASHER|VAP|TEC5/.test(item.code!))).toBe(false);
+    // Rails go on wall plates at both ends, so no spigot connectors.
+    const count = (r: typeof ascot, code: string) => r.lines.filter((item) => item.code === code).reduce((n, item) => n + item.qty, 0);
+    expect([count(ascot, "AWL"), count(ascot, "ANGG"), count(ascot, "VRWT")]).toEqual([2, 0, 2]);
+    expect([count(between("windsor"), "AWL"), count(between("windsor"), "ANGG")]).toEqual([4, 0]);
+    expect(renderElevation(ascot.drawing)).toContain("between the two faces");
     const wallBottom = walled.lines.find((item) => item.code === "VRL3 PU");
     // Wall to the post face is 1975, less the 6 AWL.
     expect(wallBottom?.lengthMm).toBe(1969);
     // Both rails start off the same 6 plates, so their first holes line up.
     expect(wallRail?.firstCutMm).toBe(wallBottom?.firstCutMm);
-    const count = wallBottom!.balusterQty!;
-    expect(6 + wallBottom!.firstCutMm! + (count - 1) * 115 + wallBottom!.firstCutEndMm! + 25).toBe(2000);
+    const holes = wallBottom!.balusterQty!;
+    expect(6 + wallBottom!.firstCutMm! + (holes - 1) * 115 + wallBottom!.firstCutEndMm! + 25).toBe(2000);
     // Drawn where they are cut, with no gap over 100 at the wall or the post.
     const marks = walled.drawing.sections[0]!.bays[0]!.infill.map((m) => m.xMm);
-    expect(marks).toHaveLength(count);
+    expect(marks).toHaveLength(holes);
     expect(Math.abs(marks[0]! - 6 - wallBottom!.firstCutMm!)).toBeLessThan(1);
     expect(marks[0]! - 8).toBeLessThanOrEqual(100);
     expect(1975 - marks.at(-1)! - 8).toBeLessThanOrEqual(100);

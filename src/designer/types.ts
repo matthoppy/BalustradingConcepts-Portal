@@ -1,4 +1,5 @@
 import type { FinCorner } from "./finCorners";
+import type { GlassCorner } from "./panorama";
 export type Fixing = "face" | "top";
 /** Deck default is the top of the post. A stair can be measured to the top of the cap. */
 export type HeightDatum = "post" | "cap";
@@ -121,6 +122,10 @@ export interface DesignInput {
    * the posts fix to. Omitted means that surface is the pitch line or FFL.
    */
   baseAbovePitchMm?: number;
+  /** Panorama: what sits between the face and the back of the channel. Blank uses the default for the substrate. */
+  channelPackingMm?: number;
+  /** Panorama on wet timber: a full length EPDM strip unless washers are picked. */
+  channelEpdm?: "washer" | "strip";
   fixing: Fixing;
   substrate: string;
   posts: number;
@@ -301,6 +306,10 @@ export interface BomLine {
   holeSpacingMm?: number;
   /** Balusters in this bay. The same holes are used on the top and bottom rails. */
   balusterQty?: number;
+  /** Panorama back channel: clamp centres from the left end. */
+  clampsMm?: number[];
+  /** A short note for the workshop, printed beside the cut. */
+  cutNote?: string;
   /** Top-rail length still uses the wall-bracket deduction. */
   wallEndCut?: boolean;
   category: LineCategory;
@@ -325,7 +334,7 @@ export interface BayDrawing {
   pitchDeg: number;
   infill: InfillMark[];
   /** upMm: glass foot above the underside of the bottom rail, when it sits down inside the rail. */
-  glass?: { xMm: number; widthMm: number; heightMm: number; upMm?: number };
+  glass?: { xMm: number; widthMm: number; heightMm: number; upMm?: number; hold?: boolean };
   bottomRailMm?: number;
   postAtStart?: boolean;
   postAtEnd?: boolean;
@@ -377,6 +386,8 @@ export interface SectionDrawing {
 export interface DrawingModel {
   /** Finline: the rail line stands this far out from the deck face. */
   finLineOutMm?: number;
+  /** Panorama: the channel on the deck face, its top above FFL, and the clamp centres along each section. */
+  glassChannel?: { topMm: number; gapMm: number; depthMm: number; clampsMm: number[][]; sideRail?: boolean; corners?: Array<GlassCorner | undefined> };
   freeRailOverhangMm?: number;
   heightMm: number;
   /** False for a style with no bottom rail (glass held in the posts, such as Siena). */
@@ -450,6 +461,10 @@ export interface GlassPane {
   pitchDeg: number;
   /** Closed outline, 1:1 mm, origin at the lower plumb corner. */
   outline: Array<{ x: number; y: number }>;
+  /** Something to check before ordering, printed on the glass order. */
+  note?: string;
+  /** The size is not settled, so it must not be ordered. */
+  hold?: boolean;
 }
 
 export interface DesignWarning {

@@ -5,6 +5,7 @@ import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, c
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
+import { assumesFlush, channelCornerMm, channelPackingMm, clampCentres, clampLimit, PANORAMA_CHANNEL_MM, glassCornerAt, glassEnds, isLinkRail, LINK_RAIL_DROP_MM, panoramaPanes, panoramaRail, panoramaWarnings, packingNote, paneSpans, type PaneSpan } from "./panorama";
 import { capSize, colourHex, infillWidthMm } from "./profiles";
 import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
 import { applySurface, paneOutline, postTopSchedule, resolveSegments, roundAngle, surfaceSteps, type ResolvedSegment } from "./stairs";
@@ -87,6 +88,9 @@ function layout(system: SystemDef, input: DesignInput): { sections: BuiltSection
     } else if (section.source.bays && section.source.bays > 0) {
       const w = section.slopeMm / section.source.bays;
       planned.push({ section, widths: Array.from({ length: section.source.bays }, () => w) });
+    } else if (system.code === "panorama") {
+      const n = panoramaPanes(input, sections, section.index, system.parameters.paneGapMm);
+      planned.push({ section, widths: Array.from({ length: n }, () => section.slopeMm / n) });
     } else if (sections.length === 1 && !system.postless) {
       const n = Math.max(1, input.posts - 1);
       const w = section.slopeMm / n;
@@ -245,6 +249,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   if (system.code === "topline") input = { ...input, heightDatum: "post" };
   // Unex VD.05: the Windsor height is overall, to the top of the rail.
   if (system.code === "windsor") input = { ...input, heightDatum: "cap" };
+  // Unex VD.61: overall, to the top of the glass or the rail. A side rail and a top rail don't go together.
+  if (system.code === "panorama") input = { ...input, underspaceMm: 0, heightDatum: "cap", capProfile: input.sideRail ? "" : input.capProfile };
   system = extremeSystem(system, input);
   input = prepareMeasuredInput(system, prepareInput(system, input));
   const { sections, bays } = layout(system, input);
@@ -318,6 +324,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     sumBottomRail: 0,
     sumTopInner: 0,
     sumFixRows: 0,
+    sumClamps: 0,
+    ...(system.code === "panorama" ? panoramaContext(input) : {}),
   };
 
   const railGap = input.underspaceMm ?? system.parameters.underspace ?? 68;
@@ -334,6 +342,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   let infillCount = 0;
   const raw: BomLine[] = [];
   const bayDraw = new Map<number, BayDrawing>();
+  const clamps = system.code === "panorama" ? clampLimit(input) : undefined;
+  const spans = clamps ? panoramaPaneSpans(system, input, sections, bays) : [];
   const looks = balusterLooks(system, sections, bays, postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0));
   const bayContexts: FormulaContext[] = bays.map((bay) => {
     bayDraw.set(bay.index, {
@@ -379,6 +389,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos, extraBaluster);
     return {
       ...base,
+      ...(clamps ? { clampCount: clampCentres(spans[bay.index]!.widthMm, clamps.maxMm).length, paneWidth: spans[bay.index]!.widthMm, paneInset: spans[bay.index]!.inPanelMm } : {}),
+      ...(clamps && ((bay.isFirstInSection && previous?.cornerAfter && !glassCornerAt(input, sections, bay.sectionIndex - 1)) || (bay.isLastInSection && sections[bay.sectionIndex]?.cornerAfter && !glassCornerAt(input, sections, bay.sectionIndex))) ? { glassHold: 1 } : {}),
       bay: bay.widthMm,
       finCount,
       bayPostDeduct,
@@ -444,6 +456,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       isLast: section.isLast,
       isEnd: section.isFirst || section.isLast,
       cornerEnds: (previous?.cornerAfter ? 1 : 0) + (section.cornerAfter && !section.isLast ? 1 : 0),
+      // Panorama channel ends at a corner that is not worked out.
+      cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
       capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg),
     };
   });
@@ -453,6 +467,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     base.sumBottomRail = sums.bottomRail ?? 0;
     base.sumTopInner = sums.topInner ?? 0;
     base.sumFixRows = sums.fixRows ?? 0;
+    base.sumClamps = sums.clamps ?? 0;
     for (const ctx of [...bayContexts, ...sectionContexts]) {
       ctx.infillCount = infillCount;
       ctx.sumBottomRail = sums.bottomRail ?? 0;
@@ -506,6 +521,28 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   evaluateScope(1);
   syncAggregates();
   evaluateScope(2);
+
+  if (clamps) {
+    // The workshop needs the clamp centres to place the channel's drilled holes.
+    for (const line of raw) {
+      const index = tags.get(line)?.section;
+      if (index == null || !/^A[BV]S150-13/.test(line.code) || /HOLD/.test(line.description)) continue;
+      const caps = (index === 0 && input.startEnd !== "wall" ? 1 : 0) + (index === sections.length - 1 && input.finishEnd !== "wall" ? 1 : 0);
+      if (caps) line.cutNote = caps === 2 ? "End caps go on past this length at both ends" : "The end cap goes on past this length at the free end";
+      // Mitred in plan at a square corner, to the long point on the outside (Matt, 27 Dec 2026: "mitre panorama").
+      const past = channelCornerMm(input, line.code);
+      const start = index > 0 && !!glassCornerAt(input, sections, index - 1);
+      const end = !!glassCornerAt(input, sections, index);
+      if (start || end) {
+        line.lengthMm = Math.round(sections[index]!.slopeMm + (start ? past : 0) + (end ? past : 0));
+        if (start) line.endAngleDeg = 45;
+        if (end) line.endAngle2Deg = 45;
+        line.description = withNote(line.description, `Section ${index + 1} seen from the deck, mitred in plan at ${start && end ? "both ends" : start ? "the LEFT end" : "the RIGHT end"}, length to the long point on the outside`);
+      }
+      if (line.code !== "ABS150-13R") continue;
+      line.clampsMm = channelClamps(spans.filter((_, i) => bays[i]!.sectionIndex === index), clamps.maxMm).map((x) => Math.round((x + (start ? past : 0)) * 10) / 10);
+    }
+  }
 
   const rakes = sections.map((_, i) => topRakeOf(sections, i));
   // A raked cap's free ends are cut square to the rail so the end cap fits.
@@ -575,7 +612,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       message: `Free ends extend ${freeOverhang} mm along the rail beyond the outside post face.`,
     });
   }
-  if (input.heightDatum === "cap" || (input.baseAbovePitchMm ?? 0) > 0) {
+  if (system.code !== "panorama" && (input.heightDatum === "cap" || (input.baseAbovePitchMm ?? 0) > 0)) {
     const cap = capAllowanceMm(system, input);
     const base = baseAbovePitchMm(input);
     const postTop = Math.round(postTopAboveBaseMm(input, system));
@@ -674,7 +711,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
           : `Pitch changes from ${pitchText(left.pitchDeg)} to ${pitchText(right.pitchDeg)}. A plumb post is assumed: the landing rail is cut square and the stair rail at its own pitch. Include that post in the post count.`,
     });
   }
-  if (sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
+  if (system.code === "panorama") warnings.push(...panoramaWarnings(system, input, sections, panoramaPaneSpans(system, input, sections, bays).map((pane) => pane.widthMm), system.parameters.paneGapMm));
+  else if (sections.length > 1 && sections.some((s) => !s.source.bays && !s.source.bayWidthsMm) && !system.sMaxMm) {
     warnings.push({
       severity: "info",
       code: "section-bays",
@@ -688,7 +726,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
         warnings.push({ severity: "warning", code: "fin-corner", message: `Corner after section ${i + 1} meets a slope. The fins and channels there are not set out to the corner. Measure it on site before cutting.` });
       }
     });
-  } else if (corners > 0) {
+  } else if (corners > 0 && system.code !== "panorama") {
     warnings.push({
       severity: "info",
       code: "corner-posts",
@@ -706,7 +744,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       message: `The top follows the ${rake.deg}° rake over the landing, so the landing post stands ${lift} mm taller than the stair height and the landing balusters lengthen to suit. Only the bottom rail doglegs. The landing top rail is cut on the rake, so its holes are not the standard punch.`,
     });
   });
-  const panes = buildPanes(lines, input);
+  const panes = buildPanes(lines, input, system);
   // Both sides of a stair: the other side is the mirror image, with the same cuts, so every quantity doubles.
   const sides = input.sides === 2 ? 2 : 1;
   if (sides > 1) {
@@ -1339,9 +1377,10 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
   if (rule.role === "bottomRail" && line.lengthMm) bay.bottomRailMm = line.lengthMm;
   if (rule.draw === "glass" && line.widthMm && line.heightMm) {
     bay.glass = {
-      xMm: (bayWidth - line.widthMm) / 2,
+      xMm: ctx.paneInset != null ? Number(ctx.paneInset) : (bayWidth - line.widthMm) / 2,
       widthMm: line.widthMm,
       heightMm: line.heightMm,
+      ...(/HOLD/.test(line.description) ? { hold: true } : {}),
       ...(ctx.glassUpMm != null ? { upMm: Number(ctx.glassUpMm) } : {}),
     };
   }
@@ -1462,7 +1501,7 @@ function toDrawing(
     cutEndDeg: section.cutEndDeg,
     transitionAfter: section.transitionAfter,
     cornerAfter: section.cornerAfter,
-    measureNote: measureLabel(section.source.measure),
+    measureNote: system.code === "panorama" && (section.source.measure ?? "centres") === "centres" ? "long" : measureLabel(section.source.measure),
     insetStartMm: section.source.insetStartMm,
     insetEndMm: section.source.insetEndMm,
     underspaceMm: input.underspaceMm ?? system.parameters.underspace ?? 68,
@@ -1481,6 +1520,10 @@ function toDrawing(
   const footprint = plateFootprintMm(choice.inline);
   const gap = input.underspaceMm ?? system.parameters.underspace ?? 68;
   // Topline height is overall: 16 top rail, the fin, then the 12 mounting rail on its 10 packer (Unex VD.74.15T).
+  const panorama = system.code === "panorama";
+  const railMm = panorama && input.capProfile ? capSize(input.capProfile).heightMm : 0;
+  const limit = panorama ? clampLimit(input) : undefined;
+  const panes = panorama ? sections.map((section, i) => paneSpans(drawn[i]!.bays.map((bay) => bay.widthMm), glassEnds(input, sections, i, system.parameters.paneGapMm), system.parameters.paneGapMm)) : [];
   const topline = system.code === "topline" ? { rail: 16, mount: (system.parameters.finDrop ?? 38) - 16 } : undefined;
   return {
     heightMm: input.heightMm,
@@ -1496,9 +1539,22 @@ function toDrawing(
     ...(topline ? { mountRailMm: topline.mount } : {}),
     ...(system.code === "finline" && input.fixing === "face" ? { finLineOutMm: finDeckLineMm(system) } : {}),
     baseAboveMm: baseAbovePitchMm(input),
+    ...(limit ? {
+      postTopMm: input.heightMm - railMm,
+      capTopMm: input.heightMm,
+      capAboveMm: railMm,
+      glassChannel: {
+        topMm: baseAbovePitchMm(input),
+        depthMm: PANORAMA_CHANNEL_MM,
+        gapMm: system.parameters.paneGapMm ?? 0,
+        clampsMm: panes.map((section) => channelClamps(section, limit.maxMm)),
+        corners: sections.map((_, i) => glassCornerAt(input, sections, i, system.parameters.paneGapMm)),
+        ...(input.sideRail ? { sideRail: true } : {}),
+      },
+    } : {}),
     heightDatum: topline ? "cap" : input.heightDatum ?? "post",
-    startLabel: endLabel(input.startEnd),
-    finishLabel: endLabel(input.finishEnd),
+    startLabel: panorama ? (input.startEnd === "wall" ? "Wall" : "Free end") : endLabel(input.startEnd),
+    finishLabel: panorama ? (input.finishEnd === "wall" ? "wall" : "free end") : endLabel(input.finishEnd),
     startPost: !postless && keepsEndPost(input.startEnd),
     finishPost: !postless && keepsEndPost(input.finishEnd),
     fixing: input.fixing,
@@ -1523,9 +1579,47 @@ function toDrawing(
   };
 }
 
+/** Where every Panorama pane sits, by panel. */
+function panoramaPaneSpans(system: SystemDef, input: DesignInput, sections: BuiltSection[], bays: BuiltBay[]): Array<PaneSpan & { inPanelMm: number }> {
+  const gapMm = system.parameters.paneGapMm;
+  return sections.flatMap((_, i) => {
+    const mine = bays.filter((bay) => bay.sectionIndex === i);
+    let at = 0;
+    return paneSpans(mine.map((bay) => bay.widthMm), glassEnds(input, sections, i, gapMm), gapMm).map((pane, k) => {
+      const inPanelMm = pane.fromMm - at;
+      at += mine[k]!.widthMm;
+      return { ...pane, inPanelMm };
+    });
+  });
+}
+
+/** Clamp centres along a channel, from the measured start of the section. */
+function channelClamps(panes: PaneSpan[], maxMm: number): number[] {
+  return panes.flatMap((pane) => clampCentres(pane.widthMm, maxMm).map((x) => Math.round((pane.fromMm + x) * 10) / 10));
+}
+
+/** Values the Panorama rules read. */
+function panoramaContext(input: DesignInput): FormulaContext {
+  const rail = panoramaRail(input);
+  return {
+    railTop: rail === "top" && !isLinkRail(input) ? 1 : 0,
+    railLink: rail === "top" && isLinkRail(input) ? 1 : 0,
+    wallStart: input.startEnd === "wall" ? 1 : 0,
+    wallFinish: input.finishEnd === "wall" ? 1 : 0,
+    railSide: rail === "side" ? 1 : 0,
+    channelPacking: channelPackingMm(input),
+    epdmStrip: input.channelEpdm === "washer" ? 0 : 1,
+    // Unex VD.61.08T: the glass stops 12 below the top of a VRE. Another rail moves that by its height over the same inner rail.
+    railTopDrop: rail === "top" && isLinkRail(input) ? LINK_RAIL_DROP_MM : rail === "top" ? 12 + capSize(input.capProfile).heightMm - capSize("VRE").heightMm : 0,
+    glassUpMm: -98,
+    glassHold: rail === "side" || (rail === "top" && input.capProfile !== "VRE") || input.sections.some((s) => s.pitchEntry === "steps" || Math.abs(s.pitchDeg ?? 0) > 0.5) ? 1 : 0,
+  };
+}
+
 function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
   const lines: BomLine[] = [];
-  const noWallPlate = isExtreme(system.code);
+  // Panorama with no top rail has nothing to fix to the wall.
+  const noWallPlate = isExtreme(system.code) || (system.code === "panorama" && (!input.capProfile || isLinkRail(input)));
   const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
   const addWall = (where: string) => {
     lines.push({
@@ -1562,12 +1656,20 @@ function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
   return lines;
 }
 
-function buildPanes(lines: BomLine[], input: DesignInput): GlassPane[] {
+function buildPanes(lines: BomLine[], input: DesignInput, system: SystemDef): GlassPane[] {
   const panes: GlassPane[] = [];
   let n = 1;
+  const panorama = system.code === "panorama";
+  const paneNote = [
+    panorama && assumesFlush(input) ? "BCL to check before sending: cut for the channel top flush with the deck (FFL)." : "",
+    panorama && input.sections.some((section, i) => section.cornerAfter && i < input.sections.length - 1) ? `BCL to check before sending, corner glass: ${packingNote(input)}` : "",
+  ].filter(Boolean).join(" ");
   for (const line of lines) {
     if (line.group !== "glass" || !line.widthMm || !line.heightMm) continue;
     const count = Math.max(1, Math.round(line.qty));
+    // The glass code can say it is laminated even when the form was not asked.
+    const laminated = !!input.glassLaminated || /\bLAM\b/.test(line.code);
+    const interlayer = /\bSEN\b/.test(line.code) ? "SGP" : (input.glassInterlayer ?? "none").toUpperCase();
     for (let i = 0; i < count; i += 1) {
       const id = `P${n}`;
       n += 1;
@@ -1580,15 +1682,17 @@ function buildPanes(lines: BomLine[], input: DesignInput): GlassPane[] {
         qty: 1,
         glassCode: line.code,
         thicknessMm: input.glassThicknessMm,
-        laminated: !!input.glassLaminated,
-        interlayer: (input.glassInterlayer ?? "none").toUpperCase(),
+        laminated,
+        interlayer,
         edgework: input.edgeworkByPane?.[id] ?? input.edgework ?? "flat polish",
-        standard: input.glassLaminated ? "AS/NZS 2208 Grade A laminated" : "AS/NZS 2208 toughened safety glass",
+        standard: laminated ? "AS/NZS 2208 Grade A laminated" : "AS/NZS 2208 toughened safety glass",
         holes: input.holes ?? [],
         cutouts: input.cutouts ?? [],
         shape: Math.abs(pitchDeg) > 0.05 ? "parallelogram" : "rectangle",
         pitchDeg,
         outline,
+        ...(paneNote ? { note: paneNote } : {}),
+        ...(/HOLD/.test(line.description) ? { hold: true } : {}),
       });
     }
   }

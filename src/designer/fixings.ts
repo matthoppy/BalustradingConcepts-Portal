@@ -625,6 +625,7 @@ function postCode(p: string): string {
 /** The fixing specifications offered for a system: shared ones plus any written for that style. */
 export function fixingSpecsFor(code: string): FixingSpec[] {
   if (isExtreme(code)) return []; // One fixing per series and substrate, so the design picks it.
+  if (code === "panorama") return []; // Set by the clamps, one Unex fixing for each substrate.
   return FIXING_SPECS.filter((f) => !f.systems || f.systems.includes(code));
 }
 

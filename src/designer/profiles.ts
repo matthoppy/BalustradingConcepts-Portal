@@ -50,6 +50,7 @@ export const CAP_SIZES: Record<string, CapSize> = {
   ARN: { widthMm: 39, heightMm: 30, shape: "rect" },
   ERT: { widthMm: 100, heightMm: 50, shape: "rect" },
   HRT: { widthMm: 80, heightMm: 44, shape: "rect" },
+  S25: { widthMm: 25, heightMm: 21, shape: "rect" },
   LRR: { widthMm: 44.5, heightMm: 44.5, shape: "round" },
 };
 

@@ -15,6 +15,8 @@ const CAPS: CapProfile[] = [
   { code: "DRO", label: "DRO offset", stockMm: 6000, inserts: ["DRS"] },
   { code: "HRT", label: "HRT Extreme X1500", stockMm: 6000, inserts: ["HRZ"] },
   { code: "ERT", label: "ERT Extreme X3000", stockMm: 6000, inserts: ["ERZ"] },
+  // Metro Glass S25, slots over the glass with no inner rail. Metro parts sheet: 5800 lengths.
+  { code: "S25", label: "S25 stainless link rail (Metro)", stockMm: 5800, inserts: ["GLASS"] },
 ];
 
 export function capsForInsert(inserts: string[]): CapProfile[] {
@@ -243,18 +245,19 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
   }),
   panorama: build({
     manual: "NZBAL-D13.1",
-    insert: "",
-    caps: [],
-    capCut: "none",
+    insert: "PZT",
+    caps: [...capsForInsert(["GLASS"]), ...capsForInsert(["PZT"]).filter((cap) => ["VRE", "ART", "PRR"].includes(cap.code))],
+    capCut: "section",
     posts: [],
-    infill: "Toughened glass in an AZS3 side channel. No top rail and no posts.",
+    infill: "Glass clamped in an AZS3 side channel. No posts. SentryGlas when there is no rail, toughened with a top or side rail.",
     fixings: [
       "Side fix. Clamps are double-fixed to timber and centre-fixed to concrete, masonry or steel.",
       "Glass thickness picks the clamp: 12, 13.52, 14.28, 15 or 16.28 mm.",
     ],
     unknown: [
-      "Clamp spacing by wind and height was not loaded.",
-      "The quote still uses AZS and AVS150-13 at the full section length, and glass height H + 93.",
+      "There is no Unex height page for the side rail, or for ART and PRR top rails. Those glass heights are on HOLD.",
+      "How far the glass goes up into the Metro S25 link rail is not published, so its glass height is on HOLD. Its bracket and corner sizes are not known either.",
+      "Corners and slopes are on HOLD.",
     ],
   }),
   metropolis: build({

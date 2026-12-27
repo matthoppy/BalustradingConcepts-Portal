@@ -256,13 +256,23 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
       sections: [{ lengthMm: 2000, bays: 1 }],
     });
     const wallRail = walled.lines.find((item) => item.code === "DRI2 P");
-    expect(wallRail?.wallEndCut).toBe(true);
-    expect(wallRail?.lengthMm).toBe(2000 - 42);
-    expect(wallRail?.firstCutMm).toBeUndefined();
-    expect(walled.warnings.some((warning) => warning.code === "wall-rail")).toBe(true);
+    // Off the 6 plate at the wall, past the far post centre by half the post and the 25 overhang: as long as the cap.
+    expect(wallRail?.wallEndCut).toBeUndefined();
+    expect(wallRail?.lengthMm).toBe(2000 - 6 + 50);
+    expect(walled.lines.find((item) => item.role === "cap")?.lengthMm).toBe(wallRail?.lengthMm);
     const wallBottom = walled.lines.find((item) => item.code === "VRL3 PU");
-    expect(wallBottom?.lengthMm).toBe(1950);
-    expect(wallBottom?.firstCutMm).toBeGreaterThan(0);
+    // Wall to the post face is 1975, less the 6 AWL.
+    expect(wallBottom?.lengthMm).toBe(1969);
+    // Both rails start off the same 6 plates, so their first holes line up.
+    expect(wallRail?.firstCutMm).toBe(wallBottom?.firstCutMm);
+    const count = wallBottom!.balusterQty!;
+    expect(6 + wallBottom!.firstCutMm! + (count - 1) * 115 + wallBottom!.firstCutEndMm! + 25).toBe(2000);
+    // Drawn where they are cut, with no gap over 100 at the wall or the post.
+    const marks = walled.drawing.sections[0]!.bays[0]!.infill.map((m) => m.xMm);
+    expect(marks).toHaveLength(count);
+    expect(Math.abs(marks[0]! - 6 - wallBottom!.firstCutMm!)).toBeLessThan(1);
+    expect(marks[0]! - 8).toBeLessThanOrEqual(100);
+    expect(1975 - marks.at(-1)! - 8).toBeLessThanOrEqual(100);
     expect(qty(result, "VRL3 PU", 920)).toBe(2);
     expect(qty(result, "DTS3", 885)).toBe(16);
     expect(qty(result, "BCSM608165")).toBe(12);

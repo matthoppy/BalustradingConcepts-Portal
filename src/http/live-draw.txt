@@ -3164,7 +3164,7 @@
     rules: [
       ...extremeCommon(1e3),
       { id: "exg-arn", scope: "bay", group: "cut", code: "ARN", description: "Lower rail, mouth up", qty: "1", length: "bay - bayPostDeduct", unit: "mm", role: "bottomRail", holes: false, exportAs: "bottomRail", notes: "The clear gap between the posts. Outdoors, drill a 5.5 drain hole at mid span." },
-      { id: "exg-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Toughened glass, held on 4 edges", qty: "1", width: "bay - bayPostDeduct + 2 * glazingCover", height: "H - underspace - glassDrop", unit: "pane", draw: "glass", notes: "Unex p47 and p50: GH = H - U - 54 (X1500) or H - U - 60 (X3000), 20 into each post. Unex says to measure once the frame is up." },
+      { id: "exg-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Toughened glass, held on 4 edges", qty: "1", width: "bay - bayPostDeduct + 2 * glazingCover / rakeCos", height: "H - underspace - glassDrop", unit: "pane", draw: "glass", notes: "Unex p47 and p50: GH = H - U - 54 (X1500) or H - U - 60 (X3000), 20 into each post. Unex says to measure once the frame is up." },
       { id: "exg-aia", scope: "bay", group: "cut", code: "AIA", description: "Insert in the post recess under the glass", qty: "2", length: 'fixing == "face" ? underspace + 21 + faceDown + pla : underspace + 21 - basePlateMm', unit: "mm", notes: "Unex p47 and p50: U + 7 (X1500) or U + 5 (X3000) on the base plate. Side fixed, it runs down to the blank at the post foot. Cut it exactly, or it fouls the glass." },
       { id: "exg-air", scope: "run", group: "cut", code: "AIR", description: "Infill, full height in the open recess of each end post", qty: "endCaps", length: "postLength + pla", unit: "mm", when: 'endCaps > 0 && (postProfile == "HPU2" || postProfile == "EPU2")', notes: "Unex p66." },
       { id: "exg-aia-screw", scope: "run", group: "hardware", code: "FV10-45.T1", description: "10G x 45 CSK, locks the AIA to the base plate before drilling", qty: "2 * panelCount", when: 'fixing == "top"', unit: "each", notes: "Unex p55." },
@@ -5590,7 +5590,7 @@
       });
       const workshop = system.parameters.railEndOverhangMm != null ? 1 : 0;
       const alongBay = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
-      const plumbRail = system.code === "ascot" || system.code === "windsor" || system.code === "extreme";
+      const plumbRail = system.code === "ascot" || system.code === "windsor" || isExtreme(system.code);
       const halfBay = alongBay / 2 * (plumbRail ? 1 / Math.max(0.2, Math.cos(bay.pitchDeg * Math.PI / 180)) : projection(bay.pitchDeg));
       const previous = bay.sectionIndex > 0 ? sections[bay.sectionIndex - 1] : void 0;
       const startMitre = bay.isFirstInSection && !bay.postAtStart && previous?.transitionAfter === "mitre";
@@ -5828,6 +5828,10 @@
       if (top && sloped) line2.description = withNote(line2.description, "HOLD, DON'T CUT: a short cap on a slope is not worked out");
       else if (tag.rule.role === "topInner" && String(tag.rule.length).includes("isEnd")) line2.description = withNote(line2.description, "HOLD, DON'T CUT: too long for the short cap at this end");
     }
+    if (isExtreme(system.code)) for (const line2 of raw) {
+      const tag = tags.get(line2);
+      if (tag?.bay && Math.abs(tag.bay.pitchDeg) > 0.5 && ["ext-dth", "exg-glass", "exg-aia"].includes(tag.rule.id)) line2.description = withNote(line2.description, "HOLD, DON'T CUT: Unex heights are for level runs only");
+    }
     const topped = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
     const raked = isFinStyle(system) ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system) : applyDeckCorners(topped, tags, sections, input, system);
     const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
@@ -5929,6 +5933,7 @@
         message: `The ${end} post is ${opening} mm off the wall, so a little piece goes in there: ${count} baluster${count === 1 ? "" : "s"}, ${piece.gapMm} mm gaps, bottom rail on an AWL wall mount fixed to the post, with an end cap ${piece.capClearMm} mm off the wall. Nothing fixes to the wall. The bottom rail is on HOLD until the mount and end cap thicknesses are known.`
       } : { severity: "warning", code: "wall-gap", message: `The ${end} post is ${opening} mm off the wall. That opening is over 100 mm and nothing is worked out to fill it here.` });
     }
+    if (isExtreme(system.code) && sections.some((s2) => Math.abs(s2.pitchDeg) > 0.5)) warnings.push({ severity: "warning", code: "extreme-slope", message: `HOLD the ${system.usesGlass ? "glass and its AIA inserts" : "balusters"} on the slope. The Unex Extreme height pages are for level runs, and sloping rails take up more height.` });
     const freeEnd = (kind) => {
       const end = kind ?? "post";
       return end === "post" || end === "open" || end === "edge";

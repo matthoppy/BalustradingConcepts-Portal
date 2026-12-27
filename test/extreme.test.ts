@@ -125,6 +125,22 @@ describe("Extreme (Unex EX-BA.01)", () => {
     expect(run("extreme", { substrate: "timber" }).warnings.find((w) => w.code === "extreme-fixing")!.severity).toBe("warning");
   });
 
+  it("on a slope, cuts the lower rail to fit between the plumb posts and holds what stands between the rails", () => {
+    const sections = [{ lengthMm: 2400, bays: 3, pitchDeg: 30 }];
+    const cos = Math.cos(Math.PI / 6);
+    const glass = run("extreme-glass", { sections });
+    // 800 along the slope is 692.8 level, less a 60 post is 632.8 level: 730.7 back along the slope.
+    expect(len(glass, "exg-arn")).toBe(Math.round((800 * cos - 60) / cos));
+    // Level, the pane goes 20 into each post.
+    expect(Math.abs(line(glass, "exg-glass")[0]!.widthMm! * cos - (800 * cos - 60 + 40))).toBeLessThan(1);
+    const held = (r: DesignResult) => [...new Set(r.lines.filter((l) => /HOLD, DON'T CUT/.test(l.description)).map((l) => l.ruleId))].sort();
+    expect(held(glass)).toEqual(["exg-aia", "exg-glass"]);
+    expect(held(run("extreme", { sections }))).toEqual(["ext-dth"]);
+    expect(glass.warnings.map((w) => w.code)).toContain("extreme-slope");
+    expect(held(run("extreme-glass"))).toEqual([]);
+    expect(len(run("extreme-glass", { sections: [{ lengthMm: 2400, bays: 3 }] }), "exg-arn")).toBe(740);
+  });
+
   it("keeps the baluster gap at a bend with no post", () => {
     const r = run("extreme", { sections: [{ lengthMm: 700, bays: 1, transitionAfter: "mitre" }, { lengthMm: 700, bays: 1, pitchDeg: 30, lengthKind: "slope" }] });
     const [a, b] = r.drawing.sections.map((s) => s.bays[0]!);

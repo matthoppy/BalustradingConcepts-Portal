@@ -359,7 +359,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const workshop = system.parameters.railEndOverhangMm != null ? 1 : 0;
     const alongBay = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
     // Posts are plumb, so along a slope the clear opening loses post / cos, not the post width (Matt: the bottom rail butts the post face, cut plumb).
-    const plumbRail = system.code === "ascot" || system.code === "windsor" || system.code === "extreme";
+    const plumbRail = system.code === "ascot" || system.code === "windsor" || isExtreme(system.code);
     const halfBay = alongBay / 2 * (plumbRail ? 1 / Math.max(0.2, Math.cos((bay.pitchDeg * Math.PI) / 180)) : projection(bay.pitchDeg));
     const previous = bay.sectionIndex > 0 ? sections[bay.sectionIndex - 1] : undefined;
     const startMitre = bay.isFirstInSection && !bay.postAtStart && previous?.transitionAfter === "mitre";
@@ -617,6 +617,11 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     if (top && sloped) line.description = withNote(line.description, "HOLD, DON'T CUT: a short cap on a slope is not worked out");
     else if (tag.rule.role === "topInner" && String(tag.rule.length).includes("isEnd")) line.description = withNote(line.description, "HOLD, DON'T CUT: too long for the short cap at this end");
   }
+  // Unex EX-BA.01 only gives Extreme heights on the level. On a slope the rails take up more height, so anything standing between them is not settled.
+  if (isExtreme(system.code)) for (const line of raw) {
+    const tag = tags.get(line);
+    if (tag?.bay && Math.abs(tag.bay.pitchDeg) > 0.5 && ["ext-dth", "exg-glass", "exg-aia"].includes(tag.rule.id)) line.description = withNote(line.description, "HOLD, DON'T CUT: Unex heights are for level runs only");
+  }
   const topped = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
   const raked = isFinStyle(system)
     ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system)
@@ -726,6 +731,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       }
       : { severity: "warning", code: "wall-gap", message: `The ${end} post is ${opening} mm off the wall. That opening is over 100 mm and nothing is worked out to fill it here.` });
   }
+  if (isExtreme(system.code) && sections.some((s) => Math.abs(s.pitchDeg) > 0.5)) warnings.push({ severity: "warning", code: "extreme-slope", message: `HOLD the ${system.usesGlass ? "glass and its AIA inserts" : "balusters"} on the slope. The Unex Extreme height pages are for level runs, and sloping rails take up more height.` });
   const freeEnd = (kind: DesignInput["startEnd"]) => {
     const end = kind ?? "post";
     return end === "post" || end === "open" || end === "edge";

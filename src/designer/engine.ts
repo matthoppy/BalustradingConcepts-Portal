@@ -206,7 +206,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const { sections, bays } = layout(system, input);
   const plates = resolvePlates(system.code, input);
   const ascotVre = system.code === "ascot" && input.capProfile === "VRE";
-  const projection = (pitch: number) => ascotVre ? 1 / Math.max(.2, Math.cos(pitch * Math.PI / 180)) : 1;
+  // A plumb post takes up more than its width along a slope.
+  const projection = (pitch: number) => ascotVre || system.code === "windsor" ? 1 / Math.max(.2, Math.cos(pitch * Math.PI / 180)) : 1;
   const freeOverhang = ascotVre ? (system.parameters.vreFreeOverhangMm ?? 35) : (system.parameters.railEndOverhangMm ?? 25);
   const corners = sections.filter((s) => s.cornerAfter).length;
   const finCorners: Array<FinCorner | undefined> = sections.map((section, i) => {

@@ -1059,6 +1059,25 @@ function bayDims(ctx: Ctx, dims: string[], section: SectionDrawing, sectionIndex
   });
 }
 
+/** The level clear gaps, widest of each kind: post to first baluster, and baluster to baluster. */
+function balusterGaps(model: DrawingModel): string {
+  let post = 0;
+  let between = 0;
+  for (const section of model.sections) {
+    const cos = cosOf(section);
+    for (const bay of section.bays) {
+      const marks = bay.infill;
+      const first = marks[0];
+      const last = marks[marks.length - 1];
+      if (!first || !last) continue;
+      const half = (model.postWidthMm ?? 50) / 2;
+      post = Math.max(post, first.xMm * cos - first.widthMm / 2 - half, (bay.widthMm - last.xMm) * cos - last.widthMm / 2 - half);
+      marks.slice(1).forEach((mark, i) => { between = Math.max(between, (mark.xMm - marks[i]!.xMm) * cos - mark.widthMm); });
+    }
+  }
+  return between > 0 ? `Gaps ${Math.round(post)} at posts, ${Math.round(between)} between balusters` : "";
+}
+
 function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const { model, font, underGap, base, coat } = ctx;
   const fixing = model.fixing === "face" ? "Face fix" : model.fixing === "top" ? "Top fix" : "";
@@ -1068,7 +1087,6 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
   const parts = [model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends,
-    model.midRailDownMm ? `${model.midRailDownMm} mm clear under top rail` : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1091,6 +1109,12 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
     chips.push(chip(ctx, chipX, chipY, both ? "x 2, one each side of the stair" : "One side", { "data-edit": "sides", "data-value": both ? "2" : "1" }, "start"));
   }
   void right;
+  if (model.midRailDownMm) {
+    const raked = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
+    const sides = raked ? textWidth(model.sides === 2 ? "x 2, one each side of the stair" : "One side", font) + font * 2 : 0;
+    const text = raked ? balusterGaps(model) : [`${model.midRailDownMm} clear under top rail`, balusterGaps(model)].filter(Boolean).join(" · ");
+    chips.push(`<text class="note" x="${n(chipX + sides)}" y="${n(chipY + font * 0.25)}">${xml(text)}</text>`);
+  }
   return `<line class="dimline" x1="${n(x)}" y1="${n(y - font * 1.3)}" x2="${n(right)}" y2="${n(y - font * 1.3)}" />
   <rect x="${n(x)}" y="${n(y - font * 0.95)}" width="${n(sw)}" height="${n(sw)}" rx="${n(font * 0.3)}" fill="${coat}" stroke="${ctx.edge}" stroke-width="${n(Math.max(1, font / 30))}" />
   <text class="title" x="${n(x + sw + font * 0.6)}" y="${n(y)}">${xml(title || "Balustrade")}</text>

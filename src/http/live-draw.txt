@@ -1088,6 +1088,25 @@
       along += bay.widthMm;
     });
   }
+  function balusterGaps(model) {
+    let post = 0;
+    let between = 0;
+    for (const section of model.sections) {
+      const cos = cosOf(section);
+      for (const bay of section.bays) {
+        const marks = bay.infill;
+        const first = marks[0];
+        const last = marks[marks.length - 1];
+        if (!first || !last) continue;
+        const half = (model.postWidthMm ?? 50) / 2;
+        post = Math.max(post, first.xMm * cos - first.widthMm / 2 - half, (bay.widthMm - last.xMm) * cos - last.widthMm / 2 - half);
+        marks.slice(1).forEach((mark, i) => {
+          between = Math.max(between, (mark.xMm - marks[i].xMm) * cos - mark.widthMm);
+        });
+      }
+    }
+    return between > 0 ? `Gaps ${Math.round(post)} at posts, ${Math.round(between)} between balusters` : "";
+  }
   function titleBlock(ctx, y, x, right) {
     const { model, font, underGap, base, coat } = ctx;
     const fixing = model.fixing === "face" ? "Face fix" : model.fixing === "top" ? "Top fix" : "";
@@ -1102,8 +1121,7 @@
       fixing,
       substrateLabel(model.substrate),
       plate,
-      ends2,
-      model.midRailDownMm ? `${model.midRailDownMm} mm clear under top rail` : ""
+      ends2
     ].filter(Boolean).join(" \xB7 ");
     const sw = font * 1.9;
     const gap = Math.round(underGap);
@@ -1123,6 +1141,12 @@
       chips.push(chip(ctx, chipX, chipY, both ? "x 2, one each side of the stair" : "One side", { "data-edit": "sides", "data-value": both ? "2" : "1" }, "start"));
     }
     void right;
+    if (model.midRailDownMm) {
+      const raked = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
+      const sides = raked ? textWidth(model.sides === 2 ? "x 2, one each side of the stair" : "One side", font) + font * 2 : 0;
+      const text = raked ? balusterGaps(model) : [`${model.midRailDownMm} clear under top rail`, balusterGaps(model)].filter(Boolean).join(" \xB7 ");
+      chips.push(`<text class="note" x="${n(chipX + sides)}" y="${n(chipY + font * 0.25)}">${xml(text)}</text>`);
+    }
     return `<line class="dimline" x1="${n(x)}" y1="${n(y - font * 1.3)}" x2="${n(right)}" y2="${n(y - font * 1.3)}" />
   <rect x="${n(x)}" y="${n(y - font * 0.95)}" width="${n(sw)}" height="${n(sw)}" rx="${n(font * 0.3)}" fill="${coat}" stroke="${ctx.edge}" stroke-width="${n(Math.max(1, font / 30))}" />
   <text class="title" x="${n(x + sw + font * 0.6)}" y="${n(y)}">${xml(title || "Balustrade")}</text>
@@ -4831,7 +4855,7 @@
     const { sections, bays } = layout(system, input);
     const plates2 = resolvePlates(system.code, input);
     const ascotVre = system.code === "ascot" && input.capProfile === "VRE";
-    const projection = (pitch) => ascotVre ? 1 / Math.max(0.2, Math.cos(pitch * Math.PI / 180)) : 1;
+    const projection = (pitch) => ascotVre || system.code === "windsor" ? 1 / Math.max(0.2, Math.cos(pitch * Math.PI / 180)) : 1;
     const freeOverhang = ascotVre ? system.parameters.vreFreeOverhangMm ?? 35 : system.parameters.railEndOverhangMm ?? 25;
     const corners = sections.filter((s2) => s2.cornerAfter).length;
     const finCorners = sections.map((section, i) => {

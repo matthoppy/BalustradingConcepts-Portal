@@ -95,7 +95,7 @@ export function designerView(opts: {
           ${fixingField(shape, input, lock)}
           ${shape.substrates ? box("What it fixes to", `<select name="substrate" ${lock}>${choices(system.code === "panorama" ? PANORAMA_SUBSTRATES : SUBSTRATES, input.substrate)}</select>`) : hidden("substrate", input.substrate)}
           ${system.code === "panorama" ? channelPackingFields(input, lock) : ""}
-          ${shape.posts && !system.sMaxMm && !limit ? box("Posts", `<input name="posts" value="${input.posts}" inputmode="numeric" ${lock}>`, "How many posts, including the ends.") : hidden("posts", String(input.posts))}
+          ${shape.posts && !system.sMaxMm && !limit ? box("Posts", `<input name="posts" value="${input.posts}" inputmode="numeric" ${lock}>`, "How many posts, including the ends. Count a wall or an existing post at an end as one.") : hidden("posts", String(input.posts))}
           ${shape.wallEnds ? box("Ends on a wall", `<input name="wall_ends" value="${input.wallEnds}" inputmode="numeric" ${lock}>`, "Those ends do not get an extrusion post.") : hidden("wall_ends", String(input.wallEnds))}
           ${gapField(shape, input, lock)}
           ${shape.slats ? slatFields(input, lock) : hidden("slat_code", input.slatCode ?? "") + hidden("slat_axis", input.slatAxis ?? "")}

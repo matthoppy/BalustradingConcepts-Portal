@@ -608,6 +608,8 @@
         if (!top && !bareTop) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
         if (model.bottomRail !== false) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
         if (model.midRailDownMm) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next, model.midRailDownMm);
+        if (!model.postless && !raked && sectionIndex === 0 && model.startEnd === "wall") capLayer.push(wallMounts(ctx, x0, y0, 1));
+        if (!model.postless && !raked && sectionIndex === model.sections.length - 1 && model.finishEnd === "wall") capLayer.push(wallMounts(ctx, x1, y1, -1));
         if (section.topRakeOption && !model.bare) {
           const on = !!top;
           const attrs = { "data-edit": "top_rake", "data-section": String(sectionIndex), "data-value": on ? "1" : "0" };
@@ -651,7 +653,7 @@
       const midY = (yHi + yLo) / 2;
       const datumWord = model.glassChannel ? bareGlass(model) ? "glass" : "rail" : model.heightDatum === "cap" ? "cap" : "post";
       const p1 = Math.round(model.heightMm + firstLift - base);
-      const heightLabel = firstLift > 0.5 ? `${p1} at P1 above FFL` : `${Math.round(model.heightMm)} mm to top of ${datumWord}`;
+      const heightLabel = firstLift > 0.5 ? `${p1} at P1 above FFL` : `${Math.round(model.heightMm)} mm to ${noOwnPosts(model) && datumWord === "post" ? "underside of top rail" : `top of ${datumWord}`}`;
       const heightAttrs = firstLift > 0.5 ? { "data-edit": "height_p1", "data-value": String(p1), "data-offset": String(Math.round((firstLift - base) * 10) / 10) } : { "data-edit": "height", "data-value": String(model.heightMm) };
       dims.push(chip(ctx, dimX - font * 0.9, midY, heightLabel, heightAttrs, "middle", -90));
       dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * (model.glassChannel || base > 0 || firstLift > 0.5 ? 0.35 : 1.15))}" text-anchor="end">${!model.glassChannel && base > 0 && firstLift <= 0.5 ? "Pitch line" : "FFL"}</text>`);
@@ -1112,6 +1114,22 @@
     const riser = steps.reduce((most, step) => Math.max(most, step.riserMm), 0);
     return Math.max(220, base + riser + 40);
   }
+  function wallMounts(ctx, x, rise, dir) {
+    const { model, yOf, capTop, capH, bottomRailH } = ctx;
+    const wide = mountWide(ctx);
+    const plate = (low, high) => `<rect class="run-mount" x="${n(dir > 0 ? x : x - wide)}" y="${n(yOf(rise, high))}" width="${n(wide)}" height="${n(high - low)}" />`;
+    const foot = ctx.base + (model.sections[dir > 0 ? 0 : model.sections.length - 1]?.underspaceMm ?? ctx.underGap);
+    const out = [plate(capTop - capH - 30, capTop)];
+    if (model.bottomRail !== false) out.push(plate(foot - 11, foot + bottomRailH + 11));
+    if (model.midRailDownMm) {
+      const top = ctx.postTop - model.midRailDownMm;
+      out.push(plate(top - bottomRailH - 11, top + 11));
+    }
+    return out.join("");
+  }
+  function mountWide(ctx) {
+    return Math.max(6, ctx.font * 0.18);
+  }
   function wallMark(ctx, x, rise) {
     const { model, yOf, font } = ctx;
     const top = (model.capTopMm ?? model.heightMm) + font;
@@ -1155,10 +1173,10 @@
     const x = Math.min(mid, deckTo);
     const face = mid - side * postW / 2;
     const railTop = ctx.capTop - postW / 2 * side * section.riseMm / Math.max(section.horizontalMm, 1);
-    const mountTop = railTop + 6;
-    const mountLow = railTop - ctx.capH / cosOf(section) - 16;
+    const mountTop = railTop + 1;
+    const mountW = mountWide(ctx);
+    const mountLow = railTop - ctx.capH / cosOf(section) - mountW * Math.abs(section.riseMm) / Math.max(section.horizontalMm, 1) - 1;
     const dimX = mid + side * font * 1.35;
-    const mountW = Math.max(6, font * 0.28);
     return `<rect class="structure" x="${n(x)}" y="${n(yOf(rise, 0))}" width="${n(Math.abs(deckTo - mid))}" height="${n(ctx.structureDrop * 0.5)}" />
   <rect class="run-end" x="${n(mid - postW / 2)}" y="${n(yOf(rise, run.postTopMm))}" width="${n(postW)}" height="${n(run.postTopMm)}" />
   <rect class="run-end" x="${n(mid - cap.widthMm / 2)}" y="${n(yOf(rise, run.capTopMm))}" width="${n(cap.widthMm)}" height="${n(Math.max(run.capTopMm - run.postTopMm, cap.heightMm))}" />
@@ -1541,6 +1559,9 @@
     }
     return between > 0 ? `Gaps ${Math.round(post)} at posts, ${Math.round(between)} between balusters` : "";
   }
+  function noOwnPosts(model) {
+    return !model.postless && model.startEnd === "wall" && model.finishEnd === "wall" && model.sections.length === 1 && model.sections[0].bays.length === 1;
+  }
   function titleBlock(ctx, y, x, right) {
     const { model, font, underGap, base, coat } = ctx;
     const fixing = model.fixing === "face" ? "Face fix" : model.fixing === "top" ? "Top fix" : "";
@@ -1548,7 +1569,7 @@
     const plate = model.plateCode && model.plateCode !== "NONE" ? `${model.plateCode} plate` : fascia;
     const between = !model.postless && model.startEnd === "wall" && model.finishEnd === "wall";
     const ends2 = between ? "Rails mounted between walls or existing posts" : [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
-    const noPosts = between && model.sections.length === 1 && model.sections[0].bays.length === 1;
+    const noPosts = noOwnPosts(model);
     const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
     const title = [model.systemName, finish].filter(Boolean).join(" \xB7 ");
     const parts = [
@@ -2083,6 +2104,7 @@
     for (const [key, qty] of air) if (qty) rows.push({ ...aluminium.find((l) => l.code === "AIR" && pairKey(l) === key), qty });
     const angled = d.sections.some((s2) => Math.abs(s2.pitchDeg) > 0.05);
     const bend = lines.find((l) => l.bendMm);
+    const plumbTop = lines.some((l) => l.code === "DRI2 P" && l.plumbEnds);
     const sides = result.meta?.sides || 1;
     const bal = lines.filter((l) => l.code === "DTS3");
     const level = !angled && d.sections.length === 1 && !d.sections[0]?.cornerAfter && !d.sections[0]?.topLiftPerMm && !aluminium.some((l) => l.endAngleDeg || l.endAngle2Deg || /mid[ -]?rail/i.test(l.description + " " + l.role));
@@ -2120,7 +2142,7 @@
       <p>${d.freeRailOverhangMm != null ? `VRE + DRI2 \xB7 ${d.freeRailOverhangMm} mm past free post faces along rail. ` : ""}${angled ? "Verify treads and plate footprints." : ""}</p>
     </div><div><h3>Cut list</h3>
       <table><thead><tr><th>Section</th><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Right</th><th>L \xB0</th><th>R \xB0</th></tr></thead><tbody>${table}</tbody></table>
-      <p>VRL3 + AIR \xB7 Cut together per pair. First cut to hole centre from the top long point on VRL3 and square end on DRI2. Right offset from opposite end. ${pitch ? "* Continuous punching assumed at " + pitch + " mm centres. A * hole is the first one punched from that end and can sit empty over or past a post." : ""}</p>
+      <p>VRL3 + AIR \xB7 Cut together per pair. First cut to hole centre from the top long point on VRL3 and ${plumbTop ? "the end shown on DRI2, long point where it is cut plumb" : "square end on DRI2"}. Right offset from opposite end. ${pitch ? "* Continuous punching assumed at " + pitch + " mm centres. A * hole is the first one punched from that end and can sit empty over or past a post." : ""}</p>
       <h3>Components</h3><div class="ws-parts">
       ${plates2 ? `<span>${plates2} \xD7 ${wsText(d.plateCode)} plates${stair && plates2 === (n2 + 1) * sides ? ` \xB7 ${sides} standard P1, ${n2 * sides} angled holes P2\u2013P${n2 + 1}` : ""}</span>` : ""}
       ${hardware.map((l) => `<span>${l.qty} \xD7 ${wsText(l.code)} \xB7 ${wsText(l.description)}</span>`).join("")}
@@ -2137,7 +2159,7 @@
     ${spacer ? `<aside><b>TJN-AL \xB7 ${spacer} mm</b> \xB7 Slide a matching finished baluster into the preset clamp with its fitted offcut. No deduction.</aside>` : ""}
     ${angled ? `<aside><b>Angled posts</b> \xB7 Match the cut baluster and VRL3 for each bay. Fit the spigot and mark on the post. Verify the hand, top long point, angle and all offsets before drilling. Do not use the straight jig.</aside>` : ""}
     ${!spacer && !angled ? "<p>HOLD \xB7 No verified spacer for this combination.</p>" : ""}
-    <p>VRL3 \xB7 Measure from the long point on the top face to the first hole centre. DRI2 \xB7 Square ends. Cut VRL3 and matching AIR together.${bal.some((l) => (l.endAngleDeg || 0) > 0.05 || (l.endAngle2Deg || 0) > 0.05) ? " DTS3 \xB7 Both ends angled: measure along either edge, not tip to tip, ends cut parallel. Square foot: foot to the long point at the top." : ""}</p>
+    <p>VRL3 \xB7 Measure from the long point on the top face to the first hole centre. DRI2 \xB7 ${plumbTop ? "Square ends, but plumb at the wall mount" : "Square ends"}. Cut VRL3 and matching AIR together.${bal.some((l) => (l.endAngleDeg || 0) > 0.05 || (l.endAngle2Deg || 0) > 0.05) ? " DTS3 \xB7 Both ends angled: measure along either edge, not tip to tip, ends cut parallel. Square foot: foot to the long point at the top." : ""}</p>
     ${stair ? "<p>Check the VRL3 mitre against the actual long point before using model offsets. Confirm stair plates against the drawing. The raked illustration uses a 115 mm minimum plate length. Check edge setback and baluster allowance.</p>" : ""}
     </div></div>
     ${checks.length ? `<div class="ws-hold">HOLD \xB7 ${checks.join(" ")}</div>` : ""}
@@ -2557,9 +2579,9 @@
     parameters: { ...POST_PARAMS, bottomDeductFace: 61, bottomDeductTop: 90, innerDeduct: 42, innerEndAdd: 18, underspace: 88, glassBite: 7, lowerRailHeight: 28, glassSideGap: 20, glassClearance: 2 },
     rules: [
       { id: "avon-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
-      { id: "avon-bottom", scope: "bay", group: "cut", code: "VRL2", description: "Lower rail", qty: "1", length: 'bay - (fixing == "face" ? bottomDeductFace : bottomDeductTop)', unit: "mm", role: "bottomRail", exportAs: "bottomRail" },
-      { id: "avon-pzt", scope: "bay", group: "cut", code: "PZT", description: "Glazing inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", exportAs: "topInner" },
-      { id: "avon-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane", qty: "1", width: "bay - postAlong - 2 * glassSideGap - glassClearance", height: "H - underspace - lowerRailHeight + 2 * glassBite", unit: "pane", draw: "glass", notes: "Post top H above FFL. Glass top 7 above the post top (into the top rail), glass bottom 7 down into the VRL2 at the underspace." },
+      { id: "avon-bottom", scope: "bay", group: "cut", code: "VRL2", description: "Lower rail", qty: "1", length: 'bay - (2 - wallSides) * (fixing == "face" ? bottomDeductFace : bottomDeductTop) / 2 - wallPlates', unit: "mm", role: "bottomRail", exportAs: "bottomRail" },
+      { id: "avon-pzt", scope: "bay", group: "cut", code: "PZT", description: "Glazing inner top rail", qty: "1", length: "wallSides > 0 ? bay - wallPlates - (2 - wallSides) * (isFirst && isLast ? 0 - innerEndAdd - innerDeduct / 2 : innerDeduct / 2) : isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", exportAs: "topInner" },
+      { id: "avon-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane", qty: "1", width: "bay - (2 - wallSides) * postAlong / 2 - 2 * glassSideGap - glassClearance", height: "H - underspace - lowerRailHeight + 2 * glassBite", unit: "pane", draw: "glass", notes: "Post top H above FFL. Glass top 7 above the post top (into the top rail), glass bottom 7 down into the VRL2 at the underspace." },
       { id: "avon-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
       { id: "avon-air", scope: "bay", group: "hardware", code: "AIR", description: "Infill clip", qty: "2", unit: "each" },
       ...plates(),
@@ -2568,7 +2590,7 @@
       { id: "avon-washer10", scope: "run", group: "hardware", code: "WASHER-M10", description: "M10 washer", qty: "2 * posts", when: 'fixing == "top"', unit: "each" },
       { id: "avon-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
       { id: "avon-washer8", scope: "run", group: "hardware", code: "WASHER-M8", description: "Neo washer", qty: "4 * posts", when: 'fixing == "face"', unit: "each" },
-      { id: "avon-ang", scope: "run", group: "hardware", code: "ANG", description: "Lower rail connector", qty: "2 * panelCount", unit: "each", notes: "Unex AS.25.06T: ANG connector each end of the lower rail, 2 x FT10-32.T1 screws into the post." },
+      { id: "avon-ang", scope: "run", group: "hardware", code: "ANG", description: "Lower rail connector", qty: "2 * panelCount - railsOnWall", unit: "each", notes: "Unex AS.25.06T: ANG connector each end of the lower rail, 2 x FT10-32.T1 screws into the post." },
       { id: "avon-sbh", scope: "run", group: "hardware", code: "SBH", description: "Setting block, 30 mm from the lower rail ends", qty: "2 * panelCount", unit: "each" },
       { id: "avon-end", scope: "run", group: "hardware", productFrom: "endCapCode", description: "Top rail end cap", qty: "endCaps", unit: "each" },
       { id: "avon-end-rivet", scope: "run", group: "hardware", code: "FS4-6", description: "Rivet, end cap (one side of the top rail only)", qty: "endCaps", when: "endCaps > 0", unit: "each", notes: "Unex p191-192: 1 x FS4-6 per end cap, one side only, or glue." },
@@ -2577,10 +2599,10 @@
       { id: "avon-edge", scope: "run", group: "edgework", code: "EWORK-FP", description: "Flat polish, two vertical edges", qty: "2 * (H - underspace - lowerRailHeight + 2 * glassBite) * panelCount / 1000", unit: "m" },
       { id: "avon-fv10", scope: "run", group: "hardware", code: "SCREW-10G-CSK-25", description: "Screw, inner top rail to post (drill 5.5)", qty: "4 * posts", unit: "each", notes: "Unex AS.25.06T: 4 per post." },
       { id: "avon-rivet", scope: "bay", group: "hardware", code: "FS4-4", description: "Rivet, inner rail to top rail (pair within 150 of each panel end, 1000 max between)", qty: "2 * (1 + max(1, ceil((bay - 300) / 1000)))", unit: "each", notes: "Unex AS.25.06T: FS4-4, drill 3.3. Add a pair either side of any top rail joint." },
-      { id: "avon-10g", scope: "run", group: "hardware", code: "SCREW-10G-PAN", description: "10G pan screw (FT10-32.T1, connectors to posts)", qty: "4 * panelCount", unit: "each" },
+      { id: "avon-10g", scope: "run", group: "hardware", code: "SCREW-10G-PAN", description: "10G pan screw (FT10-32.T1, connectors to posts)", qty: "4 * panelCount - 2 * railsOnWall", unit: "each" },
       { id: "avon-polish-l", scope: "run", group: "milling", code: "POLISH-L", description: "Polish left edge", qty: "panelCount", unit: "each" },
       { id: "avon-polish-r", scope: "run", group: "milling", code: "POLISH-R", description: "Polish right edge", qty: "panelCount", unit: "each" },
-      { id: "avon-drill-bot", scope: "run", group: "milling", code: "DRILL-HOLE-BOT", description: "Drill bottom rail", qty: "4 * panelCount", unit: "each" },
+      { id: "avon-drill-bot", scope: "run", group: "milling", code: "DRILL-HOLE-BOT", description: "Drill bottom rail", qty: "4 * panelCount - 2 * railsOnWall", unit: "each" },
       { id: "avon-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "10 * panelCount", unit: "min" },
       { id: "avon-fab", scope: "run", group: "labour", code: "FAB", description: "Fabrication", qty: "45 * panelCount - 5 * posts", unit: "min", notes: "Approximate." },
       { id: "avon-install", scope: "run", group: "labour", code: "INSTALL", description: "Installation", qty: "71 * panelCount - 15.5 * posts", unit: "min", notes: "Approximate." }
@@ -4010,6 +4032,11 @@
   var END_CAP_MM = 4;
   var LOWER_RAIL_CAP_MM = 3;
   var LOWER_RAIL_PLATE_MM = 6;
+  var OWN_WALL_PLATE_MM = 4;
+  var OWN_WALL_PLATE_CODE = "BCL-WALLPLATE-4";
+  function plumbLongPointMm(pitchDeg, end, railHeightMm) {
+    return Math.max(0, Math.tan(pitchDeg * Math.PI / 180) * (end === "finish" ? 1 : -1)) * railHeightMm;
+  }
   function capFlush(input, end) {
     return end === "start" ? (input.startEnd ?? "post") === "post" && !!input.startCapFlush : (input.finishEnd ?? "post") === "post" && !!input.finishCapFlush;
   }
@@ -4253,17 +4280,18 @@
       return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
     }
     const half = opts.postAlongMm / 2;
-    const extension = (atRunEnd, mitre, kind, own) => {
+    const extension = (atRunEnd, mitre, kind, own, mount) => {
       if (mitre) return 0;
       if (!atRunEnd) return -opts.jointGapMm;
+      if (mount != null) return mount;
       const end = kind ?? "post";
       if (end === "corner" || end === "existing") return -opts.jointGapMm;
       if (end === "wall") return -(opts.wallPlateMm ?? 0);
       if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
       return half + (own ?? opts.overhangMm);
     };
-    const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startOverhangMm);
-    const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishOverhangMm);
+    const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startOverhangMm, opts.startMountMm);
+    const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishOverhangMm, opts.finishMountMm);
     return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
   }
   function balusterHoles(openingMm, pitchMm, widthMm, maxClearMm, cos = 1, extra = 0) {
@@ -5490,6 +5518,8 @@
     next.posts = bayCount + 1;
     return next;
   }
+  var WALL_MOUNTED = /* @__PURE__ */ new Set(["ascot", "windsor", "avon"]);
+  var INNER_RAIL_MM = 7;
   function design(system, input) {
     input = prepareExtreme(system, input);
     if (system.code === "topline") input = { ...input, heightDatum: "post" };
@@ -5498,6 +5528,10 @@
     system = extremeSystem(system, input);
     input = prepareMeasuredInput(system, prepareInput(system, input));
     const { sections, bays } = layout(system, input);
+    const wallEndCount = (input.startEnd === "wall" ? 1 : 0) + (input.finishEnd === "wall" ? 1 : 0);
+    if (!system.postless && wallEndCount > 0 && sections.length === 1 && spanLimitMm(system, input) == null) {
+      input = { ...input, posts: Math.max(0, bays.length + 1 - wallEndCount) };
+    }
     const plates2 = resolvePlates(system.code, input);
     const ascotVre = system.code === "ascot" && input.capProfile === "VRE";
     const projection = (pitch) => ascotVre || system.code === "windsor" ? 1 / Math.max(0.2, Math.cos(pitch * Math.PI / 180)) : 1;
@@ -5584,6 +5618,7 @@
     const clamps = system.code === "panorama" ? clampLimit(input) : void 0;
     const spans = clamps ? panoramaPaneSpans(system, input, sections, bays) : [];
     const looks = balusterLooks(system, sections, bays, postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0));
+    const mountedPast = (pitch, end, railHeightMm) => -(postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2 + OWN_WALL_PLATE_MM) / Math.max(0.2, Math.cos(pitch * Math.PI / 180)) + plumbLongPointMm(pitch, end, railHeightMm);
     const bayContexts = bays.map((bay) => {
       bayDraw.set(bay.index, {
         sectionIndex: bay.sectionIndex,
@@ -5601,7 +5636,7 @@
       const previous = bay.sectionIndex > 0 ? sections[bay.sectionIndex - 1] : void 0;
       const startMitre = bay.isFirstInSection && !bay.postAtStart && previous?.transitionAfter === "mitre";
       const endMitre = bay.isLastInSection && !bay.postAtEnd && sections[bay.sectionIndex]?.transitionAfter === "mitre";
-      const onWall = (system.code === "ascot" || system.code === "windsor") && Math.abs(bay.pitchDeg) <= 0.5;
+      const onWall = WALL_MOUNTED.has(system.code) && Math.abs(bay.pitchDeg) <= 0.5;
       const plateStart = onWall && bay.isFirst && input.startEnd === "wall" ? LOWER_RAIL_PLATE_MM : 0;
       const plateEnd = onWall && bay.isLast && input.finishEnd === "wall" ? LOWER_RAIL_PLATE_MM : 0;
       const halfStart = startMitre || plateStart ? 0 : halfBay;
@@ -5617,6 +5652,8 @@
         finishEnd: input.finishEnd,
         postAlongMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
         overhangMm: freeOverhang + alongBay / 2 * (projection(bay.pitchDeg) - 1),
+        startMountMm: onRun(input, "start") ? mountedPast(bay.pitchDeg, "start", INNER_RAIL_MM) : void 0,
+        finishMountMm: onRun(input, "finish") ? mountedPast(bay.pitchDeg, "finish", INNER_RAIL_MM) : void 0,
         startOverhangMm: shortCap.start,
         finishOverhangMm: shortCap.finish,
         jointGapMm: system.parameters.railJointGapMm ?? 3,
@@ -5644,6 +5681,10 @@
         plateStart,
         plateEnd,
         wallPlates: plateStart + plateEnd,
+        // Avon glass drops 7 into the 28 lower rail.
+        ...system.code === "avon" ? { glassUpMm: Number(base.lowerRailHeight) - Number(base.glassBite) } : {},
+        ...system.code === "avon" && plateStart + plateEnd > 0 ? { paneInset: halfStart + Number(base.glassSideGap) + Number(base.glassClearance) / 2 } : {},
+        wallSides: (plateStart ? 1 : 0) + (plateEnd ? 1 : 0),
         bayIndex: bay.index,
         isFirst: bay.isFirst,
         isLast: bay.isLast,
@@ -5682,10 +5723,10 @@
     const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
     const joint = system.parameters.railJointGapMm ?? 3;
     const overhang = freeOverhang;
-    const capExt = (atRunEnd, mitre, kind, pitch, mounted = false, short) => {
+    const capExt = (atRunEnd, mitre, kind, pitch, mounted, short) => {
       if (mitre) return 0;
       if (!atRunEnd) return -joint;
-      if (mounted) return -(along / 2 + wallPlateMm(system)) * projection(pitch);
+      if (mounted) return mountedPast(pitch, mounted, capSize(input.capProfile).heightMm);
       if (short != null) return along / 2 + short;
       const end = kind ?? "post";
       const half = along / 2;
@@ -5710,7 +5751,7 @@
         cornerEnds: (previous?.cornerAfter ? 1 : 0) + (section.cornerAfter && !section.isLast ? 1 : 0),
         // Panorama channel ends at a corner that is not worked out.
         cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
-        capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg, onRun(input, "start"), shortCap.start) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg, onRun(input, "finish"), shortCap.finish)
+        capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg, onRun(input, "start") ? "start" : void 0, shortCap.start) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg, onRun(input, "finish") ? "finish" : void 0, shortCap.finish)
       };
     });
     const syncAggregates = () => {
@@ -5832,12 +5873,22 @@
       if (index === sections.length - 1 && keepsEndPost(input.finishEnd) && input.finishEnd !== "wall") line2.endAngle2Deg = 0;
     }
     const hasBottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
+    let runHeld = false;
     for (const line2 of raw) {
       const tag = tags.get(line2);
       if (!tag || !line2.lengthMm && !line2.widthMm || line2.role === "post" || tag.rule.role === "infill" || tag.rule.draw === "even") continue;
       if (hasBottom && line2.role !== "cap" && tag.rule.role !== "topInner" && tag.rule.length !== "railLength") continue;
       const at = (end) => onRun(input, end) && (tag.bay ? tag.bay.index === (end === "start" ? bays[0] : bays[bays.length - 1]).index : tag.section === (end === "start" ? 0 : sections.length - 1));
-      if (at("start") || at("finish")) line2.description = withNote(line2.description, "HOLD, DON'T CUT: wall mounted to the landing's straight run");
+      const [start, finish] = [at("start"), at("finish")];
+      if (!start && !finish) continue;
+      const own = String(tag.rule.length ?? "");
+      if (system.code === "ascot" && (line2.role === "cap" && own.includes("capLength") || own.includes("railLength"))) {
+        line2.cutNote = [line2.cutNote, `${start && finish ? "Both ends" : start ? "LEFT end" : "RIGHT end"} cut plumb for the wall mount, length to the long point`].filter(Boolean).join(". ");
+        line2.plumbEnds = { start, finish };
+        continue;
+      }
+      runHeld = true;
+      line2.description = withNote(line2.description, "HOLD, DON'T CUT: wall mounted to the landing's straight run");
     }
     for (const line2 of raw) {
       const tag = tags.get(line2);
@@ -5849,10 +5900,15 @@
       if (top && sloped) line2.description = withNote(line2.description, "HOLD, DON'T CUT: a short cap on a slope is not worked out");
       else if (tag.rule.role === "topInner" && String(tag.rule.length).includes("isEnd")) line2.description = withNote(line2.description, "HOLD, DON'T CUT: too long for the short cap at this end");
     }
-    const atWall = (bay, own) => !!bay && !system.postless && !(own ?? "").includes("capEnd") && (bay.isFirst && input.startEnd === "wall" || bay.isLast && input.finishEnd === "wall") && !((system.code === "ascot" || system.code === "windsor") && Math.abs(bay.pitchDeg) <= 0.5);
+    const atWall = (bay, own) => !!bay && !system.postless && !(own ?? "").includes("capEnd") && (bay.isFirst && input.startEnd === "wall" || bay.isLast && input.finishEnd === "wall") && !(WALL_MOUNTED.has(system.code) && Math.abs(bay.pitchDeg) <= 0.5);
     let wallHeld = false;
     for (const line2 of raw) {
       const tag = tags.get(line2);
+      if (tag?.section != null && line2.role === "cap" && !system.postless && (tag.section === 0 && input.startEnd === "wall" || tag.section === sections.length - 1 && input.finishEnd === "wall") && Math.abs(sections[tag.section].pitchDeg) > 0.5) {
+        line2.description = withNote(line2.description, "HOLD, DON'T CUT: a slope between fixed ends is not worked out");
+        wallHeld = true;
+        continue;
+      }
       if (!atWall(tag?.bay, String(tag?.rule.length ?? ""))) continue;
       if (tag.rule.group !== "glass" && tag.rule.role !== "topInner" && tag.rule.role !== "bottomRail" && tag.rule.role !== "midRail" && tag.rule.length !== "bottomRail" && tag.rule.length !== "railLength") continue;
       line2.description = withNote(line2.description, "HOLD, DON'T CUT: measure this bay, it ends on the wall");
@@ -5860,7 +5916,7 @@
     }
     const topped = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
     const raked = isFinStyle(system) ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system) : applyDeckCorners(topped, tags, sections, input, system);
-    const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
+    const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system, { start: sections[0]?.pitchDeg ?? 0, finish: sections[sections.length - 1]?.pitchDeg ?? 0 })];
     const drawing = toDrawing(input, sections, bayDraw, system);
     if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
     finCorners.forEach((corner, i) => {
@@ -5887,7 +5943,9 @@
     const landingHold = ascotVre ? landingDetail(drawing, lines) : void 0;
     if (system.code === "ascot") {
       for (const rail of lines) {
-        if (rail.code === "DRI2 P") rail.endAngleDeg = rail.endAngle2Deg = 0;
+        if (rail.code !== "DRI2 P") continue;
+        if (!rail.plumbEnds?.start) rail.endAngleDeg = 0;
+        if (!rail.plumbEnds?.finish) rail.endAngle2Deg = 0;
       }
     }
     const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
@@ -5909,10 +5967,14 @@
       });
     }
     if (onRun(input, "start") || onRun(input, "finish")) {
-      warnings.push({
+      warnings.push(runHeld ? {
         severity: "warning",
         code: "landing-run",
-        message: `HOLD the ${hasBottom ? "top rail" : "top rail and infill"} that ends at the landing's straight run. How much rail the wall mount takes up on a slope is not known: Unex's flat wallplate is for square-on rails only.${hasBottom ? " The bottom rail goes into the landing post on an angled spigot." : ""}`
+        message: `HOLD the ${hasBottom ? "top rail" : "top rail and infill"} that ends at the landing's straight run. The sloped wall mount is only worked out for Ascot.${hasBottom ? " The bottom rail goes into the landing post on an angled spigot." : ""}`
+      } : {
+        severity: "info",
+        code: "landing-run",
+        message: `The top rail is cut plumb at the landing post and sits on our own painted plate, the shape of the rail's cut end. The cut allows ${OWN_WALL_PLATE_MM} for it, level. The bottom rail goes into the landing post on an angled spigot.`
       });
       warnings.push({
         severity: "warning",
@@ -6877,12 +6939,12 @@
       glassHold: rail === "side" || rail === "top" && input.capProfile !== "VRE" || input.sections.some((s2) => s2.pitchEntry === "steps" || Math.abs(s2.pitchDeg ?? 0) > 0.5) ? 1 : 0
     };
   }
-  function endFittings(input, system) {
+  function endFittings(input, system, pitchAt) {
     const lines = [];
     const noWallPlate = isExtreme(system.code) || system.code === "panorama" && (!input.capProfile || isLinkRail(input));
     const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
     const mid = system.rules.some((rule) => rule.role === "midRail");
-    const addWall = (where, topOnly = false) => {
+    const addWall = (where) => {
       lines.push({
         group: "hardware",
         code: wallPlateCode(input.capProfile),
@@ -6891,7 +6953,7 @@
         unit: "each",
         category: "hardware"
       });
-      if (bottom && !topOnly) {
+      if (bottom) {
         lines.push({
           group: "hardware",
           code: "AWL",
@@ -6902,8 +6964,17 @@
         });
       }
     };
-    if ((input.startEnd === "wall" || onRun(input, "start")) && !noWallPlate) addWall(onRun(input, "start") ? "start, to the landing's straight run (HOLD: Unex says square-on only)" : "start", onRun(input, "start"));
-    if ((input.finishEnd === "wall" || onRun(input, "finish")) && !noWallPlate) addWall(onRun(input, "finish") ? "finish, to the landing's straight run (HOLD: Unex says square-on only)" : "finish", onRun(input, "finish"));
+    for (const end of ["start", "finish"]) {
+      if (noWallPlate) break;
+      if (onRun(input, end)) {
+        const cap = capSize(input.capProfile);
+        const high = Math.round(cap.heightMm / Math.max(0.2, Math.cos(pitchAt[end] * Math.PI / 180)));
+        lines.push(
+          { group: "hardware", code: OWN_WALL_PLATE_CODE, description: `Angled wall plate, ${end}, to the landing post. Make from ${OWN_WALL_PLATE_MM} mm and paint, about ${cap.widthMm} x ${high} to match the rail's cut end`, qty: 1, unit: "each", category: "hardware" },
+          { group: "hardware", code: "SCREW-10G-CSK-25", description: "10G x 1in CSK self tapper (Anzor), angled wall plate to the landing post", qty: 2, unit: "each", category: "hardware" }
+        );
+      } else if ((end === "start" ? input.startEnd : input.finishEnd) === "wall") addWall(end);
+    }
     if (input.startEnd === "existing" || input.finishEnd === "existing") {
       lines.push({
         group: "note",

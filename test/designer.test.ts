@@ -270,6 +270,22 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
     expect([count(ascot, "AWL"), count(ascot, "ANGG"), count(ascot, "VRWT")]).toEqual([2, 0, 2]);
     expect([count(between("windsor"), "AWL"), count(between("windsor"), "ANGG")]).toEqual([4, 0]);
     expect(renderElevation(ascot.drawing)).toContain("between the two faces");
+    // Avon the same: rails off a 6 plate each end, glass 20 off each face less 2 to fit.
+    const avon = between("avon");
+    const lengths = (r: typeof ascot, code: string) => r.lines.filter((item) => item.code === code).map((item) => item.lengthMm);
+    expect([count(avon, "VPH2"), avon.meta.posts]).toEqual([0, 0]);
+    expect([lengths(avon, "VRR"), lengths(avon, "PZT"), lengths(avon, "VRL2")]).toEqual([[1188], [1188], [1188]]);
+    const pane = avon.lines.find((item) => item.group === "glass")!;
+    expect(pane.widthMm).toBe(1200 - 2 * 20 - 2);
+    expect([count(avon, "AWL"), count(avon, "ANG"), count(avon, "SCREW-10G-PAN")]).toEqual([2, 0, 0]);
+    expect(avon.lines.some((item) => /HOLD/.test(item.description))).toBe(false);
+    // One end on our own post, 2 bays of 1000: lower rail loses 6 at the wall and its usual 30.5 at a post.
+    const half = design(getSystem("avon")!, { ...getSystem("avon")!.defaults, startEnd: "wall", finishEnd: "post", sections: [{ lengthMm: 2000, bays: 2 }] } as never);
+    expect(count(half, "VPH2")).toBe(2);
+    expect(lengths(half, "VRL2").sort()).toEqual([939, 964]);
+    expect(half.lines.filter((item) => item.group === "glass").map((item) => item.widthMm).sort()).toEqual([908, 933]);
+    const glassAt = half.drawing.sections[0]!.bays[0]!.glass!;
+    expect([glassAt.xMm, 1000 - glassAt.xMm - glassAt.widthMm]).toEqual([21, 46]);
     const wallBottom = walled.lines.find((item) => item.code === "VRL3 PU");
     // Wall to the post face is 1975, less the 6 AWL.
     expect(wallBottom?.lengthMm).toBe(1969);

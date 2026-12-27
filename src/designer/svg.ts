@@ -1059,6 +1059,25 @@ function bayDims(ctx: Ctx, dims: string[], section: SectionDrawing, sectionIndex
   });
 }
 
+/** The level clear gaps, widest of each kind: post to first baluster, and baluster to baluster. */
+function balusterGaps(model: DrawingModel): string {
+  let post = 0;
+  let between = 0;
+  for (const section of model.sections) {
+    const cos = cosOf(section);
+    for (const bay of section.bays) {
+      const marks = bay.infill;
+      const first = marks[0];
+      const last = marks[marks.length - 1];
+      if (!first || !last) continue;
+      const half = (model.postWidthMm ?? 50) / 2;
+      post = Math.max(post, first.xMm * cos - first.widthMm / 2 - half, (bay.widthMm - last.xMm) * cos - last.widthMm / 2 - half);
+      marks.slice(1).forEach((mark, i) => { between = Math.max(between, (mark.xMm - marks[i]!.xMm) * cos - mark.widthMm); });
+    }
+  }
+  return between > 0 ? `Gaps ${Math.round(post)} at posts, ${Math.round(between)} between balusters` : "";
+}
+
 function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const { model, font, underGap, base, coat } = ctx;
   const fixing = model.fixing === "face" ? "Face fix" : model.fixing === "top" ? "Top fix" : "";
@@ -1069,6 +1088,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
   const parts = [model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends,
     model.midRailDownMm ? `${model.midRailDownMm} mm clear under top rail` : "",
+    model.midRailDownMm ? balusterGaps(model) : "",
   ]
     .filter(Boolean)
     .join(" · ");

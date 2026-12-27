@@ -63,6 +63,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
   for(const [key,qty] of air) if(qty) rows.push({...aluminium.find(l=>l.code==="AIR" && pairKey(l)===key)!,qty});
   const angled=d.sections.some(s=>Math.abs(s.pitchDeg)>.05);
   const bend=lines.find(l=>l.bendMm);
+  const plumbTop=lines.some(l=>l.code==="DRI2 P" && l.plumbEnds);
   const sides=result.meta?.sides||1;
   const bal=lines.filter(l=>l.code==="DTS3");
   const level=!angled && d.sections.length===1 && !d.sections[0]?.cornerAfter && !d.sections[0]?.topLiftPerMm &&
@@ -102,7 +103,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
       <p>${d.freeRailOverhangMm!=null?`VRE + DRI2 · ${d.freeRailOverhangMm} mm past free post faces along rail. `:""}${angled?"Verify treads and plate footprints.":""}</p>
     </div><div><h3>Cut list</h3>
       <table><thead><tr><th>Section</th><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Right</th><th>L °</th><th>R °</th></tr></thead><tbody>${table}</tbody></table>
-      <p>VRL3 + AIR · Cut together per pair. First cut to hole centre from the top long point on VRL3 and square end on DRI2. Right offset from opposite end. ${pitch?"* Continuous punching assumed at "+pitch+" mm centres. A * hole is the first one punched from that end and can sit empty over or past a post.":""}</p>
+      <p>VRL3 + AIR · Cut together per pair. First cut to hole centre from the top long point on VRL3 and ${plumbTop?"the end shown on DRI2, long point where it is cut plumb":"square end on DRI2"}. Right offset from opposite end. ${pitch?"* Continuous punching assumed at "+pitch+" mm centres. A * hole is the first one punched from that end and can sit empty over or past a post.":""}</p>
       <h3>Components</h3><div class="ws-parts">
       ${plates?`<span>${plates} × ${wsText(d.plateCode)} plates${stair && plates===(n+1)*sides?` · ${sides} standard P1, ${n*sides} angled holes P2–P${n+1}`:""}</span>`:""}
       ${hardware.map(l=>`<span>${l.qty} × ${wsText(l.code)} · ${wsText(l.description)}</span>`).join("")}
@@ -119,7 +120,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
     ${spacer?`<aside><b>TJN-AL · ${spacer} mm</b> · Slide a matching finished baluster into the preset clamp with its fitted offcut. No deduction.</aside>`:""}
     ${angled?`<aside><b>Angled posts</b> · Match the cut baluster and VRL3 for each bay. Fit the spigot and mark on the post. Verify the hand, top long point, angle and all offsets before drilling. Do not use the straight jig.</aside>`:""}
     ${!spacer&&!angled?"<p>HOLD · No verified spacer for this combination.</p>":""}
-    <p>VRL3 · Measure from the long point on the top face to the first hole centre. DRI2 · Square ends. Cut VRL3 and matching AIR together.${bal.some(l=>(l.endAngleDeg||0)>.05||(l.endAngle2Deg||0)>.05)?" DTS3 · Both ends angled: measure along either edge, not tip to tip, ends cut parallel. Square foot: foot to the long point at the top.":""}</p>
+    <p>VRL3 · Measure from the long point on the top face to the first hole centre. DRI2 · ${plumbTop?"Square ends, but plumb at the wall mount":"Square ends"}. Cut VRL3 and matching AIR together.${bal.some(l=>(l.endAngleDeg||0)>.05||(l.endAngle2Deg||0)>.05)?" DTS3 · Both ends angled: measure along either edge, not tip to tip, ends cut parallel. Square foot: foot to the long point at the top.":""}</p>
     ${stair?"<p>Check the VRL3 mitre against the actual long point before using model offsets. Confirm stair plates against the drawing. The raked illustration uses a 115 mm minimum plate length. Check edge setback and baluster allowance.</p>":""}
     </div></div>
     ${checks.length?`<div class="ws-hold">HOLD · ${checks.join(" ")}</div>`:""}

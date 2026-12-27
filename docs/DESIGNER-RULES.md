@@ -6,7 +6,7 @@ These are the business's rules for how the designer measures, sets out, cuts and
 - Measure stairs on the surface: by steps, each step, or stringer rise + going. Heights are from FFL, not the pitch line.
 - Stair fixing varies by job (stringer top fix, tread, etc). A stringer top-fix plate is flat 12 mm, 115 x 90, parallel to the stringer; only the screw holes are angled. Post feet and tops are cut to the pitch.
 - The VRL3 bottom rail butts the post face, cut plumb. It never runs behind or through a post. On a slope a plumb post takes its width / cos(pitch) along the rail, for every top rail. Balusters are cut to the pitch at both ends.
-- Baluster gaps are measured horizontally (level), not along the rail, and must be under 100: post face to first baluster, and between balusters. Use the fewest balusters that pass.
+- Baluster gaps are measured horizontally (level), not along the rail, and must be under 100: post face to first baluster, and between balusters. Use the fewest balusters that pass. On a stair, add one more when the post gap is over 10 wider than the gaps between balusters (Matt, 27 Dec 2026; the 10 is assumed).
 - A top landing can follow the rake; only the bottom rail doglegs. On that landing use unpunched VRL3, drilled at the stair's level spacing.
 - Keep the set-out roughly even each side of P2 (about 10 mm difference is fine) while making the P1 gap smaller.
 - "Both sides of the stair" (x 2) doubles every quantity.

@@ -2798,12 +2798,16 @@
     if (lights < 2) return 0;
     return lights - 1;
   }
+  var POST_GAP_EXTRA_MM = 10;
   function punchedCount(opening, pitch, balusterWidth, maxClear) {
     if (!(pitch > 0) || !(opening > balusterWidth)) return 0;
     const maxFit = 1 + Math.floor((opening - balusterWidth) / pitch + 1e-9);
     let n2 = 1 + Math.ceil((opening - balusterWidth - 2 * maxClear) / pitch - 1e-9);
     if (!Number.isFinite(n2)) return 0;
     if (n2 < 0) n2 = 0;
+    const between = pitch - balusterWidth;
+    const atPost = (opening - balusterWidth - (n2 - 1) * pitch) / 2;
+    if (n2 > 0 && atPost > between + POST_GAP_EXTRA_MM) n2 += 1;
     if (n2 > maxFit) n2 = maxFit;
     return n2;
   }
@@ -5642,21 +5646,41 @@
       if (afterGap != null) s2 += Math.abs(endGap - afterGap);
       return s2;
     };
-    for (let n2 = 1; n2 <= most && !count; n2 += 1) {
+    const place = (n2) => {
       const span = (n2 - 1) * pitch;
       const centred = Math.floor((total - span) / 2);
       let best = Infinity;
+      let found;
       for (let d = 0; d <= total; d += 1) {
         for (const f of d ? [centred - d, centred + d] : [centred]) {
           if (!ok(n2, f)) continue;
           const s2 = score(n2, f);
           if (s2 < best - 0.5) {
             best = s2;
-            count = n2;
-            first = f;
+            found = { first: f };
           }
         }
         if (centred - d < 0 && centred + d > total) break;
+      }
+      return found;
+    };
+    for (let n2 = 1; n2 <= most && !count; n2 += 1) {
+      const found = place(n2);
+      if (found) {
+        count = n2;
+        first = found.first;
+      }
+    }
+    if (count > 0) {
+      const last = first + (count - 1) * pitch;
+      const over = Math.max(
+        level(first) - width / 2 - (pitch * coses[0] - width),
+        levelTotal - level(last) - width / 2 - (pitch * coses[coses.length - 1] - width)
+      );
+      const extra = over > POST_GAP_EXTRA_MM ? place(count + 1) : void 0;
+      if (extra) {
+        count += 1;
+        first = extra.first;
       }
     }
     if (count < 1) {

@@ -40,10 +40,17 @@ export function balusterCount(
   return lights - 1;
 }
 
+/** How much wider than the baluster gaps a post gap can be before another baluster goes in. */
+export const POST_GAP_EXTRA_MM = 10;
+
 /**
  * Ascot / Windsor punched rail. 115 mm centres, pattern centred so both
  * end gaps are equal. n is the smallest count whose clear end gap is
  * within maxClear, and that still fits in the opening.
+ *
+ * On a slope the sizes come in level, so the pitch is under 115 and the gaps
+ * between balusters close up. If the post gaps are left clearly wider than
+ * those, one more baluster goes in (Matt, 27 Dec 2026).
  */
 export function punchedCount(
   opening: number,
@@ -56,6 +63,9 @@ export function punchedCount(
   let n = 1 + Math.ceil((opening - balusterWidth - 2 * maxClear) / pitch - 1e-9);
   if (!Number.isFinite(n)) return 0;
   if (n < 0) n = 0;
+  const between = pitch - balusterWidth;
+  const atPost = (opening - balusterWidth - (n - 1) * pitch) / 2;
+  if (n > 0 && atPost > between + POST_GAP_EXTRA_MM) n += 1;
   if (n > maxFit) n = maxFit;
   return n;
 }

@@ -236,7 +236,7 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
     const along = raked.lines.filter((item) => item.code === "DRI2 P");
     expect(along).toHaveLength(2);
     expect(along.every((item) => item.lengthMm === Math.round(1000 + 25 / Math.cos(37.5 * Math.PI / 180) + 35 - 3))).toBe(true);
-    expect(along.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 7)).toBe(true);
+    expect(along.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 8)).toBe(true);
     expect(along.every((item) => (item.firstCutMm ?? 0) > 0 && (item.firstCutEndMm ?? 0) > 0)).toBe(true);
     expect(along.every(item => item.endAngleDeg === 0 && item.endAngle2Deg === 0)).toBe(true);
     const rakedBottom = raked.lines.find((item) => item.code === "VRL3 PU");
@@ -478,11 +478,11 @@ describe("stairs", () => {
     expect(qty(result, "VRL3 PU", 1150)).toBe(2);
     expect(qty(result, "VRL3 PU", 838)).toBe(2);
     expect(line(result, "VRL3 PU", 838)?.endAngleDeg).toBeCloseTo(36.87, 2);
-    // A projected 62.5 mm post leaves 837.5 along the rake. Six at 115 leave 97 mm clear at each end horizontally.
-    expect(qty(result, "DTS3")).toBe(32);
-    expect(qty(result, "DTS3", 785)).toBe(32);
+    // A projected 62.5 mm post leaves 837.5 along the rake. Six at 115 leave 97 mm clear at each post against 76 between, so a seventh goes in.
+    expect(qty(result, "DTS3")).toBe(34);
+    expect(qty(result, "DTS3", 785)).toBe(34);
     const rakedFins = result.lines.find((item) => item.code === "DTS3" && item.endAngleDeg && item.endAngleDeg > 1);
-    expect(rakedFins?.qty).toBe(12);
+    expect(rakedFins?.qty).toBe(14);
     expect(rakedFins?.lengthMm).toBe(785);
     const squarePosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("square"));
     const rakedPosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("top cut"));
@@ -1148,5 +1148,29 @@ describe("lower rail between plumb posts on a stair", () => {
         expect(rail.lengthMm! * cos + 50).toBeCloseTo(1000 * cos, 0);
       }
     }
+  });
+});
+
+describe("one more baluster on a stair when the post gaps are left wide (Matt, 27 Dec 2026)", () => {
+  // Level gaps, worked out from the rail that gets cut: first hole, 115 centres, last hole.
+  const gaps = (lengthMm: number, pitchDeg: number) => {
+    const s = getSystem("ascot")!;
+    const r = design(s, { ...s.defaults, capProfile: "VRR", postProfile: "VPH2", heightMm: 1000, fixing: "top", substrate: "concrete", posts: 2, sections: [{ lengthMm, pitchDeg }] } as any);
+    const rail = r.lines.find((l) => l.role === "bottomRail")!;
+    const cos = Math.cos((pitchDeg * Math.PI) / 180);
+    const n = rail.balusterQty!;
+    expect(r.lines.filter((l) => l.code === "DTS3").reduce((sum, l) => sum + l.qty, 0)).toBe(n);
+    expect(rail.firstCutMm! + (n - 1) * 115 + rail.firstCutEndMm!).toBeCloseTo(rail.lengthMm!, 0);
+    return { n, post: Math.round(rail.firstCutMm! * cos - 8), between: Math.round(115 * cos - 16) };
+  };
+  it("adds one at 1000 centres and 35 degrees", () => {
+    expect(gaps(1000, 35)).toEqual({ n: 8, post: 46, between: 78 });
+  });
+  it("leaves a stair alone when the post gap is close to the others", () => {
+    expect(gaps(1200, 37.5)).toEqual({ n: 9, post: 78, between: 75 });
+  });
+  it("leaves level runs at the fewest that pass", () => {
+    expect(gaps(1200, 0)).toEqual({ n: 10, post: 49, between: 99 });
+    expect(gaps(1186, 0).n).toBe(9);
   });
 });

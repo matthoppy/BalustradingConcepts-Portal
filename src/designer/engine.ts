@@ -1,6 +1,6 @@
 import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
-import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
+import { balusterCount, evalBool, evalNumber, POST_GAP_EXTRA_MM, punchedCount, type FormulaContext } from "./formula";
 import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
@@ -1149,18 +1149,34 @@ function placeChain(chain: FormulaContext[], pitch: number, width: number, maxCl
     if (afterGap != null) s += Math.abs(endGap - afterGap);
     return s;
   };
-  for (let n = 1; n <= most && !count; n += 1) {
+  const place = (n: number): { first: number } | undefined => {
     const span = (n - 1) * pitch;
     const centred = Math.floor((total - span) / 2);
     let best = Infinity;
+    let found: { first: number } | undefined;
     for (let d = 0; d <= total; d += 1) {
       for (const f of d ? [centred - d, centred + d] : [centred]) {
         if (!ok(n, f)) continue;
         const s = score(n, f);
-        if (s < best - 0.5) { best = s; count = n; first = f; }
+        if (s < best - 0.5) { best = s; found = { first: f }; }
       }
       if (centred - d < 0 && centred + d > total) break;
     }
+    return found;
+  };
+  for (let n = 1; n <= most && !count; n += 1) {
+    const found = place(n);
+    if (found) { count = n; first = found.first; }
+  }
+  if (count > 0) {
+    // On a slope, a post gap clearly wider than the gaps between balusters takes one more baluster.
+    const last = first + (count - 1) * pitch;
+    const over = Math.max(
+      level(first) - width / 2 - (pitch * coses[0]! - width),
+      levelTotal - level(last) - width / 2 - (pitch * coses[coses.length - 1]! - width),
+    );
+    const extra = over > POST_GAP_EXTRA_MM ? place(count + 1) : undefined;
+    if (extra) { count += 1; first = extra.first; }
   }
   if (count < 1) {
     // Nothing clears the joint and the gaps together: keep the plain centred set-out.

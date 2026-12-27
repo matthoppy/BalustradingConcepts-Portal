@@ -44,18 +44,22 @@ export function balusterCount(
  * Ascot / Windsor punched rail. 115 mm centres, pattern centred so both
  * end gaps are equal. n is the smallest count whose clear end gap is
  * within maxClear, and that still fits in the opening.
+ *
+ * extra is one more baluster where balusterLooks asks for it.
  */
 export function punchedCount(
   opening: number,
   pitch: number,
   balusterWidth: number,
   maxClear: number,
+  extra = 0,
 ): number {
   if (!(pitch > 0) || !(opening > balusterWidth)) return 0;
   const maxFit = 1 + Math.floor((opening - balusterWidth) / pitch + 1e-9);
   let n = 1 + Math.ceil((opening - balusterWidth - 2 * maxClear) / pitch - 1e-9);
   if (!Number.isFinite(n)) return 0;
   if (n < 0) n = 0;
+  if (n > 0) n += extra;
   if (n > maxFit) n = maxFit;
   return n;
 }
@@ -350,8 +354,8 @@ function callFn(name: string, args: FormulaValue[], label: string): FormulaValue
       return balusterCount(a!, b!, c!, d!, e!);
     }
     case "punchedCount": {
-      const [a, b, c, d] = nums();
-      return punchedCount(a!, b!, c!, d!);
+      const [a, b, c, d, e] = nums();
+      return punchedCount(a!, b!, c!, d!, e);
     }
     case "evenSlatCount": {
       const [a, b, c] = nums();

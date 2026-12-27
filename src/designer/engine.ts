@@ -22,6 +22,13 @@ import type {
   SystemDef,
 } from "./types";
 
+/** How much wider than the baluster gaps a post gap can be before another baluster goes in. */
+const POST_GAP_EXTRA_MM = 10;
+/** One more baluster never leaves less than this at the post. */
+const MIN_POST_GAP_MM = 25;
+/** What an extra baluster has to win by, as a share of the baluster gap. Matt: "i do like less balusters if possible". */
+const EXTRA_BALUSTER_COST = 0.25;
+
 interface BuiltBay {
   widthMm: number;
   pitchDeg: number;
@@ -117,6 +124,49 @@ function layout(system: SystemDef, input: DesignInput): { sections: BuiltSection
     });
   }
   return { sections, bays };
+}
+
+/**
+ * Which bays take one more baluster than the fewest that pass, so every face of the run looks alike
+ * (Matt, 27 Dec 2026: "whatever looks good, even for straight runs that have different faces").
+ *
+ * The look of a bay is its post gap over its baluster gap, both level. Each bay can have the fewest
+ * balusters or one more. The run settles on the look that the bays can get closest to between them.
+ * A post gap clearly wider than the baluster gaps is out when one more fits.
+ */
+function balusterLooks(system: SystemDef, sections: BuiltSection[], bays: BuiltBay[], postMm: number): Set<number> {
+  const extra = new Set<number>();
+  const { punchedPitch, balusterWidth: width, maxClearGap: maxClear } = system.parameters;
+  if (!punchedPitch || !width || !maxClear) return extra;
+  const options: Array<{ index: number; looks: Array<{ look: number; extra: boolean }> }> = [];
+  for (const bay of bays) {
+    // Bays that run through a mitre are set out together, over the joint.
+    if (!bay.postAtStart || !bay.postAtEnd || topRakeOf(sections, bay.sectionIndex)) continue;
+    const cos = Math.cos((bay.pitchDeg * Math.PI) / 180);
+    const opening = bay.widthMm * cos - (system.parameters.bottomRailCentres ? 0 : postMm);
+    const pitch = punchedPitch * cos;
+    const between = pitch - width;
+    const n = punchedCount(opening, pitch, width, maxClear);
+    if (n < 1 || between <= 0) continue;
+    const gap = (count: number) => (opening - width - (count - 1) * pitch) / 2;
+    const looks = [{ look: gap(n) / between, extra: false }];
+    if (gap(n + 1) >= MIN_POST_GAP_MM) {
+      if (gap(n) > between + POST_GAP_EXTRA_MM) looks.length = 0;
+      looks.push({ look: gap(n + 1) / between, extra: true });
+    }
+    options.push({ index: bay.index, looks });
+  }
+  const nearest = (looks: Array<{ look: number; extra: boolean }>, target: number) =>
+    looks.map((o) => ({ ...o, cost: Math.abs(o.look - target) + (o.extra ? EXTRA_BALUSTER_COST : 0) }))
+      .reduce((a, b) => (b.cost < a.cost - 1e-9 ? b : a));
+  let best = Infinity;
+  let target = 0;
+  for (const { look } of options.flatMap((o) => o.looks)) {
+    const cost = options.reduce((sum, o) => sum + nearest(o.looks, look).cost, 0);
+    if (cost < best - 1e-9) { best = cost; target = look; }
+  }
+  for (const o of options) if (nearest(o.looks, target).extra) extra.add(o.index);
+  return extra;
 }
 
 export interface TopRake {
@@ -284,6 +334,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   let infillCount = 0;
   const raw: BomLine[] = [];
   const bayDraw = new Map<number, BayDrawing>();
+  const looks = balusterLooks(system, sections, bays, postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0));
   const bayContexts: FormulaContext[] = bays.map((bay) => {
     bayDraw.set(bay.index, {
       sectionIndex: bay.sectionIndex,
@@ -324,7 +375,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const matchRake = topRakeOf(sections, bay.sectionIndex);
     const finCount = finMarks.get(bay.index)?.length
       ?? balusterCount(bay.widthMm, system.parameters.postWidthForCount ?? 0, input.gapMm, system.parameters.endGapMin ?? 0, system.parameters.endGapMax ?? 0);
-    const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
+    const extraBaluster = looks.has(bay.index) ? 1 : 0;
+    const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos, extraBaluster);
     return {
       ...base,
       bay: bay.widthMm,
@@ -348,6 +400,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       railStartExt: cut.startExtMm,
       railEndExt: cut.endExtMm,
       railWall: cut.wall ? 1 : 0,
+      extraBaluster,
       holeCount: holes.count,
       holeSpacing: holes.spacingMm,
       holeFirst: holes.firstCutMm,
@@ -1152,18 +1205,34 @@ function placeChain(chain: FormulaContext[], pitch: number, width: number, maxCl
     if (afterGap != null) s += Math.abs(endGap - afterGap);
     return s;
   };
-  for (let n = 1; n <= most && !count; n += 1) {
+  const place = (n: number): { first: number } | undefined => {
     const span = (n - 1) * pitch;
     const centred = Math.floor((total - span) / 2);
     let best = Infinity;
+    let found: { first: number } | undefined;
     for (let d = 0; d <= total; d += 1) {
       for (const f of d ? [centred - d, centred + d] : [centred]) {
         if (!ok(n, f)) continue;
         const s = score(n, f);
-        if (s < best - 0.5) { best = s; count = n; first = f; }
+        if (s < best - 0.5) { best = s; found = { first: f }; }
       }
       if (centred - d < 0 && centred + d > total) break;
     }
+    return found;
+  };
+  for (let n = 1; n <= most && !count; n += 1) {
+    const found = place(n);
+    if (found) { count = n; first = found.first; }
+  }
+  if (count > 0) {
+    // On a slope, a post gap clearly wider than the gaps between balusters takes one more baluster.
+    const last = first + (count - 1) * pitch;
+    const over = Math.max(
+      level(first) - width / 2 - (pitch * coses[0]! - width),
+      levelTotal - level(last) - width / 2 - (pitch * coses[coses.length - 1]! - width),
+    );
+    const extra = over > POST_GAP_EXTRA_MM ? place(count + 1) : undefined;
+    if (extra) { count += 1; first = extra.first; }
   }
   if (count < 1) {
     // Nothing clears the joint and the gaps together: keep the plain centred set-out.

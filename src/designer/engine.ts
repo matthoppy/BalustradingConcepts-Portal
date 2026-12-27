@@ -1,7 +1,7 @@
 import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
 import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
-import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
+import { landingRunHeights, onRun, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
@@ -107,8 +107,8 @@ function layout(system: SystemDef, input: DesignInput): { sections: BuiltSection
     plan.widths.forEach((width, bayInSection) => {
       const firstInSection = bayInSection === 0;
       const lastInSection = bayInSection === plan.widths.length - 1;
-      const postAtStart = bayInSection > 0 || boundaryPost(plan.section, "start", sections, input.startEnd);
-      const postAtEnd = bayInSection < plan.widths.length - 1 || boundaryPost(plan.section, "end", sections, input.finishEnd);
+      const postAtStart = bayInSection > 0 || boundaryPost(plan.section, "start", sections, onRun(input, "start") ? "post" : input.startEnd);
+      const postAtEnd = bayInSection < plan.widths.length - 1 || boundaryPost(plan.section, "end", sections, onRun(input, "finish") ? "post" : input.finishEnd);
       bays.push({
         widthMm: width,
         pitchDeg: plan.section.pitchDeg,
@@ -432,9 +432,10 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
   const joint = system.parameters.railJointGapMm ?? 3;
   const overhang = freeOverhang;
-  const capExt = (atRunEnd: boolean, mitre: boolean, kind: DesignInput["startEnd"], pitch: number) => {
+  const capExt = (atRunEnd: boolean, mitre: boolean, kind: DesignInput["startEnd"], pitch: number, mounted = false) => {
     if (mitre) return 0;
     if (!atRunEnd) return -joint;
+    if (mounted) return -(along / 2 + wallPlateMm(system)) * projection(pitch);
     const end = kind ?? "post";
     const half = along / 2;
     if (end === "building") return setoffMm + half - capClear;
@@ -458,7 +459,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       cornerEnds: (previous?.cornerAfter ? 1 : 0) + (section.cornerAfter && !section.isLast ? 1 : 0),
       // Panorama channel ends at a corner that is not worked out.
       cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
-      capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg),
+      capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg, onRun(input, "start")) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg, onRun(input, "finish")),
     };
   });
 
@@ -554,6 +555,19 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     if (index === 0 && keepsEndPost(input.startEnd) && input.startEnd !== "wall") line.endAngleDeg = 0;
     if (index === sections.length - 1 && keepsEndPost(input.finishEnd) && input.finishEnd !== "wall") line.endAngle2Deg = 0;
   }
+  // The top rail is wall mounted into the landing's straight run. Unex's flat wallplate is for square-on rails only
+  // (A12.0 wallplates), so what a sloped rail loses to its mount is not known. The bottom rail butts the post on an
+  // angled spigot like any other post, so it and the parts that follow it can be cut.
+  const hasBottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
+  for (const line of raw) {
+    const tag = tags.get(line);
+    if (!tag || (!line.lengthMm && !line.widthMm) || line.role === "post" || tag.rule.role === "infill" || tag.rule.draw === "even") continue;
+    if (hasBottom && line.role !== "cap" && tag.rule.role !== "topInner" && tag.rule.length !== "railLength") continue;
+    const at = (end: "start" | "finish") => onRun(input, end) && (tag.bay
+      ? tag.bay.index === (end === "start" ? bays[0] : bays[bays.length - 1])!.index
+      : tag.section === (end === "start" ? 0 : sections.length - 1));
+    if (at("start") || at("finish")) line.description = withNote(line.description, "HOLD, DON'T CUT: wall mounted to the landing's straight run");
+  }
   const topped = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
   const raked = isFinStyle(system)
     ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system)
@@ -594,6 +608,37 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   if (landingHold) warnings.push({severity:"warning",code:"landing-review",message:landingHold});
   const deckEdge = input.sections.some((section) => section.measure === "deck_edge");
   const setoff = deckEdge ? (system.parameters.cornerSetbackMm ?? 50) : (input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55);
+  if (onRun(input, "start") || onRun(input, "finish")) {
+    warnings.push({
+      severity: "warning",
+      code: "landing-run",
+      message: `HOLD the ${hasBottom ? "top rail" : "top rail and infill"} that ends at the landing's straight run. How much rail the wall mount takes up on a slope is not known: Unex's flat wallplate is for square-on rails only.${hasBottom ? " The bottom rail goes into the landing post on an angled spigot." : ""}`,
+    });
+    warnings.push({
+      severity: "warning",
+      code: "landing-run-post",
+      message: "Check a post in the landing's run lines up with the stair rail. If none does, stop and ask: the fixing for that is not worked out.",
+    });
+    const run = landingRunHeights(input, system);
+    const hits = (end: "start" | "finish") => {
+      const pitch = (end === "start" ? sections[0] : sections[sections.length - 1])?.pitchDeg ?? 0;
+      // Where the top of the stair rail meets the near face of the post, above the landing floor.
+      const at = capTopAbovePitchMm(input, system) - (along / 2) * Math.tan((pitch * Math.PI) / 180) * (end === "finish" ? 1 : -1);
+      return onRun(input, end) && at >= run.postTopMm ? at : 0;
+    };
+    const hit = Math.max(hits("start"), hits("finish"));
+    if (hit > 0) {
+      warnings.push({
+        severity: "warning",
+        code: "landing-run-height",
+        message: `The stair's top rail meets the landing post ${Math.round(hit)} above the landing floor, and that post stops at ${Math.round(run.postTopMm)} under its own top rail. Lower the stair or raise the landing so the stair rail lands on the post face.`,
+      });
+    }
+    const flat = (section: BuiltSection | undefined) => Math.abs(section?.pitchDeg ?? 0) <= 0.5;
+    if ((onRun(input, "start") && flat(sections[0])) || (onRun(input, "finish") && flat(sections[sections.length - 1]))) {
+      warnings.push({ severity: "warning", code: "landing-run-level", message: "The end that is wall mounted to the landing's straight run is level. That end is meant for the top of a stair." });
+    }
+  }
   if (input.startEnd === "building" || input.finishEnd === "building") {
     warnings.push({
       severity: "info",
@@ -1492,7 +1537,15 @@ function toDrawing(
   system: SystemDef,
 ): DrawingModel {
   const postless = system.postless;
-  const drawn: SectionDrawing[] = sections.map((section) => ({
+  // A length that runs to a kink with no post on it is not "to post centres".
+  const kink = (index: number) => sections[index]?.transitionAfter === "mitre" && !sections[index]?.source.jointPost;
+  const lengthNote = (section: BuiltSection, index: number) => {
+    const plain = (section.source.measure ?? "centres") === "centres";
+    if (system.code === "panorama" && plain) return "long";
+    if (plain && ((onRun(input, "start") && index === 0) || (onRun(input, "finish") && index === sections.length - 1))) return "to landing post centre";
+    return plain && !system.postless && !section.cornerAfter && (kink(index) || kink(index - 1)) ? "to the change of slope" : measureLabel(section.source.measure);
+  };
+  const drawn: SectionDrawing[] = sections.map((section, index) => ({
     lengthMm: section.slopeMm,
     horizontalMm: section.horizontalMm,
     riseMm: section.riseMm,
@@ -1501,7 +1554,7 @@ function toDrawing(
     cutEndDeg: section.cutEndDeg,
     transitionAfter: section.transitionAfter,
     cornerAfter: section.cornerAfter,
-    measureNote: system.code === "panorama" && (section.source.measure ?? "centres") === "centres" ? "long" : measureLabel(section.source.measure),
+    measureNote: lengthNote(section, index),
     insetStartMm: section.source.insetStartMm,
     insetEndMm: section.source.insetEndMm,
     underspaceMm: input.underspaceMm ?? system.parameters.underspace ?? 68,
@@ -1553,8 +1606,8 @@ function toDrawing(
       },
     } : {}),
     heightDatum: topline ? "cap" : input.heightDatum ?? "post",
-    startLabel: panorama ? (input.startEnd === "wall" ? "Wall" : "Free end") : endLabel(input.startEnd),
-    finishLabel: panorama ? (input.finishEnd === "wall" ? "wall" : "free end") : endLabel(input.finishEnd),
+    startLabel: panorama ? (input.startEnd === "wall" ? "Wall" : "Free end") : onRun(input, "start") ? "Landing run" : endLabel(input.startEnd),
+    finishLabel: panorama ? (input.finishEnd === "wall" ? "wall" : "free end") : onRun(input, "finish") ? "Landing run" : endLabel(input.finishEnd),
     startPost: !postless && keepsEndPost(input.startEnd),
     finishPost: !postless && keepsEndPost(input.finishEnd),
     fixing: input.fixing,
@@ -1576,6 +1629,9 @@ function toDrawing(
     finishGroup: input.finishGroup,
     startEnd: input.startEnd,
     finishEnd: input.finishEnd,
+    ...(onRun(input, "start") ? { startOnRun: true } : {}),
+    ...(onRun(input, "finish") ? { finishOnRun: true } : {}),
+    ...(onRun(input, "start") || onRun(input, "finish") ? { landingRun: landingRunHeights(input, system) } : {}),
   };
 }
 
@@ -1621,7 +1677,7 @@ function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
   // Panorama with no top rail has nothing to fix to the wall.
   const noWallPlate = isExtreme(system.code) || (system.code === "panorama" && (!input.capProfile || isLinkRail(input)));
   const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
-  const addWall = (where: string) => {
+  const addWall = (where: string, topOnly = false) => {
     lines.push({
       group: "hardware",
       code: wallPlateCode(input.capProfile),
@@ -1630,7 +1686,7 @@ function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
       unit: "each",
       category: "hardware",
     });
-    if (bottom) {
+    if (bottom && !topOnly) {
       lines.push({
         group: "hardware",
         code: "AWL",
@@ -1641,8 +1697,8 @@ function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
       });
     }
   };
-  if (input.startEnd === "wall" && !noWallPlate) addWall("start");
-  if (input.finishEnd === "wall" && !noWallPlate) addWall("finish");
+  if ((input.startEnd === "wall" || onRun(input, "start")) && !noWallPlate) addWall(onRun(input, "start") ? "start, to the landing's straight run (HOLD: Unex says square-on only)" : "start", onRun(input, "start"));
+  if ((input.finishEnd === "wall" || onRun(input, "finish")) && !noWallPlate) addWall(onRun(input, "finish") ? "finish, to the landing's straight run (HOLD: Unex says square-on only)" : "finish", onRun(input, "finish"));
   if (input.startEnd === "existing" || input.finishEnd === "existing") {
     lines.push({
       group: "note",

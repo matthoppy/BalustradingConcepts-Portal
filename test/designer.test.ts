@@ -1035,7 +1035,7 @@ describe("flat landing then a raked flight", () => {
       .find((points) => Math.abs(points[0][0] - points[1][0]) > 1000);
     expect(flight?.[0][1]).toBeCloseTo(pitchAt(flight?.[0][0] ?? 0) - 70, 0);
     expect(flight?.[1][1]).toBeCloseTo(pitchAt(flight?.[1][0] ?? 0) - 70, 0);
-    const profile = svg.match(/<polygon class="step" points="([^"]+)"/);
+    const profile = svg.match(/<polygon class="step(?: behind)?" points="([^"]+)"/);
     const housed = (profile?.[1] ?? "").split(" ").map((pair) => pair.split(",").map(Number));
     expect(housed.length).toBeGreaterThan(8);
     for (const [x, y] of housed) {

@@ -335,6 +335,8 @@ svg.elevation, .sketch svg { width:100%; height:auto; background:#fff; border:1p
 .design-form textarea { min-height:7rem; }
 .design-form .row button, .design-form button[type="submit"] { min-height:48px; padding:.7rem 1.1rem; }
 .design-form h2 { margin:.1rem 0 .6rem; font-size:1.05rem; }
+.run-height { display:none; }
+form:has(option[value="run"]:checked) .run-height { display:block; }
 .help { color:var(--muted); font-size:.82rem; margin:.25rem 0 0; }
 .design-form details summary { cursor:pointer; font-weight:650; padding:.2rem 0; }
 .design-form [data-section] .pg { display:none; }

@@ -59,7 +59,7 @@ describe("top caps", () => {
     expect(getSystem("keston")?.build?.caps.map((cap) => cap.code)).toEqual(["VRR"]);
     expect(getSystem("finline")?.build?.caps.map((cap) => cap.code)).toEqual(["CRT"]);
     expect(styleShape(getSystem("vetro")!).cap).toBe(false);
-    expect(styleShape(getSystem("panorama")!).cap).toBe(false);
+    expect(styleShape(getSystem("panorama")!).cap).toBe(true);
     expect(getSystem("windsor")?.build?.insert).toBe("DRH");
     expect(getSystem("avon")?.build?.insertByCap?.VRT).toBe("DZT3");
   });

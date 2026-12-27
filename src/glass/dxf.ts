@@ -54,7 +54,7 @@ export function dxfFilename(jobNumber: string, pane: GlassPane): string {
   const w = Math.round(pane.widthMm);
   const h = Math.round(pane.heightMm);
   const code = pane.glassCode.replace(/[^\w.+-]+/g, "");
-  return `${jobNumber}_${pane.id}_${w}x${h}_${code}.dxf`;
+  return `${pane.hold ? "HOLD_" : ""}${jobNumber}_${pane.id}_${w}x${h}_${code}.dxf`;
 }
 
 function rectangle(width: number, height: number): Array<{ x: number; y: number }> {

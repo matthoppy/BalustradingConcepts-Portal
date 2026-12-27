@@ -70,17 +70,17 @@ export function styleShape(system: SystemDef): StyleShape {
   else if (finline || topOnly || code === "keston") gap = "fins";
   else if (!glass && (system.defaults.gapMm > 0 || code === "ascot" || code === "windsor")) gap = "balusters";
   return {
-    overallHeight: isExtreme(code) || topOnly || code === "windsor",
+    overallHeight: isExtreme(code) || topOnly || code === "windsor" || channel,
     fixings: channel ? ["face"] : topOnly ? ["top"] : ["top", "face"],
-    substrates: !channel,
+    substrates: true,
     posts: posted,
     wallEnds: finline,
     gap,
-    cap: !channel && code !== "vetro" && !isExtreme(code) && usesCap,
+    cap: code !== "vetro" && !isExtreme(code) && usesCap,
     post: posted && !finline && usesPost,
     glass,
     slats,
-    sideRail: code === "vetro",
+    sideRail: code === "vetro" || channel,
     laminate: code === "vetro",
     bottomDeduct: system.parameters?.bottomDeduct != null || system.parameters?.bottomDeductFace != null || system.parameters?.bottomDeductTop != null,
     innerDeduct: system.parameters?.innerDeduct != null,
@@ -124,7 +124,7 @@ export function applyStyleDefaults(input: DesignInput, system: SystemDef, previo
     next.capProfile = system.defaults.capProfile;
     next.fixingSpec = undefined;
     next.fixingDetail = undefined;
-    if (isExtreme(system.code) || system.code === "windsor") next.heightDatum = "cap";
+    if (isExtreme(system.code) || system.code === "windsor" || system.code === "panorama") next.heightDatum = "cap";
     else {
       if (next.heightDatum === "cap") next.heightDatum = "post";
       if (next.loadingClass === "N15" || next.loadingClass === "N20" || next.loadingClass === "N30") next.loadingClass = undefined;

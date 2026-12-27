@@ -27,7 +27,7 @@ function summaryPage(doc: GlassOrderDoc): string {
   ];
   const groups = new Map<string, { pane: GlassPane; qty: number }>();
   for (const pane of doc.panes) {
-    const key = `${pane.widthMm}|${pane.heightMm}|${pane.pitchDeg}|${pane.glassCode}|${pane.edgework}`;
+    const key = `${pane.widthMm}|${pane.heightMm}|${pane.pitchDeg}|${pane.glassCode}|${pane.edgework}|${pane.hold ?? ""}`;
     const found = groups.get(key);
     if (found) found.qty += 1;
     else groups.set(key, { pane, qty: 1 });
@@ -37,7 +37,7 @@ function summaryPage(doc: GlassOrderDoc): string {
     const pitch = Math.abs(pane.pitchDeg) < 0.05 ? "level" : `${pane.pitchDeg.toFixed(2)} deg`;
     lines.push(
       `${pane.id.padEnd(8)} ${String(qty).padEnd(5)} ${Math.round(pane.widthMm)} x ${Math.round(pane.heightMm)} mm`.padEnd(42) +
-        `${pitch.padEnd(8)}${pane.glassCode}  ${pane.thicknessMm} mm  ${pane.edgework}`,
+        `${pitch.padEnd(8)}${pane.glassCode}  ${pane.thicknessMm} mm  ${pane.edgework}${pane.hold ? "  HOLD, DON'T ORDER" : ""}`,
     );
     row += 1;
     if (row > 28) break;
@@ -52,7 +52,7 @@ function summaryPage(doc: GlassOrderDoc): string {
 function panePage(doc: GlassOrderDoc, pane: GlassPane, index: number): string {
   const ops: string[] = [];
   ops.push(textOps([
-    "Balustrading Concepts",
+    pane.hold ? "HOLD, DON'T ORDER. This size is not settled." : "Balustrading Concepts",
     `Job ${doc.jobNumber}   ${doc.orderDate}   Glasslines`,
     `${pane.id} of ${doc.panes.length}    ${pane.shape}    pitch ${Math.abs(pane.pitchDeg) < 0.05 ? "level" : pane.pitchDeg.toFixed(2) + " deg"}`,
   ], 40, 810, 11));

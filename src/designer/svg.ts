@@ -46,6 +46,39 @@ interface Ctx {
 /** VRL3 lower rail height, NZBAL-A13.1 p. A19. */
 const BOTTOM_RAIL_MM = 28;
 
+/** Panorama with nothing on top of the glass: no cap line to draw, and the height is to the glass. */
+function bareGlass(model: DrawingModel): boolean {
+  return !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
+}
+
+const SIDE_RAIL_DRAWN_MM = 900;
+
+/** Panorama glass stands 98 down in the 150 deep channel. */
+const GLASS_IN_CHANNEL_MM = 98;
+
+/** The Panorama channel over the foot of the glass, with the hidden glass edge and the clamp lines dashed. */
+function glassChannelBand(ctx: Ctx, section: SectionDrawing, clampsMm: number[], x0: number, x1: number, y0: number, y1: number): string {
+  const { yOf } = ctx;
+  const { topMm, depthMm } = ctx.model.glassChannel!;
+  const slope = section.lengthMm || 1;
+  const out = [railBand(ctx, x0, y0, x1, y1, topMm - depthMm, topMm, "glass-channel")];
+  let along = 0;
+  for (const bay of section.bays) {
+    if (bay.glass) {
+      const a = pointAlong(x0, y0, x1, y1, slope, along + bay.glass.xMm);
+      const b = pointAlong(x0, y0, x1, y1, slope, along + bay.glass.xMm + bay.glass.widthMm);
+      const foot = topMm - GLASS_IN_CHANNEL_MM;
+      out.push(`<polyline class="in-channel" points="${n(a.x)},${n(yOf(a.rise, topMm))} ${n(a.x)},${n(yOf(a.rise, foot))} ${n(b.x)},${n(yOf(b.rise, foot))} ${n(b.x)},${n(yOf(b.rise, topMm))}" />`);
+    }
+    along += bay.widthMm;
+  }
+  for (const at of clampsMm) {
+    const p = pointAlong(x0, y0, x1, y1, slope, at);
+    out.push(line(p.x, yOf(p.rise, topMm), p.x, yOf(p.rise, topMm - depthMm), "clamp"));
+  }
+  return out.join("\n  ");
+}
+
 export function renderElevation(model: DrawingModel): string {
   const postTop = model.postTopMm ?? model.heightMm;
   const capTop = model.capTopMm ?? postTop + (model.capAboveMm ?? 0);
@@ -165,7 +198,10 @@ export function renderElevation(model: DrawingModel): string {
         postIndex += 1;
         postLayer.push(postShape(ctx, x0, y0, postIndex, section.pitchDeg));
       }
-      if (top) metal.push(line(x0, yOf(y0 + top.lift(x0), postTop), x1, yOf(y1 + top.lift(x1), postTop), "rail raked"));
+      const bareTop = bareGlass(model);
+      if (bareTop) {
+        // Nothing sits on the glass.
+      } else if (top) metal.push(line(x0, yOf(y0 + top.lift(x0), postTop), x1, yOf(y1 + top.lift(x1), postTop), "rail raked"));
       else metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
       const finMm = section.bays[0]?.infill[0]?.lengthMm;
       if (model.finLineOutMm != null && finMm) {
@@ -209,7 +245,12 @@ export function renderElevation(model: DrawingModel): string {
         const e = pointAlong(x0, y0, x1, y1, slope, slope + endRun + 4);
         endCaps.push(cutBand(ctx, c1.x, c1.rise, e.x, kOf(section), capLow(section), capTop, "cap end-cap", { start: { high: c1.x - ctx.capH * sin, low: c1.x }, end: { high: e.x - ctx.capH * sin, low: e.x } }));
       }
-      if (!top) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
+      if (model.glassChannel) {
+        postLayer.push(glassChannelBand(ctx, section, model.glassChannel.clampsMm[sectionIndex] ?? [], x0, x1, y0, y1));
+        // The side rail sits on the inside face of the glass. Its height is for the picture only.
+        if (model.glassChannel.sideRail) capLayer.push(railBand(ctx, x0, y0, x1, y1, SIDE_RAIL_DRAWN_MM, SIDE_RAIL_DRAWN_MM + 45, `cap${raked}`));
+      }
+      if (!top && !bareTop) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
       if (model.bottomRail !== false) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
       if (model.midRailDownMm) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next, model.midRailDownMm);
       if (section.topRakeOption && !model.bare) {
@@ -253,7 +294,7 @@ export function renderElevation(model: DrawingModel): string {
     dims.push(tick(dimX, yHi, font, true));
     dims.push(line(dimX - font * 0.3, yHi, padLeft - font * 0.4, yHi, "leader"));
     const midY = (yHi + yLo) / 2;
-    const datumWord = model.heightDatum === "cap" ? "cap" : "post";
+    const datumWord = model.glassChannel ? (bareGlass(model) ? "glass" : "rail") : model.heightDatum === "cap" ? "cap" : "post";
     const p1 = Math.round(model.heightMm + firstLift - base);
     const heightLabel = firstLift > 0.5
       ? `${p1} at P1 above FFL`
@@ -280,6 +321,9 @@ export function renderElevation(model: DrawingModel): string {
     .rail { stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1.5, font / 18))}; fill: none; }
     .screw { stroke: #c9cdd1; stroke-width: ${n(Math.max(1, font / 34))}; stroke-dasharray: ${n(font * 0.18)} ${n(font * 0.12)}; }
     .post { stroke: ${ctx.edge}; stroke-opacity: .55; stroke-width: ${n(Math.max(1, font / 40))}; stroke-dasharray: ${n(font * 0.6)} ${n(font * 0.2)} ${n(font * 0.1)} ${n(font * 0.2)}; }
+    .glass-channel { fill: ${mixWhite(coat, 0.45)}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; }
+    .in-channel { fill: none; stroke: #ffffff; stroke-width: ${n(Math.max(1.2, font / 20))}; stroke-dasharray: ${n(font * 0.35)} ${n(font * 0.2)}; }
+    .clamp { stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1.5, font / 14))}; stroke-dasharray: ${n(font * 0.3)} ${n(font * 0.18)}; }
     .fin-channel { fill: ${mixWhite(coat, 0.45)}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; }
     .cap, .rail-bottom, .post-body, .infill, .plate { fill: ${coat}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; stroke-linejoin: round; }
     .glass { fill: url(#${id}-glassfill); stroke: #6f97a8; stroke-width: ${n(Math.max(1, font / 30))}; }
@@ -871,6 +915,10 @@ function drawBay(
     const gx = a.x + w * 0.18;
     const gy = yOf(a.rise + (b.rise - a.rise) * 0.18, top - bay.glass.heightMm * 0.2);
     glass.push(line(gx, gy, gx + Math.min(w * 0.18, font * 3), gy - Math.min(w * 0.18, font * 3), "glint"));
+    if (ctx.model.glassChannel) {
+      const text = bay.glass.hold ? "Glass on HOLD" : `Glass ${Math.round(bay.glass.widthMm)} x ${Math.round(bay.glass.heightMm)}`;
+      if (textWidth(text, font * 0.8) < w * 0.95) glass.push(`<text class="dim" x="${n((a.x + b.x) / 2)}" y="${n(yOf((a.rise + b.rise) / 2, (foot + top) / 2))}" text-anchor="middle">${text}</text>`);
+    }
   }
   const rail = ctx.bottomRailH;
   for (const infill of bay.infill) {
@@ -1059,6 +1107,22 @@ function bayDims(ctx: Ctx, dims: string[], section: SectionDrawing, sectionIndex
   });
 }
 
+/** Clamp centres on each size of pane, from the drawn clamps. */
+function clampSpacings(model: DrawingModel): string {
+  const found = new Set<number>();
+  model.sections.forEach((section, index) => {
+    const at = model.glassChannel?.clampsMm[index] ?? [];
+    let from = 0;
+    for (const bay of section.bays) {
+      const mine = at.filter((x) => x > from && x < from + bay.widthMm);
+      if (mine.length > 1) found.add(Math.round((mine[1]! - mine[0]!) * 10) / 10);
+      from += bay.widthMm;
+    }
+  });
+  if (model.sections.some((section) => section.cornerAfter)) return " · corner panes and their clamps on HOLD";
+  return found.size ? ` · 200 in from each pane end, then ${[...found].join(" or ")} centres` : "";
+}
+
 /** The level clear gaps, widest of each kind: post to first baluster, and baluster to baluster. */
 function balusterGaps(model: DrawingModel): string {
   let post = 0;
@@ -1086,7 +1150,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const ends = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
-  const parts = [model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends,
+  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1096,7 +1160,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const chipY = y + font * 2.9;
   const gapText = `${gap} mm under ${model.bottomRail === false ? "the glass" : "bottom rail"}`;
   // Fins have no bottom rail and no glass, so there is no gap to set.
-  const hasGap = model.bottomRail !== false || model.sections.some((section) => section.bays.some((bay) => bay.glass));
+  const hasGap = !model.glassChannel && (model.bottomRail !== false || model.sections.some((section) => section.bays.some((bay) => bay.glass)));
   if (hasGap) chips.push(chip(ctx, x, chipY, gapText, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
   let chipX = hasGap ? x + textWidth(gapText, font) + font * 2 : x;
   if (base > 0) {
@@ -1109,6 +1173,11 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
     chips.push(chip(ctx, chipX, chipY, both ? "x 2, one each side of the stair" : "One side", { "data-edit": "sides", "data-value": both ? "2" : "1" }, "start"));
   }
   void right;
+  if (model.glassChannel) {
+    const clamps = model.glassChannel.clampsMm.reduce((sum, at) => sum + at.length, 0);
+    const centres = clampSpacings(model);
+    chips.push(`<text class="note" x="${n(x)}" y="${n(chipY + font * 0.25)}">${xml(`Glass goes ${GLASS_IN_CHANNEL_MM} into the ${model.glassChannel.depthMm} channel · ${clamps} clamps, shown dashed${centres}`)}</text>`);
+  }
   if (model.midRailDownMm) {
     const raked = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
     const sides = raked ? textWidth(model.sides === 2 ? "x 2, one each side of the stair" : "One side", font) + font * 2 : 0;
@@ -1348,7 +1417,7 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     const inset0 = inset3d(section, "start");
     // Along the rail to a point on the deck edge, past the set-back at the start.
     // Face-fixed posts stand off the fascia, so the whole balustrade line sits just outside the deck edge.
-    const shift = model.finLineOutMm ?? (model.fixing === "face" ? postW / 2 + 6 : 0);
+    const shift = model.glassChannel ? 34 : model.finLineOutMm ?? (model.fixing === "face" ? postW / 2 + 6 : 0);
     const edgeAt = (d: number) => lerp(a, b, (inset0 + (d / slopeLen) * section.horizontalMm) / len);
     const toPlan = (d: number) => off(edgeAt(d), nx, ny, -shift);
     if (finned) {
@@ -1370,7 +1439,20 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
       const p1 = toPlan(along + bay.widthMm);
       const g0 = toPlan(along + postW / 2);
       const g1 = toPlan(along + bay.widthMm - postW / 2);
-      if (bay.glass) {
+      const channel = model.glassChannel;
+      if (channel && bay.glass) {
+        // The channel fixes to the fascia. Glass stands 34 out from the back of it, and shows above it.
+        const pane = (d: number) => off(edgeAt(along + d), nx, ny, -34);
+        const c0 = off(edgeAt(along), nx, ny, -37.5);
+        const c1 = off(edgeAt(along + bay.widthMm), nx, ny, -37.5);
+        const foot = channel.topMm;
+        const head = bareGlass(model) ? capTop : capTop - capH;
+        const q0 = pane(bay.glass.xMm);
+        const q1 = pane(bay.glass.xMm + bay.glass.widthMm);
+        poly([up(q0, foot), up(q1, foot), up(q1, head), up(q0, head)], "glass3d", 1e6);
+        if (channel.sideRail) box(off(q0, nx, ny, 30), off(q1, nx, ny, 30), 45, SIDE_RAIL_DRAWN_MM, SIDE_RAIL_DRAWN_MM + 45, "metal3d", 9e5);
+        box(c0, c1, 75, foot - channel.depthMm, foot, "channel3d", facing ? -300 : -1.6e9);
+      } else if (bay.glass) {
         poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
       }
       const midTop = model.midRailDownMm ? base + capTop - capH - model.midRailDownMm : undefined;
@@ -1435,6 +1517,7 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     const t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / cross;
     return { x: p.x + d.x * t, y: p.y + d.y * t, z: p.z };
   };
+  if (bareGlass(model)) capRuns.length = 0;
   capRuns.forEach((c, i) => {
     const run = runs[c.index]!;
     const prev = i > 0 && runs[c.index - 1]!.section.cornerAfter ? capRuns[i - 1] : undefined;

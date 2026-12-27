@@ -916,9 +916,10 @@ function landingRun(ctx: Ctx, section: SectionDrawing, mid: number, rise: number
   // The mount stands on the near face of the post, behind the end of the top rail.
   const railTop = ctx.capTop - ((postW / 2) * side * section.riseMm) / Math.max(section.horizontalMm, 1);
   const mountTop = railTop + 1;
-  const mountLow = railTop - ctx.capH / cosOf(section) - 1;
-  const dimX = mid + side * font * 1.35;
   const mountW = mountWide(ctx);
+  // Down to the rail's underside at the outer face of the plate.
+  const mountLow = railTop - ctx.capH / cosOf(section) - (mountW * Math.abs(section.riseMm)) / Math.max(section.horizontalMm, 1) - 1;
+  const dimX = mid + side * font * 1.35;
   return `<rect class="structure" x="${n(x)}" y="${n(yOf(rise, 0))}" width="${n(Math.abs(deckTo - mid))}" height="${n(ctx.structureDrop * 0.5)}" />
   <rect class="run-end" x="${n(mid - postW / 2)}" y="${n(yOf(rise, run.postTopMm))}" width="${n(postW)}" height="${n(run.postTopMm)}" />
   <rect class="run-end" x="${n(mid - cap.widthMm / 2)}" y="${n(yOf(rise, run.capTopMm))}" width="${n(cap.widthMm)}" height="${n(Math.max(run.capTopMm - run.postTopMm, cap.heightMm))}" />

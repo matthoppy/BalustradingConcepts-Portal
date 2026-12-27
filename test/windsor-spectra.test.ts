@@ -23,15 +23,53 @@ describe("Windsor to Unex AS.05.06T", () => {
     capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, sections: [{ lengthMm: 2700 }],
   });
 
-  it("cuts lower and mid rail to the post faces, with a DIAP in each", () => {
+  it("cuts lower and mid rail to the post faces, with a DIAP in the mid rail only", () => {
     const lower = r.lines.filter((l) => l.code === "VRL3 PU");
     // Second way: 1200 centres less half a 50 post at each end = the clear gap.
     const clear = 900 - 50;
     expect(qty(r, "VPH2")).toBe(4);
     expect(lower.every((l) => l.lengthMm === clear)).toBe(true);
-    expect(qty(r, "VRL3 PU")).toBe(6); // lower + mid, 3 panels
-    expect(qty(r, "DIAP", clear)).toBe(6);
-    expect(r.lines.find((l) => l.code === "DTS3")?.notes).toContain("HOLD");
+    expect(qty(r, "VRL3 PU", clear)).toBe(3); // lower rail, 3 panels
+    expect(qty(r, "VRL3", clear)).toBe(3); // mid rail, plain: the balusters screw to the DIA inside it
+    expect(qty(r, "DIAP", clear)).toBe(3);
+  });
+
+  it("gives the same first hole for the lower rail and the DIA", () => {
+    for (const code of ["VRL3 PU", "DIAP"]) {
+      const l = r.lines.find((x) => x.code === code)!;
+      expect(l.holeSpacingMm).toBe(115);
+      // Second way: hole to end, 6 pitches, hole to end = the 850 rail.
+      expect(l.firstCutMm).toBe(80);
+      expect(l.firstCutMm! + 6 * 115 + l.firstCutEndMm!).toBe(850);
+      expect(l.balusterQty).toBe(7);
+    }
+  });
+
+  it("keeps every level gap under 100 with the fewest balusters, on the flat and on a stair", () => {
+    // 1200 centres: 10 balusters leave 49.5 at each post. 9 would leave 107.
+    // 1000 along a 35 degree stair: 819.2 level less a 50 post = 769.2. 7 balusters at 94.2 level centres leave 94 at each post.
+    for (const [lengthMm, pitchDeg, count, atPost] of [[1200, 0, 10, 49.5], [1000, 35, 7, 94]] as const) {
+      const d = design(getSystem("windsor")!, { ...base, heightMm: 1000, fixing: "top", substrate: "concrete", posts: 2, gapMm: 115, capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, sections: [{ lengthMm, pitchDeg }] });
+      const cos = Math.cos((pitchDeg * Math.PI) / 180);
+      const at = d.drawing!.sections[0]!.bays[0]!.infill.map((m) => m.xMm * cos);
+      expect(at).toHaveLength(count);
+      expect(at[0]! - 8 - 25).toBeCloseTo(atPost, 0);
+      expect(lengthMm * cos - at[at.length - 1]! - 8 - 25).toBeCloseTo(atPost, 0);
+      // One fewer would open the post gaps past 100.
+      expect(atPost + (115 * cos) / 2).toBeGreaterThan(100);
+      // The lower rail fits between the plumb posts, measured along the slope.
+      expect(d.lines.find((l) => l.role === "bottomRail")!.lengthMm).toBe(Math.round(lengthMm - 50 / cos));
+    }
+  });
+
+  it("joins the inner top rail over the post centres", () => {
+    const drh = r.lines.filter((l) => l.code === "DRH");
+    expect(qty(r, "DRH", 937)).toBe(2); // end bays: 900 + 40 - 3
+    expect(qty(r, "DRH", 897)).toBe(1);
+    // Second way: the pieces and two 3 gaps, plus 11.5 at each end, make the top rail.
+    const cap = r.lines.find((l) => l.role === "cap")!.lengthMm!;
+    expect(cap).toBe(2700 + 2 * 50);
+    expect(drh.reduce((n, l) => n + l.lengthMm! * l.qty, 0) + 2 * 3 + 2 * 11.5).toBe(cap);
   });
 
   it("counts the AS.05.06T hardware", () => {
@@ -46,6 +84,46 @@ describe("Windsor to Unex AS.05.06T", () => {
     const perBay = bal / 3;
     const gap = (850 - perBay * 16) / (perBay + 1);
     expect(gap).toBeLessThan(100);
+  });
+});
+
+describe("Windsor heights to Unex VD.05 (NZBAL-A12.0)", () => {
+  const at = (heightMm: number, capProfile: string, more = {}) => design(getSystem("windsor")!, {
+    ...base, heightMm, fixing: "top", substrate: "concrete", posts: 4, gapMm: 115,
+    capProfile, postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, sections: [{ lengthMm: 2700 }], ...more,
+  });
+  const cut = (r: ReturnType<typeof design>, code: string) => [...new Set(r.lines.filter((l) => l.code === code).map((l) => l.lengthMm))];
+
+  // Post height and baluster height at 1000 / 1100 / 1200, as printed.
+  it.each([
+    ["VRT", [950, 1050, 1150], [724, 824, 924], 38],
+    ["ART", [962, 1062, 1162], [736, 836, 936], 26],
+    ["PRR", [964, 1064, 1164], [738, 838, 938], 24],
+    ["VRE", [962, 1062, 1162], [736, 836, 936], 26],
+    ["VRR", [958, 1058, 1158], [732, 832, 932], 30],
+  ] as const)("matches the printed table for %s", (cap, posts, balusters, rail) => {
+    [1000, 1100, 1200].forEach((height, i) => {
+      const r = at(height, cap);
+      expect(cut(r, "VPH2")).toEqual([posts[i]]);
+      expect(cut(r, "DTS3")).toEqual([balusters[i]]);
+      // Second way, up from the deck: gap, lower rail 28, baluster, mid rail 28 less the 4 it goes in, space, top rail.
+      expect(87 + 28 + balusters[i]! + 24 + 99 + rail).toBe(height);
+      expect(12 + posts[i]! + rail).toBe(height);
+    });
+  });
+
+  it("reads the height as overall whatever was saved, and draws the mid rail", () => {
+    const r = at(1000, "VRR", { heightDatum: "post" });
+    expect(cut(r, "DTS3")).toEqual([732]);
+    expect(r.drawing).toMatchObject({ postTopMm: 970, capTopMm: 1000, midRailDownMm: 99, underspaceMm: 87 });
+    expect(r.lines.some((l) => /HOLD/.test(`${l.description} ${l.notes ?? ""}`))).toBe(false);
+  });
+
+  it("holds the baluster on a slope", () => {
+    const r = at(1000, "VRR", { sections: [{ lengthMm: 2700, pitchDeg: 35 }] });
+    const bal = r.lines.filter((l) => l.code === "DTS3");
+    expect(bal.length).toBeGreaterThan(0);
+    expect(bal.every((l) => l.description.includes("HOLD"))).toBe(true);
   });
 });
 

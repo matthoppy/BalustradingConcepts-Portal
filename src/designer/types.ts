@@ -196,6 +196,8 @@ export interface Rule {
   /** Print the baluster holes on this line. Omitted: top inner and bottom rails do, nothing else. */
   holes?: boolean;
   role?: string;
+  /** Print this description, not the usual name for the code. */
+  ownName?: boolean;
   draw?: "punched" | "even" | "glass" | "slats";
   category?: LineCategory;
   notes?: string;
@@ -385,6 +387,8 @@ export interface DrawingModel {
   sections: SectionDrawing[];
   /** Bottom rail above FFL, vertical. */
   underspaceMm?: number;
+  /** Clear space from the post top down to a mid rail. */
+  midRailDownMm?: number;
   /** Post continuing below FFL on a face fix. */
   faceDownMm?: number;
   /** Cap allowance drawn above the post. This is the 26 mm cut allowance, not a measured profile. */

@@ -371,6 +371,7 @@
         }
         if (!top) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
         if (model.bottomRail !== false) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
+        if (model.midRailDownMm) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next, model.midRailDownMm);
         if (section.topRakeOption && !model.bare) {
           const on = !!top;
           const attrs = { "data-edit": "top_rake", "data-section": String(sectionIndex), "data-value": on ? "1" : "0" };
@@ -957,20 +958,21 @@
         const k = x1 - x0 > 0.5 ? (y1 - y0) / (x1 - x0) : 0;
         const l = p.rise - k * w / 2;
         const r2 = p.rise + k * w / 2;
-        const hi = postTop;
-        const lo = infill.lengthMm ? hi - infill.lengthMm : railUp + rail;
+        const mid = ctx.model.midRailDownMm;
+        const hi = mid ? postTop - mid - rail / Math.max(Math.cos(Math.atan(k)), 0.2) + 4 : postTop;
+        const lo = infill.lengthMm && !mid ? hi - infill.lengthMm : railUp + rail;
         const tl = topLine ? p.rise + topLine.lift(p.x) - topLine.k * w / 2 : l;
         const tr = topLine ? p.rise + topLine.lift(p.x) + topLine.k * w / 2 : r2;
         metal.push(`<polygon class="infill" points="${n(p.x - w / 2)},${n(yOf(tl, hi))} ${n(p.x + w / 2)},${n(yOf(tr, hi))} ${n(p.x + w / 2)},${n(yOf(r2, lo))} ${n(p.x - w / 2)},${n(yOf(l, lo))}" />`);
       }
     }
   }
-  function bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next) {
+  function bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next, midDownMm) {
     const { base, underGap, postW } = ctx;
     const raked = Math.abs(section.pitchDeg) > 0.5 ? " raked" : "";
-    const up = base + (section.underspaceMm ?? underGap);
     const hOf = (s2) => ctx.bottomRailH / cosOf(s2);
     const h = hOf(section);
+    const up = midDownMm != null ? ctx.postTop - midDownMm - h : base + (section.underspaceMm ?? underGap);
     const k = kOf(section);
     const cls = `rail-bottom${raked}`;
     if (section.bays.length === 0) {
@@ -1086,6 +1088,25 @@
       along += bay.widthMm;
     });
   }
+  function balusterGaps(model) {
+    let post = 0;
+    let between = 0;
+    for (const section of model.sections) {
+      const cos = cosOf(section);
+      for (const bay of section.bays) {
+        const marks = bay.infill;
+        const first = marks[0];
+        const last = marks[marks.length - 1];
+        if (!first || !last) continue;
+        const half = (model.postWidthMm ?? 50) / 2;
+        post = Math.max(post, first.xMm * cos - first.widthMm / 2 - half, (bay.widthMm - last.xMm) * cos - last.widthMm / 2 - half);
+        marks.slice(1).forEach((mark, i) => {
+          between = Math.max(between, (mark.xMm - marks[i].xMm) * cos - mark.widthMm);
+        });
+      }
+    }
+    return between > 0 ? `Gaps ${Math.round(post)} at posts, ${Math.round(between)} between balusters` : "";
+  }
   function titleBlock(ctx, y, x, right) {
     const { model, font, underGap, base, coat } = ctx;
     const fixing = model.fixing === "face" ? "Face fix" : model.fixing === "top" ? "Top fix" : "";
@@ -1094,7 +1115,14 @@
     const ends2 = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
     const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
     const title = [model.systemName, finish].filter(Boolean).join(" \xB7 ");
-    const parts = [model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends2].filter(Boolean).join(" \xB7 ");
+    const parts = [
+      model.capProfile ? `${model.capProfile} cap` : "",
+      model.postProfile && !model.postless ? `${model.postProfile} posts` : "",
+      fixing,
+      substrateLabel(model.substrate),
+      plate,
+      ends2
+    ].filter(Boolean).join(" \xB7 ");
     const sw = font * 1.9;
     const gap = Math.round(underGap);
     const chips = [];
@@ -1113,6 +1141,12 @@
       chips.push(chip(ctx, chipX, chipY, both ? "x 2, one each side of the stair" : "One side", { "data-edit": "sides", "data-value": both ? "2" : "1" }, "start"));
     }
     void right;
+    if (model.midRailDownMm) {
+      const raked = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
+      const sides = raked ? textWidth(model.sides === 2 ? "x 2, one each side of the stair" : "One side", font) + font * 2 : 0;
+      const text = raked ? balusterGaps(model) : [`${model.midRailDownMm} clear under top rail`, balusterGaps(model)].filter(Boolean).join(" \xB7 ");
+      chips.push(`<text class="note" x="${n(chipX + sides)}" y="${n(chipY + font * 0.25)}">${xml(text)}</text>`);
+    }
     return `<line class="dimline" x1="${n(x)}" y1="${n(y - font * 1.3)}" x2="${n(right)}" y2="${n(y - font * 1.3)}" />
   <rect x="${n(x)}" y="${n(y - font * 0.95)}" width="${n(sw)}" height="${n(sw)}" rx="${n(font * 0.3)}" fill="${coat}" stroke="${ctx.edge}" stroke-width="${n(Math.max(1, font / 30))}" />
   <text class="title" x="${n(x + sw + font * 0.6)}" y="${n(y)}">${xml(title || "Balustrade")}</text>
@@ -1322,7 +1356,19 @@
         if (bay.glass) {
           poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
         }
-        if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
+        const midTop = model.midRailDownMm ? base + capTop - capH - model.midRailDownMm : void 0;
+        if (midTop == null) {
+          if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
+        } else {
+          const marks = bay.infill.map((m2) => m2.xMm);
+          const cuts = [postW / 2, ...marks.slice(1).map((x, i) => (x + marks[i]) / 2), bay.widthMm - postW / 2];
+          cuts.slice(1).forEach((to, i) => {
+            const s0 = toPlan(along + cuts[i]);
+            const s1 = toPlan(along + to);
+            box(s0, s1, 36, base + under, base + under + railH, "metal3d slice", -20);
+            box(s0, s1, 36, midTop - railH, midTop, "metal3d slice", 30);
+          });
+        }
         for (const mark of bay.infill) {
           const m2 = toPlan(along + mark.xMm);
           const w2 = mark.widthMm || 16;
@@ -1330,7 +1376,7 @@
           const diry2 = (b.y - a.y) / len;
           const m0 = { x: m2.x - dirx2 * w2 / 2, y: m2.y - diry2 * w2 / 2, z: m2.z };
           const m1 = { x: m2.x + dirx2 * w2 / 2, y: m2.y + diry2 * w2 / 2, z: m2.z };
-          const top3d = base + capTop - capH;
+          const top3d = midTop != null ? midTop - railH : base + capTop - capH;
           if (finned && mark.lengthMm) box(m0, m1, FIN_ACROSS_MM, top3d - mark.lengthMm, top3d, "metal3d", 3);
           else box(m0, m1, 19, base + under + railH, top3d, "metal3d", 3);
         }
@@ -1482,6 +1528,8 @@
     .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d.face-top, .metal3d.face-top, .cap3d.face-top { fill: ${mixWhite(coat, 0.35)}; }
     .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
+    .metal3d.face-side.slice { stroke: ${coat}; stroke-opacity: 1; }
+    .metal3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; stroke-opacity: 1; }
     .cap3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; }
     .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
@@ -1685,8 +1733,8 @@
       residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1410, 1360, 1110] },
       fixings: FIX_FRAMED,
       unknown: [
-        "Mid rail height and baluster length are not loaded (VD.05.06T). The baluster is still the Ascot H \u2212 117 figure and marked HOLD.",
-        "The sheet names VRL2 and DIA. The price list has VRL3 PU and DIAP, so those are priced.",
+        "The VD.05 height tables are for level runs on 12 mm base plates. Balusters on a slope are marked HOLD.",
+        "The sheet names VRL2 and DIA. The price list has VRL3 and DIAP, so those are priced: VRL3 PU lower, plain VRL3 mid.",
         "The cap is still one length per section. It is not yet cut to each DRH piece."
       ]
     }),
@@ -2170,15 +2218,21 @@
     postless: false,
     usesGlass: false,
     summary: "Balusters with a mid-rail adaptor. Punched at 115 mm like Ascot. Bottom rail defaults to bay \u2212 90.",
-    decisionNotes: "Parts and hardware follow Unex AS.05.06T (Matt's A12.0 photo): top rail on DRH, lower and mid rail on ANG connectors, DIA in both, DTS3 balusters between them. Rails stop at the post faces. Still partial: the mid rail height and baluster length need VD.05.06T, so the baluster is HOLD.",
+    decisionNotes: "Parts and hardware follow Unex AS.05.06T (Matt's A12.0 photo): top rail on DRH, lower and mid rail on ANG connectors, DIA in the mid rail only, DTS3 balusters between them. Rails stop at the post faces. The inner top rail joins over the centre of each post. Heights follow Unex VD.05.04T, 05T, 06T, 08T and 12T (Matt's A12.0 photos, 27 Dec 2026): the post is H less the top rail height less the 12 plate, 99 clear under the top rail, 87 under the lower rail, and the baluster is what is left less 52. Still partial: the workshop and install minutes are placeholders, and the Unex tables are for level runs only.",
     sharedBlocks: ["posted-cap-40", "post-family", "punched-115", "base-plate-matrix"],
     defaults: { heightMm: 1100, gapMm: 115, fixing: "top", posts: 5, wallEnds: 0, plaMm: 0, capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
     parameters: {
       ...POST_PARAMS,
       bottomDeduct: 90,
-      innerDeduct: 42,
-      innerEndAdd: 18,
-      balusterDrop: 117,
+      /** Inner top rail: joins over the post centre with a 3 gap (Unex AS.05), and stops 11.5 short of each end of the top rail. */
+      innerDeduct: 3,
+      innerEndShort: 10,
+      /** Unex VD.05 tables: clear space between the top rail and the mid rail, and under the lower rail. */
+      topSpace: 99,
+      underspace: 87,
+      /** Lower rail 28, plus the mid rail 28 less the 4 the baluster goes up into it. */
+      balusterRailsMm: 52,
+      capAllowanceFromRail: 1,
       punchedPitch: 115,
       balusterWidth: 16,
       maxClearGap: 100,
@@ -2194,12 +2248,12 @@
     sMaxMm: S_MAX_WINDSOR,
     rules: [
       { id: "wind-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
-      { id: "wind-drh", scope: "bay", group: "cut", code: "DRH", description: "Inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm" },
-      { id: "wind-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Lower rail, punched", qty: "1", length: "bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "Unex AS.05.06T: lower rail (VRL2 on the sheet, VRL3 in the price list) on ANG connectors. Stops at the post faces (Matt), replacing the V6 bay - 90." },
-      { id: "wind-diap", scope: "bay", group: "cut", code: "DIAP", description: "Infill adaptor in the lower rail, punched", qty: "1", length: "bottomRail", unit: "mm" },
-      { id: "wind-mid", scope: "bay", group: "cut", code: "VRL3 PU", description: "Mid rail, punched, mouth down", qty: "1", length: "bottomRail", unit: "mm", notes: "Unex AS.05.06T: VRL2 mid rail on ANG connectors, the DIA slides into it. HOLD: its height comes from VD.05.06T (fabrication dimensions), not loaded yet." },
-      { id: "wind-diap-mid", scope: "bay", group: "cut", code: "DIAP", description: "Infill adaptor in the mid rail, punched", qty: "1", length: "bottomRail", unit: "mm", notes: "Unex AS.05.06T: the recessed side of the DIA takes the DTS3 baluster." },
-      { id: "wind-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster, lower rail to mid rail", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap)", length: "H - balusterDrop", unit: "mm", role: "infill", draw: "punched", notes: "HOLD, DON'T CUT: still the Ascot H - 117 figure. On Windsor the balusters stop at the mid rail, so the real length is shorter. Needs VD.05.06T." },
+      { id: "wind-drh", scope: "bay", group: "cut", code: "DRH", description: "Inner top rail", qty: "1", length: "bay - innerDeduct - (isFirst ? capEndStart + innerEndShort : 0) - (isLast ? capEndFinish + innerEndShort : 0)", unit: "mm", notes: "Unex AS.05.06T: the joint sits over the middle of the post, 2 screws in each piece." },
+      { id: "wind-bottom", ownName: true, scope: "bay", group: "cut", code: "VRL3 PU", description: "Lower rail, punched, mouth down", qty: "1", length: "bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", holes: true, notes: "Unex AS.05.06T: lower rail (VRL2 on the sheet, VRL3 in the price list) on ANG connectors. Stops at the post faces (Matt), replacing the V6 bay - 90." },
+      { id: "wind-mid", ownName: true, scope: "bay", group: "cut", code: "VRL3", description: "Mid rail, plain, mouth down", qty: "1", length: "bottomRail", unit: "mm", role: "midRail", notes: "Unex AS.05.06T: VRL2 mid rail (VRL3 in the price list) on ANG connectors, the DIA slides into it, so it needs no baluster holes. Set-out (VD.05): post top down to the connector screws is 112, which leaves 99 clear under the top rail." },
+      { id: "wind-diap-mid", scope: "bay", group: "cut", code: "DIAP", description: "Infill adaptor, punched (slides in the mid rail, recessed side to the balusters)", qty: "1", length: "bottomRail", unit: "mm", holes: true, notes: "Unex AS.05.06T: the recessed side of the DIA takes the DTS3 baluster." },
+      { id: "wind-bal", ownName: true, scope: "bay", group: "cut", code: "DTS3", description: "Baluster, lower rail to mid rail", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap)", length: "H - underspace - topSpace - balusterRailsMm", when: "pitch == 0", unit: "mm", role: "infill", draw: "punched", notes: "Unex VD.05: lower rail set-out less mid rail set-out less 24. H here is the post top. 732 / 832 / 932 at 1000 / 1100 / 1200 overall with a VRR top rail." },
+      { id: "wind-bal-rake", ownName: true, scope: "bay", group: "cut", code: "DTS3", description: "Baluster, lower rail to mid rail (HOLD, slope)", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap)", length: "H - underspace - topSpace - balusterRailsMm / rakeCos", when: "pitch != 0", unit: "mm", role: "infill", draw: "punched", notes: "HOLD, DON'T CUT: the Unex VD.05 tables are for level runs. This allows for the rails being on the slope but needs checking on the job." },
       { id: "wind-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
       ...plates(),
       { id: "wind-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", unit: "each", notes: "Same as Ascot." },
@@ -3647,19 +3701,20 @@
     if (pitched && (input.substrate === "concrete" || input.substrate === "masonry")) return stair;
     return base;
   }
-  function capAllowanceMm(system) {
+  function capAllowanceMm(system, input) {
+    if (system.parameters.capAllowanceFromRail) return capSize(input.capProfile).heightMm;
     return system.parameters.postCapDeductMm ?? 0;
   }
   function baseAbovePitchMm(input) {
     return input.baseAbovePitchMm ?? 0;
   }
   function postTopAbovePitchMm(input, system) {
-    const cap = input.heightDatum === "cap" ? capAllowanceMm(system) : 0;
+    const cap = input.heightDatum === "cap" ? capAllowanceMm(system, input) : 0;
     return input.heightMm - cap;
   }
   function capTopAbovePitchMm(input, system) {
     if (input.heightDatum === "cap") return input.heightMm;
-    return input.heightMm + capAllowanceMm(system);
+    return input.heightMm + capAllowanceMm(system, input);
   }
   function postTopAboveBaseMm(input, system) {
     return postTopAbovePitchMm(input, system) - baseAbovePitchMm(input);
@@ -3670,7 +3725,7 @@
   }
   function postCutMm(input, system) {
     const alreadyAtPostTop = input.heightDatum === "cap";
-    const cap = alreadyAtPostTop ? 0 : capAllowanceMm(system);
+    const cap = alreadyAtPostTop ? 0 : capAllowanceMm(system, input);
     const top = postTopAboveBaseMm(input, system);
     if (input.fixing === "face") {
       const decking = input.deckingMm ?? system.parameters.deckingMm ?? 20;
@@ -4798,12 +4853,13 @@
   function design(system, input) {
     input = prepareExtreme(system, input);
     if (system.code === "topline") input = { ...input, heightDatum: "post" };
+    if (system.code === "windsor") input = { ...input, heightDatum: "cap" };
     system = extremeSystem(system, input);
     input = prepareMeasuredInput(system, prepareInput(system, input));
     const { sections, bays } = layout(system, input);
     const plates2 = resolvePlates(system.code, input);
     const ascotVre = system.code === "ascot" && input.capProfile === "VRE";
-    const projection = (pitch) => ascotVre ? 1 / Math.max(0.2, Math.cos(pitch * Math.PI / 180)) : 1;
+    const projection = (pitch) => ascotVre || system.code === "windsor" ? 1 / Math.max(0.2, Math.cos(pitch * Math.PI / 180)) : 1;
     const freeOverhang = ascotVre ? system.parameters.vreFreeOverhangMm ?? 35 : system.parameters.railEndOverhangMm ?? 25;
     const corners = sections.filter((s2) => s2.cornerAfter).length;
     const finCorners = sections.map((section, i) => {
@@ -5106,7 +5162,7 @@
       });
     }
     if (input.heightDatum === "cap" || (input.baseAbovePitchMm ?? 0) > 0) {
-      const cap = system.parameters.postCapDeductMm ?? 0;
+      const cap = capAllowanceMm(system, input);
       const base2 = baseAbovePitchMm(input);
       const postTop = Math.round(postTopAboveBaseMm(input, system));
       const measured = input.heightDatum === "cap" ? `The typed ${input.heightMm} mm is to the top of the cap` : `The typed ${input.heightMm} mm is to the top of the post`;
@@ -5720,7 +5776,7 @@
     const line2 = {
       group: rule.group,
       code,
-      description: PROFILE_NAME[code] ?? rule.description,
+      description: rule.ownName ? rule.description : PROFILE_NAME[code] ?? rule.description,
       qty,
       unit: rule.unit,
       category: categoryOf(rule),
@@ -5734,7 +5790,7 @@
     }
     if (rule.width) line2.widthMm = Math.round(evalNumber(rule.width, ctx, label));
     if (rule.height) line2.heightMm = Math.round(evalNumber(rule.height, ctx, label));
-    if (Number(ctx.railWorkshop) === 1 && (rule.holes ?? (rule.role === "topInner" || rule.role === "bottomRail"))) {
+    if (rule.holes || Number(ctx.railWorkshop) === 1 && (rule.holes ?? (rule.role === "topInner" || rule.role === "bottomRail"))) {
       const wallTop = (rule.role === "topInner" || rule.length === "railLength") && Number(ctx.railWall) === 1;
       if (wallTop) {
         line2.wallEndCut = true;
@@ -5903,7 +5959,8 @@
       sections: drawn,
       underspaceMm: gap,
       faceDownMm: input.fixing === "face" ? deck2 + joistDepth : 0,
-      capAboveMm: capAllowanceMm(system),
+      capAboveMm: capAllowanceMm(system, input),
+      ...system.parameters.topSpace && system.rules.some((rule) => rule.role === "midRail") ? { midRailDownMm: system.parameters.topSpace } : {},
       postTopMm: topline2 ? input.heightMm - topline2.rail : postTopAbovePitchMm(input, system),
       capTopMm: topline2 ? input.heightMm : capTopAbovePitchMm(input, system),
       ...topline2 ? { mountRailMm: topline2.mount } : {},

@@ -978,6 +978,10 @@
       const gx = a.x + w * 0.18;
       const gy = yOf(a.rise + (b.rise - a.rise) * 0.18, top - bay.glass.heightMm * 0.2);
       glass.push(line(gx, gy, gx + Math.min(w * 0.18, font * 3), gy - Math.min(w * 0.18, font * 3), "glint"));
+      if (ctx.model.glassChannel) {
+        const text = bay.glass.hold ? "Glass on HOLD" : `Glass ${Math.round(bay.glass.widthMm)} x ${Math.round(bay.glass.heightMm)}`;
+        if (textWidth(text, font * 0.8) < w * 0.95) glass.push(`<text class="dim" x="${n((a.x + b.x) / 2)}" y="${n(yOf((a.rise + b.rise) / 2, (foot + top) / 2))}" text-anchor="middle">${text}</text>`);
+      }
     }
     const rail = ctx.bottomRailH;
     for (const infill of bay.infill) {
@@ -1164,7 +1168,7 @@
     const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
     const title = [model.systemName, finish].filter(Boolean).join(" \xB7 ");
     const parts = [
-      model.glassChannel ? model.glassChannel.sideRail ? "Side rail" : model.capProfile ? `${model.capProfile} top rail` : "No rail" : model.capProfile ? `${model.capProfile} cap` : "",
+      model.glassChannel ? model.glassChannel.sideRail ? "Side rail, height not set" : model.capProfile ? `${model.capProfile} top rail` : "No rail" : model.capProfile ? `${model.capProfile} cap` : "",
       model.postProfile && !model.postless ? `${model.postProfile} posts` : "",
       fixing,
       substrateLabel(model.substrate),
@@ -4951,7 +4955,11 @@
     if (channelUpMm(input) > 0) warn("panorama-height", "HOLD the glass height. The Unex dry timber page draws the channel 4 above the deck, so the glass is cut 4 shorter to keep the overall height.");
     if (segments.some((s2) => Math.abs(s2.pitchDeg) > 0.5)) warn("panorama-slope", "HOLD everything on the slope. The Unex Panorama pages are for level runs.");
     if (segments.some((s2) => s2.cornerAfter)) warn("panorama-corner", "HOLD the glass, channel and rail at each corner. The lengths here stop at the measured corner. The glass line is 34 out from the back of the channel, plus any packers, so the corner pieces are longer. Corner glass is overlapped or mitred, with a 6 mm silicone joint.");
-    if (rail === "top") out.push({ severity: "info", code: "panorama-ends", message: "Each end of the top rail must be fixed to a wall or an end post (Unex guide 1.3)." });
+    if (rail !== "none" && (input.startEnd !== "wall" || input.finishEnd !== "wall")) {
+      warn("panorama-ends", `This run has a free end. Unex wants each end of the ${rail} rail fixed to a wall or an end post (guide 1.3), and there is no end post in the parts.`);
+    }
+    if (input.startEnd !== "wall" || input.finishEnd !== "wall") out.push({ severity: "info", code: "panorama-caps", message: "The channel end caps add to the finished length at a free end. Their thickness is not on the Unex pages, so allow for it if the end is tight." });
+    if (input.substrate !== "steel") out.push({ severity: "info", code: "panorama-gasket", message: "The SG120-12 gasket behind the channel (Unex pp90-92) is not in the parts list yet. Add it by hand." });
     if (input.substrate === "masonry") warn("panorama-fixing", "There is no Unex Panorama fixing for brick or block. It is counted as concrete.");
     if (input.substrate === "single_joist") warn("panorama-fixing", "Panorama needs an edge joist at least 90 thick in dry timber, or 135 in wet timber.");
     void system;
@@ -5385,6 +5393,13 @@
     evaluateScope(1);
     syncAggregates();
     evaluateScope(2);
+    if (clamps) {
+      for (const line2 of raw) {
+        const index = tags.get(line2)?.section;
+        if (index == null || line2.code !== "ABS150-13R" || /HOLD/.test(line2.description)) continue;
+        line2.clampsMm = channelClamps(bays.filter((bay) => bay.sectionIndex === index), system.parameters.glassWidthDeduct ?? 0, clamps.maxMm);
+      }
+    }
     const rakes = sections.map((_, i) => topRakeOf(sections, i));
     for (const line2 of raw) {
       const index = tags.get(line2)?.section;
@@ -6117,6 +6132,7 @@
         xMm: (bayWidth - line2.widthMm) / 2,
         widthMm: line2.widthMm,
         heightMm: line2.heightMm,
+        .../HOLD/.test(line2.description) ? { hold: true } : {},
         ...ctx.glassUpMm != null ? { upMm: Number(ctx.glassUpMm) } : {}
       };
     }
@@ -6265,14 +6281,7 @@
         glassChannel: {
           topMm: baseAbovePitchMm(input) + channelUpMm(input),
           depthMm: PANORAMA_CHANNEL_MM,
-          clampsMm: drawn.map((section) => {
-            let from = 0;
-            return section.bays.flatMap((bay) => {
-              const at = clampCentres(bay.widthMm - glassLess, limit.maxMm).map((x) => from + glassLess / 2 + x);
-              from += bay.widthMm;
-              return at;
-            });
-          }),
+          clampsMm: drawn.map((section) => channelClamps(section.bays, glassLess, limit.maxMm)),
           ...input.sideRail ? { sideRail: true } : {}
         }
       } : {},
@@ -6301,6 +6310,14 @@
       startEnd: input.startEnd,
       finishEnd: input.finishEnd
     };
+  }
+  function channelClamps(bays, glassLess, maxMm) {
+    let from = 0;
+    return bays.flatMap((bay) => {
+      const at = clampCentres(bay.widthMm - glassLess, maxMm).map((x) => Math.round((from + glassLess / 2 + x) * 10) / 10);
+      from += bay.widthMm;
+      return at;
+    });
   }
   function panoramaContext(input, sectionCount, paneCount) {
     const rail = panoramaRail(input);
@@ -6360,6 +6377,8 @@
     for (const line2 of lines) {
       if (line2.group !== "glass" || !line2.widthMm || !line2.heightMm) continue;
       const count = Math.max(1, Math.round(line2.qty));
+      const laminated = !!input.glassLaminated || /\bLAM\b/.test(line2.code);
+      const interlayer = /\bSEN\b/.test(line2.code) ? "SGP" : (input.glassInterlayer ?? "none").toUpperCase();
       for (let i = 0; i < count; i += 1) {
         const id = `P${n2}`;
         n2 += 1;
@@ -6372,15 +6391,16 @@
           qty: 1,
           glassCode: line2.code,
           thicknessMm: input.glassThicknessMm,
-          laminated: !!input.glassLaminated,
-          interlayer: (input.glassInterlayer ?? "none").toUpperCase(),
+          laminated,
+          interlayer,
           edgework: input.edgeworkByPane?.[id] ?? input.edgework ?? "flat polish",
-          standard: input.glassLaminated ? "AS/NZS 2208 Grade A laminated" : "AS/NZS 2208 toughened safety glass",
+          standard: laminated ? "AS/NZS 2208 Grade A laminated" : "AS/NZS 2208 toughened safety glass",
           holes: input.holes ?? [],
           cutouts: input.cutouts ?? [],
           shape: Math.abs(pitchDeg) > 0.05 ? "parallelogram" : "rectangle",
           pitchDeg,
-          outline
+          outline,
+          .../HOLD/.test(line2.description) ? { hold: true } : {}
         });
       }
     }

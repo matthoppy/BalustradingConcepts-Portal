@@ -915,6 +915,10 @@ function drawBay(
     const gx = a.x + w * 0.18;
     const gy = yOf(a.rise + (b.rise - a.rise) * 0.18, top - bay.glass.heightMm * 0.2);
     glass.push(line(gx, gy, gx + Math.min(w * 0.18, font * 3), gy - Math.min(w * 0.18, font * 3), "glint"));
+    if (ctx.model.glassChannel) {
+      const text = bay.glass.hold ? "Glass on HOLD" : `Glass ${Math.round(bay.glass.widthMm)} x ${Math.round(bay.glass.heightMm)}`;
+      if (textWidth(text, font * 0.8) < w * 0.95) glass.push(`<text class="dim" x="${n((a.x + b.x) / 2)}" y="${n(yOf((a.rise + b.rise) / 2, (foot + top) / 2))}" text-anchor="middle">${text}</text>`);
+    }
   }
   const rail = ctx.bottomRailH;
   for (const infill of bay.infill) {
@@ -1145,7 +1149,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const ends = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
-  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends,
+  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends,
   ]
     .filter(Boolean)
     .join(" · ");

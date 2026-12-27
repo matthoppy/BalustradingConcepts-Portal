@@ -131,7 +131,11 @@ export function panoramaWarnings(system: SystemDef, input: DesignInput, segments
   if (channelUpMm(input) > 0) warn("panorama-height", "HOLD the glass height. The Unex dry timber page draws the channel 4 above the deck, so the glass is cut 4 shorter to keep the overall height.");
   if (segments.some((s) => Math.abs(s.pitchDeg) > 0.5)) warn("panorama-slope", "HOLD everything on the slope. The Unex Panorama pages are for level runs.");
   if (segments.some((s) => s.cornerAfter)) warn("panorama-corner", "HOLD the glass, channel and rail at each corner. The lengths here stop at the measured corner. The glass line is 34 out from the back of the channel, plus any packers, so the corner pieces are longer. Corner glass is overlapped or mitred, with a 6 mm silicone joint.");
-  if (rail === "top") out.push({ severity: "info", code: "panorama-ends", message: "Each end of the top rail must be fixed to a wall or an end post (Unex guide 1.3)." });
+  if (rail !== "none" && (input.startEnd !== "wall" || input.finishEnd !== "wall")) {
+    warn("panorama-ends", `This run has a free end. Unex wants each end of the ${rail} rail fixed to a wall or an end post (guide 1.3), and there is no end post in the parts.`);
+  }
+  if (input.startEnd !== "wall" || input.finishEnd !== "wall") out.push({ severity: "info", code: "panorama-caps", message: "The channel end caps add to the finished length at a free end. Their thickness is not on the Unex pages, so allow for it if the end is tight." });
+  if (input.substrate !== "steel") out.push({ severity: "info", code: "panorama-gasket", message: "The SG120-12 gasket behind the channel (Unex pp90-92) is not in the parts list yet. Add it by hand." });
   if (input.substrate === "masonry") warn("panorama-fixing", "There is no Unex Panorama fixing for brick or block. It is counted as concrete.");
   if (input.substrate === "single_joist") warn("panorama-fixing", "Panorama needs an edge joist at least 90 thick in dry timber, or 135 in wet timber.");
   void system;

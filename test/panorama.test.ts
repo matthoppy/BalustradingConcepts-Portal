@@ -30,6 +30,16 @@ describe("Panorama to Unex NZBAL-D13.0 (Matt's photos, 27 Dec 2026)", () => {
     expect(qty(run({ substrate: "timber" }), "FCP8-165")).toBe(20);
     expect(qty(run({ substrate: "steel" }), "FB12-40")).toBe(10);
   });
+  it("tells the workshop where the clamps land on the channel", () => {
+    const at = run({}).lines.find((l) => l.code === "ABS150-13R")!.clampsMm!;
+    expect(at).toEqual([203, 551.5, 900, 1248.5, 1597, 2003, 2351.5, 2700, 3048.5, 3397]);
+    // Second way: the last clamp is as far from its end as the first.
+    expect(3600 - at[at.length - 1]!).toBe(at[0]);
+  });
+  it("marks glass that must not be ordered, and calls SentryGlas laminated", () => {
+    expect(run({}).panes.every((p) => !p.hold && p.laminated && p.interlayer === "SGP")).toBe(true);
+    expect(run({ substrate: "timber" }).panes.every((p) => p.hold)).toBe(true);
+  });
   it("reads the clamp tables and rounds the wind up", () => {
     const at = (o: Partial<DesignInput>) => clampLimit({ ...s.defaults, loadingClass: "N07", ...o } as DesignInput);
     expect(at({ heightMm: 1000, windSpeedMs: 57 }).maxMm).toBe(360);

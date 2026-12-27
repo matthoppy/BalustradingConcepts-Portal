@@ -90,7 +90,7 @@ export function designerView(opts: {
         <div class="grid">
           ${box("Height (mm)", `<input name="height" value="${input.heightMm}" inputmode="decimal" ${lock}>`, shape.overallHeight ? system.code === "panorama" ? "Overall, to the top of the rail, or the glass when there is no rail." : "Overall, to the top of the rail." : "Deck default: to the top of the post, above FFL. A stair can be measured to the top of the cap, above the pitch line.")}
           ${shape.overallHeight ? hidden("height_to", system.code === "topline" ? "post" : "cap") : box("Height is measured to", `<select name="height_to" ${lock}>${option("post", "Top of the post", (input.heightDatum ?? "post") === "post")}${option("cap", "Top of the cap", input.heightDatum === "cap")}</select>`, "The deck default is the top of the post. Choose the top of the cap when the height is to the top of the handrail.")}
-          ${box("Base above pitch line or FFL (mm)", `<input name="base_above" value="${input.baseAbovePitchMm ?? 0}" inputmode="decimal" ${lock}>`, "Vertical distance from the pitch line, or from FFL, up to the surface the posts fix to. A deck is 0. The Suntory stringer is 70.")}
+          ${box("Base above pitch line or FFL (mm)", `<input name="base_above" value="${input.baseAbovePitchMm ?? 0}" inputmode="decimal" ${lock}>`, system.code === "panorama" ? "Vertical distance from FFL up to the top of the edge the channel fixes to. A deck is 0." : "Vertical distance from the pitch line, or from FFL, up to the surface the posts fix to. A deck is 0. The Suntory stringer is 70.")}
           ${fixingField(shape, input, lock)}
           ${shape.substrates ? box("What it fixes to", `<select name="substrate" ${lock}>${choices(SUBSTRATES, input.substrate)}</select>`) : hidden("substrate", input.substrate)}
           ${shape.posts && !system.sMaxMm && !limit ? box("Posts", `<input name="posts" value="${input.posts}" inputmode="numeric" ${lock}>`, "How many posts, including the ends.") : hidden("posts", String(input.posts))}
@@ -340,7 +340,7 @@ function sectionCard(section: SectionInput, index: number | string, total: numbe
       <div class="grid">
         ${box("Measure the stair by", `<select name="s${i}_pitch_entry" class="pitch-entry" ${lock}>${PITCH_ENTRIES.map(([value, label]) => option(value, label, value === entry)).join("")}</select>`, "Pick whatever you measured on site. The rake runs from the first nosing to the last, and the balustrade is built on it.")}
         ${box("Direction", `<select name="s${i}_down" ${lock}>${option("0", "Rises", (section.pitchDeg ?? 0) >= 0 && !section.descends)}${option("1", "Descends", (section.pitchDeg ?? 0) < 0 || !!section.descends)}</select>`, "Rises climbs from the start of this piece. Descends drops, so the flat landing can sit at the top.")}
-        ${style = "" === "panorama" ? hidden(`s${i}_measure`, "centres") : measureSelect(i, section.measure, lock)}
+        ${style === "panorama" ? hidden(`s${i}_measure`, "centres") : measureSelect(i, section.measure, lock)}
       </div>
       <div class="pg grid" data-for="steps">
         ${box("Number of steps", `<input name="s${i}_steps" value="${section.pitchEntry === "steps" ? section.stepCount || "" : ""}" inputmode="numeric" ${lock}>`)}
@@ -366,7 +366,7 @@ function sectionCard(section: SectionInput, index: number | string, total: numbe
       ${hidden(`s${i}_pitch`, "0")}
       <div class="grid">
         ${box("Length (mm)", `<input name="s${i}_length" value="${section.lengthMm || ""}" inputmode="decimal" ${lock}>`, "Straight, measured along the floor.")}
-        ${style = "" === "panorama" ? hidden(`s${i}_measure`, "centres") : measureSelect(i, section.measure, lock)}
+        ${style === "panorama" ? hidden(`s${i}_measure`, "centres") : measureSelect(i, section.measure, lock)}
       </div>`;
   return `<article class="card section" data-section data-kind="${stair ? "stair" : "flat"}" data-pitch="${stair ? entry : "angle"}">
     <div class="row"><h2>Section ${typeof index === "number" ? index + 1 : ""} · ${stair ? "Stair" : "Flat"}</h2>${lock ? "" : `<button type="button" class="ghost remove-section">Remove</button>`}</div>

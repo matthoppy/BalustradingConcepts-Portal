@@ -519,6 +519,15 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   syncAggregates();
   evaluateScope(2);
 
+  if (clamps) {
+    // The workshop needs the clamp centres to place the channel's drilled holes.
+    for (const line of raw) {
+      const index = tags.get(line)?.section;
+      if (index == null || line.code !== "ABS150-13R" || /HOLD/.test(line.description)) continue;
+      line.clampsMm = channelClamps(bays.filter((bay) => bay.sectionIndex === index), system.parameters.glassWidthDeduct ?? 0, clamps.maxMm);
+    }
+  }
+
   const rakes = sections.map((_, i) => topRakeOf(sections, i));
   // A raked cap's free ends are cut square to the rail so the end cap fits.
   for (const line of raw) {
@@ -1350,6 +1359,7 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
       xMm: (bayWidth - line.widthMm) / 2,
       widthMm: line.widthMm,
       heightMm: line.heightMm,
+      ...(/HOLD/.test(line.description) ? { hold: true } : {}),
       ...(ctx.glassUpMm != null ? { upMm: Number(ctx.glassUpMm) } : {}),
     };
   }
@@ -1515,14 +1525,7 @@ function toDrawing(
       glassChannel: {
         topMm: baseAbovePitchMm(input) + channelUpMm(input),
         depthMm: PANORAMA_CHANNEL_MM,
-        clampsMm: drawn.map((section) => {
-          let from = 0;
-          return section.bays.flatMap((bay) => {
-            const at = clampCentres(bay.widthMm - glassLess, limit.maxMm).map((x) => from + glassLess / 2 + x);
-            from += bay.widthMm;
-            return at;
-          });
-        }),
+        clampsMm: drawn.map((section) => channelClamps(section.bays, glassLess, limit.maxMm)),
         ...(input.sideRail ? { sideRail: true } : {}),
       },
     } : {}),
@@ -1554,6 +1557,16 @@ function toDrawing(
 }
 
 /** Values the Panorama rules read. */
+/** Clamp centres along a channel, from its left end. */
+function channelClamps(bays: Array<{ widthMm: number }>, glassLess: number, maxMm: number): number[] {
+  let from = 0;
+  return bays.flatMap((bay) => {
+    const at = clampCentres(bay.widthMm - glassLess, maxMm).map((x) => Math.round((from + glassLess / 2 + x) * 10) / 10);
+    from += bay.widthMm;
+    return at;
+  });
+}
+
 function panoramaContext(input: DesignInput, sectionCount: number, paneCount: number): FormulaContext {
   const rail = panoramaRail(input);
   const up = channelUpMm(input);
@@ -1615,6 +1628,9 @@ function buildPanes(lines: BomLine[], input: DesignInput): GlassPane[] {
   for (const line of lines) {
     if (line.group !== "glass" || !line.widthMm || !line.heightMm) continue;
     const count = Math.max(1, Math.round(line.qty));
+    // The glass code can say it is laminated even when the form was not asked.
+    const laminated = !!input.glassLaminated || /\bLAM\b/.test(line.code);
+    const interlayer = /\bSEN\b/.test(line.code) ? "SGP" : (input.glassInterlayer ?? "none").toUpperCase();
     for (let i = 0; i < count; i += 1) {
       const id = `P${n}`;
       n += 1;
@@ -1627,15 +1643,16 @@ function buildPanes(lines: BomLine[], input: DesignInput): GlassPane[] {
         qty: 1,
         glassCode: line.code,
         thicknessMm: input.glassThicknessMm,
-        laminated: !!input.glassLaminated,
-        interlayer: (input.glassInterlayer ?? "none").toUpperCase(),
+        laminated,
+        interlayer,
         edgework: input.edgeworkByPane?.[id] ?? input.edgework ?? "flat polish",
-        standard: input.glassLaminated ? "AS/NZS 2208 Grade A laminated" : "AS/NZS 2208 toughened safety glass",
+        standard: laminated ? "AS/NZS 2208 Grade A laminated" : "AS/NZS 2208 toughened safety glass",
         holes: input.holes ?? [],
         cutouts: input.cutouts ?? [],
         shape: Math.abs(pitchDeg) > 0.05 ? "parallelogram" : "rectangle",
         pitchDeg,
         outline,
+        ...(/HOLD/.test(line.description) ? { hold: true } : {}),
       });
     }
   }

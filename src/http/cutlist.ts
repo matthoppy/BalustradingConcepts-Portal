@@ -45,6 +45,7 @@ function splitDescription(description: string): { name: string; note: string } {
 function holesText(line: BomLine): string {
   const parts: string[] = [];
   if (line.wallEndCut) parts.push("Wall bracket end");
+  if (line.clampsMm?.length) parts.push("Clamp centres from LEFT: " + line.clampsMm.join(", ") + ". Line the drilled holes up with them, or drill there");
   if (line.firstCutMm != null) parts.push("First centre " + line.firstCutMm + " from LEFT");
   if (line.firstCutEndMm != null) parts.push("Last centre " + line.firstCutEndMm + " from RIGHT");
   if (line.holeSpacingMm != null || line.balusterQty != null) {

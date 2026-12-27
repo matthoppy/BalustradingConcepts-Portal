@@ -301,6 +301,8 @@ export interface BomLine {
   holeSpacingMm?: number;
   /** Balusters in this bay. The same holes are used on the top and bottom rails. */
   balusterQty?: number;
+  /** Panorama back channel: clamp centres from the left end. */
+  clampsMm?: number[];
   /** Top-rail length still uses the wall-bracket deduction. */
   wallEndCut?: boolean;
   category: LineCategory;
@@ -325,7 +327,7 @@ export interface BayDrawing {
   pitchDeg: number;
   infill: InfillMark[];
   /** upMm: glass foot above the underside of the bottom rail, when it sits down inside the rail. */
-  glass?: { xMm: number; widthMm: number; heightMm: number; upMm?: number };
+  glass?: { xMm: number; widthMm: number; heightMm: number; upMm?: number; hold?: boolean };
   bottomRailMm?: number;
   postAtStart?: boolean;
   postAtEnd?: boolean;
@@ -452,6 +454,8 @@ export interface GlassPane {
   pitchDeg: number;
   /** Closed outline, 1:1 mm, origin at the lower plumb corner. */
   outline: Array<{ x: number; y: number }>;
+  /** The size is not settled, so it must not be ordered. */
+  hold?: boolean;
 }
 
 export interface DesignWarning {

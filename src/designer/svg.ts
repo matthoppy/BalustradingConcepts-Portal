@@ -1,3 +1,4 @@
+import { CHANNEL_REACH_MM, CHANNEL_WIDE_MM, GLASS_LINE_MM, type GlassCorner } from "./panorama";
 import { CHANNEL_CAP_MM, FIN_WIDTH_MM, CRT_WIDE_MM, FIN_BACKING_DEEP_MM, FIN_ACROSS_MM, FIN_CHANNEL_DEEP_MM, FIN_LINE_OFF_BACK_MM, type FinCorner } from "./finCorners";
 import { capSize } from "./profiles";
 import type { BayDrawing, DrawingModel, SectionDrawing, StepMeasure } from "./types";
@@ -51,10 +52,22 @@ function bareGlass(model: DrawingModel): boolean {
   return !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
 }
 
+/** The Metro S25 comes satin stainless, not in the job's powder coat. */
+const SATIN = "#a9b0b5";
+function stainlessRail(model: DrawingModel): boolean {
+  return model.capProfile === "S25";
+}
+
 const SIDE_RAIL_DRAWN_MM = 900;
+
 
 /** Panorama glass stands 98 down in the 150 deep channel. */
 const GLASS_IN_CHANNEL_MM = 98;
+
+/** At a corner the panes run out past the deck edge, so unfolded they would overlap. The view stops them at the corner; the corner close-up shows the overlap. */
+function paneDrawn(from: number, width: number, slope: number): [number, number] {
+  return [Math.max(from, from < 0 ? 10 : 0), Math.min(from + width, from + width > slope ? slope - 10 : slope)];
+}
 
 /** The Panorama channel over the foot of the glass, with the hidden glass edge and the clamp lines dashed. */
 function glassChannelBand(ctx: Ctx, section: SectionDrawing, clampsMm: number[], x0: number, x1: number, y0: number, y1: number): string {
@@ -65,8 +78,9 @@ function glassChannelBand(ctx: Ctx, section: SectionDrawing, clampsMm: number[],
   let along = 0;
   for (const bay of section.bays) {
     if (bay.glass) {
-      const a = pointAlong(x0, y0, x1, y1, slope, along + bay.glass.xMm);
-      const b = pointAlong(x0, y0, x1, y1, slope, along + bay.glass.xMm + bay.glass.widthMm);
+      const [from, to] = paneDrawn(along + bay.glass.xMm, bay.glass.widthMm, slope);
+      const a = pointAlong(x0, y0, x1, y1, slope, from);
+      const b = pointAlong(x0, y0, x1, y1, slope, to);
       const foot = topMm - GLASS_IN_CHANNEL_MM;
       out.push(`<polyline class="in-channel" points="${n(a.x)},${n(yOf(a.rise, topMm))} ${n(a.x)},${n(yOf(a.rise, foot))} ${n(b.x)},${n(yOf(b.rise, foot))} ${n(b.x)},${n(yOf(b.rise, topMm))}" />`);
     }
@@ -303,7 +317,7 @@ export function renderElevation(model: DrawingModel): string {
       ? { "data-edit": "height_p1", "data-value": String(p1), "data-offset": String(Math.round((firstLift - base) * 10) / 10) }
       : { "data-edit": "height", "data-value": String(model.heightMm) };
     dims.push(chip(ctx, dimX - font * 0.9, midY, heightLabel, heightAttrs, "middle", -90));
-    dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * (base > 0 || firstLift > 0.5 ? 0.35 : 1.15))}" text-anchor="end">${base > 0 && firstLift <= 0.5 ? "Pitch line" : "FFL"}</text>`);
+    dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * (model.glassChannel || base > 0 || firstLift > 0.5 ? 0.35 : 1.15))}" text-anchor="end">${!model.glassChannel && base > 0 && firstLift <= 0.5 ? "Pitch line" : "FFL"}</text>`);
     if (firstLift > 0.5 && base > 0) dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yOf(firstRise, 0) + font * 0.35)}" text-anchor="end">Pitch line</text>`);
   }
 
@@ -326,6 +340,7 @@ export function renderElevation(model: DrawingModel): string {
     .clamp { stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1.5, font / 14))}; stroke-dasharray: ${n(font * 0.3)} ${n(font * 0.18)}; }
     .fin-channel { fill: ${mixWhite(coat, 0.45)}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; }
     .cap, .rail-bottom, .post-body, .infill, .plate { fill: ${coat}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; stroke-linejoin: round; }
+    ${stainlessRail(model) ? `.cap { fill: ${SATIN}; stroke: #6d747a; }` : ""}
     .glass { fill: url(#${id}-glassfill); stroke: #6f97a8; stroke-width: ${n(Math.max(1, font / 30))}; }
     .glint { stroke: #ffffff; stroke-opacity: .65; stroke-width: ${n(Math.max(2, font / 10))}; }
     .structure { fill: #e6ddd0; stroke: #a69a88; stroke-width: ${n(Math.max(1, font / 24))}; stroke-linejoin: round; }
@@ -525,7 +540,103 @@ function structure(ctx: Ctx, pitched: boolean, origin: number): string {
  */
 export function renderFinCorners(model: DrawingModel): string {
   if (model.bare) return "";
-  return model.sections.map((section, i) => (section.finCorner?.settled ? finCornerDetail(model, section.finCorner, i) : "")).join("");
+  return model.sections.map((section, i) => {
+    const glass = model.glassChannel?.corners?.[i];
+    if (glass) return glassCornerDetail(model, glass, i);
+    return section.finCorner?.settled ? finCornerDetail(model, section.finCorner, i) : "";
+  }).join("");
+}
+
+/** Panorama corner from above: which pane runs past, the clear gap, and how far each pane goes past the measured deck corner. */
+function glassCornerDetail(model: DrawingModel, corner: GlassCorner, index: number): string {
+  const S = 2;
+  const LEG = 170;
+  const font = 20;
+  const { lineMm, glassMm, gapMm, beforeMm, afterMm } = corner;
+  const packing = lineMm - GLASS_LINE_MM;
+  // The deck corner is the origin. Section one runs left from it, section two runs down.
+  const legs = [
+    { p: (along: number, out: number) => ({ x: -along * S, y: -out * S }), past: beforeMm },
+    { p: (along: number, out: number) => ({ x: out * S, y: along * S }), past: afterMm },
+  ];
+  const rect = (l: (typeof legs)[number], a: number, b: number, o0: number, o1: number, cls: string) =>
+    `<polygon class="${cls}" points="${[l.p(a, o0), l.p(b, o0), l.p(b, o1), l.p(a, o1)].map((q) => `${n(q.x)},${n(q.y)}`).join(" ")}" />`;
+  const text = (x: number, y: number, s: string, cls = "t", anchor = "middle") => `<text class="${cls}" x="${n(x)}" y="${n(y + font * 0.35)}" text-anchor="${anchor}">${xml(s)}</text>`;
+  const seg = (x1: number, y1: number, x2: number, y2: number, cls = "dim") => `<line class="${cls}" x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" />`;
+  const out: string[] = [];
+  out.push(`<polygon class="deck" points="${n(-LEG * S)},0 0,0 0,${n(LEG * S)} ${n(-LEG * S)},${n(LEG * S)}" />`);
+  // Back channel and front cover are mitred at 45, long point on the outside.
+  const backOut = packing + CHANNEL_REACH_MM["ABS150-13R"]!;
+  const coverOut = packing + CHANNEL_WIDE_MM;
+  for (const l of legs) out.push(`<polygon class="channel" points="${[l.p(-packing, packing), l.p(LEG, packing), l.p(LEG, coverOut), l.p(-coverOut, coverOut)].map((q) => `${n(q.x)},${n(q.y)}`).join(" ")}" />`);
+  for (const l of legs) {
+    const from = l.p(-backOut, backOut);
+    const to = l.p(LEG, backOut);
+    out.push(seg(from.x, from.y, to.x, to.y, "inside"));
+  }
+  for (const l of legs) out.push(rect(l, -l.past, LEG, lineMm - glassMm / 2, lineMm + glassMm / 2, "pane"));
+  const outer = (lineMm + glassMm / 2) * S;
+  const inner = (lineMm - glassMm / 2) * S;
+  // The clear gap, on the butting pane's line.
+  const label = (mm: number) => String(Math.round(mm * 10) / 10);
+  const first = corner.through === "this";
+  if (first) {
+    const x = inner - 10;
+    out.push(seg(x, -inner, x, -inner + gapMm * S, "gap"), seg(x, -inner + (gapMm * S) / 2, outer + 60, -inner + (gapMm * S) / 2, "lead"));
+  } else {
+    const y = -inner + 10;
+    out.push(seg(inner, y, inner - gapMm * S, y, "gap"), seg(inner - (gapMm * S) / 2, y, inner - (gapMm * S) / 2, -outer - 26, "lead"), seg(inner - (gapMm * S) / 2, -outer - 26, outer + 60, -outer - 26, "lead"));
+  }
+  out.push(text(outer + 66, first ? -inner + (gapMm * S) / 2 : -outer - 26, `${label(gapMm)} clear gap`, "t big", "start"));
+  // How far each pane goes past the measured deck corner.
+  const row = -(packing + CHANNEL_WIDE_MM) * S - 30;
+  const endX = beforeMm * S;
+  out.push(seg(0, 0, 0, row - 6, "lead"), seg(endX, -outer, endX, row - 6, "lead"), seg(Math.min(0, endX), row, Math.max(0, endX), row), seg(0, row - 6, 0, row + 6), seg(endX, row - 6, endX, row + 6));
+  out.push(text(Math.min(0, endX) - 10, row, `${label(Math.abs(beforeMm))} ${beforeMm < 0 ? "short of" : "past"} the deck corner`, "t big", "end"));
+  const col = (packing + CHANNEL_WIDE_MM) * S + 34;
+  const endY = -afterMm * S;
+  out.push(seg(0, 0, col + 6, 0, "lead"), seg(outer, endY, col + 6, endY, "lead"), seg(col, Math.min(0, endY), col, Math.max(0, endY)), seg(col - 6, 0, col + 6, 0), seg(col - 6, endY, col + 6, endY));
+  out.push(text(col + 14, Math.max(0, endY) + 22, `${label(Math.abs(afterMm))} ${afterMm < 0 ? "short of" : "past"}`, "t big", "start"), text(col + 14, Math.max(0, endY) + 48, "the deck corner", "t big", "start"));
+  out.push(`<circle class="dot" cx="0" cy="0" r="5" />`, text(-14, 26, "Measured deck corner", "t", "end"));
+  // Deck edge to the glass centreline.
+  const at = LEG * S - 50;
+  out.push(seg(0, at, lineMm * S, at), seg(0, at - 6, 0, at + 6), seg(lineMm * S, at - 6, lineMm * S, at + 6), text(-10, at, `${label(lineMm)} to glass centre${packing > 0 ? `, ${label(packing)} packing` : ""}`, "t", "end"));
+  out.push(text(-LEG * S + 14, -(packing + CHANNEL_WIDE_MM) * S + 24, `Section ${index + 1}`, "t", "start"), text(col + 14, LEG * S - 20, `Section ${index + 2}`, "t name", "start"));
+  const minX = -LEG * S - 20;
+  const maxX = col + 190;
+  const minY = row - 70;
+  const foot = LEG * S;
+  const long = first ? index + 1 : index + 2;
+  const words = `Section ${long} glass runs past, section ${first ? index + 2 : index + 1} stops short`;
+  const wide = textWidth(words, font) + 28;
+  const mid = (minX + maxX) / 2;
+  out.push(text(mid, foot + 34, `Channel mitred 45°. Long points past the deck corner: back ${label(backOut)}, cover ${label(coverOut)}`, "t"));
+  out.push(`<g class="chip edit" data-edit="corner_through" data-section="${index}" data-value="${corner.through}"><rect x="${n(mid - wide / 2)}" y="${n(foot + 60)}" width="${n(wide)}" height="30" rx="15" />${text(mid, foot + 75, words, "chiptext")}</g>`);
+  drawingCount += 1;
+  const id = `glasscorner${drawingCount}`;
+  const h = foot + 106 - minY;
+  return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan fin-corner" viewBox="${n(minX)} ${n(minY)} ${n(maxX - minX)} ${n(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Glass corner close-up, section ${index + 1} to ${index + 2}">
+  <style>${scoped(id, `
+    .deck { fill: #eee3d0; stroke: #a08a6c; stroke-width: 1.5; }
+    .channel { fill: ${mixWhite(model.colourHex ?? "#2f3a42", 0.7)}; stroke: #222; stroke-width: 1.2; }
+    .inside { stroke: #555; stroke-width: 1; stroke-dasharray: 6 4; }
+    .pane { fill: #a9d3e2; stroke: #1f5a70; stroke-width: 1.6; }
+    .gap { stroke: #c2410c; stroke-width: 3; }
+    .dim { stroke: #333; stroke-width: 1.2; }
+    .lead { stroke: #777; stroke-width: 0.8; }
+    .dot { fill: #222; }
+    .t { fill: #222; font: 500 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .t.big { font-weight: 700; }
+    .t.name { fill: #4b535b; }
+    .label { fill: #6b6357; font: italic ${font}px system-ui, sans-serif; }
+    .chip rect { fill: #e8f1fd; stroke: #2f6fd6; stroke-width: 1; }
+    .chiptext { fill: #1452b8; font: 600 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .edit { cursor: pointer; }`)}
+  </style>
+  <rect x="${n(minX)}" y="${n(minY)}" width="${n(maxX - minX)}" height="${n(h)}" fill="#fbfaf7" />
+  ${out.join("\n  ")}
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 24)}">Glass corner ${index + 1} from above, in mm.</text>
+</svg>`;
 }
 
 function finCornerDetail(model: DrawingModel, corner: FinCorner, index: number): string {
@@ -904,8 +1015,10 @@ function drawBay(
   const railUp = base + (section.underspaceMm ?? underGap);
   const at = (distance: number) => pointAlong(x0, y0, x1, y1, slope, distance);
   if (bay.glass) {
-    const a = at(along + bay.glass.xMm);
-    const b = at(along + bay.glass.xMm + bay.glass.widthMm);
+    const left = along + bay.glass.xMm;
+    const [from, to] = ctx.model.glassChannel ? paneDrawn(left, bay.glass.widthMm, slope) : [left, left + bay.glass.widthMm];
+    const a = at(from);
+    const b = at(to);
     const foot = railUp + (bay.glass.upMm ?? 0);
     const top = foot + bay.glass.heightMm;
     glass.push(
@@ -1094,7 +1207,7 @@ function bayDims(ctx: Ctx, dims: string[], section: SectionDrawing, sectionIndex
     const mid = (a.x + b.x) / 2;
     const value = Math.round(bay.widthMm * 100) / 100;
     dims.push(
-      `${line(a.x, y, b.x, y, "dimline")}${tick(a.x, y, font, false)}${tick(b.x, y, font, false)}${chip(ctx, mid, y, String(Math.round(value)), {
+      `${line(a.x, y, b.x, y, "dimline")}${tick(a.x, y, font, false)}${tick(b.x, y, font, false)}${chip(ctx, mid, y, ctx.model.glassChannel ? `Panel ${Math.round(value)}` : String(Math.round(value)), {
         "data-edit": "bay",
         "data-section": String(sectionIndex),
         "data-bay": String(bayIndex),
@@ -1114,12 +1227,12 @@ function clampSpacings(model: DrawingModel): string {
     const at = model.glassChannel?.clampsMm[index] ?? [];
     let from = 0;
     for (const bay of section.bays) {
-      const mine = at.filter((x) => x > from && x < from + bay.widthMm);
-      if (mine.length > 1) found.add(Math.round((mine[1]! - mine[0]!) * 10) / 10);
+      const pane = bay.glass;
+      const mine = pane ? at.filter((x) => x > from + pane.xMm && x < from + pane.xMm + pane.widthMm) : [];
+      if (mine.length > 1) found.add(Math.round(mine[1]! - mine[0]!));
       from += bay.widthMm;
     }
   });
-  if (model.sections.some((section) => section.cornerAfter)) return " · corner panes and their clamps on HOLD";
   return found.size ? ` · 200 in from each pane end, then ${[...found].join(" or ")} centres` : "";
 }
 
@@ -1150,7 +1263,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const ends = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
-  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends,
+  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate), plate, ends,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1176,7 +1289,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   if (model.glassChannel) {
     const clamps = model.glassChannel.clampsMm.reduce((sum, at) => sum + at.length, 0);
     const centres = clampSpacings(model);
-    chips.push(`<text class="note" x="${n(x)}" y="${n(chipY + font * 0.25)}">${xml(`Glass goes ${GLASS_IN_CHANNEL_MM} into the ${model.glassChannel.depthMm} channel · ${clamps} clamps, shown dashed${centres}`)}</text>`);
+    chips.push(`<text class="note" x="${n(x)}" y="${n(chipY + font * 0.25)}">${xml(`Glass ${GLASS_IN_CHANNEL_MM} into the ${model.glassChannel.depthMm} channel · ${model.glassChannel.gapMm} clear between panes · ${clamps} clamps, shown dashed${centres}`)}</text>`);
   }
   if (model.midRailDownMm) {
     const raked = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);
@@ -1189,7 +1302,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   <text class="title" x="${n(x + sw + font * 0.6)}" y="${n(y)}">${xml(title || "Balustrade")}</text>
   <text class="note" x="${n(x + sw + font * 0.6)}" y="${n(y + font * 0.95)}">${xml(parts)}</text>
   ${chips.join("\n  ")}
-  <text class="note" x="${n(x)}" y="${n(y + font * 4.6)}">${xml(model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5) ? "The rake is one straight line, first nosing to last. " : "")}Blue figures change the run. Colour on screen is a guide only.</text>`;
+  <text class="note" x="${n(x)}" y="${n(y + font * 4.6)}">${xml(model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5) ? "The rake is one straight line, first nosing to last. " : model.glassChannel?.corners?.some(Boolean) ? "Corner opened out flat, see the close-up. " : "")}Blue figures change the run. Colour on screen is a guide only.</text>`;
 }
 
 function finishLabel(group: string | undefined): string {
@@ -1449,15 +1562,19 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
       if (channel && bay.glass) {
         // The channel fixes to the fascia. Glass stands 34 out from the back of it, and shows above it.
         const pane = (d: number) => off(edgeAt(along + d), nx, ny, -34);
-        const c0 = off(edgeAt(along), nx, ny, -37.5);
-        const c1 = off(edgeAt(along + bay.widthMm), nx, ny, -37.5);
+        // Carry the channel round a corner so the two pieces close up.
+        const which = model.sections.indexOf(section);
+        const over0 = along === 0 && model.sections[which - 1]?.cornerAfter ? CHANNEL_WIDE_MM : 0;
+        const over1 = bay === section.bays[section.bays.length - 1] && section.cornerAfter && model.sections[which + 1] ? CHANNEL_WIDE_MM : 0;
+        const c0 = off(edgeAt(along - over0), nx, ny, -CHANNEL_WIDE_MM / 2);
+        const c1 = off(edgeAt(along + bay.widthMm + over1), nx, ny, -CHANNEL_WIDE_MM / 2);
         const foot = channel.topMm;
         const head = bareGlass(model) ? capTop : capTop - capH;
         const q0 = pane(bay.glass.xMm);
         const q1 = pane(bay.glass.xMm + bay.glass.widthMm);
         poly([up(q0, foot), up(q1, foot), up(q1, head), up(q0, head)], "glass3d", 1e6);
         if (channel.sideRail) box(off(q0, nx, ny, 30), off(q1, nx, ny, 30), 45, SIDE_RAIL_DRAWN_MM, SIDE_RAIL_DRAWN_MM + 45, "metal3d", 9e5);
-        box(c0, c1, 75, foot - channel.depthMm, foot, "channel3d", facing ? -300 : -1.6e9);
+        box(c0, c1, CHANNEL_WIDE_MM, foot - channel.depthMm, foot, "channel3d", facing ? -300 : -1.6e9);
       } else if (bay.glass) {
         poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
       }
@@ -1638,6 +1755,7 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     .metal3d.face-side.slice { stroke: ${coat}; stroke-opacity: 1; }
     .metal3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; stroke-opacity: 1; }
     .cap3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; }
+    ${stainlessRail(model) ? `.cap3d, .cap3d.slice { fill: ${SATIN}; stroke: ${SATIN}; } .cap3d.face-top, .cap3d.face-top.slice { fill: ${mixWhite(SATIN, 0.45)}; stroke: ${mixWhite(SATIN, 0.45)}; }` : ""}
     .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
   </style>

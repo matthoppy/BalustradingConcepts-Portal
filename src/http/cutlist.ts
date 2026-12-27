@@ -45,7 +45,7 @@ function splitDescription(description: string): { name: string; note: string } {
 function holesText(line: BomLine): string {
   const parts: string[] = [];
   if (line.wallEndCut) parts.push("Wall bracket end");
-  if (line.clampsMm?.length) parts.push("Clamp centres from LEFT: " + line.clampsMm.join(", ") + ". 60 below the top of the channel. Line the drilled holes up with them, or drill there");
+  if (line.clampsMm?.length) parts.push(`Clamp centres from the LEFT${line.endAngleDeg && /mitred in plan/.test(line.description) ? " long point" : ""}: ` + line.clampsMm.join(", ") + ". 60 below the top of the channel. Line the drilled holes up with them, or drill there");
   if (line.cutNote) parts.push(line.cutNote);
   if (line.firstCutMm != null) parts.push("First centre " + line.firstCutMm + " from LEFT");
   if (line.firstCutEndMm != null) parts.push("Last centre " + line.firstCutEndMm + " from RIGHT");
@@ -200,6 +200,8 @@ function shapeFor(code: string, name: string): Shape | null {
   const key = code.trim().toUpperCase().replace(/\s+(P|PU)$/, "").replace(/^DIAP$/, "DIA").trim();
   const cap = CAP_SIZES[key];
   if (cap?.shape === "round") return { w: cap.widthMm, h: cap.heightMm, d: "", extra: `<circle cx="${cap.widthMm/2}" cy="${cap.heightMm/2}" r="${cap.widthMm/2-1.5}" fill="none" stroke-width="3"/>` };
+  // Slot size off other sellers of the same 25 x 21 rail, for the picture only.
+  if (key === "S25") return { w: 25, h: 21, d: "M0,0 H25 V21 H19.5 V7 H5.5 V21 H0 Z" };
   if (cap && key !== "ARN") return capShape(cap.widthMm, cap.heightMm, cap.shape !== "rect");
   const inner = INNER_RAIL_SIZES[key];
   if (inner) {
@@ -295,6 +297,11 @@ function endDetail(row: CutRow): string {
   return `<svg viewBox="0 0 300 22" style="display:block;width:100%;max-width:320px" role="img" aria-label="Schematic punch layout, end holes highlighted"><rect x="5" y="3" width="290" height="16" fill="#f2f6f6" stroke="#5d747d"/>${holes}</svg>`;
 }
 
+/** A length that is not settled yet. */
+function held(row: CutRow): boolean {
+  return /HOLD, DON'T CUT/.test(row.note);
+}
+
 export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference: string, finish: string, kerf: number): string {
   if (!groups.length) return "<p>No aluminium cuts on this revision.</p>";
   return groups.map((group,index) => {
@@ -305,7 +312,7 @@ export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference:
     const offcuts = (plan?.plan.bars.length ?? 0) - newBars;
     const missing = new Set(plan?.plan.unplaced.map(p => p.label));
     const rows = group.rows.map(r => `<tr>
-      <td><b>${r.mark}</b></td><td class="mm">${r.lengthMm}</td><td class="qty">${r.qty}</td>
+      <td><b>${r.mark}</b></td><td class="mm">${held(r) ? `<b class="held">HOLD</b>${r.lengthMm}` : r.lengthMm}</td><td class="qty">${r.qty}</td>
       <td>${angleWord(r.leftDeg)}</td><td>${angleWord(r.rightDeg)}</td>
       <td class="detail">${missing.has(r.mark) ? "<b>HOLD · Check stock length</b><br>" : ""}${endDetail(r)}${esc(r.holes)}${r.holes && r.note ? "<br>" : ""}${esc(r.note) || (r.holes || r.runs ? "" : "—")}${r.runs ? `${r.holes || r.note ? "<br>" : ""}<b>${[...r.runs].map(([run, qty]) => `Run ${run}${r.runs!.size > 1 ? ` × ${qty}` : ""}`).join(" · ")}</b>` : ""}</td>
       <td><span class="tick"></span></td></tr>`).join("");
@@ -313,13 +320,13 @@ export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference:
       <div class="profile-id">${sectionSvg(group.code,group.name)}
         <div><div class="sheet-ref">${esc(reference)} · Profile ${index+1} of ${groups.length}</div>
         <h2>${esc(group.code)} <span>${esc(group.name)}</span></h2>
-        <div>${esc(finish)} · ${pieces} pcs · ${trim ? "Allow for trim · check stock manually" : `${newBars} new bar${newBars===1?"":"s"} · ${offcuts} offcut${offcuts===1?"":"s"}`} · Kerf ${kerf} mm</div>
-        ${plan?.assumed ? "<b>Check stock · 6000 mm assumed</b>" : ""}
+        <div>${esc(group.code === "S25" ? "Satin stainless, not coated" : finish)} · ${pieces} pcs · ${trim ? "Allow for trim · check stock manually" : `${newBars} new bar${newBars===1?"":"s"} · ${offcuts} offcut${offcuts===1?"":"s"}`} · Kerf ${kerf} mm</div>
+        ${plan?.assumed ? `<b>Check stock · ${plan.stock} mm assumed</b>` : ""}
         ${missing.size ? "<b>HOLD · Some cuts do not fit stock</b>" : ""}</div>
       </div></th></tr><tr><th>Mark</th><th>Length mm</th><th>Qty</th><th>Left</th><th>Right</th><th>Holes &amp; notes · mm</th><th>Done</th></tr></thead>
       <tbody>${rows}</tbody></table>
       ${trim ? `<p><b>Manual layout</b> · Allow for each end cut. On punched stock, locate the first hole and check both end offsets for every piece.</p>` : plan?.plan.bars.length ? `<table class="stock-plan"><thead><tr><th>${esc(group.code)} · Bar plan &nbsp; / &nbsp; ${esc(reference)} · ${esc(finish)}</th></tr></thead>
-      <tbody>${barsHtml(plan.plan.bars)}</tbody></table>` : ""}</section>`;
+      <tbody>${group.rows.some(held) ? '<tr><td><b class="held">HOLD</b> Some of these lengths are not settled. Use the plan for buying only.</td></tr>' : ""}${barsHtml(plan.plan.bars)}</tbody></table>` : ""}</section>`;
   }).join("");
 }
 
@@ -327,6 +334,8 @@ export const CUTLIST_CSS = `
 .sheet {color:#132635; font:14px/1.32 Arial,sans-serif;font-variant-numeric:tabular-nums}
 .sheet-head {border-top:5px solid #183c55; border-bottom:2px solid #183c55;padding:12px 0;margin-bottom:14px}
 .sheet-head h1 {font-size:25px;margin:4px 0}
+.sheet .held {display:inline-block;background:#b42318;color:#fff;font-size:12px;letter-spacing:.06em;padding:1px 6px;margin-right:6px}
+.sheet .mm .held {display:table;margin:0 0 3px}
 .sheet-ref,.sheet-head small {font-size:12px;letter-spacing:.06em;font-weight:bold;color:#37546b;text-transform:uppercase}
 .cut-profile,.setup {margin:0 0 22px;break-inside:avoid;border:1px solid #8397a4;background:white}
 .profile-id {display:flex;align-items:center;gap:15px;text-transform:none;font-size:13px;font-weight:normal;letter-spacing:0;color:#142734}

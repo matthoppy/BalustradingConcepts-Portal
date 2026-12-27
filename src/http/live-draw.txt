@@ -2683,13 +2683,13 @@
     postless: false,
     usesGlass: true,
     summary: "Glass with a gap under the top rail. The top rail has an infill; the glass does not run up into it.",
-    decisionNotes: "Glass goes into the post recess both sides (Unex glazing cover past the post face: APS 7.5, APE/APR2/APQ2 10.5, less 2 mm clearance), no bottom rail, gap under the top rail (Matt, 12 Dec). Glass height per Unex VD.40.06T from the post top: H \u2212 underspace (88) \u2212 top space (90, Matt; Unex 99) \u2212 2 mm clearance = 820 at 1000, replacing V6 H \u2212 196. An AIR infill is generated for the top rail because that is the Spectra detail; V6 did not count a horizontal AIR piece. DRH length reuses the glazing-rail end formula \u2014 confirm for Spectra. Parts per Unex AS.40.06T: AIR infill and AIA insert in the post recess (above and below the glass), AKS2 bracket, SRG70/SRG40 + SWE wedge, FS4-4 rivets, FV10-19 screws. Setting blocks come from the Chapter 5 table (not yet sent).",
+    decisionNotes: "Glass goes into the post recess both sides (Unex glazing cover past the post face: APS 7.5, APE/APR2/APQ2 10.5, less 2 mm clearance), no bottom rail, gap under the top rail (Matt, 12 Dec). Glass height per Unex VD.40.06T from the post top: H \u2212 underspace (88) \u2212 top space (90, Matt; Unex 99) \u2212 2 mm clearance = 820 at 1000, replacing V6 H \u2212 196. An AIR infill is generated for the top rail because that is the Spectra detail; V6 did not count a horizontal AIR piece. DRH joins over the middle of each post, as Windsor. Parts per Unex AS.40.06T: AIR infill and AIA insert in the post recess (above and below the glass), AKS2 bracket, SRG70/SRG40 + SWE wedge, FS4-4 rivets, FV10-19 screws. Setting blocks come from the Chapter 5 table (not yet sent).",
     sharedBlocks: ["posted-cap-40", "base-plate-matrix"],
     defaults: { heightMm: 1030, gapMm: 0, fixing: "top", posts: 3, wallEnds: 0, plaMm: 0, capProfile: "VRE", postProfile: "APS", glassCode: "08CLTGH", glassThicknessMm: 8, substrate: "concrete", finishGroup: "PC1" },
-    parameters: { ...POST_PARAMS, innerDeduct: 42, innerEndAdd: 18, underspace: 88, topSpace: 90, glassClearance: 2, glazingCover: 10.5, glazingCoverAps: 7.5 },
+    parameters: { ...POST_PARAMS, innerDeduct: 3, innerEndShort: 10, underspace: 88, topSpace: 90, glassClearance: 2, glazingCover: 10.5, glazingCoverAps: 7.5 },
     rules: [
       { id: "spectra-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
-      { id: "spectra-drh", scope: "bay", group: "cut", code: "DRH", description: "Inner top rail", qty: "1", length: "isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", notes: "Length formula copied from the Avon/Siena glazing rail. Confirm." },
+      { id: "spectra-drh", scope: "bay", group: "cut", code: "DRH", description: "Inner top rail", qty: "1", length: "bay - innerDeduct - (isFirst ? capEndStart + innerEndShort : 0) - (isLast ? capEndFinish + innerEndShort : 0)", unit: "mm", role: "topInner", notes: "Unex AS.40.06T and p173: the pieces join over the middle of the post, 2 screws in each. Stops 11.5 short of each end of the top rail, as Windsor." },
       { id: "spectra-air", scope: "bay", group: "cut", code: "AIR", description: "Infill in the post recess above the glass", qty: "2", length: "topSpace - 1", unit: "mm", notes: "Unex VD.40.06T: insert length top ILT = T - 1 (Unex 98 at T 99; 89 at our 90). Some corner posts 3 less (VAPU)." },
       { id: "spectra-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, gap under the top rail", qty: "1", width: 'bay - postAlong + 2 * (postProfile == "APS" ? glazingCoverAps : glazingCover) - glassClearance', height: "H - underspace - topSpace - glassClearance", unit: "pane", draw: "glass", notes: "Unex VD.40.06T: H is the post top above FFL; glass stops topSpace under the post top (Unex 99; Matt 12 Dec: use 90 for margin) and stands on the AIA at the underspace (88), less 2 mm glassClearance so it drops in (Matt, 12 Dec). 820 at 1000." },
       { id: "spectra-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
@@ -4040,6 +4040,8 @@
     return end === "start" ? (input.startEnd ?? "post") === "post" && !!input.startStairHere : (input.finishEnd ?? "post") === "post" && !!input.finishStairHere;
   }
   var END_CAP_MM = 4;
+  var LOWER_RAIL_CAP_MM = 3;
+  var LOWER_RAIL_PLATE_MM = 6;
   function capFlush(input, end) {
     return end === "start" ? (input.startEnd ?? "post") === "post" && !!input.startCapFlush : (input.finishEnd ?? "post") === "post" && !!input.finishCapFlush;
   }
@@ -5828,9 +5830,9 @@
           raw.push({
             ...plain,
             code: bottom ? "VRL3" : line2.code,
-            lengthMm: piece.openingMm - piece.capClearMm,
-            description: withNote(bottom ? "Rail Lower, piece to the wall" : line2.description, `HOLD, DON'T CUT: ${piece.openingMm - piece.capClearMm} is post face to the finished end, take the mount and end cap off it`),
-            ...bottom ? { cutNote: `Baluster centres ${piece.centresMm.join(", ")} from the post face` } : {}
+            lengthMm: piece.openingMm - piece.capClearMm - LOWER_RAIL_CAP_MM - LOWER_RAIL_PLATE_MM,
+            description: bottom ? "Rail Lower, piece to the wall" : withNote(line2.description, "piece to the wall"),
+            ...bottom ? { cutNote: `Baluster centres ${piece.centresMm.map((x) => Math.round((x - LOWER_RAIL_PLATE_MM) * 10) / 10).join(", ")} from the POST end of this rail` } : {}
           });
         } else if (line2.role === "infill") {
           raw.push({ ...plain, qty: count });
@@ -5843,7 +5845,8 @@
         }
       }
       raw.push({ group: "hardware", code: "AWL", description: `Bottom rail wall plate, fixed to the ${end} post for the piece to the wall`, qty: 1, unit: "each", category: "hardware" });
-      raw.push({ group: "note", code: "NOTE", description: `End cap for the bottom rail at the ${end} wall. Unex lists none for VRL3, so add the one you use.`, qty: 1, unit: "each", category: "hardware" });
+      raw.push({ group: "hardware", code: "VAL3", description: `Bottom rail end cap, at the ${end} wall`, qty: 1, unit: "each", category: "hardware" });
+      raw.push({ group: "hardware", code: "FV8-19", description: "8G x 19 CSK, bottom rail to its wall plate (4) and end cap (2)", qty: 6, unit: "each", category: "hardware" });
     }
     syncAggregates();
     evaluateScope(2);
@@ -5989,9 +5992,9 @@
       const flat = Math.abs((end === "start" ? sections[0] : sections[sections.length - 1]).pitchDeg) <= 0.5;
       const count = piece?.centresMm.length ?? 0;
       warnings.push(piece && flat ? {
-        severity: "warning",
+        severity: "info",
         code: "wall-piece",
-        message: `The ${end} post is ${opening} mm off the wall, so a little piece goes in there: ${count} baluster${count === 1 ? "" : "s"}, ${piece.gapMm} mm gaps, bottom rail on an AWL wall mount fixed to the post, with an end cap ${piece.capClearMm} mm off the wall. Nothing fixes to the wall. The bottom rail is on HOLD until the mount and end cap thicknesses are known.`
+        message: `The ${end} post is ${opening} mm off the wall, so a little piece goes in there: ${count} baluster${count === 1 ? "" : "s"}, ${piece.gapMm} mm gaps, bottom rail on an AWL wall mount fixed to the post, with a VAL3 end cap ${piece.capClearMm} mm off the wall. Nothing fixes to the wall. Cut length allows ${LOWER_RAIL_PLATE_MM} for the mount and ${LOWER_RAIL_CAP_MM} for the end cap.`
       } : { severity: "warning", code: "wall-gap", message: `The ${end} post is ${opening} mm off the wall. That opening is over 100 mm and nothing is worked out to fill it here.` });
     }
     const freeEnd = (kind) => {

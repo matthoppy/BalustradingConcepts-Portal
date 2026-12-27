@@ -90,6 +90,10 @@ export function stairHere(input: Pick<DesignInput, "startEnd" | "finishEnd" | "s
 
 /** The top rail end cap plate (Unex A12.0: 4 thick on the cast caps). */
 export const END_CAP_MM = 4;
+/** The lower rail blank screwed on an open end: VAL2 on VRL2 is a 3 mm plate (Unex NZBAL-A12.0). VAL3 on VRL3 is taken as the same. */
+export const LOWER_RAIL_CAP_MM = 3;
+/** AWL, the flat wallplate for the lower rail (Unex NZBAL-A12.0 p33). */
+export const LOWER_RAIL_PLATE_MM = 6;
 
 /** The top cap finishes flush with the outside face of this end post. */
 export function capFlush(input: Pick<DesignInput, "startEnd" | "finishEnd" | "startCapFlush" | "finishCapFlush">, end: "start" | "finish"): boolean {

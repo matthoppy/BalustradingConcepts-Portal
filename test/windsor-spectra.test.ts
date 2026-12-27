@@ -127,6 +127,24 @@ describe("Windsor heights to Unex VD.05 (NZBAL-A12.0)", () => {
   });
 });
 
+describe("Spectra inner top rail", () => {
+  it("joins over the post centres and adds up to the top rail", () => {
+    const s = getSystem("spectra")!;
+    // The live systems row still holds the old seeded 42, which must not come back.
+    const stored = mergeStoredSystem({ ...s, parameters: { ...SEEDED_PARAMETERS.spectra!.parameters } }, s);
+    const rails = (sectionMm: number, posts: number, more = {}) => {
+      const d = design(stored, { ...s.defaults, posts, sections: [{ lengthMm: sectionMm, ...more }] } as never);
+      return { drh: d.lines.filter((l) => l.code === "DRH").map((l) => [l.lengthMm!, l.qty]), cap: d.lines.find((l) => l.role === "cap")!.lengthMm! };
+    };
+    const three = rails(3600, 4);
+    expect(three).toEqual({ drh: [[1237, 2], [1197, 1]], cap: 3700 });
+    // Pieces, a 3 gap at each joint and 11.5 short at each end.
+    expect(three.drh.reduce((n, [mm, qty]) => n + mm! * qty!, 0) + 2 * 3 + 2 * 11.5).toBe(three.cap);
+    const slope = rails(2400, 3, { pitchDeg: 30 });
+    expect(slope.drh.reduce((n, [mm, qty]) => n + mm! * qty!, 0) + 3 + 2 * 11.5).toBe(slope.cap);
+  });
+});
+
 describe("Spectra end posts", () => {
   const r = design(getSystem("spectra")!, {
     ...base, heightMm: 1000, fixing: "face", substrate: "timber", posts: 3, gapMm: 0,

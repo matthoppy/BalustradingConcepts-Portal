@@ -150,7 +150,7 @@ export function endCapCount(input: DesignInput): number {
 export function endLabel(kind: EndKind | undefined): string {
   switch (kind ?? "post") {
     case "wall":
-      return "Wall";
+      return "Wall or existing post";
     case "building":
       return "Building, post set off";
     case "corner":

@@ -316,6 +316,13 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
   }
 
   // Unex maximum post centres (S max): the lesser of the style and the fixing specification.
+  if (system.code === "topline") {
+    warnings.push({
+      severity: "warning",
+      code: "topline-holes",
+      message: "The Topline rails come drilled. Check the fin positions against the holes in the bar before cutting: the drawing spaces the fins evenly.",
+    });
+  }
   if (isExtreme(system.code)) {
     warnings.push(...extremeWarnings(system, input, Math.max(0, ...bays.map((bay) => bay.widthMm * Math.cos((bay.pitchDeg * Math.PI) / 180)))));
   } else if (input.loadingClass === "N15" || input.loadingClass === "N20" || input.loadingClass === "N30") {

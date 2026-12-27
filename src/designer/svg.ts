@@ -539,9 +539,9 @@ function finCornerDetail(model: DrawingModel, corner: FinCorner, index: number):
   const foot = Math.max(...legs.flatMap((l) => [P(l, LEG, 80).y, P(l, LEG, -80).y, 0]));
   const minX = -LEG - 20;
   const maxX = Math.max(P(legs[1]!, LEG, 110).x + 90, 210);
-  const minY = -130;
+  const minY = -160;
   const words = finline
-    ? `Section ${corner.through === "this" ? index + 1 : index + 2}'s channel runs through, section ${corner.through === "this" ? index + 2 : index + 1}'s butts up to it`
+    ? `Section ${corner.through === "this" ? index + 1 : index + 2} channel through, section ${corner.through === "this" ? index + 2 : index + 1} butts`
     : "Mounting rail and top rails mitred";
   const wordsY = foot + 48;
   const wide = textWidth(words, font) + 28;
@@ -571,7 +571,8 @@ function finCornerDetail(model: DrawingModel, corner: FinCorner, index: number):
   </style>
   <rect x="${n(minX)}" y="${n(minY)}" width="${n(maxX - minX)}" height="${n(h)}" fill="#fbfaf7" />
   ${out.join("\n  ")}
-  <text class="label" x="${n(minX + 10)}" y="${n(minY + 20)}">Corner ${index + 1} from above, mm. Top rail dashed.</text>
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 20)}">Corner ${index + 1} from above. Top rail dashed.</text>
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 44)}">mm, rail centreline corner to fin centres.</text>
 </svg>`;
 }
 

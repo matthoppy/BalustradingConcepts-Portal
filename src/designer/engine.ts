@@ -842,7 +842,7 @@ function applyFinCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, sections
       };
       says(start, "next", "LEFT");
       says(end, "this", "RIGHT");
-    } else words.push("mitred in plan, length and fin centres from the long point");
+    } else words.push("mitred in plan, length to the long point");
     const mine = bays.filter((bay) => bay.sectionIndex === i);
     const fins = mine.length === 1 ? marks.get(mine[0]!.index) : undefined;
     if (fins && fins.length > 0 && line.code !== "CRT" && line.code !== "CBC") {
@@ -850,7 +850,8 @@ function applyFinCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, sections
       next.firstCutEndMm = Math.round(legMm - fins[fins.length - 1]! + p1);
       if (fins.length > 1) next.holeSpacingMm = Math.round((fins[1]! - fins[0]!) * 10) / 10;
       next.balusterQty = fins.length;
-      words.push(system.code === "topline" ? "HOLD: check the fin centres against the holes in the bar" : "set out to fin centres");
+      words.push(channel ? "fin centres" : "at the mitred end the fin centre is from the long point");
+      if (system.code === "topline") words.unshift("HOLD, check these fin centres against the holes in the bar");
     }
     next.description = withNote(line.description, words.join(", "));
     return next;

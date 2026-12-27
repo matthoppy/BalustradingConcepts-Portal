@@ -647,8 +647,8 @@
     const foot = Math.max(...legs.flatMap((l) => [P(l, LEG, 80).y, P(l, LEG, -80).y, 0]));
     const minX = -LEG - 20;
     const maxX = Math.max(P(legs[1], LEG, 110).x + 90, 210);
-    const minY = -130;
-    const words = finline2 ? `Section ${corner.through === "this" ? index + 1 : index + 2}'s channel runs through, section ${corner.through === "this" ? index + 2 : index + 1}'s butts up to it` : "Mounting rail and top rails mitred";
+    const minY = -160;
+    const words = finline2 ? `Section ${corner.through === "this" ? index + 1 : index + 2} channel through, section ${corner.through === "this" ? index + 2 : index + 1} butts` : "Mounting rail and top rails mitred";
     const wordsY = foot + 48;
     const wide = textWidth(words, font) + 28;
     const mid = (minX + maxX) / 2;
@@ -675,7 +675,8 @@
   </style>
   <rect x="${n(minX)}" y="${n(minY)}" width="${n(maxX - minX)}" height="${n(h)}" fill="#fbfaf7" />
   ${out.join("\n  ")}
-  <text class="label" x="${n(minX + 10)}" y="${n(minY + 20)}">Corner ${index + 1} from above, mm. Top rail dashed.</text>
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 20)}">Corner ${index + 1} from above. Top rail dashed.</text>
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 44)}">mm, rail centreline corner to fin centres.</text>
 </svg>`;
   }
   function finSpacing(model, index) {
@@ -5325,7 +5326,7 @@
         };
         says(start, "next", "LEFT");
         says(end, "this", "RIGHT");
-      } else words.push("mitred in plan, length and fin centres from the long point");
+      } else words.push("mitred in plan, length to the long point");
       const mine = bays.filter((bay) => bay.sectionIndex === i);
       const fins = mine.length === 1 ? marks.get(mine[0].index) : void 0;
       if (fins && fins.length > 0 && line2.code !== "CRT" && line2.code !== "CBC") {
@@ -5333,7 +5334,8 @@
         next.firstCutEndMm = Math.round(legMm - fins[fins.length - 1] + p1);
         if (fins.length > 1) next.holeSpacingMm = Math.round((fins[1] - fins[0]) * 10) / 10;
         next.balusterQty = fins.length;
-        words.push(system.code === "topline" ? "HOLD: check the fin centres against the holes in the bar" : "set out to fin centres");
+        words.push(channel ? "fin centres" : "at the mitred end the fin centre is from the long point");
+        if (system.code === "topline") words.unshift("HOLD, check these fin centres against the holes in the bar");
       }
       next.description = withNote(line2.description, words.join(", "));
       return next;

@@ -10,6 +10,7 @@ These are the business's rules for how the designer measures, sets out, cuts and
 - A top landing can follow the rake; only the bottom rail doglegs. On that landing use unpunched VRL3, drilled at the stair's level spacing.
 - Keep the set-out roughly even each side of P2 (about 10 mm difference is fine) while making the P1 gap smaller.
 - "Both sides of the stair" (x 2) doubles every quantity.
+- A stair can finish on the landing's straight run ("you can have the stair wall mounted into the straight run", Matt, 27 Dec 2026). It is an end choice, not the default. A post in the landing run lines up with the stair rail ("they usually line up"), so the stair has no post of its own there. The top rail is wall mounted to that post. The bottom rail goes in on an angled spigot, no wall mount, and is cut to the post face like any other bay. The two have their own heights ("handrails are 900-1000mm and balustrades up there are 1000+"); the stair rail has to land on the post under the landing's top rail, or it warns. HOLD: the top rail and inner top rail there. Unex's flat wallplates (VRWT, PRWT) are for square-on rails only, so the mount for a sloped rail and what it takes up are not known. No post lining up is not worked out either.
 - Rails stop at post faces.
 
 ## Source of truth for parts

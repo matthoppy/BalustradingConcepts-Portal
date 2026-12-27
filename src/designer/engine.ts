@@ -119,6 +119,26 @@ function layout(system: SystemDef, input: DesignInput): { sections: BuiltSection
   return { sections, bays };
 }
 
+/**
+ * The post gap over the baluster gap on the flat a stair meets at a post, so the stair can be set out
+ * to look the same (Matt, 27 Dec 2026). With a flat at both ends it is the average. -1 when there is none.
+ */
+function flatLookBeside(system: SystemDef, sections: BuiltSection[], bays: BuiltBay[], i: number, postMm: number): number {
+  const { punchedPitch: pitch, balusterWidth: width, maxClearGap: maxClear } = system.parameters;
+  if (!pitch || !width || !maxClear || Math.abs(sections[i]?.pitchDeg ?? 0) < 0.5) return -1;
+  const looks: number[] = [];
+  for (const [at, last] of [[i - 1, true], [i + 1, false]] as const) {
+    const flat = sections[at];
+    if (!flat || Math.abs(flat.pitchDeg) >= 0.5) continue;
+    const bay = bays.find((b) => b.sectionIndex === at && (last ? b.isLastInSection : b.isFirstInSection));
+    if (!bay || !(last ? bay.postAtEnd : bay.postAtStart) || !(bay.postAtStart && bay.postAtEnd)) continue;
+    const opening = bay.widthMm - postMm;
+    const n = punchedCount(opening, pitch, width, maxClear);
+    if (n > 0) looks.push((opening - width - (n - 1) * pitch) / 2 / (pitch - width));
+  }
+  return looks.length ? looks.reduce((sum, look) => sum + look, 0) / looks.length : -1;
+}
+
 export interface TopRake {
   deg: number;
   tan: number;
@@ -324,7 +344,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const matchRake = topRakeOf(sections, bay.sectionIndex);
     const finCount = finMarks.get(bay.index)?.length
       ?? balusterCount(bay.widthMm, system.parameters.postWidthForCount ?? 0, input.gapMm, system.parameters.endGapMin ?? 0, system.parameters.endGapMax ?? 0);
-    const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
+    const flatLook = flatLookBeside(system, sections, bays, bay.sectionIndex, alongBay);
+    const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos, flatLook);
     return {
       ...base,
       bay: bay.widthMm,
@@ -348,6 +369,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       railStartExt: cut.startExtMm,
       railEndExt: cut.endExtMm,
       railWall: cut.wall ? 1 : 0,
+      flatLook,
       holeCount: holes.count,
       holeSpacing: holes.spacingMm,
       holeFirst: holes.firstCutMm,

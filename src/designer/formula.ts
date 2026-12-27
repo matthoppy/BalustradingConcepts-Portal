@@ -51,12 +51,16 @@ export const POST_GAP_EXTRA_MM = 10;
  * On a slope the sizes come in level, so the pitch is under 115 and the gaps
  * between balusters close up. If the post gaps are left clearly wider than
  * those, one more baluster goes in (Matt, 27 Dec 2026).
+ *
+ * flatLook is the post gap over the baluster gap on the flat the stair meets, or
+ * -1. The stair then takes whichever count comes closest to that proportion.
  */
 export function punchedCount(
   opening: number,
   pitch: number,
   balusterWidth: number,
   maxClear: number,
+  flatLook = -1,
 ): number {
   if (!(pitch > 0) || !(opening > balusterWidth)) return 0;
   const maxFit = 1 + Math.floor((opening - balusterWidth) / pitch + 1e-9);
@@ -65,7 +69,10 @@ export function punchedCount(
   if (n < 0) n = 0;
   const between = pitch - balusterWidth;
   const atPost = (opening - balusterWidth - (n - 1) * pitch) / 2;
-  if (n > 0 && atPost > between + POST_GAP_EXTRA_MM) n += 1;
+  const oneMore = flatLook >= 0
+    ? Math.abs((atPost - pitch / 2) / between - flatLook) < Math.abs(atPost / between - flatLook)
+    : atPost > between + POST_GAP_EXTRA_MM;
+  if (n > 0 && oneMore) n += 1;
   if (n > maxFit) n = maxFit;
   return n;
 }
@@ -360,8 +367,8 @@ function callFn(name: string, args: FormulaValue[], label: string): FormulaValue
       return balusterCount(a!, b!, c!, d!, e!);
     }
     case "punchedCount": {
-      const [a, b, c, d] = nums();
-      return punchedCount(a!, b!, c!, d!);
+      const [a, b, c, d, e] = nums();
+      return punchedCount(a!, b!, c!, d!, e);
     }
     case "evenSlatCount": {
       const [a, b, c] = nums();

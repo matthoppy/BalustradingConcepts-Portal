@@ -1173,4 +1173,19 @@ describe("one more baluster on a stair when the post gaps are left wide (Matt, 2
     expect(gaps(1200, 0)).toEqual({ n: 10, post: 49, between: 99 });
     expect(gaps(1186, 0).n).toBe(9);
   });
+  it("sets a stair out to look like the flat it meets", () => {
+    const s = getSystem("ascot")!;
+    const marks = (flat: number, stair: number, pitchDeg: number) => {
+      const r = design(s, { ...s.defaults, capProfile: "VRR", postProfile: "VPH2", heightMm: 1000, fixing: "top", substrate: "concrete", posts: 3, sections: [{ lengthMm: stair, pitchDeg, transitionAfter: "post" }, { lengthMm: flat }] } as any);
+      return r.drawing!.sections.map((section) => {
+        const cos = Math.cos((section.pitchDeg * Math.PI) / 180);
+        const x = section.bays[0]!.infill.map((m) => m.xMm * cos);
+        return [Math.round(x[0]! - 33), Math.round(x[1]! - x[0]! - 16), x.length];
+      });
+    };
+    // Flat posts at half the baluster gap: the stair follows, even where 9 on their own would pass.
+    expect(marks(1200, 1200, 37.5)).toEqual([[32, 75, 10], [50, 99, 10]]);
+    // Flat with even gaps all along: the stair keeps the count that is nearly even.
+    expect(marks(1186, 1000, 35)).toEqual([[94, 78, 7], [100, 99, 9]]);
+  });
 });

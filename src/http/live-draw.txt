@@ -2054,7 +2054,7 @@
       { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Rail Inner Top Punched 115mm Centres", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "A building end stops 19 mm off the wall. Free ends follow the cap overhang. A joining post stops short by the joint gap." },
       { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Rail Lower Punched 115mm Centres", qty: "1", length: "bottomRailCentres ? bay : bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "The clear gap between the posts. A mitre end has no post, so that end is not deducted. Joined by spigots. Set bottomRailCentres to 1 for a centre-to-centre bay. The old bay minus 130 figure was not stable across the fleet." },
       { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Infill Clip Concealed", qty: "1", length: "bottomRail", unit: "mm" },
-      { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster Standard", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap)", length: "H - underspace - vrl3AboveGapMm - balusterHeadroomMm", unit: "mm", role: "infill", draw: "punched", notes: "885 mm on quote 13158 is 1000 minus 68 minus 24 minus 23. H is the top of the post above the fixing surface. The 23 mm is not a labeled profile size." },
+      { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster Standard", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap, flatLook)", length: "H - underspace - vrl3AboveGapMm - balusterHeadroomMm", unit: "mm", role: "infill", draw: "punched", notes: "885 mm on quote 13158 is 1000 minus 68 minus 24 minus 23. H is the top of the post above the fixing surface. The 23 mm is not a labeled profile size." },
       { id: "ascot-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post", notes: "Face fix is the FFL height, minus 26 mm for the cap, plus decking and joist. Top fix subtracts the base plate instead of adding the drop." },
       ...plates(),
       { id: "ascot-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", unit: "each", notes: "The top-fix worked example still carries coach screws. Confirm before switching concrete top-fix to rod." },
@@ -2252,8 +2252,8 @@
       { id: "wind-bottom", ownName: true, scope: "bay", group: "cut", code: "VRL3 PU", description: "Lower rail, punched, mouth down", qty: "1", length: "bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", holes: true, notes: "Unex AS.05.06T: lower rail (VRL2 on the sheet, VRL3 in the price list) on ANG connectors. Stops at the post faces (Matt), replacing the V6 bay - 90." },
       { id: "wind-mid", ownName: true, scope: "bay", group: "cut", code: "VRL3", description: "Mid rail, plain, mouth down", qty: "1", length: "bottomRail", unit: "mm", role: "midRail", notes: "Unex AS.05.06T: VRL2 mid rail (VRL3 in the price list) on ANG connectors, the DIA slides into it, so it needs no baluster holes. Set-out (VD.05): post top down to the connector screws is 112, which leaves 99 clear under the top rail." },
       { id: "wind-diap-mid", scope: "bay", group: "cut", code: "DIAP", description: "Infill adaptor, punched (slides in the mid rail, recessed side to the balusters)", qty: "1", length: "bottomRail", unit: "mm", holes: true, notes: "Unex AS.05.06T: the recessed side of the DIA takes the DTS3 baluster." },
-      { id: "wind-bal", ownName: true, scope: "bay", group: "cut", code: "DTS3", description: "Baluster, lower rail to mid rail", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap)", length: "H - underspace - topSpace - balusterRailsMm", when: "pitch == 0", unit: "mm", role: "infill", draw: "punched", notes: "Unex VD.05: lower rail set-out less mid rail set-out less 24. H here is the post top. 732 / 832 / 932 at 1000 / 1100 / 1200 overall with a VRR top rail." },
-      { id: "wind-bal-rake", ownName: true, scope: "bay", group: "cut", code: "DTS3", description: "Baluster, lower rail to mid rail (HOLD, slope)", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap)", length: "H - underspace - topSpace - balusterRailsMm / rakeCos", when: "pitch != 0", unit: "mm", role: "infill", draw: "punched", notes: "HOLD, DON'T CUT: the Unex VD.05 tables are for level runs. This allows for the rails being on the slope but needs checking on the job." },
+      { id: "wind-bal", ownName: true, scope: "bay", group: "cut", code: "DTS3", description: "Baluster, lower rail to mid rail", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap, flatLook)", length: "H - underspace - topSpace - balusterRailsMm", when: "pitch == 0", unit: "mm", role: "infill", draw: "punched", notes: "Unex VD.05: lower rail set-out less mid rail set-out less 24. H here is the post top. 732 / 832 / 932 at 1000 / 1100 / 1200 overall with a VRR top rail." },
+      { id: "wind-bal-rake", ownName: true, scope: "bay", group: "cut", code: "DTS3", description: "Baluster, lower rail to mid rail (HOLD, slope)", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap, flatLook)", length: "H - underspace - topSpace - balusterRailsMm / rakeCos", when: "pitch != 0", unit: "mm", role: "infill", draw: "punched", notes: "HOLD, DON'T CUT: the Unex VD.05 tables are for level runs. This allows for the rails being on the slope but needs checking on the job." },
       { id: "wind-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
       ...plates(),
       { id: "wind-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", unit: "each", notes: "Same as Ascot." },
@@ -2853,7 +2853,7 @@
     return lights - 1;
   }
   var POST_GAP_EXTRA_MM = 10;
-  function punchedCount(opening, pitch, balusterWidth, maxClear) {
+  function punchedCount(opening, pitch, balusterWidth, maxClear, flatLook = -1) {
     if (!(pitch > 0) || !(opening > balusterWidth)) return 0;
     const maxFit = 1 + Math.floor((opening - balusterWidth) / pitch + 1e-9);
     let n2 = 1 + Math.ceil((opening - balusterWidth - 2 * maxClear) / pitch - 1e-9);
@@ -2861,7 +2861,8 @@
     if (n2 < 0) n2 = 0;
     const between = pitch - balusterWidth;
     const atPost = (opening - balusterWidth - (n2 - 1) * pitch) / 2;
-    if (n2 > 0 && atPost > between + POST_GAP_EXTRA_MM) n2 += 1;
+    const oneMore = flatLook >= 0 ? Math.abs((atPost - pitch / 2) / between - flatLook) < Math.abs(atPost / between - flatLook) : atPost > between + POST_GAP_EXTRA_MM;
+    if (n2 > 0 && oneMore) n2 += 1;
     if (n2 > maxFit) n2 = maxFit;
     return n2;
   }
@@ -3118,8 +3119,8 @@
         return balusterCount(a, b, c, d, e);
       }
       case "punchedCount": {
-        const [a, b, c, d] = nums();
-        return punchedCount(a, b, c, d);
+        const [a, b, c, d, e] = nums();
+        return punchedCount(a, b, c, d, e);
       }
       case "evenSlatCount": {
         const [a, b, c] = nums();
@@ -3666,14 +3667,14 @@
     const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd);
     return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
   }
-  function balusterHoles(openingMm, pitchMm, widthMm, maxClearMm, cos = 1) {
+  function balusterHoles(openingMm, pitchMm, widthMm, maxClearMm, cos = 1, flatLook = -1) {
     const blank = { count: 0, spacingMm: 0, firstCutMm: 0, firstCutEndMm: 0, derivedPitch: false, missing: true };
     if (!(openingMm > 0) || !(widthMm != null && widthMm > 0)) return blank;
     const maxClear = maxClearMm != null && maxClearMm >= 0 ? maxClearMm : pitchMm != null && pitchMm > 0 ? Math.max(0, pitchMm - widthMm) : -1;
     if (maxClear < 0) return blank;
     if (pitchMm != null && pitchMm > 0) {
       const fit = 1 + Math.floor((openingMm - widthMm) / pitchMm + 1e-9);
-      const count2 = Math.min(fit, punchedCount(openingMm * cos, pitchMm * cos, widthMm, maxClear));
+      const count2 = Math.min(fit, punchedCount(openingMm * cos, pitchMm * cos, widthMm, maxClear, flatLook));
       if (count2 < 1) return blank;
       const leftover = openingMm - (count2 - 1) * pitchMm;
       const firstCutMm = Math.floor(leftover / 2);
@@ -4795,6 +4796,21 @@
     }
     return { sections, bays };
   }
+  function flatLookBeside(system, sections, bays, i, postMm) {
+    const { punchedPitch: pitch, balusterWidth: width, maxClearGap: maxClear } = system.parameters;
+    if (!pitch || !width || !maxClear || Math.abs(sections[i]?.pitchDeg ?? 0) < 0.5) return -1;
+    const looks = [];
+    for (const [at, last] of [[i - 1, true], [i + 1, false]]) {
+      const flat = sections[at];
+      if (!flat || Math.abs(flat.pitchDeg) >= 0.5) continue;
+      const bay = bays.find((b) => b.sectionIndex === at && (last ? b.isLastInSection : b.isFirstInSection));
+      if (!bay || !(last ? bay.postAtEnd : bay.postAtStart) || !(bay.postAtStart && bay.postAtEnd)) continue;
+      const opening = bay.widthMm - postMm;
+      const n2 = punchedCount(opening, pitch, width, maxClear);
+      if (n2 > 0) looks.push((opening - width - (n2 - 1) * pitch) / 2 / (pitch - width));
+    }
+    return looks.length ? looks.reduce((sum, look) => sum + look, 0) / looks.length : -1;
+  }
   function topRakeOf(sections, i) {
     const s2 = sections[i];
     if (!s2?.source.topRake || Math.abs(s2.pitchDeg) > 0.5) return null;
@@ -4973,7 +4989,8 @@
       const rakeCos = Math.cos(bay.pitchDeg * Math.PI / 180);
       const matchRake = topRakeOf(sections, bay.sectionIndex);
       const finCount = finMarks.get(bay.index)?.length ?? balusterCount(bay.widthMm, system.parameters.postWidthForCount ?? 0, input.gapMm, system.parameters.endGapMin ?? 0, system.parameters.endGapMax ?? 0);
-      const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
+      const flatLook = flatLookBeside(system, sections, bays, bay.sectionIndex, alongBay);
+      const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos, flatLook);
       return {
         ...base,
         bay: bay.widthMm,
@@ -4997,6 +5014,7 @@
         railStartExt: cut.startExtMm,
         railEndExt: cut.endExtMm,
         railWall: cut.wall ? 1 : 0,
+        flatLook,
         holeCount: holes.count,
         holeSpacing: holes.spacingMm,
         holeFirst: holes.firstCutMm,

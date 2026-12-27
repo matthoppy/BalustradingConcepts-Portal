@@ -4944,7 +4944,8 @@
       });
       const workshop = system.parameters.railEndOverhangMm != null ? 1 : 0;
       const alongBay = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
-      const halfBay = alongBay / 2 * projection(bay.pitchDeg);
+      const plumbRail = system.code === "ascot" || system.code === "windsor" || system.code === "extreme";
+      const halfBay = alongBay / 2 * (plumbRail ? 1 / Math.max(0.2, Math.cos(bay.pitchDeg * Math.PI / 180)) : projection(bay.pitchDeg));
       const previous = bay.sectionIndex > 0 ? sections[bay.sectionIndex - 1] : void 0;
       const startMitre = bay.isFirstInSection && !bay.postAtStart && previous?.transitionAfter === "mitre";
       const endMitre = bay.isLastInSection && !bay.postAtEnd && sections[bay.sectionIndex]?.transitionAfter === "mitre";

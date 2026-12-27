@@ -305,7 +305,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     });
     const workshop = system.parameters.railEndOverhangMm != null ? 1 : 0;
     const alongBay = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
-    const halfBay = alongBay / 2 * projection(bay.pitchDeg);
+    // Posts are plumb, so along a slope the clear opening loses post / cos, not the post width (Matt: the bottom rail butts the post face, cut plumb).
+    const plumbRail = system.code === "ascot" || system.code === "windsor" || system.code === "extreme";
+    const halfBay = alongBay / 2 * (plumbRail ? 1 / Math.max(0.2, Math.cos((bay.pitchDeg * Math.PI) / 180)) : projection(bay.pitchDeg));
     const previous = bay.sectionIndex > 0 ? sections[bay.sectionIndex - 1] : undefined;
     const startMitre = bay.isFirstInSection && !bay.postAtStart && previous?.transitionAfter === "mitre";
     const endMitre = bay.isLastInSection && !bay.postAtEnd && sections[bay.sectionIndex]?.transitionAfter === "mitre";

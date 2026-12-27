@@ -1133,3 +1133,20 @@ describe("print bar", () => {
     expect(html).toContain("noprint");
   });
 });
+
+describe("lower rail between plumb posts on a stair", () => {
+  it("cuts the same Ascot lower rail for every top rail, and it fits between the posts", () => {
+    const s = getSystem("ascot")!;
+    for (const capProfile of ["VRR", "PRR", "VRT", "ART", "VRE"]) {
+      for (const pitchDeg of [0, 30, 35, 37.5]) {
+        const r = design(s, { ...s.defaults, capProfile, postProfile: "VPH2", heightMm: 1000, fixing: "top", substrate: "concrete", posts: 2, sections: [{ lengthMm: 1000, pitchDeg }] } as any);
+        const rail = r.lines.find((l) => l.role === "bottomRail")!;
+        const cos = Math.cos((pitchDeg * Math.PI) / 180);
+        // Along the slope: a 50 wide plumb post takes 50 / cos.
+        expect(rail.lengthMm).toBe(Math.round(1000 - 50 / cos));
+        // Second way, all level: the rail and one post width make the bay.
+        expect(rail.lengthMm! * cos + 50).toBeCloseTo(1000 * cos, 0);
+      }
+    }
+  });
+});

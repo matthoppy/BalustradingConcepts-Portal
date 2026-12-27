@@ -135,6 +135,22 @@ describe("3D view", () => {
     expect(svg).not.toContain("NaN");
     expect(render3d(design(siena, { ...base, posts: 3, sections: [{ lengthMm: 2000, pitchDeg: 0, bays: 2 }] }).drawing)).toBe("");
   });
+  it("turns corners the same way as the plan", async () => {
+    const { render3d, renderPlan } = await import("../src/designer/svg");
+    const siena = getSystem("siena")!;
+    // Down the page is positive, so a right turn is a positive cross product.
+    const turns = (points: string) => {
+      const p = points.split(" ").map((pair) => pair.split(",").map(Number));
+      return p.slice(2).map((c, i) => Math.sign((p[i + 1]![0]! - p[i]![0]!) * (c[1]! - p[i + 1]![1]!) - (p[i + 1]![1]! - p[i]![1]!) * (c[0]! - p[i + 1]![0]!)));
+    };
+    for (const lengths of [[3600, 1800], [1800, 3600], [1000, 3600, 2500]]) {
+      const sections = lengths.map((lengthMm, i) => ({ lengthMm, ...(i < lengths.length - 1 ? { cornerAfter: true } : {}) }));
+      const drawing = design(siena, { ...siena.defaults, sections } as any).drawing;
+      const plan = turns(/<polyline points="([^"]+)"/.exec(renderPlan(drawing))![1]!);
+      expect(plan).toEqual(lengths.slice(1).map(() => 1));
+      for (const turn of [0, 1, 3]) expect(turns(/<polygon class="deck" points="([^"]+)"/.exec(render3d(drawing, { turn }))![1]!)).toEqual(plan);
+    }
+  });
 });
 
 describe("deck edge, face fix", () => {

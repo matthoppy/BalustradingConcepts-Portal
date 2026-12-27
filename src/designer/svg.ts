@@ -1439,7 +1439,8 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     const b = { x: at.x + ux * edge, y: at.y + uy * edge, z: at.z + section.riseMm };
     runs.push({ a: at, b, ux, uy, section });
     at = b;
-    if (section.cornerAfter) heading -= ((section.cornerDeg ?? 90) * Math.PI) / 180;
+    // The projection below has y running down the page, so a right turn on the plan adds to the heading here.
+    if (section.cornerAfter) heading += ((section.cornerDeg ?? 90) * Math.PI) / 180;
   }
   // View from the side most of the run faces, so the returns are seen from the front.
   let sumNx = 0;
@@ -1448,7 +1449,12 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     sumNx += -r.uy * r.section.horizontalMm;
     sumNy += r.ux * r.section.horizontalMm;
   }
-  const view = Math.atan2(sumNy, sumNx) + Math.PI;
+  // Corners turn right, so the outside of a run with corners is the other normal.
+  const side = runs.some((r, i) => r.section.cornerAfter && runs[i + 1]) ? 0 : Math.PI;
+  let view = Math.atan2(sumNy, sumNx) + side;
+  // A stair round a corner is seen from its low end, so the landing doesn't hide it.
+  const nearer = (p: P3) => p.x * (Math.cos(-view - Math.PI / 4) + Math.sin(-view - Math.PI / 4)) + p.y * (Math.cos(-view - Math.PI / 4) - Math.sin(-view - Math.PI / 4));
+  if (side === 0 && runs.reduce((sum, r) => sum + (nearer(r.b) - nearer(r.a)) * (r.b.z - r.a.z), 0) > 0) view += Math.PI;
   const turn = -view - Math.PI / 4 + (view3d.turn ?? 0);
   const ct = Math.cos(turn);
   const st = Math.sin(turn);

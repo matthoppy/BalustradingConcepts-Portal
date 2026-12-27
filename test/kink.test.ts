@@ -184,6 +184,20 @@ describe("deck edge, face fix", () => {
     // Measured to post centres the two faces share the corner post.
     expect(qty(deck("centres"), "VPH2")).toBe(5);
   });
+  it("cuts face fixed stair posts to the long point, so the rail stays at the height asked for", () => {
+    const ascot = getSystem("ascot")!;
+    const make = (fixing: string, sections: any[]) => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing, substrate: "timber", sections } as any);
+    const stair = { lengthMm: 0, pitchEntry: "steps", stepCount: 9, riserMm: 175, treadMm: 280 };
+    const posts = (r: ReturnType<typeof make>) => r.lines.filter((l) => l.role === "post").map((l) => [l.qty, l.lengthMm, Math.round(l.endAngle2Deg ?? 0)]);
+    // Centre height 1000 - 26 or 30 for the cap, plus 210 down the face. The 50 post is 25 past centre: 25 x 175 / 280 = 15.6.
+    const level = posts(make("face", [{ lengthMm: 2400 }]))[0]![1]!;
+    expect(posts(make("face", [stair]))).toEqual([[4, level + 16, 32]]);
+    // The post where a landing turns down the stair is at its full height in the middle, so it keeps its length.
+    expect(posts(make("face", [{ lengthMm: 1200 }, { ...stair, descends: true }]))).toEqual([[1, level, 0], [1, level, 32], [3, level + 16, 32]]);
+    // Top fixed, the foot is cut to the pitch as well, so nothing is added.
+    expect(new Set(posts(make("top", [stair])).map((p) => p[1])).size).toBe(1);
+    expect(posts(make("top", [stair]))[0]![1]).toBe(posts(make("top", [{ lengthMm: 2400 }]))[0]![1]);
+  });
   it("mitres the top cap at each deck corner and adds a made-up inner rail corner", () => {
     const siena = getSystem("siena")!;
     const input: any = { ...siena.defaults, wallEnds: 0, plaMm: 0, glassLaminated: false, glassInterlayer: "none", occupancy: "housing", childrenPresent: true, edgework: "flat polish",

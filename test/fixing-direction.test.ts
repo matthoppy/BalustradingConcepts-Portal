@@ -54,6 +54,10 @@ describe("switched fixing direction", () => {
     expect(total(r)).toBe(total(plain));
     const cuts = r.lines.filter((l) => l.role === "post" && l.cutNote).map((l) => Math.round(Number(l.endAngle2Deg ?? 0)));
     expect(cuts).toEqual([0, 36]);
+    // P4 is where the stair meets the landing at the top, so it is cut to the stair, and not to the long point like P1.
+    const top = run({ turnedPosts: [1, 4], sections: [stair, { lengthMm: 1500 }] });
+    const named = top.lines.filter((l) => l.role === "post" && l.cutNote).map((l) => [l.cutNote!.split(":")[0], Math.round(Number(l.endAngle2Deg ?? 0)), /long point/.test(l.description)]);
+    expect(named).toEqual([["P1", 36, true], ["P4", 36, false]]);
   });
 
   it("leaves a top fix alone, and says when a chosen post is gone", () => {

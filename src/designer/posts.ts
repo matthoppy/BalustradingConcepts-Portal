@@ -11,7 +11,10 @@ export function cornerGap(model: DrawingModel, index: number): number {
 
 export interface NumberedPost {
   number: number;
-  pitchDeg: number;
+  /** The steeper slope of the bays either side, which is what its top is cut to. */
+  topCutDeg: number;
+  /** The rail runs straight over it on one slope. */
+  oneRake: boolean;
   /** Extra height where a landing's top follows the rake. */
   liftMm: number;
 }
@@ -20,9 +23,16 @@ export interface NumberedPost {
 export function numberedPosts(model: DrawingModel): NumberedPost[] {
   const out: NumberedPost[] = [];
   if (model.postless) return out;
-  const add = (pitchDeg: number, liftMm = 0) => out.push({ number: out.length + 1, pitchDeg, liftMm });
+  const add = (before: number | undefined, after: number | undefined, liftMm = 0) => {
+    const topCutDeg = Math.max(Math.abs(before ?? 0), Math.abs(after ?? 0));
+    out.push({ number: out.length + 1, topCutDeg, oneRake: topCutDeg > 0.05 && (before == null || after == null || Math.abs(before - after) < 0.05), liftMm });
+  };
+  let before: number | undefined;
   model.sections.forEach((section, i) => {
-    if (cornerGap(model, i) > 0) add(model.sections[i - 1]!.pitchDeg);
+    if (cornerGap(model, i) > 0) {
+      add(before, undefined);
+      before = undefined;
+    }
     const slope = section.lengthMm || 1;
     const lift = (along: number) => {
       const level = (along / slope) * section.horizontalMm;
@@ -30,11 +40,12 @@ export function numberedPosts(model: DrawingModel): NumberedPost[] {
     };
     let along = 0;
     section.bays.forEach((bay, b) => {
-      if (bay.postAtStart && !(model.startOnRun && i === 0 && b === 0)) add(section.pitchDeg, lift(along));
+      if (bay.postAtStart && !(model.startOnRun && i === 0 && b === 0)) add(before, section.pitchDeg, lift(along));
+      before = section.pitchDeg;
       along += bay.widthMm;
-      if (bay.postAtEnd && i === model.sections.length - 1 && b === section.bays.length - 1 && !model.finishOnRun) add(section.pitchDeg, lift(along));
+      if (bay.postAtEnd && i === model.sections.length - 1 && b === section.bays.length - 1 && !model.finishOnRun) add(section.pitchDeg, undefined, lift(along));
     });
-    if (section.bays.length === 0 && i === 0 && model.startPost !== false) add(section.pitchDeg);
+    if (section.bays.length === 0 && i === 0 && model.startPost !== false) add(undefined, section.pitchDeg);
   });
   return out;
 }

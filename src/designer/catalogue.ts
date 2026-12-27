@@ -478,7 +478,7 @@ function panoramaRules(): Rule[] {
   const clamp = (size: number, when: string): Rule[] => (["C", "D"] as const).map((type) => ({
     id: `pan-clamp-${size}${type.toLowerCase()}`, scope: "bay", group: "hardware", code: `AGS-${size}-020${type}`,
     description: `Glass clamp set, ${type === "C" ? "one centre fixing" : "two fixings"}`, qty: "clampCount", unit: "each",
-    when: `${when} && ${type === "D" ? `(${PAN_TIMBER})` : `!(${PAN_TIMBER})`}`, exportAs: "clamps",
+    when: `${when} && ${type === "D" ? `(${PAN_TIMBER})` : `(${PAN_CONCRETE} || substrate == "steel")`}`, exportAs: "clamps",
     notes: "Unex guide 3.3: first and last clamp 200 from the ends of the pane, the rest even. Unex pp90-93: D sets on timber, C sets on concrete and steel.",
   }));
   // Seals run in the channel, and again in a top rail. Priced by the 25 m roll.
@@ -547,6 +547,8 @@ const panorama: SystemDef = {
     glassWidthDeduct: 6,
     /** Unex VD.61: the glass goes 98 down into the 150 channel. */
     glassInChannel: 98,
+    /** The height is overall. The rail comes off the glass in the glass rule. */
+    postCapDeductMm: 0,
   },
   rules: panoramaRules(),
 };

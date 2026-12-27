@@ -1130,7 +1130,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const ends = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
-  const parts = [model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends,
+  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1428,7 +1428,8 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
         const head = bareGlass(model) ? capTop : capTop - capH;
         const q0 = pane(bay.glass.xMm);
         const q1 = pane(bay.glass.xMm + bay.glass.widthMm);
-        poly([up(q0, foot), up(q1, foot), up(q1, head), up(q0, head)], "glass3d", 1);
+        poly([up(q0, foot), up(q1, foot), up(q1, head), up(q0, head)], "glass3d", 1e6);
+        if (channel.sideRail) box(off(q0, nx, ny, 30), off(q1, nx, ny, 30), 45, SIDE_RAIL_DRAWN_MM, SIDE_RAIL_DRAWN_MM + 45, "metal3d", 9e5);
         box(c0, c1, 75, foot - channel.depthMm, foot, "channel3d", facing ? -300 : -1.6e9);
       } else if (bay.glass) {
         poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);

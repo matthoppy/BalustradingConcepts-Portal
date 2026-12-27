@@ -534,7 +534,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       message: `Free ends extend ${freeOverhang} mm along the rail beyond the outside post face.`,
     });
   }
-  if (input.heightDatum === "cap" || (input.baseAbovePitchMm ?? 0) > 0) {
+  if (system.code !== "panorama" && (input.heightDatum === "cap" || (input.baseAbovePitchMm ?? 0) > 0)) {
     const cap = capAllowanceMm(system, input);
     const base = baseAbovePitchMm(input);
     const postTop = Math.round(postTopAboveBaseMm(input, system));
@@ -648,7 +648,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
         warnings.push({ severity: "warning", code: "fin-corner", message: `Corner after section ${i + 1} meets a slope. The fins and channels there are not set out to the corner. Measure it on site before cutting.` });
       }
     });
-  } else if (corners > 0) {
+  } else if (corners > 0 && system.code !== "panorama") {
     warnings.push({
       severity: "info",
       code: "corner-posts",
@@ -1401,7 +1401,7 @@ function toDrawing(
     cutEndDeg: section.cutEndDeg,
     transitionAfter: section.transitionAfter,
     cornerAfter: section.cornerAfter,
-    measureNote: measureLabel(section.source.measure),
+    measureNote: system.code === "panorama" && (section.source.measure ?? "centres") === "centres" ? "long" : measureLabel(section.source.measure),
     insetStartMm: section.source.insetStartMm,
     insetEndMm: section.source.insetEndMm,
     underspaceMm: input.underspaceMm ?? system.parameters.underspace ?? 68,

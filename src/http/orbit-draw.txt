@@ -14,6 +14,9 @@
       return `${start}${indent}${scopedSelectors} {`;
     });
   }
+  function bareGlass(model) {
+    return !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
+  }
   function cosOf(section) {
     return Math.max(0.2, Math.cos(section.pitchDeg * Math.PI / 180));
   }
@@ -142,7 +145,7 @@
       let along = 0;
       const slopeLen = section.lengthMm || len;
       const inset0 = inset3d(section, "start");
-      const shift = model.finLineOutMm ?? (model.fixing === "face" ? postW / 2 + 6 : 0);
+      const shift = model.glassChannel ? 34 : model.finLineOutMm ?? (model.fixing === "face" ? postW / 2 + 6 : 0);
       const edgeAt = (d2) => lerp(a, b, (inset0 + d2 / slopeLen * section.horizontalMm) / len);
       const toPlan = (d2) => off(edgeAt(d2), nx, ny, -shift);
       if (finned) {
@@ -163,7 +166,18 @@
         const p1 = toPlan(along + bay.widthMm);
         const g0 = toPlan(along + postW / 2);
         const g1 = toPlan(along + bay.widthMm - postW / 2);
-        if (bay.glass) {
+        const channel = model.glassChannel;
+        if (channel && bay.glass) {
+          const pane = (d2) => off(edgeAt(along + d2), nx, ny, -34);
+          const c0 = off(edgeAt(along), nx, ny, -37.5);
+          const c1 = off(edgeAt(along + bay.widthMm), nx, ny, -37.5);
+          const foot = channel.topMm;
+          const head = bareGlass(model) ? capTop : capTop - capH;
+          const q0 = pane(bay.glass.xMm);
+          const q1 = pane(bay.glass.xMm + bay.glass.widthMm);
+          poly([up(q0, foot), up(q1, foot), up(q1, head), up(q0, head)], "glass3d", 1);
+          box(c0, c1, 75, foot - channel.depthMm, foot, "channel3d", facing ? -300 : -16e8);
+        } else if (bay.glass) {
           poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
         }
         const midTop = model.midRailDownMm ? base + capTop - capH - model.midRailDownMm : void 0;
@@ -223,6 +237,7 @@
       const t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / cross;
       return { x: p.x + d.x * t, y: p.y + d.y * t, z: p.z };
     };
+    if (bareGlass(model)) capRuns.length = 0;
     capRuns.forEach((c, i) => {
       const run = runs[c.index];
       const prev = i > 0 && runs[c.index - 1].section.cornerAfter ? capRuns[i - 1] : void 0;

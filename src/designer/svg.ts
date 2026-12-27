@@ -1067,7 +1067,9 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const ends = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
-  const parts = [model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends]
+  const parts = [model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends,
+    model.midRailDownMm ? `${model.midRailDownMm} mm clear under top rail` : "",
+  ]
     .filter(Boolean)
     .join(" · ");
   const sw = font * 1.9;
@@ -1347,9 +1349,20 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
       if (bay.glass) {
         poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
       }
-      if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
       const midTop = model.midRailDownMm ? base + capTop - capH - model.midRailDownMm : undefined;
-      if (midTop != null) box(g0, g1, 36, midTop - railH, midTop, "metal3d", 2);
+      if (midTop == null) {
+        if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
+      } else {
+        // One slice of rail per baluster, so each baluster sorts over the lower rail and under the mid rail.
+        const marks = bay.infill.map((m) => m.xMm);
+        const cuts = [postW / 2, ...marks.slice(1).map((x, i) => (x + marks[i]!) / 2), bay.widthMm - postW / 2];
+        cuts.slice(1).forEach((to, i) => {
+          const s0 = toPlan(along + cuts[i]!);
+          const s1 = toPlan(along + to);
+          box(s0, s1, 36, base + under, base + under + railH, "metal3d slice", -20);
+          box(s0, s1, 36, midTop - railH, midTop, "metal3d slice", 30);
+        });
+      }
       for (const mark of bay.infill) {
         const m = toPlan(along + mark.xMm);
         const w = mark.widthMm || 16;
@@ -1509,6 +1522,8 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d.face-top, .metal3d.face-top, .cap3d.face-top { fill: ${mixWhite(coat, 0.35)}; }
     .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
+    .metal3d.face-side.slice { stroke: ${coat}; stroke-opacity: 1; }
+    .metal3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; stroke-opacity: 1; }
     .cap3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; }
     .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}

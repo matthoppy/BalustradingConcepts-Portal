@@ -34,6 +34,17 @@ describe("Windsor to Unex AS.05.06T", () => {
     expect(qty(r, "DIAP", clear)).toBe(3);
   });
 
+  it("gives the same first hole for the lower rail and the DIA", () => {
+    for (const code of ["VRL3 PU", "DIAP"]) {
+      const l = r.lines.find((x) => x.code === code)!;
+      expect(l.holeSpacingMm).toBe(115);
+      // Second way: hole to end, 6 pitches, hole to end = the 850 rail.
+      expect(l.firstCutMm).toBe(80);
+      expect(l.firstCutMm! + 6 * 115 + l.firstCutEndMm!).toBe(850);
+      expect(l.balusterQty).toBe(7);
+    }
+  });
+
   it("joins the inner top rail over the post centres", () => {
     const drh = r.lines.filter((l) => l.code === "DRH");
     expect(qty(r, "DRH", 937)).toBe(2); // end bays: 900 + 40 - 3

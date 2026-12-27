@@ -1096,7 +1096,15 @@
     const ends2 = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
     const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
     const title = [model.systemName, finish].filter(Boolean).join(" \xB7 ");
-    const parts = [model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends2].filter(Boolean).join(" \xB7 ");
+    const parts = [
+      model.capProfile ? `${model.capProfile} cap` : "",
+      model.postProfile && !model.postless ? `${model.postProfile} posts` : "",
+      fixing,
+      substrateLabel(model.substrate),
+      plate,
+      ends2,
+      model.midRailDownMm ? `${model.midRailDownMm} mm clear under top rail` : ""
+    ].filter(Boolean).join(" \xB7 ");
     const sw = font * 1.9;
     const gap = Math.round(underGap);
     const chips = [];
@@ -1324,9 +1332,19 @@
         if (bay.glass) {
           poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
         }
-        if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
         const midTop = model.midRailDownMm ? base + capTop - capH - model.midRailDownMm : void 0;
-        if (midTop != null) box(g0, g1, 36, midTop - railH, midTop, "metal3d", 2);
+        if (midTop == null) {
+          if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
+        } else {
+          const marks = bay.infill.map((m2) => m2.xMm);
+          const cuts = [postW / 2, ...marks.slice(1).map((x, i) => (x + marks[i]) / 2), bay.widthMm - postW / 2];
+          cuts.slice(1).forEach((to, i) => {
+            const s0 = toPlan(along + cuts[i]);
+            const s1 = toPlan(along + to);
+            box(s0, s1, 36, base + under, base + under + railH, "metal3d slice", -20);
+            box(s0, s1, 36, midTop - railH, midTop, "metal3d slice", 30);
+          });
+        }
         for (const mark of bay.infill) {
           const m2 = toPlan(along + mark.xMm);
           const w2 = mark.widthMm || 16;
@@ -1486,6 +1504,8 @@
     .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d.face-top, .metal3d.face-top, .cap3d.face-top { fill: ${mixWhite(coat, 0.35)}; }
     .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
+    .metal3d.face-side.slice { stroke: ${coat}; stroke-opacity: 1; }
+    .metal3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; stroke-opacity: 1; }
     .cap3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; }
     .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
@@ -2205,9 +2225,9 @@
     rules: [
       { id: "wind-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
       { id: "wind-drh", scope: "bay", group: "cut", code: "DRH", description: "Inner top rail", qty: "1", length: "bay - innerDeduct - (isFirst ? capEndStart + innerEndShort : 0) - (isLast ? capEndFinish + innerEndShort : 0)", unit: "mm", notes: "Unex AS.05.06T: the joint sits over the middle of the post, 2 screws in each piece." },
-      { id: "wind-bottom", ownName: true, scope: "bay", group: "cut", code: "VRL3 PU", description: "Rail, punched (lower rail)", qty: "1", length: "bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "Unex AS.05.06T: lower rail (VRL2 on the sheet, VRL3 in the price list) on ANG connectors. Stops at the post faces (Matt), replacing the V6 bay - 90." },
-      { id: "wind-mid", ownName: true, scope: "bay", group: "cut", code: "VRL3", description: "Rail, plain (mid rail, mouth down)", qty: "1", length: "bottomRail", unit: "mm", role: "midRail", notes: "Unex AS.05.06T: VRL2 mid rail (VRL3 in the price list) on ANG connectors, the DIA slides into it, so it needs no baluster holes. Set-out (VD.05): post top down to the connector screws is 112, which leaves 99 clear under the top rail." },
-      { id: "wind-diap-mid", scope: "bay", group: "cut", code: "DIAP", description: "Infill adaptor, punched (slides in the mid rail)", qty: "1", length: "bottomRail", unit: "mm", notes: "Unex AS.05.06T: the recessed side of the DIA takes the DTS3 baluster." },
+      { id: "wind-bottom", ownName: true, scope: "bay", group: "cut", code: "VRL3 PU", description: "Lower rail, punched, mouth down", qty: "1", length: "bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", holes: true, notes: "Unex AS.05.06T: lower rail (VRL2 on the sheet, VRL3 in the price list) on ANG connectors. Stops at the post faces (Matt), replacing the V6 bay - 90." },
+      { id: "wind-mid", ownName: true, scope: "bay", group: "cut", code: "VRL3", description: "Mid rail, plain, mouth down", qty: "1", length: "bottomRail", unit: "mm", role: "midRail", notes: "Unex AS.05.06T: VRL2 mid rail (VRL3 in the price list) on ANG connectors, the DIA slides into it, so it needs no baluster holes. Set-out (VD.05): post top down to the connector screws is 112, which leaves 99 clear under the top rail." },
+      { id: "wind-diap-mid", scope: "bay", group: "cut", code: "DIAP", description: "Infill adaptor, punched (slides in the mid rail, recessed side to the balusters)", qty: "1", length: "bottomRail", unit: "mm", holes: true, notes: "Unex AS.05.06T: the recessed side of the DIA takes the DTS3 baluster." },
       { id: "wind-bal", ownName: true, scope: "bay", group: "cut", code: "DTS3", description: "Baluster, lower rail to mid rail", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap)", length: "H - underspace - topSpace - balusterRailsMm", when: "pitch == 0", unit: "mm", role: "infill", draw: "punched", notes: "Unex VD.05: lower rail set-out less mid rail set-out less 24. H here is the post top. 732 / 832 / 932 at 1000 / 1100 / 1200 overall with a VRR top rail." },
       { id: "wind-bal-rake", ownName: true, scope: "bay", group: "cut", code: "DTS3", description: "Baluster, lower rail to mid rail (HOLD, slope)", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap)", length: "H - underspace - topSpace - balusterRailsMm / rakeCos", when: "pitch != 0", unit: "mm", role: "infill", draw: "punched", notes: "HOLD, DON'T CUT: the Unex VD.05 tables are for level runs. This allows for the rails being on the slope but needs checking on the job." },
       { id: "wind-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
@@ -5721,7 +5741,7 @@
     }
     if (rule.width) line2.widthMm = Math.round(evalNumber(rule.width, ctx, label));
     if (rule.height) line2.heightMm = Math.round(evalNumber(rule.height, ctx, label));
-    if (Number(ctx.railWorkshop) === 1 && (rule.holes ?? (rule.role === "topInner" || rule.role === "bottomRail"))) {
+    if (rule.holes || Number(ctx.railWorkshop) === 1 && (rule.holes ?? (rule.role === "topInner" || rule.role === "bottomRail"))) {
       const wallTop = (rule.role === "topInner" || rule.length === "railLength") && Number(ctx.railWall) === 1;
       if (wallTop) {
         line2.wallEndCut = true;

@@ -2089,7 +2089,7 @@
       const punched = l.code === "DRI2 P" || l.code === "VRL3 PU";
       const same = rows[i - 1]?.code === l.code;
       const drill = l.landingCentres ? `<td colspan="2">${l.bendMm ? "Redrill" : "Drill"} ${l.landingCentres.join(", ")}</td>` : punched ? `<td class="ws-offset">${wsOffset(l.firstCutMm, l.holeSpacingMm)}</td><td>${wsOffset(l.firstCutEndMm, l.holeSpacingMm)}</td>` : "<td>\u2013</td><td>\u2013</td>";
-      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}${l.code === "DTS3" && l.endAngle2Deg ? l.endAngleDeg ? "<br>Along either edge" : "<br>To long point" : ""}${l.cutNote ? "<br>" + wsText(l.cutNote) : ""}${/HOLD/.test(l.description) ? `<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)[0])}${/to the wall/.test(l.description) ? " (" + l.lengthMm + ")" : ""}</b>` : ""}</td>
+      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}${l.code === "DTS3" && l.endAngle2Deg ? l.endAngleDeg ? "<br>Along either edge" : "<br>To long point" : ""}${l.cutNote ? "<br>" + wsText(l.cutNote) : ""}${/HOLD/.test(l.description) ? `<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)[0])}</b>` : ""}</td>
       <td>${l.qty}</td><td><strong>${/to the wall/.test(l.description) && /HOLD/.test(l.description) ? "HOLD" : l.lengthMm + (l.bendMm ? "\u2020" : "")}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
     }).join("");
     const hardware = lines.filter((l) => l.category === "hardware" && l.code !== d.plateCode);
@@ -5764,7 +5764,7 @@
             ...plain,
             code: bottom ? "VRL3" : line2.code,
             lengthMm: piece.openingMm - piece.capClearMm,
-            description: withNote(bottom ? "Rail Lower, piece to the wall" : line2.description, "HOLD, DON'T CUT: post face to the finished end, take the mount and end cap off it"),
+            description: withNote(bottom ? "Rail Lower, piece to the wall" : line2.description, `HOLD, DON'T CUT: ${piece.openingMm - piece.capClearMm} is post face to the finished end, take the mount and end cap off it`),
             ...bottom ? { cutNote: `Baluster centres ${piece.centresMm.join(", ")} from the post face` } : {}
           });
         } else if (line2.role === "infill") {
@@ -5778,7 +5778,7 @@
         }
       }
       raw.push({ group: "hardware", code: "AWL", description: `Bottom rail wall plate, fixed to the ${end} post for the piece to the wall`, qty: 1, unit: "each", category: "hardware" });
-      raw.push({ group: "note", code: "NOTE", description: `End cap for the bottom rail at the ${end} wall. Unex lists none for VRL3, so add the one you use.`, qty: 1, unit: "each", category: "other" });
+      raw.push({ group: "note", code: "NOTE", description: `End cap for the bottom rail at the ${end} wall. Unex lists none for VRL3, so add the one you use.`, qty: 1, unit: "each", category: "hardware" });
     }
     syncAggregates();
     evaluateScope(2);

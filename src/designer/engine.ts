@@ -540,7 +540,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
           ...plain,
           code: bottom ? "VRL3" : line.code,
           lengthMm: piece.openingMm - piece.capClearMm,
-          description: withNote(bottom ? "Rail Lower, piece to the wall" : line.description, "HOLD, DON'T CUT: post face to the finished end, take the mount and end cap off it"),
+          description: withNote(bottom ? "Rail Lower, piece to the wall" : line.description, `HOLD, DON'T CUT: ${piece.openingMm - piece.capClearMm} is post face to the finished end, take the mount and end cap off it`),
           ...(bottom ? { cutNote: `Baluster centres ${piece.centresMm.join(", ")} from the post face` } : {}),
         });
       } else if (line.role === "infill") {
@@ -554,7 +554,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       }
     }
     raw.push({ group: "hardware", code: "AWL", description: `Bottom rail wall plate, fixed to the ${end} post for the piece to the wall`, qty: 1, unit: "each", category: "hardware" });
-    raw.push({ group: "note", code: "NOTE", description: `End cap for the bottom rail at the ${end} wall. Unex lists none for VRL3, so add the one you use.`, qty: 1, unit: "each", category: "other" });
+    raw.push({ group: "note", code: "NOTE", description: `End cap for the bottom rail at the ${end} wall. Unex lists none for VRL3, so add the one you use.`, qty: 1, unit: "each", category: "hardware" });
   }
   syncAggregates();
   evaluateScope(2);

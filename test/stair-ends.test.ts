@@ -121,8 +121,9 @@ describe("the little piece to the wall", () => {
     expect(top.cutNote).toContain("centres 71 from the RIGHT (wall) end");
     expect(top.lengthMm! - none.lines.find((l) => l.code === "DRI2 P" && l.lengthMm! > 1250)!.lengthMm!).toBe(80);
     const sheet = workshopSheet(r, "Test");
-    expect(sheet).toContain("HOLD, DON&#39;T CUT: post face to the finished end".replace("&#39;", "'"));
+    expect(sheet).toContain("HOLD, DON&#39;T CUT: 160 is post face to the finished end".replace("&#39;", "'"));
     expect(sheet).toContain("centres 71 from the RIGHT (wall) end");
+    expect(sheet).toContain("End cap for the bottom rail");
     // Two balusters once one can't keep the gaps to 100: 3 x 89.3 + 2 x 16 = 300.
     expect(at(300).drawing.wallPiece!.finish).toMatchObject({ gapMm: 89.3, centresMm: [97.3, 202.7] });
     expect(renderElevation(r.drawing).match(/wall-piece/g)).toHaveLength(1);

@@ -73,7 +73,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
     const same=rows[i-1]?.code===l.code;
     const drill=l.landingCentres ? `<td colspan="2">${l.bendMm?"Redrill":"Drill"} ${l.landingCentres.join(", ")}</td>` :
       punched ? `<td class="ws-offset">${wsOffset(l.firstCutMm,l.holeSpacingMm)}</td><td>${wsOffset(l.firstCutEndMm,l.holeSpacingMm)}</td>` : '<td>–</td><td>–</td>';
-    return `<tr><td>${same?"":profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l)?" + AIR":""}</b>${l.code==="VRL3"?"<br>Unpunched":""}${l.code==="DTS3"&&l.endAngle2Deg?(l.endAngleDeg?"<br>Along either edge":"<br>To long point"):""}${l.cutNote?"<br>"+wsText(l.cutNote):""}${/HOLD/.test(l.description)?`<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)![0])}${/to the wall/.test(l.description)?" ("+l.lengthMm+")":""}</b>`:""}</td>
+    return `<tr><td>${same?"":profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l)?" + AIR":""}</b>${l.code==="VRL3"?"<br>Unpunched":""}${l.code==="DTS3"&&l.endAngle2Deg?(l.endAngleDeg?"<br>Along either edge":"<br>To long point"):""}${l.cutNote?"<br>"+wsText(l.cutNote):""}${/HOLD/.test(l.description)?`<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)![0])}</b>`:""}</td>
       <td>${l.qty}</td><td><strong>${/to the wall/.test(l.description)&&/HOLD/.test(l.description)?"HOLD":l.lengthMm+(l.bendMm?"†":"")}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
   }).join("");
   const hardware=lines.filter(l=>l.category==="hardware" && l.code!==d.plateCode);

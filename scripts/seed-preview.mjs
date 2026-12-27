@@ -17,6 +17,8 @@ const salt = randomBytes(16);
 const digest = pbkdf2Sync(password, salt, 100000, 32, "sha256");
 const hash = `pbkdf2$sha256$100000$${salt.toString("base64")}$${digest.toString("base64")}`.replaceAll("'", "''");
 const safeEmail = email.replaceAll("'", "''");
+// PREVIEW_KEEP_PASSWORD=1: an existing demo login keeps its password; the hash is only used to create it.
+const keep = process.env.PREVIEW_KEEP_PASSWORD === "1";
 
 const sql = `
 UPDATE bootstrap SET used_at = datetime('now') WHERE id = 1 AND used_at IS NULL;
@@ -29,8 +31,8 @@ AND NOT EXISTS (SELECT 1 FROM staff_users WHERE email = '${safeEmail}');
 UPDATE staff_users
 SET name = 'Demo Admin',
     role = 'admin',
-    role_id = (SELECT id FROM roles WHERE built_in = 'admin'),
-    password_hash = '${hash}',
+    role_id = (SELECT id FROM roles WHERE built_in = 'admin'),${keep ? "" : `
+    password_hash = '${hash}',`}
     is_demo = 1
 WHERE email = '${safeEmail}';
 

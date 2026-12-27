@@ -1,7 +1,7 @@
 import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
 import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
-import { END_CAP_MM, landingRunHeights, onRun, shortCapPastPostMm, stairHere, wallOpeningMm, wallPieceAt, capFlush, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
+import { END_CAP_MM, LOWER_RAIL_CAP_MM, LOWER_RAIL_PLATE_MM, landingRunHeights, onRun, shortCapPastPostMm, stairHere, wallOpeningMm, wallPieceAt, capFlush, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
@@ -539,9 +539,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
         raw.push({
           ...plain,
           code: bottom ? "VRL3" : line.code,
-          lengthMm: piece.openingMm - piece.capClearMm,
-          description: withNote(bottom ? "Rail Lower, piece to the wall" : line.description, `HOLD, DON'T CUT: ${piece.openingMm - piece.capClearMm} is post face to the finished end, take the mount and end cap off it`),
-          ...(bottom ? { cutNote: `Baluster centres ${piece.centresMm.join(", ")} from the post face` } : {}),
+          lengthMm: piece.openingMm - piece.capClearMm - LOWER_RAIL_CAP_MM - LOWER_RAIL_PLATE_MM,
+          description: bottom ? "Rail Lower, piece to the wall" : withNote(line.description, "piece to the wall"),
+          ...(bottom ? { cutNote: `Baluster centres ${piece.centresMm.map((x) => Math.round((x - LOWER_RAIL_PLATE_MM) * 10) / 10).join(", ")} from the POST end of this rail` } : {}),
         });
       } else if (line.role === "infill") {
         raw.push({ ...plain, qty: count });
@@ -554,7 +554,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       }
     }
     raw.push({ group: "hardware", code: "AWL", description: `Bottom rail wall plate, fixed to the ${end} post for the piece to the wall`, qty: 1, unit: "each", category: "hardware" });
-    raw.push({ group: "note", code: "NOTE", description: `End cap for the bottom rail at the ${end} wall. Unex lists none for VRL3, so add the one you use.`, qty: 1, unit: "each", category: "hardware" });
+    // Matt, 28 Dec 2026, with the Unex A12.0 blanks page: "Val2 I believe". VAL2 is the blank for VRL2; the price list has VAL3 for the VRL3 cut here.
+    raw.push({ group: "hardware", code: "VAL3", description: `Bottom rail end cap, at the ${end} wall`, qty: 1, unit: "each", category: "hardware" });
+    raw.push({ group: "hardware", code: "FV8-19", description: "8G x 19 CSK, bottom rail to its wall plate (4) and end cap (2)", qty: 6, unit: "each", category: "hardware" });
   }
   syncAggregates();
   evaluateScope(2);
@@ -725,9 +727,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const count = piece?.centresMm.length ?? 0;
     warnings.push(piece && flat
       ? {
-        severity: "warning",
+        severity: "info",
         code: "wall-piece",
-        message: `The ${end} post is ${opening} mm off the wall, so a little piece goes in there: ${count} baluster${count === 1 ? "" : "s"}, ${piece.gapMm} mm gaps, bottom rail on an AWL wall mount fixed to the post, with an end cap ${piece.capClearMm} mm off the wall. Nothing fixes to the wall. The bottom rail is on HOLD until the mount and end cap thicknesses are known.`,
+        message: `The ${end} post is ${opening} mm off the wall, so a little piece goes in there: ${count} baluster${count === 1 ? "" : "s"}, ${piece.gapMm} mm gaps, bottom rail on an AWL wall mount fixed to the post, with a VAL3 end cap ${piece.capClearMm} mm off the wall. Nothing fixes to the wall. Cut length allows ${LOWER_RAIL_PLATE_MM} for the mount and ${LOWER_RAIL_CAP_MM} for the end cap.`,
       }
       : { severity: "warning", code: "wall-gap", message: `The ${end} post is ${opening} mm off the wall. That opening is over 100 mm and nothing is worked out to fill it here.` });
   }

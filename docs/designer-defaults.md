@@ -12,7 +12,8 @@ Barrier height is the vertical distance from finished floor, or from the pitch l
 | Topline fin | height − drop | 38 mm (Unex VD.74.15T; V6 used 8) |
 | Avon glass | depends on the top rail | PRR −86, VRE −105, VRR −119 |
 | Panorama glass (Unex VD.61) | height + 98 into the channel, less the rail | no rail +98, VRE top rail +86 |
-| Spectra glass | height − drop | 196 mm |
+| Spectra glass | height − 88 underspace − 90 top space − 2 clearance | 820 at 1000 |
+| Spectra inner top rail | joins over the post centres, 3 gap, stops 11.5 short of each end of the top rail | Unex AS.40.06T, p173 |
 | Siena glass | height − drop | 86 mm |
 | Extreme post (X1500 / X3000) | overall height − drop, on the base plate | 58 / 66 mm (Unex EX-BA.01 p46-50) |
 | Extreme baluster (X1500 / X3000) | overall height − bottom gap − drop | 72 / 78 mm |

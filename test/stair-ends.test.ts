@@ -111,19 +111,20 @@ describe("the little piece to the wall", () => {
     expect(none.lines.some((l) => l.code === "AWL")).toBe(false);
     // 180 post to wall: gap 82, baluster 16, gap 82.
     expect(r.drawing.wallPiece!.finish).toMatchObject({ openingMm: 180, gapMm: 82, centresMm: [90] });
-    expect(["DTS3", "SCREW-6G-CSK", "AWL", "ANGG", "VPH2"].map((code) => qty(r, code) - qty(none, code))).toEqual([1, 2, 1, 0, 0]);
-    // The bottom rail's own cut hangs off the post, 20 clear of the wall, and waits for the mount and end cap thicknesses.
+    expect(["DTS3", "SCREW-6G-CSK", "AWL", "VAL3", "FV8-19", "ANGG", "VPH2"].map((code) => qty(r, code) - qty(none, code))).toEqual([1, 2, 1, 1, 6, 0, 0]);
+    // The bottom rail's own cut hangs off the post, 20 clear of the wall, less the 6 mount and 3 end cap: 6 + 151 + 3 + 20 = 180.
     const piece = r.lines.find((l) => l.code === "VRL3")!;
-    expect(piece).toMatchObject({ lengthMm: 160, qty: 1, cutNote: "Baluster centres 90 from the post face" });
-    expect(piece.description).toContain("HOLD, DON'T CUT");
+    expect(piece).toMatchObject({ lengthMm: 151, qty: 1, cutNote: "Baluster centres 84 from the POST end of this rail" });
+    expect(r.lines.filter((l) => /HOLD/.test(l.description))).toEqual([]);
     // Top rail: 2400 bay end + 25 half post + 180 - 19 off the wall, so the hole is 90 - 19 from that end.
     const top = r.lines.find((l) => l.code === "DRI2 P" && l.cutNote)!;
     expect(top.cutNote).toContain("centres 71 from the RIGHT (wall) end");
     expect(top.lengthMm! - none.lines.find((l) => l.code === "DRI2 P" && l.lengthMm! > 1250)!.lengthMm!).toBe(80);
     const sheet = workshopSheet(r, "Test");
-    expect(sheet).toContain("HOLD, DON&#39;T CUT: 160 is post face to the finished end".replace("&#39;", "'"));
+    expect(sheet).toContain("Baluster centres 84 from the POST end");
+    expect(sheet).not.toMatch(/<strong>HOLD/);
     expect(sheet).toContain("centres 71 from the RIGHT (wall) end");
-    expect(sheet).toContain("End cap for the bottom rail");
+    expect(sheet).toContain("Bottom rail end cap");
     // Two balusters once one can't keep the gaps to 100: 3 x 89.3 + 2 x 16 = 300.
     expect(at(300).drawing.wallPiece!.finish).toMatchObject({ gapMm: 89.3, centresMm: [97.3, 202.7] });
     expect(renderElevation(r.drawing).match(/wall-piece/g)).toHaveLength(1);

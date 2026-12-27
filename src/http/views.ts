@@ -97,7 +97,7 @@ export function designerView(opts: {
           ${shape.wallEnds ? box("Ends on a wall", `<input name="wall_ends" value="${input.wallEnds}" inputmode="numeric" ${lock}>`, "Those ends do not get an extrusion post.") : hidden("wall_ends", String(input.wallEnds))}
           ${gapField(shape, input, lock)}
           ${shape.slats ? slatFields(input, lock) : hidden("slat_code", input.slatCode ?? "") + hidden("slat_axis", input.slatAxis ?? "")}
-          ${shape.cap ? box("Top cap", `<select name="cap" ${lock}>${system.code === "panorama" ? option("", "No top rail", !input.capProfile) : ""}${codeChoices(capsForSystem(system).map((cap) => cap.code), input.capProfile)}</select>`, capHelp(system)) : hidden("cap", input.capProfile)}
+          ${shape.cap ? box(system.code === "panorama" ? "Top rail" : "Top cap", `<select name="cap" ${lock}>${system.code === "panorama" ? option("", "No top rail", !input.capProfile) : ""}${codeChoices(capsForSystem(system).map((cap) => cap.code), input.capProfile)}</select>`, capHelp(system)) : hidden("cap", input.capProfile)}
           ${shape.post ? box("Post", `<select name="post" ${lock}>${choices(postsFor(system), input.postProfile)}</select>`) : hidden("post", input.postProfile)}
           ${shape.glass ? glassFields(opts.fills, input, shape, lock) : hiddenGlass(input)}
           ${box("Finish", `<select name="finish" ${lock}>${choices(FINISHES, input.finishGroup)}</select>`)}
@@ -340,7 +340,7 @@ function sectionCard(section: SectionInput, index: number | string, total: numbe
       <div class="grid">
         ${box("Measure the stair by", `<select name="s${i}_pitch_entry" class="pitch-entry" ${lock}>${PITCH_ENTRIES.map(([value, label]) => option(value, label, value === entry)).join("")}</select>`, "Pick whatever you measured on site. The rake runs from the first nosing to the last, and the balustrade is built on it.")}
         ${box("Direction", `<select name="s${i}_down" ${lock}>${option("0", "Rises", (section.pitchDeg ?? 0) >= 0 && !section.descends)}${option("1", "Descends", (section.pitchDeg ?? 0) < 0 || !!section.descends)}</select>`, "Rises climbs from the start of this piece. Descends drops, so the flat landing can sit at the top.")}
-        ${measureSelect(i, section.measure, lock)}
+        ${style = "" === "panorama" ? hidden(`s${i}_measure`, "centres") : measureSelect(i, section.measure, lock)}
       </div>
       <div class="pg grid" data-for="steps">
         ${box("Number of steps", `<input name="s${i}_steps" value="${section.pitchEntry === "steps" ? section.stepCount || "" : ""}" inputmode="numeric" ${lock}>`)}
@@ -366,7 +366,7 @@ function sectionCard(section: SectionInput, index: number | string, total: numbe
       ${hidden(`s${i}_pitch`, "0")}
       <div class="grid">
         ${box("Length (mm)", `<input name="s${i}_length" value="${section.lengthMm || ""}" inputmode="decimal" ${lock}>`, "Straight, measured along the floor.")}
-        ${measureSelect(i, section.measure, lock)}
+        ${style = "" === "panorama" ? hidden(`s${i}_measure`, "centres") : measureSelect(i, section.measure, lock)}
       </div>`;
   return `<article class="card section" data-section data-kind="${stair ? "stair" : "flat"}" data-pitch="${stair ? entry : "angle"}">
     <div class="row"><h2>Section ${typeof index === "number" ? index + 1 : ""} · ${stair ? "Stair" : "Flat"}</h2>${lock ? "" : `<button type="button" class="ghost remove-section">Remove</button>`}</div>

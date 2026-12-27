@@ -1103,6 +1103,21 @@ function bayDims(ctx: Ctx, dims: string[], section: SectionDrawing, sectionIndex
   });
 }
 
+/** Clamp centres on each size of pane, from the drawn clamps. */
+function clampSpacings(model: DrawingModel): string {
+  const found = new Set<number>();
+  model.sections.forEach((section, index) => {
+    const at = model.glassChannel?.clampsMm[index] ?? [];
+    let from = 0;
+    for (const bay of section.bays) {
+      const mine = at.filter((x) => x > from && x < from + bay.widthMm);
+      if (mine.length > 1) found.add(Math.round((mine[1]! - mine[0]!) * 10) / 10);
+      from += bay.widthMm;
+    }
+  });
+  return found.size ? ` · 200 in from each pane end, then ${[...found].join(" or ")} centres` : "";
+}
+
 /** The level clear gaps, widest of each kind: post to first baluster, and baluster to baluster. */
 function balusterGaps(model: DrawingModel): string {
   let post = 0;
@@ -1155,7 +1170,8 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   void right;
   if (model.glassChannel) {
     const clamps = model.glassChannel.clampsMm.reduce((sum, at) => sum + at.length, 0);
-    chips.push(`<text class="note" x="${n(x)}" y="${n(chipY + font * 0.25)}">${xml(`Glass goes ${GLASS_IN_CHANNEL_MM} into the ${model.glassChannel.depthMm} channel · ${clamps} clamps, shown dashed`)}</text>`);
+    const centres = clampSpacings(model);
+    chips.push(`<text class="note" x="${n(x)}" y="${n(chipY + font * 0.25)}">${xml(`Glass goes ${GLASS_IN_CHANNEL_MM} into the ${model.glassChannel.depthMm} channel · ${clamps} clamps, shown dashed${centres}`)}</text>`);
   }
   if (model.midRailDownMm) {
     const raked = model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5);

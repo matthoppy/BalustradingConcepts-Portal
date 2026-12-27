@@ -250,7 +250,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   // Unex VD.05: the Windsor height is overall, to the top of the rail.
   if (system.code === "windsor") input = { ...input, heightDatum: "cap" };
   // Unex VD.61: overall, to the top of the glass or the rail. A side rail and a top rail don't go together.
-  if (system.code === "panorama") input = { ...input, heightDatum: "cap", capProfile: input.sideRail ? "" : input.capProfile };
+  if (system.code === "panorama") input = { ...input, underspaceMm: 0, heightDatum: "cap", capProfile: input.sideRail ? "" : input.capProfile };
   system = extremeSystem(system, input);
   input = prepareMeasuredInput(system, prepareInput(system, input));
   const { sections, bays } = layout(system, input);

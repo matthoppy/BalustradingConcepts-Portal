@@ -265,7 +265,7 @@
         const here = model.sections.indexOf(section);
         if (!piece || here !== (side2 === "start" ? 0 : model.sections.length - 1)) continue;
         const out = (d2) => toPlan(side2 === "start" ? -postW / 2 - d2 : slopeLen + postW / 2 + d2);
-        box(out(0), out(piece.openingMm), 36, base + under, base + under + railH, "metal3d", 2);
+        box(out(0), out(piece.openingMm - piece.capClearMm), 36, base + under, base + under + railH, "metal3d", 2);
         for (const at2 of piece.centresMm) box(out(at2 - 8), out(at2 + 8), 19, base + under + railH, base + capTop - capH, "metal3d", 3);
       }
       let d = 0;

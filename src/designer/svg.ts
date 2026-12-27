@@ -868,7 +868,7 @@ function pieceCap(model: DrawingModel, side: "start" | "finish"): number | undef
   return piece ? piece.openingMm - piece.capClearMm : undefined;
 }
 
-/** The little piece from the end post to the wall: a bottom rail on a wall mount and its balusters, with the opening written under it. */
+/** The little piece from the end post to the wall: a bottom rail on a mount at the post, free at the wall, and its balusters, with the opening written under it. */
 function wallPiece(ctx: Ctx, metal: string[], dims: string[], side: "start" | "finish", centre: number, rise: number): void {
   const { model, yOf, font, postW, base, underGap, postTop, infillW } = ctx;
   const piece = model.wallPiece?.[side];
@@ -878,10 +878,11 @@ function wallPiece(ctx: Ctx, metal: string[], dims: string[], side: "start" | "f
   const wall = face + dir * piece.openingMm;
   const up = base + underGap;
   const [a, b] = face < wall ? [face, wall] : [wall, face];
-  metal.push(railBand(ctx, a, rise, b, rise, up, up + ctx.bottomRailH, "rail-bottom wall-piece"));
-  // The wall mount, a plate a little taller than the rail. Its thickness is for the picture only.
-  const mount = wall - dir * 6;
-  metal.push(railBand(ctx, Math.min(mount, wall), rise, Math.max(mount, wall), rise, up - 12, up + ctx.bottomRailH + 12, "run-mount"));
+  const end = wall - dir * piece.capClearMm;
+  metal.push(railBand(ctx, Math.min(face, end), rise, Math.max(face, end), rise, up, up + ctx.bottomRailH, "rail-bottom wall-piece"));
+  // The mount on the post, a plate a little taller than the rail. Its thickness is for the picture only.
+  const mount = face + dir * 6;
+  metal.push(railBand(ctx, Math.min(face, mount), rise, Math.max(face, mount), rise, up - 12, up + ctx.bottomRailH + 12, "run-mount"));
   for (const at of piece.centresMm) {
     const x = face + dir * at;
     metal.push(`<rect class="infill" x="${n(x - infillW / 2)}" y="${n(yOf(rise, postTop))}" width="${n(infillW)}" height="${n(yOf(rise, up + ctx.bottomRailH) - yOf(rise, postTop))}" />`);
@@ -1758,7 +1759,7 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
       const here = model.sections.indexOf(section);
       if (!piece || here !== (side === "start" ? 0 : model.sections.length - 1)) continue;
       const out = (d: number) => toPlan(side === "start" ? -postW / 2 - d : slopeLen + postW / 2 + d);
-      box(out(0), out(piece.openingMm), 36, base + under, base + under + railH, "metal3d", 2);
+      box(out(0), out(piece.openingMm - piece.capClearMm), 36, base + under, base + under + railH, "metal3d", 2);
       for (const at of piece.centresMm) box(out(at - 8), out(at + 8), 19, base + under + railH, base + capTop - capH, "metal3d", 3);
     }
     // Posts at every bay end.

@@ -142,7 +142,7 @@ describe("Topline to Unex NZBAL-E13.0", () => {
     expect(qty(r, "PK075-090BTW")).toBe(16);
     expect(qty(r, "NTDM610")).toBe(16);
     expect(qty(r, "TEC5")).toBe(1);
-    expect(qty(r, "CBB75", 2975)).toBe(1);
+    expect(qty(r, "CBBN75", 2975)).toBe(1);
     expect(qty(r, "FV10-19.T1")).toBe(2 * fins);
     expect(qty(r, "FVHT10-50.T1")).toBe(2 * fins);
     expect(qty(r, "FS4-4")).toBe(8); // pairs at 150, 1150, 2150, 2850
@@ -159,8 +159,8 @@ describe("Topline to Unex NZBAL-E13.0", () => {
     for (let g = 1; g <= gaps; g++) if (g <= 2 || g >= gaps - 1 || (g > 2 && (g - 2) % 3 === 0 && g < gaps - 1)) rows++;
     expect(qty(r, "PK090-100BTJ")).toBe(rows);
     expect(qty(r, "BCSM608165")).toBe(2 * rows);
-    expect(qty(r, "CBB90")).toBe(1);
-    expect(qty(r, "CBB75")).toBe(0);
+    expect(qty(r, "CBBN90")).toBe(1);
+    expect(qty(r, "CBBN75")).toBe(0);
     expect(qty(r, "CWT")).toBe(1);
     expect(qty(r, "CCT")).toBe(1);
     expect(qty(r, "CCL")).toBe(0);

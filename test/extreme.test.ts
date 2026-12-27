@@ -165,4 +165,17 @@ describe("Extreme (Unex EX-BA.01)", () => {
     expect(arn.rows.map((r) => r.note.split(" · ")[0]).sort()).toEqual(["Mouth down", "Mouth up"]);
     expect(arn.rows.reduce((sum, r) => sum + r.qty, 0)).toBe(4);
   });
+
+  it("ranks the workshop minutes a metre the way Matt does: Topline least, Extreme a bit over its sister style", () => {
+    const perMetre = (code: string, bay: number) => {
+      const system = getSystem(code)!;
+      const r = design(system, { ...system.defaults, heightMm: 1000, sections: [{ lengthMm: 6000, bays: 6000 / bay }] } as unknown as DesignInput);
+      return qty(r, "FAB") / 6;
+    };
+    const ascot = perMetre("ascot", 1000);
+    expect(perMetre("extreme", 1000) / ascot).toBeGreaterThan(1.05);
+    expect(perMetre("extreme", 1000) / ascot).toBeLessThan(1.4);
+    expect(perMetre("extreme-glass", 1000) / perMetre("avon", 1000)).toBeCloseTo(1.15, 1);
+    for (const code of ["ascot", "avon", "finline", "windsor", "extreme", "extreme-glass"]) expect(perMetre("topline", 1000)).toBeLessThan(perMetre(code, 1000));
+  });
 });

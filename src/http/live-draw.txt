@@ -2013,9 +2013,9 @@
     finCentresMax: [[1e3, 110], [1100, 100], [1200, 75]],
     rules: [
       { id: "top-crt", scope: "section", group: "cut", code: "CRT", description: "Top rail, outer", qty: "1", length: "sectionLength", unit: "mm", role: "cap" },
-      { id: "top-crh", scope: "section", group: "cut", code: "CRH", description: "Top rail, inner", qty: "1", length: "sectionLength", unit: "mm" },
-      { id: "top-cbb90", scope: "section", group: "cut", code: "CBB90", description: "Mounting rail 90 x 12 (timber)", qty: "1", length: ends("angleDeduct"), when: TOPLINE_TIMBER, unit: "mm", notes: "Unex FS.1T.20.74." },
-      { id: "top-cbb75", scope: "section", group: "cut", code: "CBB75", description: "Mounting rail 75 x 12 (concrete or steel)", qty: "1", length: ends("angleDeduct"), when: TOPLINE_NOT_TIMBER, unit: "mm", notes: "Unex FS.3T.19.74 / FS.5T.17.74." },
+      { id: "top-crh", scope: "section", group: "cut", code: "CRHP", description: "Top rail, inner, drilled for the fins", qty: "1", length: "sectionLength", unit: "mm" },
+      { id: "top-cbb90", scope: "section", group: "cut", code: "CBBN90", description: "Mounting rail 90 x 12, drilled for the fins (timber)", qty: "1", length: ends("angleDeduct"), when: TOPLINE_TIMBER, unit: "mm", notes: "Unex FS.1T.20.74." },
+      { id: "top-cbb75", scope: "section", group: "cut", code: "CBBN75", description: "Mounting rail 75 x 12, drilled for the fins (concrete or steel)", qty: "1", length: ends("angleDeduct"), when: TOPLINE_NOT_TIMBER, unit: "mm", notes: "Unex FS.3T.19.74 / FS.5T.17.74." },
       { id: "top-fin", scope: "bay", group: "cut", code: "CTL", description: "Fin, light", qty: `max(0, balusterCount(bay, postWidthForCount, gap, endGapMin, endGapMax) - ${TOPLINE_CSL_HERE})`, length: "H - finDrop", unit: "mm", role: "infill", draw: "even", notes: "Unex VD.74.15T: FH = H \u2212 38." },
       { id: "top-csl", scope: "bay", group: "cut", code: "CSL", description: "Fin, solid 40 x 12, at a free end", qty: TOPLINE_CSL_HERE, length: "H - finDrop", unit: "mm", notes: "Unex SS.74.15T: 2 at 1.1 m, 4 at 1.2 m at each free end. Drill per p51 (2 x 4.3 blind 20 deep top, 2 x 4.3 blind 43 deep bottom)." },
       { id: "top-packer-j", scope: "bay", group: "hardware", code: "PK090-100BTJ", description: "Packer 90 x 100 x 10, 2 holes (timber), centred on each pair of coach screws", qty: TOPLINE_ROWS, when: TOPLINE_TIMBER, exportAs: "fixRows", unit: "each", notes: "Manual calls it PK090-090BTJ; the price list has PK090-100BTJ." },
@@ -2036,7 +2036,7 @@
       { id: "top-rivet", scope: "section", group: "hardware", code: "FS4-4", description: "Rivet, outer top rail to inner (drill 3.3)", qty: "2 * (1 + max(1, ceil((sectionLength - 300) / 1000)))", unit: "each", notes: "Unex AS.74.15T: a pair within 150 of each end and at 1000 max between. Add a pair each side of any joint." },
       { id: "top-cct", scope: "run", group: "hardware", productFrom: "endCapCode", description: "End cap for the CRT top rail", qty: "endCaps", when: "endCaps > 0", unit: "each" },
       { id: "top-dnp90", scope: "run", group: "hardware", code: "DNP90", description: "Corner gusset for the CRH inner rail (with 4 FS5-10 rivets)", qty: "corners", when: "corners > 0", unit: "each", notes: "Unex p47." },
-      { id: "top-fab", scope: "run", pass: 2, group: "labour", code: "FAB", description: "Fabrication", qty: "4.8 * infillCount", unit: "min", notes: "Placeholder: Finline per-fin rate." },
+      { id: "top-fab", scope: "run", pass: 2, group: "labour", code: "FAB", description: "Fabrication", qty: "3 * infillCount", unit: "min", notes: "Estimate. Matt, 27 Dec 2026: the rails come drilled, so it is cut the fins and put the screws in, probably the easiest style to make. About half the Ascot minutes a metre." },
       { id: "top-install", scope: "run", pass: 2, group: "labour", code: "INSTALL", description: "Installation", qty: "5 * infillCount + 5 * sumFixRows", unit: "min", notes: "Placeholder: Finline per-fin rate plus 5 min a fixing." }
     ]
   };
@@ -2307,7 +2307,7 @@
       { id: "ext-aia", scope: "run", group: "cut", code: "AIA", description: "Insert closing both recesses of the post, full height", qty: "2 * posts", length: "postLength + pla", unit: "mm", when: 'postProfile == "HPU2" || postProfile == "EPU2"', notes: "Unex SS.01.31 and SS.01.51 list AIA but give no length. Full height is assumed. Fit it before drilling for the lower rail connectors." },
       { id: "ext-bal-screw", scope: "run", pass: 2, group: "hardware", code: "FV6-19", description: "6G x 19 CSK, balusters to the rails", qty: "4 * infillCount", unit: "each", notes: "2 each end, one each side of the rail centreline." },
       { id: "ext-drill", scope: "run", pass: 2, group: "milling", code: "DRILL-HOLE-BAL", description: "Drill baluster holes", qty: "4 * infillCount", unit: "each" },
-      { id: "ext-fab", scope: "run", pass: 2, group: "labour", code: "FAB", description: "Fabrication", qty: "max(0, 8 * infillCount - 7 * posts)", unit: "min", notes: "Placeholder at the Ascot rates." },
+      { id: "ext-fab", scope: "run", pass: 2, group: "labour", code: "FAB", description: "Fabrication", qty: "8.5 * infillCount", unit: "min", notes: "Estimate: about 15% over Ascot a metre. Matt, 27 Dec 2026: a bit more cutting and assembly than the other systems, but not too bad." },
       { id: "ext-install", scope: "run", pass: 2, group: "labour", code: "INSTALL", description: "Installation", qty: "max(0, 10 * infillCount - 14 * posts)", unit: "min", notes: "Placeholder at the Ascot rates." }
     ]
   };
@@ -2335,7 +2335,7 @@
       { id: "exg-srd", scope: "run", group: "hardware", code: "SRD", description: "Retained double seal, both faces in the inner top rail", qty: "2 * sumBottomRail / 1000", unit: "m" },
       ...glazingSeals("exg", "(sumBottomRail + 2 * panelCount * (H - underspace - glassDrop)) / 1000", "posts and lower rail"),
       { id: "exg-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "20 * panelCount", unit: "min", notes: "Placeholder." },
-      { id: "exg-fab", scope: "run", group: "labour", code: "FAB", description: "Fabrication", qty: "45 * panelCount - 5 * posts", unit: "min", notes: "Placeholder at the Avon rates." },
+      { id: "exg-fab", scope: "run", group: "labour", code: "FAB", description: "Fabrication", qty: "1.15 * (45 * panelCount - 5 * posts)", unit: "min", notes: "Estimate: Avon plus 15%. Matt, 27 Dec 2026: a bit more cutting and assembly than the other systems, but not too bad." },
       { id: "exg-install", scope: "run", group: "labour", code: "INSTALL", description: "Installation", qty: "71 * panelCount - 15.5 * posts", unit: "min", notes: "Placeholder at the Avon rates." }
     ]
   };
@@ -4400,6 +4400,13 @@
         severity: "warning",
         code: "inactive-style",
         message: `${system.name} is inactive in the catalogue (not quoted by BCL in 2026, pending Matt). It can still be calculated.`
+      });
+    }
+    if (system.code === "topline") {
+      warnings.push({
+        severity: "warning",
+        code: "topline-holes",
+        message: "The Topline rails come drilled. Check the fin positions against the holes in the bar before cutting: the drawing spaces the fins evenly."
       });
     }
     if (isExtreme(system.code)) {

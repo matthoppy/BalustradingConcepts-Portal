@@ -4721,7 +4721,7 @@
   // src/designer/engine.ts
   var POST_GAP_EXTRA_MM = 10;
   var MIN_POST_GAP_MM = 25;
-  var EXTRA_BALUSTER_COST = 0.05;
+  var EXTRA_BALUSTER_COST = 0.25;
   function roundDp(n2, dp) {
     const f = 10 ** dp;
     return Math.round((n2 + Number.EPSILON) * f) / f;

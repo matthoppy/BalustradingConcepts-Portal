@@ -26,8 +26,8 @@ import type {
 const POST_GAP_EXTRA_MM = 10;
 /** One more baluster never leaves less than this at the post. */
 const MIN_POST_GAP_MM = 25;
-/** What an extra baluster has to win by, as a share of the baluster gap, so equal bays keep the fewest. */
-const EXTRA_BALUSTER_COST = 0.05;
+/** What an extra baluster has to win by, as a share of the baluster gap. Matt: "i do like less balusters if possible". */
+const EXTRA_BALUSTER_COST = 0.25;
 
 interface BuiltBay {
   widthMm: number;

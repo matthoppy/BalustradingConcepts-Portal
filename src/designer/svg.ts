@@ -1,6 +1,6 @@
 import { CHANNEL_REACH_MM, CHANNEL_WIDE_MM, GLASS_LINE_MM, type GlassCorner } from "./panorama";
 import { CHANNEL_CAP_MM, FIN_WIDTH_MM, CRT_WIDE_MM, FIN_BACKING_DEEP_MM, FIN_ACROSS_MM, FIN_CHANNEL_DEEP_MM, FIN_LINE_OFF_BACK_MM, type FinCorner } from "./finCorners";
-import { cornerGap } from "./posts";
+import { cornerGap, numberedPosts, switchedFixing, type NumberedPost } from "./posts";
 import { capSize } from "./profiles";
 import type { BayDrawing, DrawingModel, SectionDrawing, StepMeasure } from "./types";
 
@@ -289,9 +289,10 @@ export function renderElevation(model: DrawingModel): string {
         const highAtStart = !top || top.lift(x0) >= top.lift(x1);
         const postX = highAtStart ? x0 : x1;
         const chipY = yOf((highAtStart ? y0 : y1) + (top ? top.lift(postX) : 0), capTop) - font * 1.5;
+        // A short section's length sits lower, right above the posts, so there it goes on the panel instead.
         topChips.push(on
           ? chip(ctx, postX + (highAtStart ? font * 1.1 : -font * 1.1), chipY, "Top follows stair", attrs, highAtStart ? "start" : "end", 0, true)
-          : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.75, "Level top", attrs, "middle", 0, true));
+          : chip(ctx, mid, yOf(riseMid, capTop) + (levelRows % 2 === 0 ? -font * 2.75 : font * 2.4), "Level top", attrs, "middle", 0, true));
       }
       if (sectionIndex === 0) wallPiece(ctx, metal, dims, "start", x0, y0);
       if (sectionIndex === model.sections.length - 1) wallPiece(ctx, metal, dims, "finish", x1, y1);
@@ -486,6 +487,115 @@ export function renderPlan(model: DrawingModel): string {
   <rect width="100%" height="100%" fill="#fbfaf7" />
   <text class="label" x="${n(font * 0.6)}" y="${n(font * 1.2)}">Plan</text>
   ${out.join("\n  ")}
+</svg>`;
+}
+
+/**
+ * A corner seen from above when a post on it has its fixing switched: the elevation lays the run out flat, so it can't
+ * show which way the screws go. Not to scale, and always turning right, like the plan and the 3D view.
+ */
+export function renderSwitchedCorner(model: DrawingModel): string {
+  const posts = numberedPosts(model);
+  const switched = posts.filter((post) => model.turnedPosts?.includes(post.number));
+  if (!switched.some((post) => switchedFixing(model, post).corner)) return "";
+  const BAY = 170;
+  const half = 23;
+  const edges: string[] = [];
+  const rails: string[] = [];
+  const marks: string[] = [];
+  const pts: Array<{ x: number; y: number }> = [];
+  const placed = new Set<number>();
+  let heading = 0;
+  let at = { x: 0, y: 0 };
+  model.sections.forEach((section, i) => {
+    const u = { x: Math.cos(heading), y: Math.sin(heading) };
+    const go = (d: number) => ({ x: at.x + u.x * d, y: at.y + u.y * d });
+    const start = posts.find((p) => p.after === i && p.before !== i);
+    const end = posts.find((p) => p.before === i && p.after !== i);
+    const mids = posts.filter((p) => p.before === i && p.after === i);
+    // Enough posts to name the rail each side, with the middle of a long run left out.
+    const shown = mids.length > 2 ? [mids[0]!, undefined, mids[mids.length - 1]!] : mids;
+    const line = (a: number, b: number, dashed: boolean) => {
+      const p = go(a);
+      const q = go(b);
+      rails.push(`<line class="rail" x1="${n(p.x)}" y1="${n(p.y)}" x2="${n(q.x)}" y2="${n(q.y)}"${dashed ? ' stroke-dasharray="10 12"' : ""} />`);
+    };
+    const put = (post: NumberedPost | undefined, d: number) => {
+      const c = go(d);
+      pts.push(c);
+      if (!post || placed.has(post.number)) return;
+      placed.add(post.number);
+      const on = switched.includes(post);
+      marks.push(`<rect class="post${on ? " on" : ""}" x="${-half}" y="${-half}" width="${half * 2}" height="${half * 2}" transform="translate(${n(c.x)} ${n(c.y)}) rotate(${n((heading * 180) / Math.PI)})" />`);
+      if (on) {
+        const fixing = switchedFixing(model, post);
+        const turn = fixing.section === i ? 0 : ((section.cornerDeg ?? 90) * Math.PI) / 180;
+        const a = heading + turn + (fixing.dir < 0 ? Math.PI : 0);
+        const v = { x: Math.cos(a), y: Math.sin(a) };
+        const tail = { x: c.x - v.x * 74, y: c.y - v.y * 74 };
+        const tip = { x: c.x + v.x * 76, y: c.y + v.y * 76 };
+        const deg = n((a * 180) / Math.PI);
+        const head = (p: { x: number; y: number }, flip: boolean) => `<path class="head" d="M0 0L-22 -13V13Z" transform="translate(${n(p.x)} ${n(p.y)}) rotate(${deg})${flip ? " rotate(180)" : ""}" />`;
+        if (fixing.corner) {
+          // The edge they screw into. Two posts either end of one bay make one length of it.
+          const near = { x: c.x + v.x * (half + 31), y: c.y + v.y * (half + 31) };
+          edges.push(`<rect class="edge" x="-31" y="${-BAY / 2}" width="62" height="${BAY}" transform="translate(${n(near.x)} ${n(near.y)}) rotate(${deg})" />`);
+          for (const side of [-1, 1]) pts.push({ x: near.x + v.x * 31 - side * v.y * (BAY / 2), y: near.y + v.y * 31 + side * v.x * (BAY / 2) });
+        }
+        marks.push(`<line class="screw" x1="${n(tail.x)}" y1="${n(tail.y)}" x2="${n(tip.x - v.x * 18)}" y2="${n(tip.y - v.y * 18)}" />${head(tip, false)}${fixing.dir === 0 ? head(tail, true) : ""}`);
+        pts.push(tip, tail);
+      }
+      // The number goes inside the turn, clear of the arrows.
+      const corner = post.before != null && post.after != null && post.before !== post.after;
+      const inside = { x: -u.y, y: u.x };
+      const tag = corner ? { x: c.x + (inside.x - u.x) * 44, y: c.y + (inside.y - u.y) * 44 } : { x: c.x + inside.x * 50, y: c.y + inside.y * 50 };
+      marks.push(`<text class="num" x="${n(tag.x)}" y="${n(tag.y + 8)}" text-anchor="middle">P${post.number}</text>`);
+      pts.push(tag);
+    };
+    const split = cornerGap(model, i) > 0 ? 45 : 0;
+    const splitNext = i + 1 < model.sections.length && cornerGap(model, i + 1) > 0 ? 45 : 0;
+    let d = split;
+    put(start, d);
+    for (const [k, post] of [...shown, end].entries()) {
+      const last = k === shown.length;
+      line(d, d + BAY, !post && !last);
+      d += BAY;
+      if (post || last) put(post, d);
+    }
+    const middle = go((split + d) / 2);
+    const name = Math.abs(section.pitchDeg) > 0.5 ? (section.pitchDeg < 0 ? "stair, going down" : "stair, going up") : "";
+    if (name) {
+      marks.push(`<text class="name" transform="translate(${n(middle.x + u.y * 38)} ${n(middle.y - u.x * 38)}) rotate(${n((((heading * 180) / Math.PI + 90) % 180) - 90)})" text-anchor="middle" dy="8">${name}</text>`);
+      pts.push({ x: middle.x + u.y * 50, y: middle.y - u.x * 50 });
+    }
+    at = go(d + splitNext);
+    if (section.cornerAfter) heading += ((section.cornerDeg ?? 90) * Math.PI) / 180;
+  });
+  const x0 = Math.min(...pts.map((p) => p.x)) - 40;
+  const y0 = Math.min(...pts.map((p) => p.y)) - 90;
+  const w = Math.max(500, Math.max(...pts.map((p) => p.x)) + 40 - x0);
+  const h = Math.max(...pts.map((p) => p.y)) + 92 - y0;
+  drawingCount += 1;
+  const id = `switched${drawingCount}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan switched" viewBox="${n(x0)} ${n(y0)} ${n(w)} ${n(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Switched posts from above">
+  <style>${scoped(id, `
+    .edge { fill: #e3caa3; stroke: #e3caa3; }
+    .rail { stroke: #b4bac0; stroke-width: 14; }
+    .post { fill: #33363b; }
+    .post.on { fill: #d08a2e; stroke: #7a4b0d; stroke-width: 2; }
+    .screw { stroke: #7a3f00; stroke-width: 7; }
+    .head { fill: #7a3f00; }
+    .num { fill: #1f2933; font: 700 24px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .name, .foot { fill: #5c6670; font: 20px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .head-text { fill: #1f2933; font: 700 24px system-ui, -apple-system, "Segoe UI", sans-serif; }`)}
+  </style>
+  <rect x="${n(x0)}" y="${n(y0)}" width="100%" height="100%" fill="#fbfaf7" />
+  <text class="head-text" x="${n(x0 + 20)}" y="${n(y0 + 36)}">Switched posts, from above</text>
+  ${edges.join("\n  ")}
+  ${rails.join("\n  ")}
+  ${marks.join("\n  ")}
+  <text class="foot" x="${n(x0 + 20)}" y="${n(y0 + h - 44)}">Arrow = way the screws go, into the timber edge.</text>
+  <text class="foot" x="${n(x0 + 20)}" y="${n(y0 + h - 18)}">Not to scale. Always drawn turning right.</text>
 </svg>`;
 }
 
@@ -1054,7 +1164,7 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   const r = font * 0.62;
   // On a face fix, tapping the number switches that post's fixing direction.
   const tap = model.fixing === "face" ? `<circle class="tag-tap" cx="${n(x)}" cy="${n(tagY)}" r="${n(font * 1.8)}" />` : "";
-  const mark = turned ? turnedMark(x, yOf(rise, -faceDown), postW, font) : "";
+  const mark = turned ? switchedMark(model, index, x, yOf(rise, -faceDown), postW, font) : "";
   const tag = `${mark}<g class="post-tag${turned ? " turned" : ""}${tap ? " edit" : ""}"${tap ? ` data-edit="turn_post" data-value="${index}"` : ""}>${tap}<circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
   if (plated && Math.abs(pitch) > 0.5) {
     // Top fix on a raked stringer: a flat plate lies on the stringer, the post foot is
@@ -1111,13 +1221,20 @@ function fasciaPlateShape(ctx: Ctx, x: number, rise: number): string {
   return `<rect class="plate fascia-plate" x="${n(x - plate.wideMm / 2)}" y="${n(top)}" width="${plate.wideMm}" height="${plate.deepMm}" rx="4" />${screws}`;
 }
 
+/** Laid out flat, an arrow at a corner post would point along the wrong rail, so renderSwitchedCorner shows those. */
+function switchedMark(model: DrawingModel, number: number, x: number, foot: number, postW: number, font: number): string {
+  const post = numberedPosts(model).find((p) => p.number === number);
+  const fixing = post && switchedFixing(model, post);
+  return !fixing || fixing.corner ? "" : turnedMark(x, foot, postW, font, fixing.dir);
+}
+
 /** Under the foot of a post whose fixing is switched: which way the screws go, along the run. */
-function turnedMark(x: number, foot: number, postW: number, font: number): string {
+function turnedMark(x: number, foot: number, postW: number, font: number, dir: number): string {
   const y = foot + font * 0.75;
   const reach = postW / 2 + font * 0.7;
   const head = font * 0.28;
   const arrow = (side: number) => `<path d="M${n(x + side * (reach - head))} ${n(y - head)}L${n(x + side * reach)} ${n(y)}L${n(x + side * (reach - head))} ${n(y + head)}" />`;
-  return `<g class="turned-mark"><path d="M${n(x - reach)} ${n(y)}L${n(x + reach)} ${n(y)}" />${arrow(-1)}${arrow(1)}</g>`;
+  return `<g class="turned-mark"><path d="M${n(x - reach)} ${n(y)}L${n(x + reach)} ${n(y)}" />${dir > 0 ? "" : arrow(-1)}${dir < 0 ? "" : arrow(1)}</g>`;
 }
 
 /** A flat plate. On a rake it lies on the stringer: same thickness, square ends, turned to the pitch. */
@@ -1447,7 +1564,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const noPosts = noOwnPosts(model);
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
-  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless && !noPosts ? `${model.postProfile} posts` : "", noPosts ? "" : fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : noPosts ? "" : substrateLabel(model.substrate), noPosts ? "" : plate, model.turnedPosts?.length ? `${model.turnedPosts.map((p) => `P${p}`).join(", ")} drilled side to side (orange arrows)` : "", ends,
+  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless && !noPosts ? `${model.postProfile} posts` : "", noPosts ? "" : fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : noPosts ? "" : substrateLabel(model.substrate), noPosts ? "" : plate, model.turnedPosts?.length ? `${model.turnedPosts.map((p) => `P${p}`).join(", ")} fixing switched (orange)` : "", ends,
   ]
     .filter(Boolean)
     .join(" · ");

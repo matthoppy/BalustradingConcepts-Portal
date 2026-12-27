@@ -95,6 +95,22 @@ export const LOWER_RAIL_CAP_MM = 3;
 /** AWL, the flat wallplate for the lower rail (Unex NZBAL-A12.0 p33). */
 export const LOWER_RAIL_PLATE_MM = 6;
 
+/** The cast wallplate for a top rail, the same shape as its end cap: 4 thick (Unex NZBAL-A12.0, PRWC, VEWC and VRWC). */
+export const CAST_WALL_PLATE_MM = 4;
+
+/** Unex says the cast plate goes to a post face and doesn't suit a rail between two fixed ends. */
+export function castWallPlateCode(capProfile: string): string {
+  return { VRR: "VRWC", VRE: "VEWC", PRR: "PRWC", VRT: "VWC", ART: "AWC" }[capProfile] ?? "";
+}
+
+/**
+ * How much a rail's long point is past the length on its underside, where an end is cut plumb to a post face.
+ * The underside sits on the line the posts are set out on. At the top of a slope the top edge reaches further.
+ */
+export function plumbLongPointMm(pitchDeg: number, end: "start" | "finish", railHeightMm: number): number {
+  return Math.max(0, Math.tan((pitchDeg * Math.PI) / 180) * (end === "finish" ? 1 : -1)) * railHeightMm;
+}
+
 /** The top cap finishes flush with the outside face of this end post. */
 export function capFlush(input: Pick<DesignInput, "startEnd" | "finishEnd" | "startCapFlush" | "finishCapFlush">, end: "start" | "finish"): boolean {
   return end === "start" ? (input.startEnd ?? "post") === "post" && !!input.startCapFlush : (input.finishEnd ?? "post") === "post" && !!input.finishCapFlush;
@@ -449,6 +465,9 @@ export function workshopTopRail(opts: {
   finishOverhangMm?: number;
   jointGapMm: number;
   innerDeductMm: number;
+  /** A top rail wall mounted to a post in the landing's straight run: its long point past the post centre. */
+  startMountMm?: number;
+  finishMountMm?: number;
   /** Building face to the outside face of a post set off the wall. */
   wallSetoffMm?: number;
   /** A level rail on a wall bracket: the plate its end screws to. Left out, a wall end keeps the old deduction. */
@@ -462,17 +481,18 @@ export function workshopTopRail(opts: {
     return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
   }
   const half = opts.postAlongMm / 2;
-  const extension = (atRunEnd: boolean, mitre: boolean, kind: EndKind | undefined, own?: number) => {
+  const extension = (atRunEnd: boolean, mitre: boolean, kind: EndKind | undefined, own?: number, mount?: number) => {
     if (mitre) return 0;
     if (!atRunEnd) return -opts.jointGapMm;
+    if (mount != null) return mount;
     const end = kind ?? "post";
     if (end === "corner" || end === "existing") return -opts.jointGapMm;
     if (end === "wall") return -(opts.wallPlateMm ?? 0);
     if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
     return half + (own ?? opts.overhangMm);
   };
-  const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startOverhangMm);
-  const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishOverhangMm);
+  const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startOverhangMm, opts.startMountMm);
+  const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishOverhangMm, opts.finishMountMm);
   return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
 }
 

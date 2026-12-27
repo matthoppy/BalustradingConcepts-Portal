@@ -19,16 +19,36 @@ const mounted = { finishEnd: "corner" as const, finishOnRun: true };
 const qty = (r: ReturnType<typeof run>, code: string) => r.lines.filter((l) => l.code === code).reduce((n, l) => n + l.qty, 0);
 
 describe("a stair wall mounted into the landing's straight run", () => {
-  it("drops the stair's top post and holds every rail that ends there", () => {
+  it("drops the stair's top post and cuts the top rail plumb for its wall mount", () => {
     const plain = run();
     const r = run(mounted);
     // 3697 on the slope is three panels: four posts, less the one that belongs to the landing.
     expect(qty(plain, "VPH2")).toBe(4);
     expect(qty(r, "VPH2")).toBe(3);
     // Only the top rail is wall mounted. The bottom rail goes into the post on an angled spigot.
-    expect([qty(r, "VRCT"), qty(r, "VRWT"), qty(r, "AWL"), qty(r, "ANGG")]).toEqual([1, 1, 0, 6]);
-    const held = r.lines.filter((l) => /HOLD, DON'T CUT: wall mounted to the landing/.test(l.description)).map((l) => l.code).sort();
-    expect(held).toEqual(["DRI2 P", "VRR"]);
+    expect([qty(r, "VRCT"), qty(r, "VRWC"), qty(r, "AWL"), qty(r, "ANGG")]).toEqual([1, 1, 0, 6]);
+    expect(r.lines.filter((l) => /HOLD/.test(l.description))).toEqual([]);
+    // Worked out level and by height, not along the slope: the rail's top corner touches the 4 plate on the post face.
+    const pitch = Math.atan(180 / 250);
+    const touches = (lengthMm: number, startMm: number, high: number) => (startMm + lengthMm) * Math.cos(pitch) - high * Math.sin(pitch);
+    const cap = r.lines.find((l) => l.code === "VRR")!;
+    const plainCap = plain.lines.find((l) => l.code === "VRR")!;
+    const past = (plainCap.lengthMm! - 3000 / Math.cos(pitch)) / 2;
+    expect(Math.abs(touches(cap.lengthMm!, -past, 30) - (3000 - 25 - 4))).toBeLessThan(1);
+    expect([cap.endAngleDeg, cap.endAngle2Deg]).toEqual([0, 35.75]);
+    const inner = r.lines.find((l) => l.code === "DRI2 P" && l.plumbEnds)!;
+    expect(Math.abs(touches(inner.lengthMm!, 2000 / Math.cos(pitch) + 3, 7) - (3000 - 25 - 4))).toBeLessThan(1);
+    expect([inner.endAngleDeg, inner.endAngle2Deg]).toEqual([0, 35.75]);
+    // Its holes still fill the rail.
+    expect(Math.abs(inner.firstCutMm! + (inner.balusterQty! - 1) * 115 + inner.firstCutEndMm! - inner.lengthMm!)).toBeLessThanOrEqual(1);
+    // The same stair measured from the top down is the mirror of it.
+    const down = run({ startEnd: "corner", startOnRun: true, sections: [{ ...stair.sections[0]!, descends: true }] });
+    expect(down.lines.find((l) => l.code === "VRR")).toMatchObject({ lengthMm: cap.lengthMm, endAngleDeg: 35.75, endAngle2Deg: 0 });
+    // Whole and half millimetres round the other way round from this end.
+    expect(Math.abs(down.lines.find((l) => l.code === "DRI2 P" && l.plumbEnds)!.firstCutMm! - inner.firstCutEndMm!)).toBeLessThanOrEqual(2);
+    // Windsor's inner rail is not worked out there.
+    const windsor = getSystem("windsor")!;
+    expect(design(windsor, { ...stair, ...(windsor.defaults as DesignInput), sections: stair.sections, ...mounted }).lines.some((l) => l.role === "cap" && /HOLD/.test(l.description))).toBe(true);
     // Bottom rail: post face to post face along the slope, 3 bays of 1232.2 less 50 / cos 35.75 = 61.6 each.
     const bottoms = r.lines.filter((l) => l.code === "VRL3 PU");
     expect(bottoms.map((l) => [l.qty, Math.round(l.lengthMm!)])).toEqual([[3, 1171]]);

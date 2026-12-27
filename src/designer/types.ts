@@ -333,6 +333,8 @@ export interface BomLine {
   clampsMm?: number[];
   /** A short note for the workshop, printed beside the cut. */
   cutNote?: string;
+  /** Ends of a sloped top rail cut plumb for a wall mount. */
+  plumbEnds?: { start: boolean; finish: boolean };
   /** Top-rail length still uses the wall-bracket deduction. */
   wallEndCut?: boolean;
   category: LineCategory;

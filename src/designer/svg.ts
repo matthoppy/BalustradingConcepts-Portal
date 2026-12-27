@@ -1388,7 +1388,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const ends = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
-  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : model.sideRailTopMm != null ? "VRE side rail, length on HOLD" : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate), plate, ends,
+  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : model.sideRailTopMm != null ? "VRE side rail, length on HOLD" : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate), plate, ends, model.openTopMm != null && model.glassThicknessMm ? `${model.glassThicknessMm} mm glass${model.sideRailTopMm == null ? ", both upright edges siliconed" : ""}` : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1708,7 +1708,18 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
         // Vetro side rail: inside the posts. How far it stands off them is for the picture only.
         if (model.sideRailTopMm != null) {
           const deep = capSize("VRE").heightMm;
-          box(off(p0, nx, ny, postW / 2 + 60), off(p1, nx, ny, postW / 2 + 60), capSize("VRE").widthMm, base + model.sideRailTopMm - deep, base + model.sideRailTopMm, "metal3d", 9e5);
+          const wide = capSize("VRE").widthMm;
+          const away = postW / 2 + 60;
+          // At a corner the two rails stop where they meet, not past each other.
+          const which = model.sections.indexOf(section);
+          const from = along === 0 && model.sections[which - 1]?.cornerAfter ? away - wide / 2 : 0;
+          const to = bay === section.bays[section.bays.length - 1] && section.cornerAfter && model.sections[which + 1] ? away - wide / 2 : 0;
+          for (const post of [from ? null : 0, bay.widthMm]) {
+            if (post == null || (post && to)) continue;
+            const c = toPlan(along + post);
+            box(off(c, nx, ny, postW / 2), off(c, nx, ny, away), 18, base + model.sideRailTopMm - 82, base + model.sideRailTopMm - deep, "metal3d", 8e5);
+          }
+          box(off(toPlan(along + from), nx, ny, away), off(toPlan(along + bay.widthMm - to), nx, ny, away), wide, base + model.sideRailTopMm - deep, base + model.sideRailTopMm, "metal3d", 9e5);
         }
         poly([up(g0, base + under), up(g1, base + under), up(g1, base + (model.openTopMm ?? capTop - capH)), up(g0, base + (model.openTopMm ?? capTop - capH))], "glass3d", 1);
       }

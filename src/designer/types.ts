@@ -487,6 +487,8 @@ export interface DrawingModel {
   shortCap?: { start?: number; finish?: number };
   /** The little piece between the last post and the wall, where the opening there is over the limit. Baluster centres are from the post face. */
   wallPiece?: { start?: WallPiece; finish?: WallPiece };
+  /** Glass thickness, written on a drawing whose glass has no top rail. */
+  glassThicknessMm?: number;
   /** The landing run's own heights above its floor. */
   landingRun?: { heightMm: number; postTopMm: number; capTopMm: number };
 }

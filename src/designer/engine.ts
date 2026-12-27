@@ -1695,6 +1695,7 @@ function toDrawing(
     // Unex VD.35.00 and VD.35.08S: the post runs 2 past the glass and its cap stands 13 above the post.
     ...(system.code === "vetro" ? {
       openTopMm: input.heightMm,
+      glassThicknessMm: input.glassThicknessMm,
       postTopMm: input.heightMm + (system.parameters.topExtension ?? 2),
       capTopMm: input.heightMm + (system.parameters.topExtension ?? 2) + 13,
       capAboveMm: 0,

@@ -83,6 +83,22 @@ export function landingRunHeights(input: DesignInput, system: SystemDef): { heig
   return { heightMm: landing.heightMm, postTopMm: postTopAbovePitchMm(landing, system), capTopMm: capTopAbovePitchMm(landing, system) };
 }
 
+/** The end post of a landing run that a stair rail is wall mounted to. */
+export function stairHere(input: Pick<DesignInput, "startEnd" | "finishEnd" | "startStairHere" | "finishStairHere">, end: "start" | "finish"): boolean {
+  return end === "start" ? (input.startEnd ?? "post") === "post" && !!input.startStairHere : (input.finishEnd ?? "post") === "post" && !!input.finishStairHere;
+}
+
+/** The top rail end cap plate (Unex A12.0: 4 thick on the cast caps). */
+export const END_CAP_MM = 4;
+
+/**
+ * How far the landing's cap is cut past its end post so the finished end, end cap on, is in line with the side of the
+ * stair rail. Both rails are the same section and share the post's centre line.
+ */
+export function stairCapPastPostMm(input: DesignInput, system: SystemDef): number {
+  return Math.max(0, capSize(input.capProfile).widthMm / 2 - postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2 - END_CAP_MM);
+}
+
 export function endCapCount(input: DesignInput): number {
   const want = (kind: EndKind | undefined) => {
     const end = kind ?? "post";
@@ -388,6 +404,9 @@ export function workshopTopRail(opts: {
   finishEnd?: EndKind;
   postAlongMm: number;
   overhangMm: number;
+  /** Where a stair rail mounts to the end post, the rails stop at the side of the stair rail instead. */
+  startOverhangMm?: number;
+  finishOverhangMm?: number;
   jointGapMm: number;
   innerDeductMm: number;
   /** Building face to the outside face of a post set off the wall. */
@@ -401,16 +420,16 @@ export function workshopTopRail(opts: {
     return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
   }
   const half = opts.postAlongMm / 2;
-  const extension = (atRunEnd: boolean, mitre: boolean, kind: EndKind | undefined) => {
+  const extension = (atRunEnd: boolean, mitre: boolean, kind: EndKind | undefined, own?: number) => {
     if (mitre) return 0;
     if (!atRunEnd) return -opts.jointGapMm;
     const end = kind ?? "post";
     if (end === "corner" || end === "existing") return -opts.jointGapMm;
     if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
-    return half + opts.overhangMm;
+    return half + (own ?? opts.overhangMm);
   };
-  const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd);
-  const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd);
+  const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startOverhangMm);
+  const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishOverhangMm);
   return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
 }
 

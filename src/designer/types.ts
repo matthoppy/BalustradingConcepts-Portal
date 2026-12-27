@@ -171,6 +171,13 @@ export interface DesignInput {
    */
   startOnRun?: boolean;
   finishOnRun?: boolean;
+  /**
+   * On the landing's run, with a "post" end: a stair rail is wall mounted to this end post, so the top cap stops in
+   * line with the side of the stair rail (Matt, 27 Dec 2026: "i usually do the landing post topcap and top rail flush
+   * so you dont get caught on it").
+   */
+  startStairHere?: boolean;
+  finishStairHere?: boolean;
   /** Height of the landing's own balustrade above its floor, measured the same way as heightMm. Omitted means 1000. */
   landingRunHeightMm?: number;
   /**
@@ -455,6 +462,8 @@ export interface DrawingModel {
   /** The shared post is in the landing's straight run, drawn end on. */
   startOnRun?: boolean;
   finishOnRun?: boolean;
+  /** On the landing's run: how far the cap goes past the end post where a stair rail mounts. */
+  stairHere?: { start?: number; finish?: number };
   /** The landing run's own heights above its floor. */
   landingRun?: { heightMm: number; postTopMm: number; capTopMm: number };
 }

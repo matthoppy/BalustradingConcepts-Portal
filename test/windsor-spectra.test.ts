@@ -45,18 +45,18 @@ describe("Windsor to Unex AS.05.06T", () => {
     }
   });
 
-  it("keeps every level gap under 100 with the fewest balusters, on the flat and on a stair", () => {
+  it("keeps every level gap under 100 on the flat and on a stair", () => {
     // 1200 centres: 10 balusters leave 49.5 at each post. 9 would leave 107.
-    // 1000 along a 35 degree stair: 819.2 level less a 50 post = 769.2. 7 balusters at 94.2 level centres leave 94 at each post.
-    for (const [lengthMm, pitchDeg, count, atPost] of [[1200, 0, 10, 49.5], [1000, 35, 7, 94]] as const) {
+    // 1000 along a 35 degree stair: 819.2 level less a 50 post = 769.2. 7 balusters at 94.2 level centres leave 94 at each post against 78 between, so an 8th goes in and leaves 47.
+    for (const [lengthMm, pitchDeg, count, atPost] of [[1200, 0, 10, 49.5], [1000, 35, 8, 46.9]] as const) {
       const d = design(getSystem("windsor")!, { ...base, heightMm: 1000, fixing: "top", substrate: "concrete", posts: 2, gapMm: 115, capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, sections: [{ lengthMm, pitchDeg }] });
       const cos = Math.cos((pitchDeg * Math.PI) / 180);
       const at = d.drawing!.sections[0]!.bays[0]!.infill.map((m) => m.xMm * cos);
       expect(at).toHaveLength(count);
       expect(at[0]! - 8 - 25).toBeCloseTo(atPost, 0);
       expect(lengthMm * cos - at[at.length - 1]! - 8 - 25).toBeCloseTo(atPost, 0);
-      // One fewer would open the post gaps past 100.
-      expect(atPost + (115 * cos) / 2).toBeGreaterThan(100);
+      // One fewer would open the post gaps past 100, or on the stair clearly past the gaps between balusters.
+      expect(atPost + (115 * cos) / 2).toBeGreaterThan(pitchDeg ? 115 * cos - 16 + 10 : 100);
       // The lower rail fits between the plumb posts, measured along the slope.
       expect(d.lines.find((l) => l.role === "bottomRail")!.lengthMm).toBe(Math.round(lengthMm - 50 / cos));
     }

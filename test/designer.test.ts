@@ -59,7 +59,7 @@ describe("top caps", () => {
     expect(getSystem("keston")?.build?.caps.map((cap) => cap.code)).toEqual(["VRR"]);
     expect(getSystem("finline")?.build?.caps.map((cap) => cap.code)).toEqual(["CRT"]);
     expect(styleShape(getSystem("vetro")!).cap).toBe(false);
-    expect(styleShape(getSystem("panorama")!).cap).toBe(false);
+    expect(styleShape(getSystem("panorama")!).cap).toBe(true);
     expect(getSystem("windsor")?.build?.insert).toBe("DRH");
     expect(getSystem("avon")?.build?.insertByCap?.VRT).toBe("DZT3");
   });
@@ -236,7 +236,7 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
     const along = raked.lines.filter((item) => item.code === "DRI2 P");
     expect(along).toHaveLength(2);
     expect(along.every((item) => item.lengthMm === Math.round(1000 + 25 / Math.cos(37.5 * Math.PI / 180) + 35 - 3))).toBe(true);
-    expect(along.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 7)).toBe(true);
+    expect(along.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 8)).toBe(true);
     expect(along.every((item) => (item.firstCutMm ?? 0) > 0 && (item.firstCutEndMm ?? 0) > 0)).toBe(true);
     expect(along.every(item => item.endAngleDeg === 0 && item.endAngle2Deg === 0)).toBe(true);
     const rakedBottom = raked.lines.find((item) => item.code === "VRL3 PU");
@@ -478,11 +478,11 @@ describe("stairs", () => {
     expect(qty(result, "VRL3 PU", 1150)).toBe(2);
     expect(qty(result, "VRL3 PU", 838)).toBe(2);
     expect(line(result, "VRL3 PU", 838)?.endAngleDeg).toBeCloseTo(36.87, 2);
-    // A projected 62.5 mm post leaves 837.5 along the rake. Six at 115 leave 97 mm clear at each end horizontally.
-    expect(qty(result, "DTS3")).toBe(32);
-    expect(qty(result, "DTS3", 785)).toBe(32);
+    // A projected 62.5 mm post leaves 837.5 along the rake. Six at 115 leave 97 mm clear at each post against 76 between, so a seventh goes in.
+    expect(qty(result, "DTS3")).toBe(34);
+    expect(qty(result, "DTS3", 785)).toBe(34);
     const rakedFins = result.lines.find((item) => item.code === "DTS3" && item.endAngleDeg && item.endAngleDeg > 1);
-    expect(rakedFins?.qty).toBe(12);
+    expect(rakedFins?.qty).toBe(14);
     expect(rakedFins?.lengthMm).toBe(785);
     const squarePosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("square"));
     const rakedPosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("top cut"));
@@ -1148,5 +1148,59 @@ describe("lower rail between plumb posts on a stair", () => {
         expect(rail.lengthMm! * cos + 50).toBeCloseTo(1000 * cos, 0);
       }
     }
+  });
+});
+
+describe("one more baluster on a stair when the post gaps are left wide (Matt, 27 Dec 2026)", () => {
+  // Level gaps, worked out from the rail that gets cut: first hole, 115 centres, last hole.
+  const gaps = (lengthMm: number, pitchDeg: number) => {
+    const s = getSystem("ascot")!;
+    const r = design(s, { ...s.defaults, capProfile: "VRR", postProfile: "VPH2", heightMm: 1000, fixing: "top", substrate: "concrete", posts: 2, sections: [{ lengthMm, pitchDeg }] } as any);
+    const rail = r.lines.find((l) => l.role === "bottomRail")!;
+    const cos = Math.cos((pitchDeg * Math.PI) / 180);
+    const n = rail.balusterQty!;
+    expect(r.lines.filter((l) => l.code === "DTS3").reduce((sum, l) => sum + l.qty, 0)).toBe(n);
+    expect(rail.firstCutMm! + (n - 1) * 115 + rail.firstCutEndMm!).toBeCloseTo(rail.lengthMm!, 0);
+    return { n, post: Math.round(rail.firstCutMm! * cos - 8), between: Math.round(115 * cos - 16) };
+  };
+  it("adds one at 1000 centres and 35 degrees", () => {
+    expect(gaps(1000, 35)).toEqual({ n: 8, post: 46, between: 78 });
+  });
+  it("leaves a stair alone when the post gap is close to the others", () => {
+    expect(gaps(1200, 37.5)).toEqual({ n: 9, post: 78, between: 75 });
+  });
+  it("leaves level runs at the fewest that pass", () => {
+    expect(gaps(1200, 0)).toEqual({ n: 10, post: 49, between: 99 });
+    expect(gaps(1186, 0).n).toBe(9);
+  });
+  it("sets a stair out to look like the flat it meets", () => {
+    const s = getSystem("ascot")!;
+    const marks = (flat: number, stair: number, pitchDeg: number) => {
+      const r = design(s, { ...s.defaults, capProfile: "VRR", postProfile: "VPH2", heightMm: 1000, fixing: "top", substrate: "concrete", posts: 3, sections: [{ lengthMm: stair, pitchDeg, transitionAfter: "post" }, { lengthMm: flat }] } as any);
+      return r.drawing!.sections.map((section) => {
+        const cos = Math.cos((section.pitchDeg * Math.PI) / 180);
+        const x = section.bays[0]!.infill.map((m) => m.xMm * cos);
+        return [Math.round(x[0]! - 33), Math.round(x[1]! - x[0]! - 16), x.length];
+      });
+    };
+    // Flat posts at half the baluster gap: the stair follows, even where 9 on their own would pass.
+    expect(marks(1200, 1200, 37.5)).toEqual([[32, 75, 10], [50, 99, 10]]);
+    // The flat keeps its 9: matching would take one more, and fewer wins when it is close.
+    expect(marks(1186, 1000, 35)).toEqual([[47, 78, 8], [100, 99, 9]]);
+  });
+  it("matches the faces of a level run that turns corners", () => {
+    const s = getSystem("ascot")!;
+    const run = (side: number) => design(s, { ...s.defaults, capProfile: "VRR", postProfile: "VPH2", heightMm: 1000, fixing: "top", substrate: "concrete", posts: 2, sections: [{ lengthMm: 2 * side, bays: 2, cornerAfter: true }, { lengthMm: 1180, bays: 1, cornerAfter: true }, { lengthMm: side, bays: 1 }] } as any);
+    const count = (r: ReturnType<typeof run>) => r.drawing!.sections.flatMap((section) => section.bays.map((bay) => {
+      const x = bay.infill.map((m) => m.xMm);
+      // Level sum: post face to post face is the bay less one post.
+      expect(x[0]! - 33 + (x.length - 1) * 115 + 16 + (bay.widthMm - x[x.length - 1]! - 33)).toBeCloseTo(bay.widthMm - 50, 5);
+      return x.length;
+    }));
+    // 1180 alone takes 9 and leaves 97 at the posts. Beside faces that leave 50 it takes 10 and leaves 40.
+    expect(count(run(1200))).toEqual([10, 10, 10, 10]);
+    expect(run(1200).lines.filter((l) => l.code === "DTS3").reduce((sum, l) => sum + l.qty, 0)).toBe(40);
+    // Beside faces that leave 65 the gain is small, so it keeps the fewest.
+    expect(count(run(1000))).toEqual([8, 8, 9, 8]);
   });
 });

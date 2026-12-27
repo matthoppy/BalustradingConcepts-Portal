@@ -17,6 +17,7 @@
   function bareGlass(model) {
     return !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
   }
+  var SIDE_RAIL_DRAWN_MM = 900;
   function cosOf(section) {
     return Math.max(0.2, Math.cos(section.pitchDeg * Math.PI / 180));
   }
@@ -175,7 +176,8 @@
           const head = bareGlass(model) ? capTop : capTop - capH;
           const q0 = pane(bay.glass.xMm);
           const q1 = pane(bay.glass.xMm + bay.glass.widthMm);
-          poly([up(q0, foot), up(q1, foot), up(q1, head), up(q0, head)], "glass3d", 1);
+          poly([up(q0, foot), up(q1, foot), up(q1, head), up(q0, head)], "glass3d", 1e6);
+          if (channel.sideRail) box(off(q0, nx, ny, 30), off(q1, nx, ny, 30), 45, SIDE_RAIL_DRAWN_MM, SIDE_RAIL_DRAWN_MM + 45, "metal3d", 9e5);
           box(c0, c1, 75, foot - channel.depthMm, foot, "channel3d", facing ? -300 : -16e8);
         } else if (bay.glass) {
           poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);

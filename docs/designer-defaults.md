@@ -11,12 +11,14 @@ Barrier height is the vertical distance from finished floor, or from the pitch l
 | Finline fin, face fix | height + addition | +173 mm |
 | Topline fin | height − drop | 38 mm (Unex VD.74.15T; V6 used 8) |
 | Avon glass | depends on the top rail | PRR −86, VRE −105, VRR −119 |
-| Panorama glass | height + addition | +93 mm |
+| Panorama glass (Unex VD.61) | height + 98 into the channel, less the rail | no rail +98, VRE top rail +86 |
 | Spectra glass | height − drop | 196 mm |
 | Siena glass | height − drop | 86 mm |
 | Extreme post (X1500 / X3000) | overall height − drop, on the base plate | 58 / 66 mm (Unex EX-BA.01 p46-50) |
 | Extreme baluster (X1500 / X3000) | overall height − bottom gap − drop | 72 / 78 mm |
 | Extreme 4 edge glass (X1500 / X3000) | overall height − bottom gap − drop | 54 / 60 mm, 20 into each post |
+
+Panorama is built from Unex NZBAL-D13.0. Height is overall, to the top of the glass or the top rail. Clamps go 200 in from each end of a pane, then even, inside the Unex centres for the height and wind (300, the closest, until the wind is typed). Assumed, not from Unex: a 6 mm silicone joint between panes, 20 minutes a pane to make, 10 a clamp and 20 a pane to install, the glass 4 shorter on dry timber because p90 draws the channel 4 above the deck. On HOLD: corners, slopes, dry timber glass, the glass height with a side rail, ART or PRR.
 
 Extreme heights are to the top of the rail, not the top of the post. Assumed, not from Unex: 25 mm end overhang as on the framed styles, workshop minutes about 15% over Ascot and Avon (Matt: a bit more cutting and assembly, but not too bad), install at the Ascot and Avon rates, and a full-height AIA in a recess post under balusters.
 

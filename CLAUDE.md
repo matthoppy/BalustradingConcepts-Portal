@@ -19,9 +19,7 @@ When Matt asks for a size he is usually standing at the saw.
 - Then numbers only, one piece per line: name, length in mm, how many, and what it is measured to (long point, short point or square). Cut lengths on a rake are to the long point.
 - One first-hole number, and say which end's long point it is from. On punched rail the sheet's `48*` is the first punched hole, which can sit empty over a post. Give the first hole that takes a baluster, and say so.
 - Known cutting-list faults at 23 Dec 2026. Check the current code first, and delete each line in the PR that fixes it. Work round them and still answer. Hold a size only if it can't be settled.
-  - Landing balusters are listed to the centreline. While that is true, add half the baluster width x tan(pitch) for the long point (6 mm for 16 mm at 37.5°).
   - With the landing on the rake, the straight P1 to P2 DRI2 is split in two (PR 22).
-  - 14 stair balusters in the top panel show an 18.75° foot where the rule says the pitch.
   - The P1 end overhang works out about 44 along the rail, not 35. Give the listed length and say "runs 44 past the post face at P1".
 - Every angled workshop sheet prints "REVIEW ONLY · DO NOT CUT" automatically. On its own that is not a reason to hold back a size you have checked.
 - Use the job's own saved design. `/app/workshop/suntory` is a sample and its height and landing differ from the real job.

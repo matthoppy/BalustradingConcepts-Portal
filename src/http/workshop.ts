@@ -119,7 +119,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
     ${spacer?`<aside><b>TJN-AL · ${spacer} mm</b> · Slide a matching finished baluster into the preset clamp with its fitted offcut. No deduction.</aside>`:""}
     ${angled?`<aside><b>Angled posts</b> · Match the cut baluster and VRL3 for each bay. Fit the spigot and mark on the post. Verify the hand, top long point, angle and all offsets before drilling. Do not use the straight jig.</aside>`:""}
     ${!spacer&&!angled?"<p>HOLD · No verified spacer for this combination.</p>":""}
-    <p>VRL3 · Measure from the long point on the top face to the first hole centre. DRI2 · Square ends. Cut VRL3 and matching AIR together.</p>
+    <p>VRL3 · Measure from the long point on the top face to the first hole centre. DRI2 · Square ends. Cut VRL3 and matching AIR together.${bal.some(l=>(l.endAngleDeg||0)>.05||(l.endAngle2Deg||0)>.05)?" DTS3 · Both ends angled: measure along one edge, long point to short point, ends cut parallel. Square foot: square end to the long point.":""}</p>
     ${stair?"<p>Check the VRL3 mitre against the actual long point before using model offsets. Confirm stair plates against the drawing. The raked illustration uses a 115 mm minimum plate length. Check edge setback and baluster allowance.</p>":""}
     </div></div>
     ${checks.length?`<div class="ws-hold">HOLD · ${checks.join(" ")}</div>`:""}

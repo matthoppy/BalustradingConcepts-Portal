@@ -70,6 +70,16 @@ describe("landing top follows the stair rake", () => {
     expect(Math.abs(lengths[1]! - lengths[0]! - level * Math.tan((37.5 * Math.PI) / 180))).toBeLessThanOrEqual(1);
     expect(cut("VRL3").find((line) => line.lengthMm === 250)?.endAngleDeg).toBe(0);
   });
+  it("lists landing balusters to the long point and cuts every stair baluster to the pitch at both ends", () => {
+    const tan = Math.tan((37.5 * Math.PI) / 180);
+    const stair = cut("DTS3").filter((line) => !line.description.includes("top cut"));
+    expect(stair.every((line) => line.endAngleDeg === 37.5 && line.endAngle2Deg === 37.5)).toBe(true);
+    // Hole centres 44, 135 and 227 along the 250 rail, which starts 25 in from P1. The kink is at 275.
+    const rail = cut("VRL3").find((line) => line.lengthMm === 250)!;
+    const longest = Math.max(...cut("DTS3").filter((line) => line.description.includes("top cut")).map((line) => line.lengthMm!));
+    // High edge of the first baluster: half its 16 width nearer P1 than the hole.
+    expect(Math.abs(longest - (stair[0]!.lengthMm! + (275 - 25 - rail.firstCutMm! + 8) * tan))).toBeLessThanOrEqual(1);
+  });
   it("sets the top panel so the balusters sit evenly either side of P2", () => {
     const cos = Math.cos((37.5 * Math.PI) / 180);
     const top = cut("VRL3 PU").find((line) => line.lengthMm === 885)!;

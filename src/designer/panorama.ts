@@ -123,19 +123,20 @@ export function isWetTimber(substrate: string | undefined): boolean {
 
 /**
  * What is between the face and the back of the channel. Matt, 27 Dec 2026: dry timber "probably nothing", wet
- * timber EPDM, "2mm i think". Concrete is Unex p92: the SG120-12 gasket (12) and a PK050 spacer (0.5).
+ * timber EPDM, "2mm i think". Concrete is a 10 packer and the 1.5 SG120-12 gasket (Unex D13.0
+ * components page he sent 27 Dec 2026, drawn on p92).
  */
 export function channelPackingMm(input: Pick<DesignInput, "substrate" | "channelPackingMm">): number {
   if (input.channelPackingMm != null) return input.channelPackingMm;
   if (isWetTimber(input.substrate)) return 2;
-  if (input.substrate === "concrete" || input.substrate === "masonry") return 12.5;
+  if (input.substrate === "concrete" || input.substrate === "masonry") return 11.5;
   return 0;
 }
 
 /** What to say about the packing, on the job and on the glass order. */
 export function packingNote(input: DesignInput): string {
   const mm = channelPackingMm(input);
-  const what = input.channelPackingMm != null ? "" : isWetTimber(input.substrate) ? ` for the EPDM ${input.channelEpdm === "washer" ? "washers" : "strip"}` : mm > 0 ? " for the gasket and spacer" : "";
+  const what = input.channelPackingMm != null ? "" : isWetTimber(input.substrate) ? ` for the EPDM ${input.channelEpdm === "washer" ? "washers" : "strip"}` : mm > 0 ? " for the 10 packer and 1.5 gasket" : "";
   return mm > 0 ? `The back of the channel is ${mm} off the face${what}.` : "The channel is hard against the face, with nothing behind it.";
 }
 
@@ -269,7 +270,6 @@ out.push({ severity: "info", code: "panorama-corner-channel", message: `${at}: t
   if (input.startEnd !== "wall" || input.finishEnd !== "wall") out.push({ severity: "info", code: "panorama-caps", message: "The channel end caps add to the finished length at a free end. Their thickness is not on the Unex pages, so allow for it if the end is tight." });
   const corners = segments.some((_, i) => !!glassCornerAt(input, segments, i, gapMm));
   out.push({ severity: corners ? "warning" : "info", code: "panorama-packing", message: `${packingNote(input)}${corners ? " It moves the corner glass and the channel mitres, so check it before cutting or ordering." : ""}` });
-  if (input.substrate === "concrete" || input.substrate === "masonry") out.push({ severity: "info", code: "panorama-gasket", message: "The SG120-12 gasket behind the channel (Unex p92) is not in the parts list yet. Add it by hand." });
   if (input.substrate === "masonry") warn("panorama-fixing", "There is no Unex Panorama fixing for brick or block. It is counted as concrete.");
   if (input.substrate === "single_joist") warn("panorama-fixing", "Panorama needs an edge joist at least 90 thick in dry timber, or 135 in wet timber.");
   void system;

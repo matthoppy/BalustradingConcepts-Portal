@@ -226,7 +226,7 @@ function endSelect(name: string, label: string, current: string | undefined, loc
 /** What goes behind the Panorama channel. Blank follows the substrate. */
 function channelPackingFields(input: DesignInput, lock: string): string {
   const usual = channelPackingMm({ substrate: input.substrate });
-  return box("Behind the channel (mm)", `<input name="channel_packing" value="${input.channelPackingMm ?? ""}" placeholder="${usual}" inputmode="decimal" ${lock}>`, "Face to the back of the channel. Blank uses 0 on dry timber and steel, 2 on wet timber (EPDM) and 12.5 on concrete (gasket and spacer). It moves the corner glass and the mitres.")
+  return box("Behind the channel (mm)", `<input name="channel_packing" value="${input.channelPackingMm ?? ""}" placeholder="${usual}" inputmode="decimal" ${lock}>`, "Face to the back of the channel. Blank uses 0 on dry timber and steel, 2 on wet timber (EPDM) and 11.5 on concrete (10 packer and 1.5 gasket). It moves the corner glass and the mitres.")
     + (isWetTimber(input.substrate) ? box("EPDM behind the channel", `<select name="channel_epdm" ${lock}>${option("strip", "Full length strip", input.channelEpdm !== "washer")}${option("washer", "Washer on each coach screw", input.channelEpdm === "washer")}</select>`, "Washers can move and don't sit flat.") : input.channelEpdm === "washer" ? hidden("channel_epdm", "washer") : "");
 }
 

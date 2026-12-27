@@ -1560,14 +1560,15 @@
     const ends2 = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
     const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
     const title = [model.systemName, finish].filter(Boolean).join(" \xB7 ");
+    const openCorner = model.openTopMm != null && model.postProfile !== "APQ2" && model.sections.some((section, i) => section.cornerAfter && i < model.sections.length - 1);
     const parts = [
       model.glassChannel ? model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail" : model.capProfile ? `${model.capProfile} cap` : model.sideRailTopMm != null ? "VRE side rail, length on HOLD" : "",
-      model.postProfile && !model.postless ? `${model.postProfile} posts` : "",
+      model.postProfile && !model.postless ? `${model.postProfile} posts${openCorner ? ", check APQ2 at the corner" : ""}` : "",
       fixing,
       model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate),
       plate,
-      ends2,
-      model.openTopMm != null && model.glassThicknessMm ? `${model.glassThicknessMm} mm glass${model.sideRailTopMm == null ? ", both upright edges siliconed" : ""}` : ""
+      model.openTopMm != null ? "" : ends2,
+      model.openTopMm != null && model.glassThicknessMm ? `${model.glassThicknessMm} mm toughened ${model.sideRailTopMm == null ? "laminated glass, both upright edges siliconed" : "glass"}` : ""
     ].filter(Boolean).join(" \xB7 ");
     const sw = font * 1.9;
     const gap = Math.round(underGap);

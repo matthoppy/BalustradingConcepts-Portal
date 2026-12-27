@@ -5919,7 +5919,7 @@
     }
     const topped = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
     const raked = isFinStyle(system) ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system) : applyDeckCorners(topped, tags, sections, input, system);
-    const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
+    const lines = [...turnPostHoles(raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), input, bays), ...endFittings(input, system)];
     const drawing = toDrawing(input, sections, bayDraw, system);
     if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
     finCorners.forEach((corner, i) => {
@@ -6452,6 +6452,23 @@
         description: `${name} (top cut ${deg}\xB0, landing post)`,
         notes: [from.notes, `Stands on the landing and rises ${Math.round(lift)} mm to meet the rake.`].filter(Boolean).join(" ")
       });
+    }
+    return out.filter((line2) => !(line2.role === "post" && line2.qty <= 0));
+  }
+  function turnPostHoles(lines, input, bays) {
+    const [first, last] = [bays[0], bays[bays.length - 1]];
+    if (input.fixing !== "face" || !first || !last) return lines;
+    const ends2 = [
+      ...input.startHolesTurned && first.postAtStart && !onRun(input, "start") ? [{ name: "Start", bay: first }] : [],
+      ...input.finishHolesTurned && last.postAtEnd && !onRun(input, "finish") ? [{ name: "End", bay: last }] : []
+    ];
+    const out = lines.map((line2) => ({ ...line2 }));
+    for (const { name, bay } of ends2) {
+      const posts = out.filter((line2) => line2.role === "post" && line2.qty >= 1 && !line2.cutNote);
+      const from = posts.find((line2) => Math.abs(Number(line2.endAngle2Deg ?? 0) - Math.abs(bay.pitchDeg)) < 0.1) ?? posts[0];
+      if (!from) continue;
+      from.qty -= 1;
+      out.splice(out.indexOf(from) + 1, 0, { ...from, qty: 1, cutNote: `${name} post: drill the face-fix holes the other way, through the other two faces` });
     }
     return out.filter((line2) => !(line2.role === "post" && line2.qty <= 0));
   }
@@ -7124,6 +7141,8 @@
     if (body.finish_end === "run") input.finishOnRun = true;
     if (body.start_end === "flush") input.startCapFlush = true;
     if (body.finish_end === "flush") input.finishCapFlush = true;
+    if (body.holes_turned === "start" || body.holes_turned === "both") input.startHolesTurned = true;
+    if (body.holes_turned === "finish" || body.holes_turned === "both") input.finishHolesTurned = true;
     if (body.start_end === "stair") input.startStairHere = true;
     if (body.finish_end === "stair") input.finishStairHere = true;
     if ((input.startOnRun || input.finishOnRun) && num2(body.landing_run_height) > 0) input.landingRunHeightMm = num2(body.landing_run_height);

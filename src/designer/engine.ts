@@ -689,7 +689,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const raked = isFinStyle(system)
     ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system)
     : applyDeckCorners(topped, tags, sections, input, system);
-  const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
+  const lines = [...turnPostHoles(raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), input, bays), ...endFittings(input, system)];
   const drawing = toDrawing(input, sections, bayDraw, system);
   if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
   finCorners.forEach((corner, i) => {
@@ -1289,6 +1289,26 @@ function raiseRakePosts(lines: BomLine[], sections: BuiltSection[], bays: BuiltB
       description: `${name} (top cut ${deg}°, landing post)`,
       notes: [from.notes, `Stands on the landing and rises ${Math.round(lift)} mm to meet the rake.`].filter(Boolean).join(" "),
     });
+  }
+  return out.filter((line) => !(line.role === "post" && line.qty <= 0));
+}
+
+/** Marks the end posts whose face-fix holes are drilled through the other two faces. The post itself doesn't change. */
+function turnPostHoles(lines: BomLine[], input: DesignInput, bays: BuiltBay[]): BomLine[] {
+  const [first, last] = [bays[0], bays[bays.length - 1]];
+  if (input.fixing !== "face" || !first || !last) return lines;
+  const ends = [
+    ...(input.startHolesTurned && first.postAtStart && !onRun(input, "start") ? [{ name: "Start", bay: first }] : []),
+    ...(input.finishHolesTurned && last.postAtEnd && !onRun(input, "finish") ? [{ name: "End", bay: last }] : []),
+  ];
+  const out = lines.map((line) => ({ ...line }));
+  for (const { name, bay } of ends) {
+    // The end post has the top cut of the bay it stands in, where the tops differ.
+    const posts = out.filter((line) => line.role === "post" && line.qty >= 1 && !line.cutNote);
+    const from = posts.find((line) => Math.abs(Number(line.endAngle2Deg ?? 0) - Math.abs(bay.pitchDeg)) < 0.1) ?? posts[0];
+    if (!from) continue;
+    from.qty -= 1;
+    out.splice(out.indexOf(from) + 1, 0, { ...from, qty: 1, cutNote: `${name} post: drill the face-fix holes the other way, through the other two faces` });
   }
   return out.filter((line) => !(line.role === "post" && line.qty <= 0));
 }

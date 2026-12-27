@@ -184,6 +184,12 @@ export interface DesignInput {
    */
   startCapFlush?: boolean;
   finishCapFlush?: boolean;
+  /**
+   * Face fix only: this end post's fixing holes go through its other two faces, so the drill fits beside a stringer or
+   * the next post. Matt, 28 Dec 2026: "the post stays the same we just drill the holes the other way".
+   */
+  startHolesTurned?: boolean;
+  finishHolesTurned?: boolean;
   /** Height of the landing's own balustrade above its floor, measured the same way as heightMm. Omitted means 1000. */
   landingRunHeightMm?: number;
   /**

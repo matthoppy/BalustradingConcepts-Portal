@@ -131,7 +131,7 @@ export function renderElevation(model: DrawingModel): string {
   const worldBottom = minRise - structureDrop;
   const padTop = font * 5.2;
   const padLeft = font * 6.5;
-  const padRight = font * 3;
+  const padRight = font * 3 + (model.fasciaPlate ? model.fasciaPlate.wideMm / 2 : 0);
   const padBottom = font * (10 + stepRows);
   const width = horizontal + padLeft + padRight;
   const height = worldTop - worldBottom + padTop + padBottom;
@@ -332,7 +332,7 @@ export function renderElevation(model: DrawingModel): string {
       ? { "data-edit": "height_p1", "data-value": String(p1), "data-offset": String(Math.round((firstLift - base) * 10) / 10) }
       : { "data-edit": "height", "data-value": String(model.heightMm) };
     dims.push(chip(ctx, dimX - font * 0.9, midY, heightLabel, heightAttrs, "middle", -90));
-    dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * (model.glassChannel || base > 0 || firstLift > 0.5 ? 0.35 : 1.15))}" text-anchor="end">${!model.glassChannel && base > 0 && firstLift <= 0.5 ? "Pitch line" : "FFL"}</text>`);
+    dims.push(`<text class="datum" x="${n(padLeft - (model.fasciaPlate ? model.fasciaPlate.wideMm / 2 : 0) - font * 0.4)}" y="${n(yLo + font * (model.glassChannel || base > 0 || firstLift > 0.5 ? 0.35 : 1.15))}" text-anchor="end">${!model.glassChannel && base > 0 && firstLift <= 0.5 ? "Pitch line" : "FFL"}</text>`);
     if (firstLift > 0.5 && base > 0) dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yOf(firstRise, 0) + font * 0.35)}" text-anchor="end">Pitch line</text>`);
   }
 
@@ -350,6 +350,8 @@ export function renderElevation(model: DrawingModel): string {
     .rail { stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1.5, font / 18))}; fill: none; }
     .screw { stroke: #c9cdd1; stroke-width: ${n(Math.max(1, font / 34))}; stroke-dasharray: ${n(font * 0.18)} ${n(font * 0.12)}; }
     .post { stroke: ${ctx.edge}; stroke-opacity: .55; stroke-width: ${n(Math.max(1, font / 40))}; stroke-dasharray: ${n(font * 0.6)} ${n(font * 0.2)} ${n(font * 0.1)} ${n(font * 0.2)}; }
+    .plate.fascia-plate { fill: ${mixWhite(coat, 0.35)}; }
+    .plate-screw { fill: #e9ecee; stroke: ${ctx.edge}; stroke-width: 1.5; }
     .tag-tap { fill: transparent; }
     .post-tag.edit .tag { stroke: #2f6fd6; }
     .post-tag.turned .tag { fill: #d08a2e; stroke: #7a4b0d; }
@@ -505,7 +507,7 @@ function structureDepth(model: DrawingModel, pitched: boolean, faceDown: number)
       const steps = stepsOf(section);
       for (const step of steps) belowPitch = Math.max(belowPitch, step.riserMm + 40);
     }
-    return Math.max(faceDown, belowPitch, 200);
+    return Math.max(faceDown, belowPitch, 200, ...model.sections.map((section) => stringerForPlate(model, section)));
   }
   return Math.max(faceDown, (model.deckingMm ?? 20) + (model.joistMm ?? 190), 80);
 }
@@ -534,7 +536,7 @@ function structure(ctx: Ctx, pitched: boolean, origin: number): string {
     const d0 = x0 - Math.max(0, section.insetStartMm ?? 0);
     const d1 = x1 + Math.max(0, section.insetEndMm ?? 0);
     // A free end post measured to its centre: carry the stringer or slab on far enough to hold the whole plate, or the side fixed post.
-    const plateHalf = model.postless || !pitched ? 0 : model.fixing === "top" ? (model.plateAlongMm ?? 0) / 2 : ctx.postW / 2;
+    const plateHalf = model.fasciaPlate ? model.fasciaPlate.wideMm / 2 : model.postless || !pitched ? 0 : model.fixing === "top" ? (model.plateAlongMm ?? 0) / 2 : ctx.postW / 2;
     const hold = plateHalf > 0 ? plateHalf * cosOf(section) + 15 : 0;
     const free = (kind: string | undefined) => (kind ?? "post") === "post";
     const before = index !== 0 ? 0 : pieceRoom(model, "start") || (free(model.startEnd) ? hold : 0);
@@ -548,7 +550,7 @@ function structure(ctx: Ctx, pitched: boolean, origin: number): string {
       out.push(band(xStart, yStart, xEnd, yEnd, base, base - depth, yOf, "hatch"));
       out.push(stepsShape(section, x0, y0, yOf, stepCls));
     } else if (raked) {
-      const housed = stringerDepth(section, base);
+      const housed = Math.max(stringerDepth(section, base), stringerForPlate(model, section));
       out.push(band(xStart, yStart, xEnd, yEnd, base, base - housed, yOf, "structure").replace(" />", ' data-kind="stringer" />'));
       out.push(stepsShape(section, x0, y0, yOf, stepCls));
     } else if (slab) {
@@ -836,6 +838,13 @@ function stringerDepth(section: SectionDrawing, base: number): number {
   return Math.max(220, base + riser + 40);
 }
 
+/** Vertical depth of stringer that backs the whole of an Extreme fascia plate. */
+function stringerForPlate(model: DrawingModel, section: SectionDrawing): number {
+  const plate = model.fasciaPlate;
+  if (!plate) return 0;
+  return plate.topDownMm + plate.deepMm + (plate.wideMm / 2) * Math.abs(Math.tan((section.pitchDeg * Math.PI) / 180)) + 6;
+}
+
 /** The wall plates each rail's end screws to, where a level run is mounted on a wall or an existing post. */
 function wallMounts(ctx: Ctx, x: number, rise: number, dir: 1 | -1): string {
   const { model, yOf, capTop, capH, bottomRailH } = ctx;
@@ -991,7 +1000,7 @@ function stairDims(ctx: Ctx, section: SectionDrawing, sectionIndex: number, x0: 
   const xRight = x0 + going;
   const yBottom = yOf(lowRise, -drop) + font * 3.6;
   out.push(line(x0, yBottom, xRight, yBottom, "dimline"), tick(x0, yBottom, font, false), tick(xRight, yBottom, font, false));
-  const riseX = down ? x0 - font * 0.8 : xRight + font * 0.8;
+  const riseX = down ? x0 - font * 0.8 : xRight + (ctx.model.fasciaPlate ? ctx.model.fasciaPlate.wideMm / 2 : 0) + font * 0.8;
   const yA = yOf(y0, 0);
   const yB = yOf(y0 + (down ? -rise : rise), 0);
   out.push(line(riseX, yA, riseX, yB, "dimline"), tick(riseX, yA, font, true), tick(riseX, yB, font, true));
@@ -1034,7 +1043,9 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   const { model, yOf, postW, postTop, base, faceDown, font } = ctx;
   const postStart = faceDown > 0 ? -faceDown : base;
   const plated = model.fixing === "top" && (model.plateAlongMm ?? 0) > 0;
-  const plate = plated ? plateShape(ctx, x, rise, pitch) : "";
+  const turned = !!model.turnedPosts?.includes(index);
+  // A switched post's fascia plate goes round with its fixing, so it isn't there front on.
+  const plate = plated ? plateShape(ctx, x, rise, pitch) : turned ? "" : fasciaPlateShape(ctx, x, rise);
   const lift = topLine ? topLine.lift(x) : 0;
   const top = yOf(rise + lift, postTop);
   // The tag sits clear above the cap, which climbs past the post on a rake.
@@ -1042,7 +1053,6 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   const tagY = Math.min(top, yOf(rise + lift, ctx.capTop + climb + (topLine ? Math.abs(topLine.k) * (postW / 2 + font * 0.62) : 0))) - font * 1.15;
   const r = font * 0.62;
   // On a face fix, tapping the number switches that post's fixing direction.
-  const turned = !!model.turnedPosts?.includes(index);
   const tap = model.fixing === "face" ? `<circle class="tag-tap" cx="${n(x)}" cy="${n(tagY)}" r="${n(font * 1.8)}" />` : "";
   const mark = turned ? turnedMark(x, yOf(rise, -faceDown), postW, font) : "";
   const tag = `${mark}<g class="post-tag${turned ? " turned" : ""}${tap ? " edit" : ""}"${tap ? ` data-edit="turn_post" data-value="${index}"` : ""}>${tap}<circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
@@ -1079,9 +1089,26 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   ${line(x, bottom, x, top, "post")}
   ${tag}`;
   }
+  if (faceDown > 0 && Math.abs(pitch) > 0.5) {
+    // Face fixed on a rake: square foot, top cut to the pitch under the rail.
+    const half = postW / 2;
+    const k = Math.tan((pitch * Math.PI) / 180);
+    return `${plate}<polygon class="post-body" data-kind="raked-top" points="${n(x - half)},${n(yOf(rise - k * half, postTop))} ${n(x + half)},${n(yOf(rise + k * half, postTop))} ${n(x + half)},${n(bottom)} ${n(x - half)},${n(bottom)}" />
+  ${line(x, bottom, x, top, "post")}
+  ${tag}`;
+  }
   return `${plate}<rect class="post-body" x="${n(x - postW / 2)}" y="${n(top)}" width="${n(postW)}" height="${n(bottom - top)}" />
   ${line(x, bottom, x, top, "post")}
   ${tag}`;
+}
+
+/** The Extreme fascia plate, behind the post, with the coach screws each side of it. */
+function fasciaPlateShape(ctx: Ctx, x: number, rise: number): string {
+  const plate = ctx.model.fasciaPlate;
+  if (!plate) return "";
+  const top = ctx.yOf(rise, -plate.topDownMm);
+  const screws = plate.holesDownMm.flatMap((down) => [-1, 1].map((side) => `<circle class="plate-screw" cx="${n(x + (side * plate.holeWideMm) / 2)}" cy="${n(top + down)}" r="6.5" />`)).join("");
+  return `<rect class="plate fascia-plate" x="${n(x - plate.wideMm / 2)}" y="${n(top)}" width="${plate.wideMm}" height="${plate.deepMm}" rx="4" />${screws}`;
 }
 
 /** Under the foot of a post whose fixing is switched: which way the screws go, along the run. */
@@ -1583,7 +1610,7 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
   const postW = model.postWidthMm ?? 50;
   const under = model.underspaceMm ?? 68;
   const railH = 28;
-  const down = model.faceDownMm ? Math.min(model.faceDownMm, 260) : 0;
+  const down = model.faceDownMm ? Math.min(model.faceDownMm, model.fasciaPlate ? 340 : 260) : 0;
   const fascia = Math.max(down, 180);
   // Walk the plan in 3D: x and y in plan, z up.
   const runs: Array<{ a: P3; b: P3; ux: number; uy: number; section: SectionDrawing }> = [];
@@ -1790,6 +1817,13 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     const diry = (b.y - a.y) / len;
     for (const at of posts) {
       const c = toPlan(at);
+      const fp = model.fasciaPlate;
+      if (fp) {
+        // Between the post and the fascia, wider than the post each side.
+        const back = off(edgeAt(at), nx, ny, -3);
+        const end = (side: number) => ({ x: back.x + (side * dirx * fp.wideMm) / 2, y: back.y + (side * diry * fp.wideMm) / 2, z: back.z });
+        box(end(-1), end(1), 6, -fp.topDownMm - fp.deepMm, -fp.topDownMm, "plate3d", facing ? -200 : -1.6e9);
+      }
       const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
       const p1 = { x: c.x + dirx * postW / 2, y: c.y + diry * postW / 2, z: c.z };
       if (facing || down <= 0) {
@@ -1920,6 +1954,7 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     .glass3d { fill: #bfe0ea; fill-opacity: .45; stroke: #6f97a8; stroke-width: ${stroke}; }
     .channel3d { fill: ${mixWhite(coat, 0.2)}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
+    .plate3d { fill: ${mixWhite(coat, 0.35)}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d.face-top, .metal3d.face-top, .cap3d.face-top { fill: ${mixWhite(coat, 0.35)}; }
     .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
     .metal3d.face-side.slice { stroke: ${coat}; stroke-opacity: 1; }

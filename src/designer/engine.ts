@@ -5,7 +5,7 @@ import { OWN_WALL_PLATE_CODE, OWN_WALL_PLATE_MM, plumbLongPointMm, END_CAP_MM, L
 import { numberedPosts, turnedPosts } from "./posts";
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
-import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
+import { extremeSystem, fasciaPlate, isExtreme, plateDropMm, prepareExtreme } from "./extreme";
 import { assumesFlush, channelCornerMm, channelPackingMm, clampCentres, clampLimit, PANORAMA_CHANNEL_MM, glassCornerAt, glassEnds, isLinkRail, LINK_RAIL_DROP_MM, panoramaPanes, panoramaRail, panoramaWarnings, packingNote, paneSpans, type PaneSpan } from "./panorama";
 import { capSize, colourHex, infillWidthMm } from "./profiles";
 import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
@@ -260,6 +260,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   system = extremeSystem(system, input);
   input = prepareMeasuredInput(system, prepareInput(system, input));
   const { sections, bays } = layout(system, input);
+  input = plateDropMm(system, input, sections.map((s) => s.pitchDeg));
   // With no span table the posts are typed, ends included. An end on a wall or an existing post isn't one of ours.
   const wallEndCount = (input.startEnd === "wall" ? 1 : 0) + (input.finishEnd === "wall" ? 1 : 0);
   if (!system.postless && wallEndCount > 0 && sections.length === 1 && spanLimitMm(system, input) == null) {
@@ -375,7 +376,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const workshop = system.parameters.railEndOverhangMm != null ? 1 : 0;
     const alongBay = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
     // Posts are plumb, so along a slope the clear opening loses post / cos, not the post width (Matt: the bottom rail butts the post face, cut plumb).
-    const plumbRail = system.code === "ascot" || system.code === "windsor" || system.code === "extreme";
+    const plumbRail = system.code === "ascot" || system.code === "windsor" || isExtreme(system.code);
     const halfBay = alongBay / 2 * (plumbRail ? 1 / Math.max(0.2, Math.cos((bay.pitchDeg * Math.PI) / 180)) : projection(bay.pitchDeg));
     const previous = bay.sectionIndex > 0 ? sections[bay.sectionIndex - 1] : undefined;
     const startMitre = bay.isFirstInSection && !bay.postAtStart && previous?.transitionAfter === "mitre";
@@ -668,6 +669,11 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     if (top && sloped) line.description = withNote(line.description, "HOLD, DON'T CUT: a short cap on a slope is not worked out");
     else if (tag.rule.role === "topInner" && String(tag.rule.length).includes("isEnd")) line.description = withNote(line.description, "HOLD, DON'T CUT: too long for the short cap at this end");
   }
+  // Unex EX-BA.01 only gives Extreme heights on the level. On a slope the rails take up more height, so anything standing between them is not settled.
+  if (isExtreme(system.code)) for (const line of raw) {
+    const tag = tags.get(line);
+    if (tag?.bay && Math.abs(tag.bay.pitchDeg) > 0.5 && ["ext-dth", "exg-glass", "exg-aia"].includes(tag.rule.id)) line.description = withNote(line.description, "HOLD, DON'T CUT: Unex heights are for level runs only");
+  }
   // Only level Ascot and Windsor are worked out to a wall bracket. Elsewhere the bay is still sized as if a post stood at the wall.
   const atWall = (bay: BuiltBay | undefined, own: string | undefined) => !!bay && !system.postless && !(own ?? "").includes("capEnd")
     && ((bay.isFirst && input.startEnd === "wall") || (bay.isLast && input.finishEnd === "wall"))
@@ -801,6 +807,14 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
         message: `The ${end} post is ${opening} mm off the wall, so a little piece goes in there: ${count} baluster${count === 1 ? "" : "s"}, ${piece.gapMm} mm gaps, bottom rail on an AWL wall mount fixed to the post, with a VAL3 end cap ${piece.capClearMm} mm off the wall. Nothing fixes to the wall. Cut length allows ${LOWER_RAIL_PLATE_MM} for the mount and ${LOWER_RAIL_CAP_MM} for the end cap.`,
       }
       : { severity: "warning", code: "wall-gap", message: `The ${end} post is ${opening} mm off the wall. That opening is over 100 mm and nothing is worked out to fill it here.` });
+  }
+  if (isExtreme(system.code) && sections.some((s) => Math.abs(s.pitchDeg) > 0.5)) warnings.push({ severity: "warning", code: "extreme-slope", message: `HOLD the ${system.usesGlass ? "glass and its AIA inserts" : "balusters"} on the slope. The Unex Extreme height pages are for level runs, and sloping rails take up more height.` });
+  const onStringer = fasciaPlate(system, input);
+  const steep = Math.max(0, ...sections.map((s) => Math.abs(s.pitchDeg)));
+  if (onStringer && steep > 0.5) {
+    const rad = (steep * Math.PI) / 180;
+    const need = Math.ceil(onStringer.deepMm * Math.cos(rad) + onStringer.wideMm * Math.sin(rad));
+    warnings.push({ severity: "warning", code: "extreme-stringer", message: `The ${onStringer.wideMm} x ${onStringer.deepMm} fascia plate stands plumb on the stringer, with its top ${onStringer.topDownMm} below the stringer edge at the post centre. The stringer has to be at least ${need} deep, measured square, for the plate to sit fully on the timber. Check it on site.` });
   }
   const freeEnd = (kind: DesignInput["startEnd"]) => {
     const end = kind ?? "post";
@@ -951,6 +965,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   lines.splice(0, lines.length, ...turnPostHoles(lines, drawing));
   const missing = input.fixing === "face" ? (input.turnedPosts ?? []).filter((p) => !drawing.turnedPosts!.includes(p)) : [];
   if (missing.length) warnings.push({ severity: "warning", code: "turned-posts", message: `${missing.map((p) => `P${p}`).join(" and ")} is set to have its fixing switched, but there is no such post in this run now. Check which posts to switch.` });
+  if (drawing.fasciaPlate && drawing.turnedPosts.length) warnings.push({ severity: "warning", code: "turned-plate", message: `The fascia plate goes round with the fixing on ${drawing.turnedPosts.map((p) => `P${p}`).join(" and ")}, so the drawing leaves it off there. Check there is timber behind the whole plate on that side.` });
   // Both sides of a stair: the other side is the mirror image, with the same cuts, so every quantity doubles.
   const sides = input.sides === 2 ? 2 : 1;
   if (sides > 1) {
@@ -1778,6 +1793,7 @@ function toDrawing(
     sections: drawn,
     underspaceMm: gap,
     faceDownMm: input.fixing === "face" ? deck + joistDepth : 0,
+    fasciaPlate: fasciaPlate(system, input),
     capAboveMm: capAllowanceMm(system, input),
     ...(system.parameters.topSpace && system.rules.some((rule) => rule.role === "midRail") ? { midRailDownMm: system.parameters.topSpace } : {}),
     postTopMm: topline ? input.heightMm - topline.rail : postTopAbovePitchMm(input, system),

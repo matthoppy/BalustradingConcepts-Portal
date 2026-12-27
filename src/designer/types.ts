@@ -441,6 +441,8 @@ export interface DrawingModel {
   underspaceMm?: number;
   /** Clear space from the post top down to a mid rail. */
   midRailDownMm?: number;
+  /** Extreme's plate between the post and a timber fascia. The top is that far under the fixing surface. */
+  fasciaPlate?: { wideMm: number; deepMm: number; topDownMm: number; thickMm: number; holeWideMm: number; holesDownMm: number[] };
   /** Posts whose face fixing is switched to go along the run, by drawn number. */
   turnedPosts?: number[];
   /** Post continuing below FFL on a face fix. */

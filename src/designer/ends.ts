@@ -95,13 +95,12 @@ export const LOWER_RAIL_CAP_MM = 3;
 /** AWL, the flat wallplate for the lower rail (Unex NZBAL-A12.0 p33). */
 export const LOWER_RAIL_PLATE_MM = 6;
 
-/** The cast wallplate for a top rail, the same shape as its end cap: 4 thick (Unex NZBAL-A12.0, PRWC, VEWC and VRWC). */
-export const CAST_WALL_PLATE_MM = 4;
-
-/** Unex says the cast plate goes to a post face and doesn't suit a rail between two fixed ends. */
-export function castWallPlateCode(capProfile: string): string {
-  return { VRR: "VRWC", VRE: "VEWC", PRR: "PRWC", VRT: "VWC", ART: "AWC" }[capProfile] ?? "";
-}
+/**
+ * The plate a sloped top rail is wall mounted on, made in the workshop. Matt, 28 Dec 2026: "it's an angled plate, we make
+ * it out of 4mm and paint it, unex ones are quite expensive I believe they are 6mm".
+ */
+export const OWN_WALL_PLATE_MM = 4;
+export const OWN_WALL_PLATE_CODE = "BCL-WALLPLATE-4";
 
 /**
  * How much a rail's long point is past the length on its underside, where an end is cut plumb to a post face.

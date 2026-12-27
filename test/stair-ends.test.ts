@@ -26,7 +26,7 @@ describe("a stair wall mounted into the landing's straight run", () => {
     expect(qty(plain, "VPH2")).toBe(4);
     expect(qty(r, "VPH2")).toBe(3);
     // Only the top rail is wall mounted. The bottom rail goes into the post on an angled spigot.
-    expect([qty(r, "VRCT"), qty(r, "VRWC"), qty(r, "AWL"), qty(r, "ANGG")]).toEqual([1, 1, 0, 6]);
+    expect([qty(r, "VRCT"), qty(r, "BCL-WALLPLATE-4"), qty(r, "AWL"), qty(r, "ANGG")]).toEqual([1, 1, 0, 6]);
     expect(r.lines.filter((l) => /HOLD/.test(l.description))).toEqual([]);
     // Worked out level and by height, not along the slope: the rail's top corner touches the 4 plate on the post face.
     const pitch = Math.atan(180 / 250);
@@ -36,6 +36,8 @@ describe("a stair wall mounted into the landing's straight run", () => {
     const past = (plainCap.lengthMm! - 3000 / Math.cos(pitch)) / 2;
     expect(Math.abs(touches(cap.lengthMm!, -past, 30) - (3000 - 25 - 4))).toBeLessThan(1);
     expect([cap.endAngleDeg, cap.endAngle2Deg]).toEqual([0, 35.75]);
+    // 30 high on a 35.75 slope, cut plumb: 30 / cos = 37.
+    expect(r.lines.find((l) => l.code === "BCL-WALLPLATE-4")!.description).toContain("about 64 x 37");
     const inner = r.lines.find((l) => l.code === "DRI2 P" && l.plumbEnds)!;
     expect(Math.abs(touches(inner.lengthMm!, 2000 / Math.cos(pitch) + 3, 7) - (3000 - 25 - 4))).toBeLessThan(1);
     expect([inner.endAngleDeg, inner.endAngle2Deg]).toEqual([0, 35.75]);

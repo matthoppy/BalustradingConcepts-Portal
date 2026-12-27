@@ -4032,10 +4032,8 @@
   var END_CAP_MM = 4;
   var LOWER_RAIL_CAP_MM = 3;
   var LOWER_RAIL_PLATE_MM = 6;
-  var CAST_WALL_PLATE_MM = 4;
-  function castWallPlateCode(capProfile) {
-    return { VRR: "VRWC", VRE: "VEWC", PRR: "PRWC", VRT: "VWC", ART: "AWC" }[capProfile] ?? "";
-  }
+  var OWN_WALL_PLATE_MM = 4;
+  var OWN_WALL_PLATE_CODE = "BCL-WALLPLATE-4";
   function plumbLongPointMm(pitchDeg, end, railHeightMm) {
     return Math.max(0, Math.tan(pitchDeg * Math.PI / 180) * (end === "finish" ? 1 : -1)) * railHeightMm;
   }
@@ -5620,7 +5618,7 @@
     const clamps = system.code === "panorama" ? clampLimit(input) : void 0;
     const spans = clamps ? panoramaPaneSpans(system, input, sections, bays) : [];
     const looks = balusterLooks(system, sections, bays, postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0));
-    const mountedPast = (pitch, end, railHeightMm) => -(postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2 + CAST_WALL_PLATE_MM) / Math.max(0.2, Math.cos(pitch * Math.PI / 180)) + plumbLongPointMm(pitch, end, railHeightMm);
+    const mountedPast = (pitch, end, railHeightMm) => -(postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2 + OWN_WALL_PLATE_MM) / Math.max(0.2, Math.cos(pitch * Math.PI / 180)) + plumbLongPointMm(pitch, end, railHeightMm);
     const bayContexts = bays.map((bay) => {
       bayDraw.set(bay.index, {
         sectionIndex: bay.sectionIndex,
@@ -5875,7 +5873,6 @@
       if (index === sections.length - 1 && keepsEndPost(input.finishEnd) && input.finishEnd !== "wall") line2.endAngle2Deg = 0;
     }
     const hasBottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
-    const castPlate = castWallPlateCode(input.capProfile);
     let runHeld = false;
     for (const line2 of raw) {
       const tag = tags.get(line2);
@@ -5885,7 +5882,7 @@
       const [start, finish] = [at("start"), at("finish")];
       if (!start && !finish) continue;
       const own = String(tag.rule.length ?? "");
-      if (castPlate && system.code === "ascot" && (line2.role === "cap" && own.includes("capLength") || own.includes("railLength"))) {
+      if (system.code === "ascot" && (line2.role === "cap" && own.includes("capLength") || own.includes("railLength"))) {
         line2.cutNote = [line2.cutNote, `${start && finish ? "Both ends" : start ? "LEFT end" : "RIGHT end"} cut plumb for the wall mount, length to the long point`].filter(Boolean).join(". ");
         line2.plumbEnds = { start, finish };
         continue;
@@ -5919,7 +5916,7 @@
     }
     const topped = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
     const raked = isFinStyle(system) ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system) : applyDeckCorners(topped, tags, sections, input, system);
-    const lines = [...turnPostHoles(raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), input, bays), ...endFittings(input, system)];
+    const lines = [...turnPostHoles(raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), input, bays), ...endFittings(input, system, { start: sections[0]?.pitchDeg ?? 0, finish: sections[sections.length - 1]?.pitchDeg ?? 0 })];
     const drawing = toDrawing(input, sections, bayDraw, system);
     if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
     finCorners.forEach((corner, i) => {
@@ -5973,11 +5970,11 @@
       warnings.push(runHeld ? {
         severity: "warning",
         code: "landing-run",
-        message: `HOLD the ${hasBottom ? "top rail" : "top rail and infill"} that ends at the landing's straight run. The sloped wall mount is only worked out for Ascot, with a top rail that has a cast wallplate.${hasBottom ? " The bottom rail goes into the landing post on an angled spigot." : ""}`
+        message: `HOLD the ${hasBottom ? "top rail" : "top rail and infill"} that ends at the landing's straight run. The sloped wall mount is only worked out for Ascot.${hasBottom ? " The bottom rail goes into the landing post on an angled spigot." : ""}`
       } : {
         severity: "info",
         code: "landing-run",
-        message: `The top rail is cut plumb at the landing post and sits on a ${castPlate} cast wallplate, the same shape as the end cap. The cut allows ${CAST_WALL_PLATE_MM} for it, level. The bottom rail goes into the landing post on an angled spigot.`
+        message: `The top rail is cut plumb at the landing post and sits on our own painted plate, the shape of the rail's cut end. The cut allows ${OWN_WALL_PLATE_MM} for it, level. The bottom rail goes into the landing post on an angled spigot.`
       });
       warnings.push({
         severity: "warning",
@@ -6959,27 +6956,21 @@
       glassHold: rail === "side" || rail === "top" && input.capProfile !== "VRE" || input.sections.some((s2) => s2.pitchEntry === "steps" || Math.abs(s2.pitchDeg ?? 0) > 0.5) ? 1 : 0
     };
   }
-  function endFittings(input, system) {
+  function endFittings(input, system, pitchAt) {
     const lines = [];
     const noWallPlate = isExtreme(system.code) || system.code === "panorama" && (!input.capProfile || isLinkRail(input));
     const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
     const mid = system.rules.some((rule) => rule.role === "midRail");
-    const addWall = (where, topOnly = false) => {
+    const addWall = (where) => {
       lines.push({
         group: "hardware",
-        code: topOnly && castWallPlateCode(input.capProfile) || wallPlateCode(input.capProfile),
+        code: wallPlateCode(input.capProfile),
         description: `Wall plate, ${where}`,
         qty: 1,
         unit: "each",
         category: "hardware"
       });
-      if (topOnly && castWallPlateCode(input.capProfile)) {
-        lines.push(
-          { group: "hardware", code: "FV8-19", description: "8G x 19 CSK, cast wall plate to the inner top rail", qty: 2, unit: "each", category: "hardware" },
-          { group: "hardware", code: "SCREW-10G-CSK-25", description: "10G x 1in CSK self tapper (Anzor), cast wall plate to the landing post", qty: 2, unit: "each", category: "hardware" }
-        );
-      }
-      if (bottom && !topOnly) {
+      if (bottom) {
         lines.push({
           group: "hardware",
           code: "AWL",
@@ -6992,8 +6983,14 @@
     };
     for (const end of ["start", "finish"]) {
       if (noWallPlate) break;
-      if (onRun(input, end)) addWall(`${end}, to the landing's straight run`, true);
-      else if ((end === "start" ? input.startEnd : input.finishEnd) === "wall") addWall(end);
+      if (onRun(input, end)) {
+        const cap = capSize(input.capProfile);
+        const high = Math.round(cap.heightMm / Math.max(0.2, Math.cos(pitchAt[end] * Math.PI / 180)));
+        lines.push(
+          { group: "hardware", code: OWN_WALL_PLATE_CODE, description: `Angled wall plate, ${end}, to the landing post. Make from ${OWN_WALL_PLATE_MM} mm and paint, about ${cap.widthMm} x ${high} to match the rail's cut end`, qty: 1, unit: "each", category: "hardware" },
+          { group: "hardware", code: "SCREW-10G-CSK-25", description: "10G x 1in CSK self tapper (Anzor), angled wall plate to the landing post", qty: 2, unit: "each", category: "hardware" }
+        );
+      } else if ((end === "start" ? input.startEnd : input.finishEnd) === "wall") addWall(end);
     }
     if (input.startEnd === "existing" || input.finishEnd === "existing") {
       lines.push({

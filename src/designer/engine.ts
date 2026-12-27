@@ -1,6 +1,6 @@
 import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
-import { balusterCount, evalBool, evalNumber, POST_GAP_EXTRA_MM, punchedCount, type FormulaContext } from "./formula";
+import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
 import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
@@ -21,6 +21,13 @@ import type {
   SectionInput,
   SystemDef,
 } from "./types";
+
+/** How much wider than the baluster gaps a post gap can be before another baluster goes in. */
+const POST_GAP_EXTRA_MM = 10;
+/** One more baluster never leaves less than this at the post. */
+const MIN_POST_GAP_MM = 25;
+/** What an extra baluster has to win by, as a share of the baluster gap, so equal bays keep the fewest. */
+const EXTRA_BALUSTER_COST = 0.05;
 
 interface BuiltBay {
   widthMm: number;
@@ -120,23 +127,46 @@ function layout(system: SystemDef, input: DesignInput): { sections: BuiltSection
 }
 
 /**
- * The post gap over the baluster gap on the flat a stair meets at a post, so the stair can be set out
- * to look the same (Matt, 27 Dec 2026). With a flat at both ends it is the average. -1 when there is none.
+ * Which bays take one more baluster than the fewest that pass, so every face of the run looks alike
+ * (Matt, 27 Dec 2026: "whatever looks good, even for straight runs that have different faces").
+ *
+ * The look of a bay is its post gap over its baluster gap, both level. Each bay can have the fewest
+ * balusters or one more. The run settles on the look that the bays can get closest to between them.
+ * A post gap clearly wider than the baluster gaps is out when one more fits.
  */
-function flatLookBeside(system: SystemDef, sections: BuiltSection[], bays: BuiltBay[], i: number, postMm: number): number {
-  const { punchedPitch: pitch, balusterWidth: width, maxClearGap: maxClear } = system.parameters;
-  if (!pitch || !width || !maxClear || Math.abs(sections[i]?.pitchDeg ?? 0) < 0.5) return -1;
-  const looks: number[] = [];
-  for (const [at, last] of [[i - 1, true], [i + 1, false]] as const) {
-    const flat = sections[at];
-    if (!flat || Math.abs(flat.pitchDeg) >= 0.5) continue;
-    const bay = bays.find((b) => b.sectionIndex === at && (last ? b.isLastInSection : b.isFirstInSection));
-    if (!bay || !(last ? bay.postAtEnd : bay.postAtStart) || !(bay.postAtStart && bay.postAtEnd)) continue;
-    const opening = bay.widthMm - postMm;
+function balusterLooks(system: SystemDef, sections: BuiltSection[], bays: BuiltBay[], postMm: number): Set<number> {
+  const extra = new Set<number>();
+  const { punchedPitch, balusterWidth: width, maxClearGap: maxClear } = system.parameters;
+  if (!punchedPitch || !width || !maxClear) return extra;
+  const options: Array<{ index: number; looks: Array<{ look: number; extra: boolean }> }> = [];
+  for (const bay of bays) {
+    // Bays that run through a mitre are set out together, over the joint.
+    if (!bay.postAtStart || !bay.postAtEnd || topRakeOf(sections, bay.sectionIndex)) continue;
+    const cos = Math.cos((bay.pitchDeg * Math.PI) / 180);
+    const opening = bay.widthMm * cos - (system.parameters.bottomRailCentres ? 0 : postMm);
+    const pitch = punchedPitch * cos;
+    const between = pitch - width;
     const n = punchedCount(opening, pitch, width, maxClear);
-    if (n > 0) looks.push((opening - width - (n - 1) * pitch) / 2 / (pitch - width));
+    if (n < 1 || between <= 0) continue;
+    const gap = (count: number) => (opening - width - (count - 1) * pitch) / 2;
+    const looks = [{ look: gap(n) / between, extra: false }];
+    if (gap(n + 1) >= MIN_POST_GAP_MM) {
+      if (gap(n) > between + POST_GAP_EXTRA_MM) looks.length = 0;
+      looks.push({ look: gap(n + 1) / between, extra: true });
+    }
+    options.push({ index: bay.index, looks });
   }
-  return looks.length ? looks.reduce((sum, look) => sum + look, 0) / looks.length : -1;
+  const nearest = (looks: Array<{ look: number; extra: boolean }>, target: number) =>
+    looks.map((o) => ({ ...o, cost: Math.abs(o.look - target) + (o.extra ? EXTRA_BALUSTER_COST : 0) }))
+      .reduce((a, b) => (b.cost < a.cost - 1e-9 ? b : a));
+  let best = Infinity;
+  let target = 0;
+  for (const { look } of options.flatMap((o) => o.looks)) {
+    const cost = options.reduce((sum, o) => sum + nearest(o.looks, look).cost, 0);
+    if (cost < best - 1e-9) { best = cost; target = look; }
+  }
+  for (const o of options) if (nearest(o.looks, target).extra) extra.add(o.index);
+  return extra;
 }
 
 export interface TopRake {
@@ -304,6 +334,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   let infillCount = 0;
   const raw: BomLine[] = [];
   const bayDraw = new Map<number, BayDrawing>();
+  const looks = balusterLooks(system, sections, bays, postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0));
   const bayContexts: FormulaContext[] = bays.map((bay) => {
     bayDraw.set(bay.index, {
       sectionIndex: bay.sectionIndex,
@@ -344,8 +375,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const matchRake = topRakeOf(sections, bay.sectionIndex);
     const finCount = finMarks.get(bay.index)?.length
       ?? balusterCount(bay.widthMm, system.parameters.postWidthForCount ?? 0, input.gapMm, system.parameters.endGapMin ?? 0, system.parameters.endGapMax ?? 0);
-    const flatLook = flatLookBeside(system, sections, bays, bay.sectionIndex, alongBay);
-    const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos, flatLook);
+    const extraBaluster = looks.has(bay.index) ? 1 : 0;
+    const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos, extraBaluster);
     return {
       ...base,
       bay: bay.widthMm,
@@ -369,7 +400,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       railStartExt: cut.startExtMm,
       railEndExt: cut.endExtMm,
       railWall: cut.wall ? 1 : 0,
-      flatLook,
+      extraBaluster,
       holeCount: holes.count,
       holeSpacing: holes.spacingMm,
       holeFirst: holes.firstCutMm,

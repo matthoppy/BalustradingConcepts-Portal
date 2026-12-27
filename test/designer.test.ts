@@ -1185,7 +1185,20 @@ describe("one more baluster on a stair when the post gaps are left wide (Matt, 2
     };
     // Flat posts at half the baluster gap: the stair follows, even where 9 on their own would pass.
     expect(marks(1200, 1200, 37.5)).toEqual([[32, 75, 10], [50, 99, 10]]);
-    // Flat with even gaps all along: the stair keeps the count that is nearly even.
-    expect(marks(1186, 1000, 35)).toEqual([[94, 78, 7], [100, 99, 9]]);
+    // On its own the flat would pass with 9 and 100 at the posts. Beside this stair it takes 10, so both close up.
+    expect(marks(1186, 1000, 35)).toEqual([[47, 78, 8], [43, 99, 10]]);
+  });
+  it("matches the faces of a level run that turns corners", () => {
+    const s = getSystem("ascot")!;
+    const r = design(s, { ...s.defaults, capProfile: "VRR", postProfile: "VPH2", heightMm: 1000, fixing: "top", substrate: "concrete", posts: 2, sections: [{ lengthMm: 3000, bays: 3, cornerAfter: true }, { lengthMm: 1180, bays: 1, cornerAfter: true }, { lengthMm: 2000, bays: 2 }] } as any);
+    // 1180 alone takes 9 and leaves 97 at the posts. The other faces leave 65, so 10 and 40 sits closer.
+    const bays = r.drawing!.sections.flatMap((section) => section.bays.map((bay) => {
+      const x = bay.infill.map((m) => m.xMm);
+      // Level sum: post face to post face is the bay less one post.
+      expect(x[0]! - 33 + (x.length - 1) * 115 + 16 + (bay.widthMm - x[x.length - 1]! - 33)).toBeCloseTo(bay.widthMm - 50, 5);
+      return x.length;
+    }));
+    expect(bays).toEqual([8, 8, 8, 10, 8, 8]);
+    expect(r.lines.filter((l) => l.code === "DTS3").reduce((sum, l) => sum + l.qty, 0)).toBe(50);
   });
 });

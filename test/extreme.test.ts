@@ -170,6 +170,14 @@ describe("Extreme (Unex EX-BA.01)", () => {
     expect(level.warnings.some((w) => w.code === "extreme-stringer")).toBe(false);
   });
 
+  it("leaves the fascia plate off a post with its fixing switched, and says to check the timber", () => {
+    const r = run("extreme", { fixing: "face", postProfile: "HPU2", substrate: "triple_joist", deckingMm: 20, turnedPosts: [1] });
+    const posts = r.lines.filter((l) => l.role === "post").reduce((sum, l) => sum + l.qty, 0);
+    expect(renderElevation(r.drawing).match(/class="plate fascia-plate"/g)).toHaveLength(posts - 1);
+    expect(r.warnings.some((w) => w.code === "turned-plate")).toBe(true);
+    expect(line(r, "ext-post").map((l) => l.qty).sort()).toEqual([1, posts - 1].sort());
+  });
+
   it("keeps the baluster gap at a bend with no post", () => {
     const r = run("extreme", { sections: [{ lengthMm: 700, bays: 1, transitionAfter: "mitre" }, { lengthMm: 700, bays: 1, pitchDeg: 30, lengthKind: "slope" }] });
     const [a, b] = r.drawing.sections.map((s) => s.bays[0]!);

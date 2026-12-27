@@ -1,7 +1,8 @@
 import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
 import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
-import { END_CAP_MM, LOWER_RAIL_CAP_MM, LOWER_RAIL_PLATE_MM, landingRunHeights, onRun, shortCapPastPostMm, stairHere, wallOpeningMm, wallPieceAt, capFlush, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
+import { OWN_WALL_PLATE_CODE, OWN_WALL_PLATE_MM, plumbLongPointMm, END_CAP_MM, LOWER_RAIL_CAP_MM, LOWER_RAIL_PLATE_MM, landingRunHeights, onRun, shortCapPastPostMm, stairHere, wallOpeningMm, wallPieceAt, capFlush, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, spanLimitMm, wallPlateMm, workshopTopRail } from "./ends";
+import { numberedPosts, turnedPosts } from "./posts";
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, fasciaPlate, isExtreme, plateDropMm, prepareExtreme } from "./extreme";
@@ -243,6 +244,11 @@ function prepareInput(system: SystemDef, input: DesignInput): DesignInput {
   return next;
 }
 
+/** Styles worked out to a wall bracket, level: top rail on a flat wallplate, lower rails on AWL. */
+const WALL_MOUNTED = new Set(["ascot", "windsor", "avon"]);
+/** The flat inner rail (DRI2) stands this high on the post top. */
+const INNER_RAIL_MM = 7;
+
 export function design(system: SystemDef, input: DesignInput): DesignResult {
   input = prepareExtreme(system, input);
   // Topline's height is already overall, and its fin drop takes the rail off.
@@ -255,6 +261,11 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   input = prepareMeasuredInput(system, prepareInput(system, input));
   const { sections, bays } = layout(system, input);
   input = plateDropMm(system, input, sections.map((s) => s.pitchDeg));
+  // With no span table the posts are typed, ends included. An end on a wall or an existing post isn't one of ours.
+  const wallEndCount = (input.startEnd === "wall" ? 1 : 0) + (input.finishEnd === "wall" ? 1 : 0);
+  if (!system.postless && wallEndCount > 0 && sections.length === 1 && spanLimitMm(system, input) == null) {
+    input = { ...input, posts: Math.max(0, bays.length + 1 - wallEndCount) };
+  }
   const plates = resolvePlates(system.code, input);
   const ascotVre = system.code === "ascot" && input.capProfile === "VRE";
   // A plumb post takes up more than its width along a slope.
@@ -348,6 +359,10 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const clamps = system.code === "panorama" ? clampLimit(input) : undefined;
   const spans = clamps ? panoramaPaneSpans(system, input, sections, bays) : [];
   const looks = balusterLooks(system, sections, bays, postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0));
+  // A sloped top rail is cut plumb and sits on our own 4 mm plate on the post face (Matt, 28 Dec 2026).
+  // Past the post centre along the rail, to the long point, so it is negative.
+  const mountedPast = (pitch: number, end: "start" | "finish", railHeightMm: number) =>
+    -(postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2 + OWN_WALL_PLATE_MM) / Math.max(0.2, Math.cos((pitch * Math.PI) / 180)) + plumbLongPointMm(pitch, end, railHeightMm);
   const bayContexts: FormulaContext[] = bays.map((bay) => {
     bayDraw.set(bay.index, {
       sectionIndex: bay.sectionIndex,
@@ -367,7 +382,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const startMitre = bay.isFirstInSection && !bay.postAtStart && previous?.transitionAfter === "mitre";
     const endMitre = bay.isLastInSection && !bay.postAtEnd && sections[bay.sectionIndex]?.transitionAfter === "mitre";
     // A run that ends on wall brackets has no post there: the opening runs to the wall, and the bottom rail stops the AWL short of it.
-    const onWall = (system.code === "ascot" || system.code === "windsor") && Math.abs(bay.pitchDeg) <= 0.5;
+    const onWall = WALL_MOUNTED.has(system.code) && Math.abs(bay.pitchDeg) <= 0.5;
     const plateStart = onWall && bay.isFirst && input.startEnd === "wall" ? LOWER_RAIL_PLATE_MM : 0;
     const plateEnd = onWall && bay.isLast && input.finishEnd === "wall" ? LOWER_RAIL_PLATE_MM : 0;
     const halfStart = startMitre || plateStart ? 0 : halfBay;
@@ -383,6 +398,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       finishEnd: input.finishEnd,
       postAlongMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
       overhangMm: freeOverhang + alongBay / 2 * (projection(bay.pitchDeg) - 1),
+      startMountMm: onRun(input, "start") ? mountedPast(bay.pitchDeg, "start", INNER_RAIL_MM) : undefined,
+      finishMountMm: onRun(input, "finish") ? mountedPast(bay.pitchDeg, "finish", INNER_RAIL_MM) : undefined,
       startOverhangMm: shortCap.start,
       finishOverhangMm: shortCap.finish,
       jointGapMm: system.parameters.railJointGapMm ?? 3,
@@ -412,6 +429,10 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       plateStart,
       plateEnd,
       wallPlates: plateStart + plateEnd,
+      // Avon glass drops 7 into the 28 lower rail.
+      ...(system.code === "avon" ? { glassUpMm: Number(base.lowerRailHeight) - Number(base.glassBite) } : {}),
+      ...(system.code === "avon" && plateStart + plateEnd > 0 ? { paneInset: halfStart + Number(base.glassSideGap) + Number(base.glassClearance) / 2 } : {}),
+      wallSides: (plateStart ? 1 : 0) + (plateEnd ? 1 : 0),
       bayIndex: bay.index,
       isFirst: bay.isFirst,
       isLast: bay.isLast,
@@ -452,10 +473,10 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
   const joint = system.parameters.railJointGapMm ?? 3;
   const overhang = freeOverhang;
-  const capExt = (atRunEnd: boolean, mitre: boolean, kind: DesignInput["startEnd"], pitch: number, mounted = false, short?: number) => {
+  const capExt = (atRunEnd: boolean, mitre: boolean, kind: DesignInput["startEnd"], pitch: number, mounted?: "start" | "finish", short?: number) => {
     if (mitre) return 0;
     if (!atRunEnd) return -joint;
-    if (mounted) return -(along / 2 + wallPlateMm(system)) * projection(pitch);
+    if (mounted) return mountedPast(pitch, mounted, capSize(input.capProfile).heightMm);
     if (short != null) return along / 2 + short;
     const end = kind ?? "post";
     const half = along / 2;
@@ -480,7 +501,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       cornerEnds: (previous?.cornerAfter ? 1 : 0) + (section.cornerAfter && !section.isLast ? 1 : 0),
       // Panorama channel ends at a corner that is not worked out.
       cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
-      capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg, onRun(input, "start"), shortCap.start) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg, onRun(input, "finish"), shortCap.finish),
+      capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg, onRun(input, "start") ? "start" : undefined, shortCap.start) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg, onRun(input, "finish") ? "finish" : undefined, shortCap.finish),
     };
   });
 
@@ -612,10 +633,11 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     if (index === 0 && keepsEndPost(input.startEnd) && input.startEnd !== "wall") line.endAngleDeg = 0;
     if (index === sections.length - 1 && keepsEndPost(input.finishEnd) && input.finishEnd !== "wall") line.endAngle2Deg = 0;
   }
-  // The top rail is wall mounted into the landing's straight run. Unex's flat wallplate is for square-on rails only
-  // (A12.0 wallplates), so what a sloped rail loses to its mount is not known. The bottom rail butts the post on an
-  // angled spigot like any other post, so it and the parts that follow it can be cut.
+  // The top rail is wall mounted into the landing's straight run on our own plate, and cut plumb there. The bottom rail
+  // butts the post on an angled spigot like any other post, so it and the parts that follow it can be cut. Only a cap
+  // and an inner rail cut from these lengths are worked out.
   const hasBottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
+  let runHeld = false;
   for (const line of raw) {
     const tag = tags.get(line);
     if (!tag || (!line.lengthMm && !line.widthMm) || line.role === "post" || tag.rule.role === "infill" || tag.rule.draw === "even") continue;
@@ -623,7 +645,16 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const at = (end: "start" | "finish") => onRun(input, end) && (tag.bay
       ? tag.bay.index === (end === "start" ? bays[0] : bays[bays.length - 1])!.index
       : tag.section === (end === "start" ? 0 : sections.length - 1));
-    if (at("start") || at("finish")) line.description = withNote(line.description, "HOLD, DON'T CUT: wall mounted to the landing's straight run");
+    const [start, finish] = [at("start"), at("finish")];
+    if (!start && !finish) continue;
+    const own = String(tag.rule.length ?? "");
+    if (system.code === "ascot" && ((line.role === "cap" && own.includes("capLength")) || own.includes("railLength"))) {
+      line.cutNote = [line.cutNote, `${start && finish ? "Both ends" : start ? "LEFT end" : "RIGHT end"} cut plumb for the wall mount, length to the long point`].filter(Boolean).join(". ");
+      line.plumbEnds = { start, finish };
+      continue;
+    }
+    runHeld = true;
+    line.description = withNote(line.description, "HOLD, DON'T CUT: wall mounted to the landing's straight run");
   }
   // An end post with a short cap. An inner rail with a set end length would stick out past it, and a slope is not worked out.
   for (const line of raw) {
@@ -646,10 +677,15 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   // Only level Ascot and Windsor are worked out to a wall bracket. Elsewhere the bay is still sized as if a post stood at the wall.
   const atWall = (bay: BuiltBay | undefined, own: string | undefined) => !!bay && !system.postless && !(own ?? "").includes("capEnd")
     && ((bay.isFirst && input.startEnd === "wall") || (bay.isLast && input.finishEnd === "wall"))
-    && !((system.code === "ascot" || system.code === "windsor") && Math.abs(bay.pitchDeg) <= 0.5);
+    && !(WALL_MOUNTED.has(system.code) && Math.abs(bay.pitchDeg) <= 0.5);
   let wallHeld = false;
   for (const line of raw) {
     const tag = tags.get(line);
+    if (tag?.section != null && line.role === "cap" && !system.postless && ((tag.section === 0 && input.startEnd === "wall") || (tag.section === sections.length - 1 && input.finishEnd === "wall")) && Math.abs(sections[tag.section]!.pitchDeg) > 0.5) {
+      line.description = withNote(line.description, "HOLD, DON'T CUT: a slope between fixed ends is not worked out");
+      wallHeld = true;
+      continue;
+    }
     if (!atWall(tag?.bay, String(tag?.rule.length ?? ""))) continue;
     if (tag!.rule.group !== "glass" && tag!.rule.role !== "topInner" && tag!.rule.role !== "bottomRail" && tag!.rule.role !== "midRail" && tag!.rule.length !== "bottomRail" && tag!.rule.length !== "railLength") continue;
     line.description = withNote(line.description, "HOLD, DON'T CUT: measure this bay, it ends on the wall");
@@ -659,7 +695,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const raked = isFinStyle(system)
     ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system)
     : applyDeckCorners(topped, tags, sections, input, system);
-  const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system, input), sections, bays, rakes), ...endFittings(input, system)];
+  const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system, input), sections, bays, rakes), ...endFittings(input, system, { start: sections[0]?.pitchDeg ?? 0, finish: sections[sections.length - 1]?.pitchDeg ?? 0 })];
   const drawing = toDrawing(input, sections, bayDraw, system);
   if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
   finCorners.forEach((corner, i) => {
@@ -688,7 +724,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const landingHold = ascotVre ? landingDetail(drawing,lines) : undefined;
   if (system.code === "ascot") {
     for (const rail of lines) {
-      if (rail.code === "DRI2 P") rail.endAngleDeg = rail.endAngle2Deg = 0;
+      if (rail.code !== "DRI2 P") continue;
+      if (!rail.plumbEnds?.start) rail.endAngleDeg = 0;
+      if (!rail.plumbEnds?.finish) rail.endAngle2Deg = 0;
     }
   }
   const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
@@ -710,11 +748,17 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     });
   }
   if (onRun(input, "start") || onRun(input, "finish")) {
-    warnings.push({
-      severity: "warning",
-      code: "landing-run",
-      message: `HOLD the ${hasBottom ? "top rail" : "top rail and infill"} that ends at the landing's straight run. How much rail the wall mount takes up on a slope is not known: Unex's flat wallplate is for square-on rails only.${hasBottom ? " The bottom rail goes into the landing post on an angled spigot." : ""}`,
-    });
+    warnings.push(runHeld
+      ? {
+        severity: "warning",
+        code: "landing-run",
+        message: `HOLD the ${hasBottom ? "top rail" : "top rail and infill"} that ends at the landing's straight run. The sloped wall mount is only worked out for Ascot.${hasBottom ? " The bottom rail goes into the landing post on an angled spigot." : ""}`,
+      }
+      : {
+        severity: "info",
+        code: "landing-run",
+        message: `The top rail is cut plumb at the landing post and sits on our own painted plate, the shape of the rail's cut end. The cut allows ${OWN_WALL_PLATE_MM} for it, level. The bottom rail goes into the landing post on an angled spigot.`,
+      });
     warnings.push({
       severity: "warning",
       code: "landing-run-post",
@@ -917,6 +961,11 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     });
   });
   const panes = buildPanes(lines, input, system);
+  drawing.turnedPosts = turnedPosts(drawing, input.turnedPosts);
+  lines.splice(0, lines.length, ...turnPostHoles(lines, drawing));
+  const missing = input.fixing === "face" ? (input.turnedPosts ?? []).filter((p) => !drawing.turnedPosts!.includes(p)) : [];
+  if (missing.length) warnings.push({ severity: "warning", code: "turned-posts", message: `${missing.map((p) => `P${p}`).join(" and ")} is set to have its fixing switched, but there is no such post in this run now. Check which posts to switch.` });
+  if (drawing.fasciaPlate && drawing.turnedPosts.length) warnings.push({ severity: "warning", code: "turned-plate", message: `The fascia plate goes round with the fixing on ${drawing.turnedPosts.map((p) => `P${p}`).join(" and ")}, so the drawing leaves it off there. Check there is timber behind the whole plate on that side.` });
   // Both sides of a stair: the other side is the mirror image, with the same cuts, so every quantity doubles.
   const sides = input.sides === 2 ? 2 : 1;
   if (sides > 1) {
@@ -1259,6 +1308,30 @@ function raiseRakePosts(lines: BomLine[], sections: BuiltSection[], bays: BuiltB
       description: `${name} (top cut ${deg}°, landing post)`,
       notes: [from.notes, `Stands on the landing and rises ${Math.round(lift)} mm to meet the rake.`].filter(Boolean).join(" "),
     });
+  }
+  return out.filter((line) => !(line.role === "post" && line.qty <= 0));
+}
+
+/** Gives the posts with switched fixing their own cutting list lines. The posts themselves don't change. */
+function turnPostHoles(lines: BomLine[], drawing: DrawingModel): BomLine[] {
+  const asked = drawing.turnedPosts ?? [];
+  if (!asked.length) return lines;
+  const out = lines.map((line) => ({ ...line }));
+  const plain = out.filter((line) => line.role === "post");
+  const shortest = Math.min(...plain.map((line) => line.lengthMm ?? 0));
+  const turned = new Map<BomLine, number[]>();
+  for (const post of numberedPosts(drawing).filter((p) => asked.includes(p.number))) {
+    // The line this post was counted on: same top cut, then the nearest length where a landing's posts rise with the rake.
+    const off = (line: BomLine) => (post.liftMm > 0.5 ? 0 : Math.abs(Number(line.endAngle2Deg ?? 0) - post.topCutDeg) * 1000)
+      + (post.liftMm > 0.5 ? Math.abs((line.lengthMm ?? 0) - shortest - post.liftMm) : /to the long point/.test(line.description) === post.oneRake ? 0 : 10);
+    const from = plain.filter((line) => line.qty >= 1).sort((a, b) => off(a) - off(b))[0];
+    if (!from) continue;
+    from.qty -= 1;
+    turned.set(from, [...(turned.get(from) ?? []), post.number]);
+  }
+  for (const [from, numbers] of turned) {
+    const names = numbers.map((p) => `P${p}`).join(" and ");
+    out.splice(out.indexOf(from) + 1, 0, { ...from, qty: numbers.length, cutNote: `${names}: switch the fixing direction, drill the face-fix holes side to side, in line with the rail, not front to back` });
   }
   return out.filter((line) => !(line.role === "post" && line.qty <= 0));
 }
@@ -1813,13 +1886,13 @@ function panoramaContext(input: DesignInput): FormulaContext {
   };
 }
 
-function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
+function endFittings(input: DesignInput, system: SystemDef, pitchAt: { start: number; finish: number }): BomLine[] {
   const lines: BomLine[] = [];
   // Panorama with no top rail has nothing to fix to the wall.
   const noWallPlate = isExtreme(system.code) || (system.code === "panorama" && (!input.capProfile || isLinkRail(input)));
   const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
   const mid = system.rules.some((rule) => rule.role === "midRail");
-  const addWall = (where: string, topOnly = false) => {
+  const addWall = (where: string) => {
     lines.push({
       group: "hardware",
       code: wallPlateCode(input.capProfile),
@@ -1828,7 +1901,7 @@ function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
       unit: "each",
       category: "hardware",
     });
-    if (bottom && !topOnly) {
+    if (bottom) {
       lines.push({
         group: "hardware",
         code: "AWL",
@@ -1839,8 +1912,18 @@ function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
       });
     }
   };
-  if ((input.startEnd === "wall" || onRun(input, "start")) && !noWallPlate) addWall(onRun(input, "start") ? "start, to the landing's straight run (HOLD: Unex says square-on only)" : "start", onRun(input, "start"));
-  if ((input.finishEnd === "wall" || onRun(input, "finish")) && !noWallPlate) addWall(onRun(input, "finish") ? "finish, to the landing's straight run (HOLD: Unex says square-on only)" : "finish", onRun(input, "finish"));
+  for (const end of ["start", "finish"] as const) {
+    if (noWallPlate) break;
+    if (onRun(input, end)) {
+      // The rail's cut end is taller than the rail, by the slope.
+      const cap = capSize(input.capProfile);
+      const high = Math.round(cap.heightMm / Math.max(0.2, Math.cos((pitchAt[end] * Math.PI) / 180)));
+      lines.push(
+        { group: "hardware", code: OWN_WALL_PLATE_CODE, description: `Angled wall plate, ${end}, to the landing post. Make from ${OWN_WALL_PLATE_MM} mm and paint, about ${cap.widthMm} x ${high} to match the rail's cut end`, qty: 1, unit: "each", category: "hardware" },
+        { group: "hardware", code: "SCREW-10G-CSK-25", description: "10G x 1in CSK self tapper (Anzor), angled wall plate to the landing post", qty: 2, unit: "each", category: "hardware" },
+      );
+    } else if ((end === "start" ? input.startEnd : input.finishEnd) === "wall") addWall(end);
+  }
   if (input.startEnd === "existing" || input.finishEnd === "existing") {
     lines.push({
       group: "note",

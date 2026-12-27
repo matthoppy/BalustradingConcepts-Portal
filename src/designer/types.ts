@@ -184,6 +184,11 @@ export interface DesignInput {
    */
   startCapFlush?: boolean;
   finishCapFlush?: boolean;
+  /**
+   * Face fix only: the posts, by their number on the drawing, whose fixing holes go through their other two faces, so the
+   * drill fits beside a stringer or the next post. Matt, 28 Dec 2026: "just should be an option to switch fixing direction".
+   */
+  turnedPosts?: number[];
   /** Height of the landing's own balustrade above its floor, measured the same way as heightMm. Omitted means 1000. */
   landingRunHeightMm?: number;
   /**
@@ -333,6 +338,8 @@ export interface BomLine {
   clampsMm?: number[];
   /** A short note for the workshop, printed beside the cut. */
   cutNote?: string;
+  /** Ends of a sloped top rail cut plumb for a wall mount. */
+  plumbEnds?: { start: boolean; finish: boolean };
   /** Top-rail length still uses the wall-bracket deduction. */
   wallEndCut?: boolean;
   category: LineCategory;
@@ -436,6 +443,8 @@ export interface DrawingModel {
   midRailDownMm?: number;
   /** Extreme's plate between the post and a timber fascia. The top is that far under the fixing surface. */
   fasciaPlate?: { wideMm: number; deepMm: number; topDownMm: number; thickMm: number; holeWideMm: number; holesDownMm: number[] };
+  /** Posts whose face fixing is switched to go along the run, by drawn number. */
+  turnedPosts?: number[];
   /** Post continuing below FFL on a face fix. */
   faceDownMm?: number;
   /** Cap allowance drawn above the post. This is the 26 mm cut allowance, not a measured profile. */

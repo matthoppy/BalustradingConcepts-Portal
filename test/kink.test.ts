@@ -167,7 +167,7 @@ describe("deck edge, face fix", () => {
     expect(b!.horizontalMm).toBeCloseTo(3450, 0);
     expect(c!.horizontalMm).toBeCloseTo(2350, 0);
     const svg = renderElevation(result.drawing);
-    expect((svg.match(/class="post-tag"/g) ?? []).length).toBe(11);
+    expect((svg.match(/class="post-tag/g) ?? []).length).toBe(11);
   });
   it("counts both posts at a deck corner on the cutting list, with their blanks and fixings", () => {
     const ascot = getSystem("ascot")!;
@@ -180,7 +180,7 @@ describe("deck edge, face fix", () => {
     expect(qty(split, "VPH2")).toBe(6);
     expect(qty(split, "VAP")).toBe(6);
     expect(qty(split, "BCSM608165")).toBe(24);
-    expect((renderElevation(split.drawing).match(/class="post-tag"/g) ?? []).length).toBe(6);
+    expect((renderElevation(split.drawing).match(/class="post-tag/g) ?? []).length).toBe(6);
     // Measured to post centres the two faces share the corner post.
     expect(qty(deck("centres"), "VPH2")).toBe(5);
   });

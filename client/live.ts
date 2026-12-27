@@ -102,7 +102,7 @@ function patchBom(lines: BomLine[]): void {
       const size = line.lengthMm ? String(line.lengthMm) : "";
       const angles = line.endAngleDeg || line.endAngle2Deg ? `${line.endAngleDeg ?? 0}° / ${line.endAngle2Deg ?? 0}°` : "";
       const extra = cols > 5 ? `<td>Save to price</td>`.repeat(cols - 5) : "";
-      return `<tr><td>${line.code}</td><td>${line.description}</td><td>${line.qty}</td><td>${size}</td><td>${angles}</td>${extra}</tr>`;
+      return `<tr><td>${line.code}</td><td>${line.description}${line.cutNote ? `<br>${line.cutNote}` : ""}</td><td>${line.qty}</td><td>${size}</td><td>${angles}</td>${extra}</tr>`;
     })
     .join("");
 }
@@ -309,6 +309,18 @@ document.getElementById("elev-viewport")?.addEventListener("click", (event) => {
     if (!form) return;
     const previous: Array<{ name: string; value: string }> = [];
     writeField(form, `s${target.getAttribute("data-section")}_corner_through`, target.getAttribute("data-value") === "next" ? "this" : "next", previous);
+    if (previous.length) remember(previous);
+    return;
+  }
+  if (target.getAttribute("data-edit") === "turn_post") {
+    const form = formOf();
+    const field = form && named(form, "turned_posts");
+    if (!form || !field) return;
+    const post = Number(target.getAttribute("data-value"));
+    const now = (field.value.match(/\d+/g) ?? []).map(Number);
+    const next = now.includes(post) ? now.filter((p) => p !== post) : [...now, post].sort((a, b) => a - b);
+    const previous: Array<{ name: string; value: string }> = [];
+    writeField(form, "turned_posts", next.join(", "), previous);
     if (previous.length) remember(previous);
     return;
   }

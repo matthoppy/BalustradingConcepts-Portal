@@ -30,6 +30,8 @@ export interface PostTopCut {
   /** 0 is a square top. A positive angle is the pitch cut on the top of a plumb post. */
   topCutDeg: number;
   count: number;
+  /** On a square foot, where the rail runs straight over the post on one slope: the top's high edge is above its centre. */
+  oneRake?: boolean;
 }
 
 const DEG = Math.PI / 180;
@@ -190,21 +192,23 @@ export function postTopSchedule(
   bayPitches: number[],
   followPitch: boolean,
   hasPost?: boolean[],
+  squareFoot = false,
 ): PostTopCut[] {
   if (bayPitches.length === 0) return [];
-  const angles: number[] = [];
+  const angles: Array<{ angle: number; oneRake: boolean }> = [];
   for (let i = 0; i <= bayPitches.length; i += 1) {
     if (hasPost && hasPost[i] === false) continue;
     const left = i === 0 ? 0 : bayPitches[i - 1]!;
     const right = i === bayPitches.length ? 0 : bayPitches[i]!;
     const top = followPitch ? Math.max(Math.abs(left), Math.abs(right)) : 0;
-    angles.push(roundAngle(top));
+    const oneRake = squareFoot && top > 0.05 && (i === 0 || i === bayPitches.length || Math.abs(left - right) < 0.05);
+    angles.push({ angle: roundAngle(top), oneRake });
   }
   const groups: PostTopCut[] = [];
-  for (const angle of angles) {
-    const found = groups.find((group) => Math.abs(group.topCutDeg - angle) < 0.05);
+  for (const { angle, oneRake } of angles) {
+    const found = groups.find((group) => Math.abs(group.topCutDeg - angle) < 0.05 && group.oneRake === oneRake);
     if (found) found.count += 1;
-    else groups.push({ topCutDeg: angle, count: 1 });
+    else groups.push({ topCutDeg: angle, count: 1, oneRake });
   }
   return groups;
 }

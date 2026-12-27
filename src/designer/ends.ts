@@ -372,7 +372,11 @@ function assignSpans(sections: SectionInput[], limit: number, start: EndKind, fi
       return (section.bayWidthsMm != null && section.bayWidthsMm.length > 0) || (section.bays != null && section.bays > 0);
     });
     const chainPosts = chain.length > 1 && !manual ? equalChain(sections, chain, limit) : manualOrSingle(sections, chain, limit);
-    posts += chainPosts - (chainIndex > 0 ? 1 : 0);
+    const first = chain[0]!;
+    const before = sections[first - 1];
+    // A corner on a deck edge is two posts, one each side of it, so the two faces don't share one.
+    const splitCorner = !!before?.cornerAfter && (before.insetEndMm ?? 0) + (sections[first]!.insetStartMm ?? 0) > 0;
+    posts += chainPosts - (chainIndex > 0 && !splitCorner ? 1 : 0);
   });
   if (dropsPost(start)) posts -= 1;
   if (dropsPost(finish)) posts -= 1;

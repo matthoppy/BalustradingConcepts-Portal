@@ -2113,7 +2113,7 @@
       const punched = l.code === "DRI2 P" || l.code === "VRL3 PU";
       const same = rows[i - 1]?.code === l.code;
       const drill = l.landingCentres ? `<td colspan="2">${l.bendMm ? "Redrill" : "Drill"} ${l.landingCentres.join(", ")}</td>` : punched ? `<td class="ws-offset">${wsOffset(l.firstCutMm, l.holeSpacingMm)}</td><td>${wsOffset(l.firstCutEndMm, l.holeSpacingMm)}</td>` : "<td>\u2013</td><td>\u2013</td>";
-      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}${l.code === "DTS3" && l.endAngle2Deg ? l.endAngleDeg ? "<br>Along either edge" : "<br>To long point" : ""}${l.cutNote ? "<br>" + wsText(l.cutNote) : ""}${/HOLD/.test(l.description) ? `<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)[0])}</b>` : ""}</td>
+      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}${l.role === "post" ? (/to the (?:long point|middle of the top)/.exec(l.description) ?? []).map((t) => `<br>T${t.slice(1)}`).join("") : ""}${l.code === "DTS3" && l.endAngle2Deg ? l.endAngleDeg ? "<br>Along either edge" : "<br>To long point" : ""}${l.cutNote ? "<br>" + wsText(l.cutNote) : ""}${/HOLD/.test(l.description) ? `<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)[0])}</b>` : ""}</td>
       <td>${l.qty}</td><td><strong>${/to the wall/.test(l.description) && /HOLD/.test(l.description) ? "HOLD" : l.lengthMm + (l.bendMm ? "\u2020" : "")}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
     }).join("");
     const hardware = lines.filter((l) => l.category === "hardware" && l.code !== d.plateCode);
@@ -3893,7 +3893,7 @@
   function roundMm(n2) {
     return Math.round(n2 * 100) / 100;
   }
-  function postTopSchedule(bayPitches, followPitch, hasPost) {
+  function postTopSchedule(bayPitches, followPitch, hasPost, squareFoot = false) {
     if (bayPitches.length === 0) return [];
     const angles = [];
     for (let i = 0; i <= bayPitches.length; i += 1) {
@@ -3901,13 +3901,14 @@
       const left = i === 0 ? 0 : bayPitches[i - 1];
       const right = i === bayPitches.length ? 0 : bayPitches[i];
       const top = followPitch ? Math.max(Math.abs(left), Math.abs(right)) : 0;
-      angles.push(roundAngle(top));
+      const oneRake = squareFoot && top > 0.05 && (i === 0 || i === bayPitches.length || Math.abs(left - right) < 0.05);
+      angles.push({ angle: roundAngle(top), oneRake });
     }
     const groups = [];
-    for (const angle of angles) {
-      const found = groups.find((group) => Math.abs(group.topCutDeg - angle) < 0.05);
+    for (const { angle, oneRake } of angles) {
+      const found = groups.find((group) => Math.abs(group.topCutDeg - angle) < 0.05 && group.oneRake === oneRake);
       if (found) found.count += 1;
-      else groups.push({ topCutDeg: angle, count: 1 });
+      else groups.push({ topCutDeg: angle, count: 1, oneRake });
     }
     return groups;
   }
@@ -4221,7 +4222,10 @@
         return section.bayWidthsMm != null && section.bayWidthsMm.length > 0 || section.bays != null && section.bays > 0;
       });
       const chainPosts = chain.length > 1 && !manual ? equalChain(sections, chain, limit) : manualOrSingle(sections, chain, limit);
-      posts += chainPosts - (chainIndex > 0 ? 1 : 0);
+      const first = chain[0];
+      const before = sections[first - 1];
+      const splitCorner = !!before?.cornerAfter && (before.insetEndMm ?? 0) + (sections[first].insetStartMm ?? 0) > 0;
+      posts += chainPosts - (chainIndex > 0 && !splitCorner ? 1 : 0);
     });
     if (dropsPost(start)) posts -= 1;
     if (dropsPost(finish)) posts -= 1;
@@ -5916,7 +5920,7 @@
     }
     const topped = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
     const raked = isFinStyle(system) ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system) : applyDeckCorners(topped, tags, sections, input, system);
-    const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system, { start: sections[0]?.pitchDeg ?? 0, finish: sections[sections.length - 1]?.pitchDeg ?? 0 })];
+    const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system, input), sections, bays, rakes), ...endFittings(input, system, { start: sections[0]?.pitchDeg ?? 0, finish: sections[sections.length - 1]?.pitchDeg ?? 0 })];
     const drawing = toDrawing(input, sections, bayDraw, system);
     if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
     finCorners.forEach((corner, i) => {
@@ -6456,15 +6460,26 @@
     const abs = Math.abs(deg).toFixed(2);
     return deg < -0.05 ? `${abs}\xB0 down` : `${abs}\xB0`;
   }
-  function splitPostTops(lines, bays, system) {
+  function splitPostTops(lines, bays, system, input) {
     const follow = (system.parameters.stairPostTopFollowsPitch ?? 1) !== 0;
     const hasPost = bays.length ? [bays[0].postAtStart, ...bays.map((bay) => bay.postAtEnd)] : [];
     const schedule = postTopSchedule(
       bays.map((bay) => bay.pitchDeg),
       follow,
-      hasPost
+      hasPost,
+      input.fixing === "face"
     );
     const geometric = schedule.reduce((sum, group) => sum + group.count, 0);
+    const half = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2;
+    const cut = (line2, group, plain) => {
+      const long = !!group.oneRake && line2.lengthMm != null;
+      return {
+        ...long ? { lengthMm: Math.round(line2.lengthMm + half * Math.tan(group.topCutDeg * Math.PI / 180)) } : {},
+        endAngleDeg: 0,
+        endAngle2Deg: group.topCutDeg,
+        description: group.topCutDeg > 0.05 ? `${line2.description} (top cut ${group.topCutDeg}\xB0${long ? ", to the long point" : input.fixing === "face" ? ", to the middle of the top" : ""})` : plain
+      };
+    };
     const out = [];
     for (const line2 of lines) {
       if (line2.role !== "post") {
@@ -6472,13 +6487,7 @@
         continue;
       }
       if (schedule.length <= 1) {
-        const top = schedule[0]?.topCutDeg ?? 0;
-        out.push({
-          ...line2,
-          endAngleDeg: 0,
-          endAngle2Deg: top,
-          description: top > 0.05 ? `${line2.description} (top cut ${top}\xB0)` : line2.description
-        });
+        out.push({ ...line2, ...cut(line2, schedule[0] ?? { topCutDeg: 0 }, line2.description) });
         continue;
       }
       if (Math.round(line2.qty) !== geometric) {
@@ -6494,9 +6503,7 @@
         out.push({
           ...line2,
           qty: group.count,
-          endAngleDeg: 0,
-          endAngle2Deg: group.topCutDeg,
-          description: group.topCutDeg > 0.05 ? `${line2.description} (top cut ${group.topCutDeg}\xB0)` : `${line2.description} (square top)`
+          ...cut(line2, group, `${line2.description} (square top)`)
         });
       }
     }

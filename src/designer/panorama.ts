@@ -1,3 +1,4 @@
+import type { ResolvedSegment } from "./stairs";
 import type { DesignInput, DesignWarning, SystemDef } from "./types";
 
 /**

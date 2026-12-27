@@ -1135,9 +1135,10 @@
     const wall = face + dir * piece.openingMm;
     const up = base + underGap;
     const [a, b] = face < wall ? [face, wall] : [wall, face];
-    metal.push(railBand(ctx, a, rise, b, rise, up, up + ctx.bottomRailH, "rail-bottom wall-piece"));
-    const mount = wall - dir * 6;
-    metal.push(railBand(ctx, Math.min(mount, wall), rise, Math.max(mount, wall), rise, up - 12, up + ctx.bottomRailH + 12, "run-mount"));
+    const end = wall - dir * piece.capClearMm;
+    metal.push(railBand(ctx, Math.min(face, end), rise, Math.max(face, end), rise, up, up + ctx.bottomRailH, "rail-bottom wall-piece"));
+    const mount = face + dir * 6;
+    metal.push(railBand(ctx, Math.min(face, mount), rise, Math.max(face, mount), rise, up - 12, up + ctx.bottomRailH + 12, "run-mount"));
     for (const at of piece.centresMm) {
       const x = face + dir * at;
       metal.push(`<rect class="infill" x="${n(x - infillW / 2)}" y="${n(yOf(rise, postTop))}" width="${n(infillW)}" height="${n(yOf(rise, up + ctx.bottomRailH) - yOf(rise, postTop))}" />`);
@@ -1848,7 +1849,7 @@
         const here = model.sections.indexOf(section);
         if (!piece || here !== (side2 === "start" ? 0 : model.sections.length - 1)) continue;
         const out = (d2) => toPlan(side2 === "start" ? -postW / 2 - d2 : slopeLen + postW / 2 + d2);
-        box(out(0), out(piece.openingMm), 36, base + under, base + under + railH, "metal3d", 2);
+        box(out(0), out(piece.openingMm - piece.capClearMm), 36, base + under, base + under + railH, "metal3d", 2);
         for (const at2 of piece.centresMm) box(out(at2 - 8), out(at2 + 8), 19, base + under + railH, base + capTop - capH, "metal3d", 3);
       }
       let d = 0;
@@ -2088,7 +2089,7 @@
       const punched = l.code === "DRI2 P" || l.code === "VRL3 PU";
       const same = rows[i - 1]?.code === l.code;
       const drill = l.landingCentres ? `<td colspan="2">${l.bendMm ? "Redrill" : "Drill"} ${l.landingCentres.join(", ")}</td>` : punched ? `<td class="ws-offset">${wsOffset(l.firstCutMm, l.holeSpacingMm)}</td><td>${wsOffset(l.firstCutEndMm, l.holeSpacingMm)}</td>` : "<td>\u2013</td><td>\u2013</td>";
-      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}${l.code === "DTS3" && l.endAngle2Deg ? l.endAngleDeg ? "<br>Along either edge" : "<br>To long point" : ""}${l.cutNote ? "<br>" + wsText(l.cutNote) : ""}${/HOLD/.test(l.description) ? `<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)[0])}${/to the wall/.test(l.description) ? " (" + l.lengthMm + ")" : ""}</b>` : ""}</td>
+      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}${l.code === "DTS3" && l.endAngle2Deg ? l.endAngleDeg ? "<br>Along either edge" : "<br>To long point" : ""}${l.cutNote ? "<br>" + wsText(l.cutNote) : ""}${/HOLD/.test(l.description) ? `<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)[0])}</b>` : ""}</td>
       <td>${l.qty}</td><td><strong>${/to the wall/.test(l.description) && /HOLD/.test(l.description) ? "HOLD" : l.lengthMm + (l.bendMm ? "\u2020" : "")}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
     }).join("");
     const hardware = lines.filter((l) => l.category === "hardware" && l.code !== d.plateCode);
@@ -5762,9 +5763,9 @@
           raw.push({
             ...plain,
             code: bottom ? "VRL3" : line2.code,
-            lengthMm: piece.openingMm,
-            description: withNote(bottom ? "Rail Lower, piece to the wall" : line2.description, "HOLD, DON'T CUT: length is post face to wall, take the AWL wall mount off it"),
-            ...bottom ? { cutNote: `Drill baluster centres ${piece.centresMm.join(", ")} from the post end` } : {}
+            lengthMm: piece.openingMm - piece.capClearMm,
+            description: withNote(bottom ? "Rail Lower, piece to the wall" : line2.description, `HOLD, DON'T CUT: ${piece.openingMm - piece.capClearMm} is post face to the finished end, take the mount and end cap off it`),
+            ...bottom ? { cutNote: `Baluster centres ${piece.centresMm.join(", ")} from the post face` } : {}
           });
         } else if (line2.role === "infill") {
           raw.push({ ...plain, qty: count });
@@ -5776,8 +5777,8 @@
           line2.cutNote = [line2.cutNote, note].filter(Boolean).join(". ");
         }
       }
-      raw.push({ group: "hardware", code: "AWL", description: `Bottom rail wall plate, ${end}`, qty: 1, unit: "each", category: "hardware" });
-      raw.push({ group: "hardware", code: "ANGG", description: "Grub screw", qty: 1, unit: "each", category: "hardware", notes: "Post end of the piece to the wall." });
+      raw.push({ group: "hardware", code: "AWL", description: `Bottom rail wall plate, fixed to the ${end} post for the piece to the wall`, qty: 1, unit: "each", category: "hardware" });
+      raw.push({ group: "note", code: "NOTE", description: `End cap for the bottom rail at the ${end} wall. Unex lists none for VRL3, so add the one you use.`, qty: 1, unit: "each", category: "hardware" });
     }
     syncAggregates();
     evaluateScope(2);
@@ -5925,7 +5926,7 @@
       warnings.push(piece && flat ? {
         severity: "warning",
         code: "wall-piece",
-        message: `The ${end} post is ${opening} mm off the wall, so a little piece goes in there: ${count} baluster${count === 1 ? "" : "s"}, ${piece.gapMm} mm gaps, bottom rail on an AWL wall mount. Its bottom rail is on HOLD until the wall mount's thickness is known.`
+        message: `The ${end} post is ${opening} mm off the wall, so a little piece goes in there: ${count} baluster${count === 1 ? "" : "s"}, ${piece.gapMm} mm gaps, bottom rail on an AWL wall mount fixed to the post, with an end cap ${piece.capClearMm} mm off the wall. Nothing fixes to the wall. The bottom rail is on HOLD until the mount and end cap thicknesses are known.`
       } : { severity: "warning", code: "wall-gap", message: `The ${end} post is ${opening} mm off the wall. That opening is over 100 mm and nothing is worked out to fill it here.` });
     }
     const freeEnd = (kind) => {

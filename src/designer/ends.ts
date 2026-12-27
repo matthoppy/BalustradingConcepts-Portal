@@ -117,7 +117,8 @@ export function wallOpeningMm(input: DesignInput, system: SystemDef, end: "start
 /**
  * The little piece from the last post to the wall. Matt, 27 Dec 2026: "against the wall we had to put a little piece in
  * that's where the fixing was where the post is but a gap more than 100 to the wall, we use a wall mount for the bottom
- * rail there". Fewest balusters that keep every gap within the limit, evenly spaced.
+ * rail there", then "the wall mount goes into the post and the bottom rail has an end cap on the end", "nothing fixed into
+ * the wall". So the bottom rail hangs off the post and stops in line with the cap, clear of the wall. Fewest balusters that keep every gap within the limit, evenly spaced.
  */
 export function wallPieceAt(input: DesignInput, system: SystemDef, end: "start" | "finish"): WallPiece | undefined {
   const openingMm = wallOpeningMm(input, system, end);

@@ -86,6 +86,7 @@ describe("switched fixing direction", () => {
     expect(r.lines.filter((l) => l.role === "cap").every((l) => l.description.includes("HOLD, DON'T CUT"))).toBe(true);
     const plan = renderSwitchedCorner(r.drawing);
     expect(plan.match(/class="post on"/g)).toHaveLength(2);
+    expect(renderElevation(r.drawing)).toContain("Drawn flat: it turns a corner at P3 and P4.");
     expect(workshopSheet(r, "Test")).toContain("Switched posts, from above");
     // No corner, no plan: the elevation shows it.
     expect(renderSwitchedCorner(run({ turnedPosts: [1] }).drawing)).toBe("");

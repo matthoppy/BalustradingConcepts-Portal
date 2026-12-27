@@ -1809,7 +1809,17 @@
   <text class="title" x="${n(x + sw + font * 0.6)}" y="${n(y)}">${xml(title || "Balustrade")}</text>
   <text class="note" x="${n(x + sw + font * 0.6)}" y="${n(y + font * 0.95)}">${xml(parts)}</text>
   ${chips.join("\n  ")}
-  <text class="note" x="${n(x)}" y="${n(y + font * 4.6)}">${xml(model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5) ? "The rake is one straight line, first nosing to last. " : model.glassChannel?.corners?.some(Boolean) ? "Corner opened out flat, see the close-up. " : "")}Blue figures change the run. Colour on screen is a guide only.</text>`;
+  <text class="note" x="${n(x)}" y="${n(y + font * 4.6)}">${flatNote(model)}${xml(flatNote(model) ? "" : model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5) ? "The rake is one straight line, first nosing to last. " : model.glassChannel?.corners?.some(Boolean) ? "Corner opened out flat, see the close-up. " : "")}Blue figures change the run. Colour on screen is a guide only.</text>`;
+  }
+  function flatNote(model) {
+    const posts = numberedPosts(model);
+    const turns = model.sections.flatMap((section, i) => {
+      if (!section.cornerAfter || i === model.sections.length - 1) return [];
+      const last = posts.find((p) => p.before === i && p.after !== i);
+      if (!last) return [];
+      return [last.after === i + 1 ? `P${last.number}` : `P${last.number}/P${last.number + 1}`];
+    });
+    return turns.length ? `<tspan font-weight="700">Drawn flat: it turns a corner at ${turns.join(" and ")}.</tspan> ` : "";
   }
   function finishLabel(group) {
     if (!group) return "";

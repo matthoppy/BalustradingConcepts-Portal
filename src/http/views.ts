@@ -4,11 +4,12 @@ import type { BomLine, DesignInput, DesignResult, SectionInput, SystemDef } from
 import { design } from "../designer/engine";
 import { spanLimitMm } from "../designer/ends";
 import { isExtreme } from "../designer/extreme";
-import { FINISHES, postsFor, SUBSTRATES, styleShape, type StyleShape } from "../designer/form";
+import { FINISHES, postsFor, SUBSTRATES, PANORAMA_SUBSTRATES, styleShape, type StyleShape } from "../designer/form";
 import { capsForSystem } from "../designer/unex";
 import { render3d, renderElevation, renderFinCorners, renderPlan } from "../designer/svg";
 import { colourHex, POWDER_COATS } from "../designer/profiles";
 import { stepsText } from "../designer/stairs";
+import { channelPackingMm, isWetTimber } from "../designer/panorama";
 import { FIXING_SPECS, fixingSpecsFor } from "../designer/fixings";
 import liveJs from "./live-draw.txt";
 import type { PricedLine, PricedQuote } from "../pricing";
@@ -90,9 +91,10 @@ export function designerView(opts: {
         <div class="grid">
           ${box("Height (mm)", `<input name="height" value="${input.heightMm}" inputmode="decimal" ${lock}>`, shape.overallHeight ? system.code === "panorama" ? "Overall, to the top of the rail, or the glass when there is no rail." : "Overall, to the top of the rail." : "Deck default: to the top of the post, above FFL. A stair can be measured to the top of the cap, above the pitch line.")}
           ${shape.overallHeight ? hidden("height_to", system.code === "topline" ? "post" : "cap") : box("Height is measured to", `<select name="height_to" ${lock}>${option("post", "Top of the post", (input.heightDatum ?? "post") === "post")}${option("cap", "Top of the cap", input.heightDatum === "cap")}</select>`, "The deck default is the top of the post. Choose the top of the cap when the height is to the top of the handrail.")}
-          ${box("Base above pitch line or FFL (mm)", `<input name="base_above" value="${input.baseAbovePitchMm ?? 0}" inputmode="decimal" ${lock}>`, system.code === "panorama" ? "Vertical distance from FFL up to the top of the edge the channel fixes to. A deck is 0." : "Vertical distance from the pitch line, or from FFL, up to the surface the posts fix to. A deck is 0. The Suntory stringer is 70.")}
+          ${box(system.code === "panorama" ? "FFL to the top of the channel (mm)" : "Base above pitch line or FFL (mm)", `<input name="base_above" value="${input.baseAbovePitchMm ?? 0}" inputmode="decimal" ${lock}>`, system.code === "panorama" ? "0 when the channel is flush with the floor. Type a minus if it sits below. The glass is what is in the channel (98) plus what is above it." : "Vertical distance from the pitch line, or from FFL, up to the surface the posts fix to. A deck is 0. The Suntory stringer is 70.")}
           ${fixingField(shape, input, lock)}
-          ${shape.substrates ? box("What it fixes to", `<select name="substrate" ${lock}>${choices(SUBSTRATES, input.substrate)}</select>`) : hidden("substrate", input.substrate)}
+          ${shape.substrates ? box("What it fixes to", `<select name="substrate" ${lock}>${choices(system.code === "panorama" ? PANORAMA_SUBSTRATES : SUBSTRATES, input.substrate)}</select>`) : hidden("substrate", input.substrate)}
+          ${system.code === "panorama" ? channelPackingFields(input, lock) : ""}
           ${shape.posts && !system.sMaxMm && !limit ? box("Posts", `<input name="posts" value="${input.posts}" inputmode="numeric" ${lock}>`, "How many posts, including the ends.") : hidden("posts", String(input.posts))}
           ${shape.wallEnds ? box("Ends on a wall", `<input name="wall_ends" value="${input.wallEnds}" inputmode="numeric" ${lock}>`, "Those ends do not get an extrusion post.") : hidden("wall_ends", String(input.wallEnds))}
           ${gapField(shape, input, lock)}
@@ -217,6 +219,13 @@ function measureSelect(index: number | string, current: string | undefined, lock
 
 function endSelect(name: string, label: string, current: string | undefined, lock: string): string {
   return box(label, `<select name="${name}" ${lock}>${ENDS.map(([value, text]) => option(value, text, (current ?? "post") === value)).join("")}</select>`, "This changes the post, the end cap and the wall plate.");
+}
+
+/** What goes behind the Panorama channel. Blank follows the substrate. */
+function channelPackingFields(input: DesignInput, lock: string): string {
+  const usual = channelPackingMm({ substrate: input.substrate });
+  return box("Behind the channel (mm)", `<input name="channel_packing" value="${input.channelPackingMm ?? ""}" placeholder="${usual}" inputmode="decimal" ${lock}>`, "Face to the back of the channel. Blank uses 0 on dry timber and steel, 2 on wet timber (EPDM) and 12.5 on concrete (gasket and spacer). It moves the corner glass and the mitres.")
+    + (isWetTimber(input.substrate) ? box("EPDM behind the channel", `<select name="channel_epdm" ${lock}>${option("strip", "Full length strip", input.channelEpdm !== "washer")}${option("washer", "Washer on each coach screw", input.channelEpdm === "washer")}</select>`, "Washers can move and don't sit flat.") : input.channelEpdm === "washer" ? hidden("channel_epdm", "washer") : "");
 }
 
 /** Panorama has no posts, so a run just stops free or at a wall. */
@@ -379,7 +388,7 @@ function sectionCard(section: SectionInput, index: number | string, total: numbe
         ${stair ? "" : box("Top over this landing", `<select name="s${i}_top_rake" ${lock}>${option("0", "Level", !section.topRake)}${option("1", "Follows the stair rake", !!section.topRake)}</select>`, "Following the rake runs the cap and top rail straight on to the landing post, which is cut taller. Only the bottom rail doglegs. Needs a mitre join with no post at the top of the stair. Tap the top rail on the drawing to switch.")}
         ${box("Corner in plan", `<select name="s${i}_corner" ${lock}>${option("0", "No, straight on", !section.cornerAfter)}${option("1", "Yes, it turns", !!section.cornerAfter)}</select>`)}
         ${box("Corner angle (degrees)", `<input name="s${i}_corner_deg" value="${section.cornerDeg ?? 90}" inputmode="decimal" ${lock}>`, "How far the run turns in plan. 90 is square. Tap the angle on the plan to change it.")}
-        ${style === "finline" ? box("Bottom channel at the corner", `<select name="s${i}_corner_through" ${lock}>${option("this", "This one runs through", section.cornerThrough !== "next")}${option("next", "Next one runs through", section.cornerThrough === "next")}</select>`, "The channels are not mitred: the other one butts up to it. Tap the blue wording under the corner drawing to swap.") : hidden(`s${i}_corner_through`, section.cornerThrough ?? "this")}
+        ${style === "finline" ? box("Bottom channel at the corner", `<select name="s${i}_corner_through" ${lock}>${option("this", "This one runs through", section.cornerThrough !== "next")}${option("next", "Next one runs through", section.cornerThrough === "next")}</select>`, "The channels are not mitred: the other one butts up to it. Tap the blue wording under the corner drawing to swap.") : style === "panorama" ? box("Glass at the corner", `<select name="s${i}_corner_through" ${lock}>${option("this", "This section's pane runs past", section.cornerThrough !== "next")}${option("next", "Next section's pane runs past", section.cornerThrough === "next")}</select>`, "The other pane stops 20 clear of it. Tap the blue wording under the corner drawing to swap.") : hidden(`s${i}_corner_through`, section.cornerThrough ?? "this")}
         ${hidden(`s${i}_widths`, section.bayWidthsMm?.join(",") ?? "")}
         ${box("Panel count", `<input name="s${i}_bays" value="${section.bays ?? ""}" inputmode="numeric" ${lock} placeholder="Automatic">`, "Leave blank. The style splits the length into equal panels. A mitre does not get a post unless the span needs one.")}
         </div>

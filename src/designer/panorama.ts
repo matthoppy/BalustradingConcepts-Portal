@@ -91,20 +91,117 @@ export function panoramaPaneLimits(input: DesignInput): { minMm: number; maxMm: 
   return rail === "side" ? { minMm: 800, maxMm: 1610 } : { minMm: 800, maxMm: 2000 };
 }
 
-/** Panes in a straight section when nobody has typed a count. */
-export function panoramaPanes(sectionMm: number, input: DesignInput): number {
-  return Math.max(1, Math.ceil(sectionMm / panoramaPaneLimits(input).maxMm - 1e-9));
+/** Clear gap between panes and at a corner (Matt, 27 Dec 2026: 20, "between and at the corner"). */
+export const PANE_GAP_MM = 20;
+/** Glass stops this far short of a wall or a free end. Ours, not Unex. */
+export const PANE_END_MM = 3;
+/** Glass centreline from the back of the channel, Unex VD.61. */
+export const GLASS_LINE_MM = 34;
+
+/** Width of the channel with its cover on, and how far each piece reaches out from its back. Unex D13.0 pp21-22. */
+export const CHANNEL_WIDE_MM = 70;
+export const CHANNEL_REACH_MM: Record<string, number> = { "ABS150-13R": 36, "AVS150-13": CHANNEL_WIDE_MM };
+
+/** Panorama only: three joists (135) is the Unex wet timber fixing, p91. */
+export function isWetTimber(substrate: string | undefined): boolean {
+  return substrate === "triple_joist";
 }
 
 /**
- * Top of the channel above the deck. The dry timber page (FS.1S.04.61) draws it 4 up. The wet timber,
- * concrete and steel pages draw it level.
+ * What is between the face and the back of the channel. Matt, 27 Dec 2026: dry timber "probably nothing", wet
+ * timber EPDM, "2mm i think". Concrete is Unex p92: the SG120-12 gasket (12) and a PK050 spacer (0.5).
  */
-export function channelUpMm(input: DesignInput): number {
-  return ["timber", "single_joist", "double_joist"].includes(input.substrate) ? 4 : 0;
+export function channelPackingMm(input: Pick<DesignInput, "substrate" | "channelPackingMm">): number {
+  if (input.channelPackingMm != null) return input.channelPackingMm;
+  if (isWetTimber(input.substrate)) return 2;
+  if (input.substrate === "concrete" || input.substrate === "masonry") return 12.5;
+  return 0;
 }
 
-export function panoramaWarnings(system: SystemDef, input: DesignInput, segments: ResolvedSegment[], paneWidths: number[]): DesignWarning[] {
+/** What to say about the packing, on the job and on the glass order. */
+export function packingNote(input: DesignInput): string {
+  const mm = channelPackingMm(input);
+  const what = input.channelPackingMm != null ? "" : isWetTimber(input.substrate) ? ` for the EPDM ${input.channelEpdm === "washer" ? "washers" : "strip"}` : mm > 0 ? " for the gasket and spacer" : "";
+  return mm > 0 ? `The back of the channel is ${mm} off the face${what}.` : "The channel is hard against the face, with nothing behind it.";
+}
+
+export interface GlassCorner {
+  /** Which section's pane runs past the other. */
+  through: "this" | "next";
+  /** Deck edge to the glass centreline. */
+  lineMm: number;
+  glassMm: number;
+  gapMm: number;
+  /** Measured deck corner to the end of the pane, for the section before the corner and the one after. */
+  beforeMm: number;
+  afterMm: number;
+}
+
+/** A square outside corner: one pane runs flush with the outside of the other, which stops the gap short of it. */
+export function glassCornerAt(input: DesignInput, segments: ResolvedSegment[], index: number, gapMm = PANE_GAP_MM): GlassCorner | undefined {
+  const section = segments[index];
+  const next = segments[index + 1];
+  if (!section?.cornerAfter || !next || Math.abs((section.source.cornerDeg ?? 90) - 90) > 0.01) return undefined;
+  if (Math.abs(section.pitchDeg) > 0.5 || Math.abs(next.pitchDeg) > 0.5) return undefined;
+  const lineMm = GLASS_LINE_MM + channelPackingMm(input);
+  const glassMm = input.glassThicknessMm || 0;
+  const over = lineMm + glassMm / 2;
+  const short = lineMm - glassMm / 2 - gapMm;
+  const through = section.source.cornerThrough === "next" ? "next" : "this";
+  return { through, lineMm, glassMm, gapMm, beforeMm: through === "this" ? over : short, afterMm: through === "this" ? short : over };
+}
+
+/** How far a mitred channel piece runs past the measured deck corner to its long point. Zero where the corner is not worked out. */
+export function channelCornerMm(input: DesignInput, code: string): number {
+  return channelPackingMm(input) + (CHANNEL_REACH_MM[code] ?? 0);
+}
+
+/** How far the glass line runs past each end of a section. Negative stops short. */
+export function glassEnds(input: DesignInput, segments: ResolvedSegment[], index: number, gapMm = PANE_GAP_MM): { startMm: number; endMm: number } {
+  const start = index === 0 ? -PANE_END_MM : glassCornerAt(input, segments, index - 1, gapMm)?.afterMm ?? -gapMm / 2;
+  const end = index === segments.length - 1 ? -PANE_END_MM : glassCornerAt(input, segments, index, gapMm)?.beforeMm ?? -gapMm / 2;
+  return { startMm: start, endMm: end };
+}
+
+export interface PaneSpan {
+  /** From the measured start of the section to the left edge of the pane. */
+  fromMm: number;
+  widthMm: number;
+}
+
+/** The panes along a section. Equal panels give equal panes, whatever happens at the ends. */
+export function paneSpans(panelsMm: number[], ends: { startMm: number; endMm: number }, gapMm = PANE_GAP_MM): PaneSpan[] {
+  const length = panelsMm.reduce((sum, mm) => sum + mm, 0);
+  const n = panelsMm.length;
+  const from = -ends.startMm;
+  const to = length + ends.endMm;
+  if (panelsMm.every((mm) => Math.abs(mm - panelsMm[0]!) < 0.5)) {
+    const widthMm = (to - from - gapMm * (n - 1)) / n;
+    return panelsMm.map((_, i) => ({ fromMm: from + i * (widthMm + gapMm), widthMm }));
+  }
+  let at = 0;
+  return panelsMm.map((mm, i) => {
+    const a = i === 0 ? from : at + gapMm / 2;
+    at += mm;
+    const b = i === n - 1 ? to : at - gapMm / 2;
+    return { fromMm: a, widthMm: b - a };
+  });
+}
+
+/** Panes in a straight section when nobody has typed a count. */
+export function panoramaPanes(input: DesignInput, segments: ResolvedSegment[], index: number, gapMm = PANE_GAP_MM): number {
+  const ends = glassEnds(input, segments, index, gapMm);
+  const glassMm = segments[index]!.slopeMm + ends.startMm + ends.endMm;
+  return Math.max(1, Math.ceil((glassMm + gapMm) / (panoramaPaneLimits(input).maxMm + gapMm) - 1e-9));
+}
+
+/** Dry timber with the channel at FFL. Matt, 27 Dec 2026: "i guess flush, wont be above". Unex p90 draws it 4 above. */
+export function assumesFlush(input: DesignInput): boolean {
+  return ["timber", "single_joist", "double_joist"].includes(input.substrate) && !input.baseAbovePitchMm;
+}
+export const FLUSH_NOTE = "The glass is cut for the channel flush with the deck. Unex p90 draws it 4 above on dry timber. Check FFL to the top of the channel before ordering.";
+
+export function panoramaWarnings(system: SystemDef, input: DesignInput, segments: ResolvedSegment[], paneWidths: number[], gapMm = PANE_GAP_MM): DesignWarning[] {
   const out: DesignWarning[] = [];
   const warn = (code: string, message: string) => out.push({ severity: "warning", code, message });
   const rail = panoramaRail(input);
@@ -128,14 +225,30 @@ export function panoramaWarnings(system: SystemDef, input: DesignInput, segments
 
   if (rail === "side") warn("panorama-height", "HOLD the glass height. There is no Unex height page for the side rail, so it is cut as if there was no rail. The top of the side rail must be at least the barrier height.");
   if (rail === "top" && input.capProfile !== "VRE") warn("panorama-height", `HOLD the glass height. The Unex height page is for VRE. ${input.capProfile} is worked out from it by the difference in rail height.`);
-  if (channelUpMm(input) > 0) warn("panorama-height", "HOLD the glass height. The Unex dry timber page draws the channel 4 above the deck, so the glass is cut 4 shorter to keep the overall height.");
+  const top = input.baseAbovePitchMm ?? 0;
+  if (top) out.push({ severity: "info", code: "panorama-channel-top", message: `The top of the channel is ${Math.abs(top)} ${top > 0 ? "above" : "below"} FFL. Glass is ${input.heightMm} ${top > 0 ? "-" : "+"} ${Math.abs(top)} above the channel${rail === "top" ? ", less the rail," : ""} plus 98 in it.` });
+  if (assumesFlush(input)) out.push({ severity: "info", code: "panorama-flush", message: FLUSH_NOTE });
   if (segments.some((s) => Math.abs(s.pitchDeg) > 0.5)) warn("panorama-slope", "HOLD everything on the slope. The Unex Panorama pages are for level runs.");
-  if (segments.some((s) => s.cornerAfter)) warn("panorama-corner", "HOLD the glass, channel and rail at each corner. The lengths here stop at the measured corner. The glass line is 34 out from the back of the channel, plus any packers, so the corner pieces are longer. Corner glass is overlapped or mitred, with a 6 mm silicone joint.");
+  segments.forEach((section, i) => {
+    if (!section.cornerAfter || !segments[i + 1]) return;
+    const corner = glassCornerAt(input, segments, i, gapMm);
+    const at = `Corner between sections ${i + 1} and ${i + 2}`;
+    if (!corner) {
+      warn("panorama-corner", `HOLD the glass, channel and rail. ${at} is not a square corner on the level, so it is not worked out.`);
+      return;
+    }
+    const [long, short] = corner.through === "this" ? [i + 1, i + 2] : [i + 2, i + 1];
+    warn("panorama-corner", `${at}: section ${long}'s pane runs past, flush with the outside of section ${short}'s pane, which stops ${gapMm} clear of it. Outside corner, with the glass centreline ${corner.lineMm} out from the measured deck edge. The ${gapMm} gap is open, but Unex guide 4.2 says Panorama corners must be silicone filled (6 mm), so check with Unex before relying on their paperwork.`);
+out.push({ severity: "info", code: "panorama-corner-channel", message: `${at}: the back channel and front cover are mitred 45°, cut to the long point on the outside. Past the measured deck corner the back runs ${channelCornerMm(input, "ABS150-13R")} and the cover ${channelCornerMm(input, "AVS150-13")}.` });
+    if (rail !== "none") warn("panorama-corner-rail", `${at}: HOLD the rail lengths there. How the rail turns the corner is not settled.`);
+  });
   if (rail !== "none" && (input.startEnd !== "wall" || input.finishEnd !== "wall")) {
     warn("panorama-ends", `This run has a free end. Unex wants each end of the ${rail} rail fixed to a wall or an end post (guide 1.3), and there is no end post in the parts.`);
   }
   if (input.startEnd !== "wall" || input.finishEnd !== "wall") out.push({ severity: "info", code: "panorama-caps", message: "The channel end caps add to the finished length at a free end. Their thickness is not on the Unex pages, so allow for it if the end is tight." });
-  if (input.substrate !== "steel") out.push({ severity: "info", code: "panorama-gasket", message: "The SG120-12 gasket behind the channel (Unex pp90-92) is not in the parts list yet. Add it by hand." });
+  const corners = segments.some((_, i) => !!glassCornerAt(input, segments, i, gapMm));
+  out.push({ severity: corners ? "warning" : "info", code: "panorama-packing", message: `${packingNote(input)}${corners ? " It moves the corner glass and the channel mitres, so check it before cutting or ordering." : ""}` });
+  if (input.substrate === "concrete" || input.substrate === "masonry") out.push({ severity: "info", code: "panorama-gasket", message: "The SG120-12 gasket behind the channel (Unex p92) is not in the parts list yet. Add it by hand." });
   if (input.substrate === "masonry") warn("panorama-fixing", "There is no Unex Panorama fixing for brick or block. It is counted as concrete.");
   if (input.substrate === "single_joist") warn("panorama-fixing", "Panorama needs an edge joist at least 90 thick in dry timber, or 135 in wet timber.");
   void system;

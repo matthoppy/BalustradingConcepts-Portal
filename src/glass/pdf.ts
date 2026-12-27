@@ -43,6 +43,7 @@ function summaryPage(doc: GlassOrderDoc): string {
     if (row > 28) break;
   }
   lines.push("");
+  for (const note of new Set(doc.panes.flatMap((pane) => (pane.note ? [pane.note] : [])))) lines.push(...wrap(note));
   lines.push(`Panes ${doc.panes.length}. Default edgework is flat polish, editable per pane.`);
   lines.push("Raked panes are parallelograms: plumb ends, top and bottom along the pitch.");
   lines.push("Safety standard on each page. Dimensions are finished size, millimetres, 1:1 in the DXF.");
@@ -96,9 +97,10 @@ function panePage(doc: GlassOrderDoc, pane: GlassPane, index: number): string {
     `Edgework: ${pane.edgework}`,
     pane.interlayer !== "NONE" ? `Interlayer: ${pane.interlayer}` : "",
     `Holes ${pane.holes.length}   Cutouts ${pane.cutouts.length}`,
+    ...wrap(pane.note ?? ""),
     "Finished size. Flat polish unless this page says otherwise.",
   ].filter(Boolean);
-  ops.push(textOps(block, 40, 120, 11));
+  ops.push(textOps(block, 40, Math.max(120, 30 + 15 * (block.length - 1)), 11));
   void index;
   return ops.join("\n");
 }
@@ -110,6 +112,17 @@ function boundsOf(points: Array<{ x: number; y: number }>): { minX: number; minY
   const minX = Math.min(...xs);
   const minY = Math.min(...ys);
   return { minX, minY, width: Math.max(...xs) - minX, height: Math.max(...ys) - minY };
+}
+
+/** Break a long note so it stays on the A4 page. */
+function wrap(text: string, max = 88): string[] {
+  const out: string[] = [];
+  for (const word of text.split(" ")) {
+    const last = out[out.length - 1];
+    if (last != null && last.length + 1 + word.length <= max) out[out.length - 1] = `${last} ${word}`;
+    else out.push(word);
+  }
+  return out;
 }
 
 function textOps(lines: string[], x: number, y: number, size: number): string {

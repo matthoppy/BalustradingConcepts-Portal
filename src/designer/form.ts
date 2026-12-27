@@ -12,6 +12,10 @@ export const SUBSTRATES: Array<[string, string]> = [
   ["triple_joist", "Triple joist"],
 ];
 
+/** Panorama has one Unex page for dry timber (p90) and one for wet (p91, 135 of joist). */
+export const PANORAMA_SUBSTRATES: Array<[string, string]> = SUBSTRATES.map(([code, name]) =>
+  [code, code === "timber" ? "Dry timber" : code === "triple_joist" ? "Wet timber (135 edge joist)" : name]);
+
 export const FINISHES: Array<[string, string]> = [
   ["MILL", "Mill"],
   ["PC1", "Powder coat P1 (standard)"],

@@ -482,7 +482,7 @@
     const worldBottom = minRise - structureDrop;
     const padTop = font * 5.2;
     const padLeft = font * 6.5;
-    const padRight = font * 3;
+    const padRight = font * 3 + (model.fasciaPlate ? model.fasciaPlate.wideMm / 2 : 0);
     const padBottom = font * (10 + stepRows);
     const width = horizontal + padLeft + padRight;
     const height = worldTop - worldBottom + padTop + padBottom;
@@ -1235,7 +1235,7 @@
     const xRight = x0 + going;
     const yBottom = yOf(lowRise, -drop) + font * 3.6;
     out.push(line(x0, yBottom, xRight, yBottom, "dimline"), tick(x0, yBottom, font, false), tick(xRight, yBottom, font, false));
-    const riseX = down ? x0 - font * 0.8 : xRight + font * 0.8;
+    const riseX = down ? x0 - font * 0.8 : xRight + (ctx.model.fasciaPlate ? ctx.model.fasciaPlate.wideMm / 2 : 0) + font * 0.8;
     const yA = yOf(y0, 0);
     const yB = yOf(y0 + (down ? -rise : rise), 0);
     out.push(line(riseX, yA, riseX, yB, "dimline"), tick(riseX, yA, font, true), tick(riseX, yB, font, true));

@@ -1,4 +1,4 @@
-import { GLASS_LINE_MM, type GlassCorner } from "./panorama";
+import { CHANNEL_REACH_MM, CHANNEL_WIDE_MM, GLASS_LINE_MM, type GlassCorner } from "./panorama";
 import { CHANNEL_CAP_MM, FIN_WIDTH_MM, CRT_WIDE_MM, FIN_BACKING_DEEP_MM, FIN_ACROSS_MM, FIN_CHANNEL_DEEP_MM, FIN_LINE_OFF_BACK_MM, type FinCorner } from "./finCorners";
 import { capSize } from "./profiles";
 import type { BayDrawing, DrawingModel, SectionDrawing, StepMeasure } from "./types";
@@ -54,8 +54,6 @@ function bareGlass(model: DrawingModel): boolean {
 
 const SIDE_RAIL_DRAWN_MM = 900;
 
-/** Panorama channel and cover together, off the Unex drawing. For the picture only. */
-const CHANNEL_WIDE_MM = 75;
 
 /** Panorama glass stands 98 down in the 150 deep channel. */
 const GLASS_IN_CHANNEL_MM = 98;
@@ -560,8 +558,15 @@ function glassCornerDetail(model: DrawingModel, corner: GlassCorner, index: numb
   const seg = (x1: number, y1: number, x2: number, y2: number, cls = "dim") => `<line class="${cls}" x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" />`;
   const out: string[] = [];
   out.push(`<polygon class="deck" points="${n(-LEG * S)},0 0,0 0,${n(LEG * S)} ${n(-LEG * S)},${n(LEG * S)}" />`);
-  // The channel stops back from the corner: how the two meet is not settled.
-  for (const l of legs) out.push(rect(l, 34, LEG, packing, packing + CHANNEL_WIDE_MM, "channel"));
+  // Back channel and front cover are mitred at 45, long point on the outside.
+  const backOut = packing + CHANNEL_REACH_MM["ABS150-13R"]!;
+  const coverOut = packing + CHANNEL_WIDE_MM;
+  for (const l of legs) out.push(`<polygon class="channel" points="${[l.p(-packing, packing), l.p(LEG, packing), l.p(LEG, coverOut), l.p(-coverOut, coverOut)].map((q) => `${n(q.x)},${n(q.y)}`).join(" ")}" />`);
+  for (const l of legs) {
+    const from = l.p(-backOut, backOut);
+    const to = l.p(LEG, backOut);
+    out.push(seg(from.x, from.y, to.x, to.y, "inside"));
+  }
   for (const l of legs) out.push(rect(l, -l.past, LEG, lineMm - glassMm / 2, lineMm + glassMm / 2, "pane"));
   const outer = (lineMm + glassMm / 2) * S;
   const inner = (lineMm - glassMm / 2) * S;
@@ -598,7 +603,7 @@ function glassCornerDetail(model: DrawingModel, corner: GlassCorner, index: numb
   const words = `Section ${long} glass runs past, section ${first ? index + 2 : index + 1} stops short`;
   const wide = textWidth(words, font) + 28;
   const mid = (minX + maxX) / 2;
-  out.push(text(mid, foot + 34, "Channel lengths at the corner on HOLD", "t big"));
+  out.push(text(mid, foot + 34, `Channel mitred 45°. Long points past the deck corner: back ${label(backOut)}, cover ${label(coverOut)}`, "t"));
   out.push(`<g class="chip edit" data-edit="corner_through" data-section="${index}" data-value="${corner.through}"><rect x="${n(mid - wide / 2)}" y="${n(foot + 60)}" width="${n(wide)}" height="30" rx="15" />${text(mid, foot + 75, words, "chiptext")}</g>`);
   drawingCount += 1;
   const id = `glasscorner${drawingCount}`;
@@ -606,7 +611,8 @@ function glassCornerDetail(model: DrawingModel, corner: GlassCorner, index: numb
   return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan fin-corner" viewBox="${n(minX)} ${n(minY)} ${n(maxX - minX)} ${n(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Glass corner close-up, section ${index + 1} to ${index + 2}">
   <style>${scoped(id, `
     .deck { fill: #eee3d0; stroke: #a08a6c; stroke-width: 1.5; }
-    .channel { fill: ${mixWhite(model.colourHex ?? "#2f3a42", 0.7)}; stroke: #222; stroke-width: 1.2; stroke-dasharray: 7 4; }
+    .channel { fill: ${mixWhite(model.colourHex ?? "#2f3a42", 0.7)}; stroke: #222; stroke-width: 1.2; }
+    .inside { stroke: #555; stroke-width: 1; stroke-dasharray: 6 4; }
     .pane { fill: #a9d3e2; stroke: #1f5a70; stroke-width: 1.6; }
     .gap { stroke: #c2410c; stroke-width: 3; }
     .dim { stroke: #333; stroke-width: 1.2; }
@@ -622,7 +628,7 @@ function glassCornerDetail(model: DrawingModel, corner: GlassCorner, index: numb
   </style>
   <rect x="${n(minX)}" y="${n(minY)}" width="${n(maxX - minX)}" height="${n(h)}" fill="#fbfaf7" />
   ${out.join("\n  ")}
-  <text class="label" x="${n(minX + 10)}" y="${n(minY + 24)}">Glass corner ${index + 1} from above, in mm. Channel dashed.</text>
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 24)}">Glass corner ${index + 1} from above, in mm.</text>
 </svg>`;
 }
 

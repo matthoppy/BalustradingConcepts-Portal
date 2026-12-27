@@ -106,22 +106,36 @@
   var PANE_GAP_MM = 20;
   var PANE_END_MM = 3;
   var GLASS_LINE_MM = 34;
-  function channelPackingMm(substrate) {
-    if (substrate === "timber" || substrate === "single_joist" || substrate === "double_joist") return 13;
-    if (substrate === "concrete" || substrate === "masonry") return 12.5;
+  var CHANNEL_WIDE_MM = 70;
+  var CHANNEL_REACH_MM = { "ABS150-13R": 36, "AVS150-13": CHANNEL_WIDE_MM };
+  function isWetTimber(substrate) {
+    return substrate === "triple_joist";
+  }
+  function channelPackingMm(input) {
+    if (input.channelPackingMm != null) return input.channelPackingMm;
+    if (isWetTimber(input.substrate)) return 2;
+    if (input.substrate === "concrete" || input.substrate === "masonry") return 12.5;
     return 0;
+  }
+  function packingNote(input) {
+    const mm = channelPackingMm(input);
+    const what = input.channelPackingMm != null ? "" : isWetTimber(input.substrate) ? ` for the EPDM ${input.channelEpdm === "washer" ? "washers" : "strip"}` : mm > 0 ? " for the gasket and spacer" : "";
+    return mm > 0 ? `The back of the channel is ${mm} off the face${what}.` : "The channel is hard against the face, with nothing behind it.";
   }
   function glassCornerAt(input, segments, index, gapMm = PANE_GAP_MM) {
     const section = segments[index];
     const next = segments[index + 1];
     if (!section?.cornerAfter || !next || Math.abs((section.source.cornerDeg ?? 90) - 90) > 0.01) return void 0;
     if (Math.abs(section.pitchDeg) > 0.5 || Math.abs(next.pitchDeg) > 0.5) return void 0;
-    const lineMm = GLASS_LINE_MM + channelPackingMm(input.substrate);
+    const lineMm = GLASS_LINE_MM + channelPackingMm(input);
     const glassMm = input.glassThicknessMm || 0;
     const over = lineMm + glassMm / 2;
     const short = lineMm - glassMm / 2 - gapMm;
     const through = section.source.cornerThrough === "next" ? "next" : "this";
     return { through, lineMm, glassMm, gapMm, beforeMm: through === "this" ? over : short, afterMm: through === "this" ? short : over };
+  }
+  function channelCornerMm(input, code) {
+    return channelPackingMm(input) + (CHANNEL_REACH_MM[code] ?? 0);
   }
   function glassEnds(input, segments, index, gapMm = PANE_GAP_MM) {
     const start = index === 0 ? -PANE_END_MM : glassCornerAt(input, segments, index - 1, gapMm)?.afterMm ?? -gapMm / 2;
@@ -190,13 +204,16 @@
       }
       const [long, short] = corner.through === "this" ? [i + 1, i + 2] : [i + 2, i + 1];
       warn("panorama-corner", `${at}: section ${long}'s pane runs past, flush with the outside of section ${short}'s pane, which stops ${gapMm} clear of it. Outside corner, with the glass centreline ${corner.lineMm} out from the measured deck edge. The ${gapMm} gap is open, but Unex guide 4.2 says Panorama corners must be silicone filled (6 mm), so check with Unex before relying on their paperwork.`);
-      warn("panorama-corner-channel", `${at}: HOLD the channel${rail === "none" ? "" : " and rail"} lengths there. How they meet at the corner is not settled.`);
+      out.push({ severity: "info", code: "panorama-corner-channel", message: `${at}: the back channel and front cover are mitred 45\xB0, cut to the long point on the outside. Past the measured deck corner the back runs ${channelCornerMm(input, "ABS150-13R")} and the cover ${channelCornerMm(input, "AVS150-13")}.` });
+      if (rail !== "none") warn("panorama-corner-rail", `${at}: HOLD the rail lengths there. How the rail turns the corner is not settled.`);
     });
     if (rail !== "none" && (input.startEnd !== "wall" || input.finishEnd !== "wall")) {
       warn("panorama-ends", `This run has a free end. Unex wants each end of the ${rail} rail fixed to a wall or an end post (guide 1.3), and there is no end post in the parts.`);
     }
     if (input.startEnd !== "wall" || input.finishEnd !== "wall") out.push({ severity: "info", code: "panorama-caps", message: "The channel end caps add to the finished length at a free end. Their thickness is not on the Unex pages, so allow for it if the end is tight." });
-    if (input.substrate !== "steel") out.push({ severity: "info", code: "panorama-gasket", message: "The SG120-12 gasket behind the channel (Unex pp90-92) is not in the parts list yet. Add it by hand." });
+    const corners = segments.some((_, i) => !!glassCornerAt(input, segments, i, gapMm));
+    out.push({ severity: corners ? "warning" : "info", code: "panorama-packing", message: `${packingNote(input)}${corners ? " It moves the corner glass and the channel mitres, so check it before cutting or ordering." : ""}` });
+    if (input.substrate === "concrete" || input.substrate === "masonry") out.push({ severity: "info", code: "panorama-gasket", message: "The SG120-12 gasket behind the channel (Unex p92) is not in the parts list yet. Add it by hand." });
     if (input.substrate === "masonry") warn("panorama-fixing", "There is no Unex Panorama fixing for brick or block. It is counted as concrete.");
     if (input.substrate === "single_joist") warn("panorama-fixing", "Panorama needs an edge joist at least 90 thick in dry timber, or 135 in wet timber.");
     void system;
@@ -388,7 +405,6 @@
     return !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
   }
   var SIDE_RAIL_DRAWN_MM = 900;
-  var CHANNEL_WIDE_MM = 75;
   var GLASS_IN_CHANNEL_MM = 98;
   function paneDrawn(from, width, slope) {
     return [Math.max(from, from < 0 ? 10 : 0), Math.min(from + width, from + width > slope ? slope - 10 : slope)];
@@ -836,7 +852,14 @@
     const seg = (x1, y1, x2, y2, cls = "dim") => `<line class="${cls}" x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" />`;
     const out = [];
     out.push(`<polygon class="deck" points="${n(-LEG * S)},0 0,0 0,${n(LEG * S)} ${n(-LEG * S)},${n(LEG * S)}" />`);
-    for (const l of legs) out.push(rect(l, 34, LEG, packing, packing + CHANNEL_WIDE_MM, "channel"));
+    const backOut = packing + CHANNEL_REACH_MM["ABS150-13R"];
+    const coverOut = packing + CHANNEL_WIDE_MM;
+    for (const l of legs) out.push(`<polygon class="channel" points="${[l.p(-packing, packing), l.p(LEG, packing), l.p(LEG, coverOut), l.p(-coverOut, coverOut)].map((q) => `${n(q.x)},${n(q.y)}`).join(" ")}" />`);
+    for (const l of legs) {
+      const from = l.p(-backOut, backOut);
+      const to = l.p(LEG, backOut);
+      out.push(seg(from.x, from.y, to.x, to.y, "inside"));
+    }
     for (const l of legs) out.push(rect(l, -l.past, LEG, lineMm - glassMm / 2, lineMm + glassMm / 2, "pane"));
     const outer = (lineMm + glassMm / 2) * S;
     const inner = (lineMm - glassMm / 2) * S;
@@ -870,7 +893,7 @@
     const words = `Section ${long} glass runs past, section ${first ? index + 2 : index + 1} stops short`;
     const wide = textWidth(words, font) + 28;
     const mid = (minX + maxX) / 2;
-    out.push(text(mid, foot + 34, "Channel lengths at the corner on HOLD", "t big"));
+    out.push(text(mid, foot + 34, `Channel mitred 45\xB0. Long points past the deck corner: back ${label(backOut)}, cover ${label(coverOut)}`, "t"));
     out.push(`<g class="chip edit" data-edit="corner_through" data-section="${index}" data-value="${corner.through}"><rect x="${n(mid - wide / 2)}" y="${n(foot + 60)}" width="${n(wide)}" height="30" rx="15" />${text(mid, foot + 75, words, "chiptext")}</g>`);
     drawingCount += 1;
     const id = `glasscorner${drawingCount}`;
@@ -878,7 +901,8 @@
     return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan fin-corner" viewBox="${n(minX)} ${n(minY)} ${n(maxX - minX)} ${n(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Glass corner close-up, section ${index + 1} to ${index + 2}">
   <style>${scoped(id, `
     .deck { fill: #eee3d0; stroke: #a08a6c; stroke-width: 1.5; }
-    .channel { fill: ${mixWhite(model.colourHex ?? "#2f3a42", 0.7)}; stroke: #222; stroke-width: 1.2; stroke-dasharray: 7 4; }
+    .channel { fill: ${mixWhite(model.colourHex ?? "#2f3a42", 0.7)}; stroke: #222; stroke-width: 1.2; }
+    .inside { stroke: #555; stroke-width: 1; stroke-dasharray: 6 4; }
     .pane { fill: #a9d3e2; stroke: #1f5a70; stroke-width: 1.6; }
     .gap { stroke: #c2410c; stroke-width: 3; }
     .dim { stroke: #333; stroke-width: 1.2; }
@@ -894,7 +918,7 @@
   </style>
   <rect x="${n(minX)}" y="${n(minY)}" width="${n(maxX - minX)}" height="${n(h)}" fill="#fbfaf7" />
   ${out.join("\n  ")}
-  <text class="label" x="${n(minX + 10)}" y="${n(minY + 24)}">Glass corner ${index + 1} from above, in mm. Channel dashed.</text>
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 24)}">Glass corner ${index + 1} from above, in mm.</text>
 </svg>`;
   }
   function finCornerDetail(model, corner, index) {
@@ -2712,8 +2736,8 @@
     }));
     const roll = (code, description, when) => each(code.toLowerCase(), code, `${description}, 25 m roll`, "ceil(L * (railTop ? 2 : 1) / 25000)", when, "Unex AS.61 and guide 5.3. The wedge goes on the deck side.");
     return [
-      ...holdWhen({ id: "pan-back", scope: "section", group: "cut", code: "ABS150-13R", description: "Back channel, pre-drilled", qty: "1", length: "sectionLength", unit: "mm", notes: "Unex guide 2.1: place the cuts so the clamps land on the drilled holes, or drill new ones at the clamp centres." }, "cornerEnds", "corner end"),
-      ...holdWhen({ id: "pan-cover", scope: "section", group: "cut", code: "AVS150-13", description: "Front cover", qty: "1", length: "sectionLength", unit: "mm", notes: "Unex p152: AVS150-13 is the front, ABS150-13R the back." }, "cornerEnds", "corner end"),
+      ...holdWhen({ id: "pan-back", scope: "section", group: "cut", code: "ABS150-13R", description: "Back channel, pre-drilled", qty: "1", length: "sectionLength", unit: "mm", notes: "Unex guide 2.1: place the cuts so the clamps land on the drilled holes, or drill new ones at the clamp centres." }, "cornerHold", "corner end"),
+      ...holdWhen({ id: "pan-cover", scope: "section", group: "cut", code: "AVS150-13", description: "Front cover", qty: "1", length: "sectionLength", unit: "mm", notes: "Unex p152: AVS150-13 is the front, ABS150-13R the back." }, "cornerHold", "corner end"),
       ...holdWhen({ id: "pan-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: "sectionLength", when: "railTop == 1", unit: "mm", role: "cap", notes: "Unex guide 1.6: keep its joins away from joins in the inner rail." }, "cornerEnds", "corner end"),
       ...holdWhen({ id: "pan-pzt", scope: "section", group: "cut", code: "PZT", description: "Inner top rail, siliconed to the glass", qty: "1", length: "sectionLength", when: "railTop == 1", unit: "mm" }, "cornerEnds", "corner end"),
       ...holdWhen({ id: "pan-side", scope: "section", group: "cut", code: "VRE", description: "Side rail", qty: "1", length: "sectionLength", when: "railSide == 1", unit: "mm" }, "cornerEnds", "corner end"),
@@ -2734,7 +2758,9 @@
       each("tape", "TSS90", "Separation tape 90 mm, channel to steel", "ceil(L / 25000)", 'substrate == "steel"', "Unex p93. A 25 m roll is assumed."),
       each("washer", "FW12-24", "M12 S/S washer", 'sumClamps * (substrate == "steel" ? 2 : 1)', `${PAN_CONCRETE} || substrate == "steel"`, void 0, 2),
       each("washer-p", "FWP12-24G", "M12 polymer washer", "sumClamps", `${PAN_CONCRETE} || substrate == "steel"`, "Unex p92 and p93: under the S/S washer on the clamp.", 2),
-      each("packer", "PK050-120BSV", "Spacer behind the channel", `sumClamps * ((${PAN_TIMBER}) ? 2 : 1)`, `(${PAN_TIMBER} && substrate != "triple_joist") || ${PAN_CONCRETE}`, "Unex p90: 2 a clamp on dry timber. P92 draws one behind the channel on concrete.", 2),
+      each("packer", "PK050-120BSV", "Spacer behind the channel", "sumClamps", PAN_CONCRETE, "Unex p92 draws one behind the channel on concrete. None on dry timber (Matt, 27 Dec 2026), where Unex p90 has two and a gasket.", 2),
+      each("epdm-washer", "EPDM-WASHER", "EPDM washer behind the channel, one a coach screw (Anzor)", "2 * sumClamps", 'substrate == "triple_joist" && epdmStrip == 0 && channelPacking > 0', "Matt, 27 Dec 2026: the strip is better, washers move and don't sit flat. One a screw is our count. The Anzor code and price are still to come.", 2),
+      { id: "pan-epdm-strip", scope: "run", group: "hardware", code: "EPDM-STRIP", description: "EPDM strip behind the channel, full length", qty: "L / 1000", unit: "m", when: 'substrate == "triple_joist" && epdmStrip == 1 && channelPacking > 0', notes: "Matt, 27 Dec 2026: EPDM on wet timber, about 2 thick. Price still to come." },
       roll("SRG40-25", "Retained gasket, 12 mm glass", "glassT < 13"),
       roll("SRG30-25", "Retained gasket, 13.52 and 14.28 mm glass", "glassT >= 13 && glassT < 14.8"),
       roll("SRG20-25", "Retained gasket, 15 and 16.28 mm glass", "glassT >= 14.8"),
@@ -2764,7 +2790,7 @@
     postless: true,
     usesGlass: true,
     summary: "Frameless glass clamped in a side fixed channel (Unex AZS3). No posts. With no rail, or a top rail or side rail on the glass.",
-    decisionNotes: "Built from Unex NZBAL-D13.0 (Matt's photos, 27 Dec 2026). The height is overall, above the deck. Glass is H + 98 with no rail (VD.61.00) and H + 86 under a VRE top rail (VD.61.08T), replacing the V6 H + 93. Clamps go 200 in from each end of a pane, then even, inside the Unex centres for the height and wind. Panes have a 20 mm open gap, along the run and at a square corner, where one pane runs past the other (Matt, 27 Dec 2026). Still partial: channel and rail lengths at corners, slopes, the side rail glass height and ART and PRR heights are on HOLD, and the workshop and install minutes are placeholders.",
+    decisionNotes: "Built from Unex NZBAL-D13.0 (Matt's photos, 27 Dec 2026). The height is overall, above the deck. Glass is H + 98 with no rail (VD.61.00) and H + 86 under a VRE top rail (VD.61.08T), replacing the V6 H + 93. Clamps go 200 in from each end of a pane, then even, inside the Unex centres for the height and wind. Panes have a 20 mm open gap, along the run and at a square corner, where one pane runs past the other (Matt, 27 Dec 2026). The channel and cover are mitred at a square corner (Matt). Still partial: rail lengths at corners, slopes, the side rail glass height and ART and PRR heights are on HOLD, and the workshop and install minutes are placeholders.",
     sharedBlocks: [],
     defaults: { heightMm: 1e3, gapMm: 0, fixing: "face", posts: 0, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "", glassCode: "013.52  SEN TGH LAM", glassThicknessMm: 13.52, substrate: "concrete", finishGroup: "PC1" },
     parameters: {
@@ -5480,6 +5506,8 @@
         isLast: section.isLast,
         isEnd: section.isFirst || section.isLast,
         cornerEnds: (previous?.cornerAfter ? 1 : 0) + (section.cornerAfter && !section.isLast ? 1 : 0),
+        // Panorama channel ends at a corner that is not worked out.
+        cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
         capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg)
       };
     });
@@ -5546,8 +5574,17 @@
         if (index == null || !/^A[BV]S150-13/.test(line2.code) || /HOLD/.test(line2.description)) continue;
         const caps = (index === 0 && input.startEnd !== "wall" ? 1 : 0) + (index === sections.length - 1 && input.finishEnd !== "wall" ? 1 : 0);
         if (caps) line2.cutNote = caps === 2 ? "End caps go on past this length at both ends" : "The end cap goes on past this length at the free end";
+        const past = channelCornerMm(input, line2.code);
+        const start = index > 0 && !!glassCornerAt(input, sections, index - 1);
+        const end = !!glassCornerAt(input, sections, index);
+        if (start || end) {
+          line2.lengthMm = Math.round(sections[index].slopeMm + (start ? past : 0) + (end ? past : 0));
+          if (start) line2.endAngleDeg = 45;
+          if (end) line2.endAngle2Deg = 45;
+          line2.description = withNote(line2.description, `Section ${index + 1} seen from the deck, mitred in plan at ${start && end ? "both ends" : start ? "the LEFT end" : "the RIGHT end"}, length to the long point on the outside`);
+        }
         if (line2.code !== "ABS150-13R") continue;
-        line2.clampsMm = channelClamps(spans.filter((_, i) => bays[i].sectionIndex === index), clamps.maxMm);
+        line2.clampsMm = channelClamps(spans.filter((_, i) => bays[i].sectionIndex === index), clamps.maxMm).map((x) => Math.round((x + (start ? past : 0)) * 10) / 10);
       }
     }
     const rakes = sections.map((_, i) => topRakeOf(sections, i));
@@ -6482,6 +6519,8 @@
     return {
       railTop: rail === "top" ? 1 : 0,
       railSide: rail === "side" ? 1 : 0,
+      channelPacking: channelPackingMm(input),
+      epdmStrip: input.channelEpdm === "washer" ? 0 : 1,
       // Unex VD.61.08T: the glass stops 12 below the top of a VRE. Another rail moves that by its height over the same inner rail.
       railTopDrop: rail === "top" ? 12 + capSize(input.capProfile).heightMm - capSize("VRE").heightMm : 0,
       glassUpMm: -98,
@@ -6529,6 +6568,11 @@
   function buildPanes(lines, input, system) {
     const panes = [];
     let n2 = 1;
+    const panorama2 = system.code === "panorama";
+    const paneNote = [
+      panorama2 && assumesFlush(input) ? "BCL to check before sending: cut for the channel top flush with the deck (FFL)." : "",
+      panorama2 && input.sections.some((section, i) => section.cornerAfter && i < input.sections.length - 1) ? `BCL to check before sending, corner glass: ${packingNote(input)}` : ""
+    ].filter(Boolean).join(" ");
     for (const line2 of lines) {
       if (line2.group !== "glass" || !line2.widthMm || !line2.heightMm) continue;
       const count = Math.max(1, Math.round(line2.qty));
@@ -6555,7 +6599,7 @@
           shape: Math.abs(pitchDeg) > 0.05 ? "parallelogram" : "rectangle",
           pitchDeg,
           outline,
-          ...system.code === "panorama" && assumesFlush(input) ? { note: "BCL to check before sending: cut for the channel top flush with the deck (FFL)." } : {},
+          ...paneNote ? { note: paneNote } : {},
           .../HOLD/.test(line2.description) ? { hold: true } : {}
         });
       }
@@ -6655,6 +6699,8 @@
     if ((body.building_clearance ?? "").trim()) input.buildingEndClearanceMm = num2(body.building_clearance);
     if ((body.decking ?? "").trim()) input.deckingMm = num2(body.decking);
     if ((body.joist ?? "").trim()) input.joistMm = num2(body.joist);
+    if ((body.channel_packing ?? "").trim()) input.channelPackingMm = Math.max(0, num2(body.channel_packing));
+    if (body.channel_epdm === "washer") input.channelEpdm = "washer";
     if ((body.plate_clearance ?? "").trim()) input.plateClearanceMm = num2(body.plate_clearance);
     if ((body.underspace ?? "").trim()) input.underspaceMm = num2(body.underspace);
     if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num2(body.bottom_deduct);

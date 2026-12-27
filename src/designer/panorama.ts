@@ -98,14 +98,31 @@ export const PANE_END_MM = 3;
 /** Glass centreline from the back of the channel, Unex VD.61. */
 export const GLASS_LINE_MM = 34;
 
+/** Width of the channel with its cover on, and how far each piece reaches out from its back. Unex D13.0 pp21-22. */
+export const CHANNEL_WIDE_MM = 70;
+export const CHANNEL_REACH_MM: Record<string, number> = { "ABS150-13R": 36, "AVS150-13": CHANNEL_WIDE_MM };
+
+/** Panorama only: three joists (135) is the Unex wet timber fixing, p91. */
+export function isWetTimber(substrate: string | undefined): boolean {
+  return substrate === "triple_joist";
+}
+
 /**
- * What is between the deck edge and the back of the channel. Unex p90 and p92 draw the SG120-12 gasket (12)
- * with PK050 packers (0.5 each): two on dry timber, one on concrete. Wet timber and steel go straight on.
+ * What is between the face and the back of the channel. Matt, 27 Dec 2026: dry timber "probably nothing", wet
+ * timber EPDM, "2mm i think". Concrete is Unex p92: the SG120-12 gasket (12) and a PK050 spacer (0.5).
  */
-export function channelPackingMm(substrate: string | undefined): number {
-  if (substrate === "timber" || substrate === "single_joist" || substrate === "double_joist") return 13;
-  if (substrate === "concrete" || substrate === "masonry") return 12.5;
+export function channelPackingMm(input: Pick<DesignInput, "substrate" | "channelPackingMm">): number {
+  if (input.channelPackingMm != null) return input.channelPackingMm;
+  if (isWetTimber(input.substrate)) return 2;
+  if (input.substrate === "concrete" || input.substrate === "masonry") return 12.5;
   return 0;
+}
+
+/** What to say about the packing, on the job and on the glass order. */
+export function packingNote(input: DesignInput): string {
+  const mm = channelPackingMm(input);
+  const what = input.channelPackingMm != null ? "" : isWetTimber(input.substrate) ? ` for the EPDM ${input.channelEpdm === "washer" ? "washers" : "strip"}` : mm > 0 ? " for the gasket and spacer" : "";
+  return mm > 0 ? `The back of the channel is ${mm} off the face${what}.` : "The channel is hard against the face, with nothing behind it.";
 }
 
 export interface GlassCorner {
@@ -126,12 +143,17 @@ export function glassCornerAt(input: DesignInput, segments: ResolvedSegment[], i
   const next = segments[index + 1];
   if (!section?.cornerAfter || !next || Math.abs((section.source.cornerDeg ?? 90) - 90) > 0.01) return undefined;
   if (Math.abs(section.pitchDeg) > 0.5 || Math.abs(next.pitchDeg) > 0.5) return undefined;
-  const lineMm = GLASS_LINE_MM + channelPackingMm(input.substrate);
+  const lineMm = GLASS_LINE_MM + channelPackingMm(input);
   const glassMm = input.glassThicknessMm || 0;
   const over = lineMm + glassMm / 2;
   const short = lineMm - glassMm / 2 - gapMm;
   const through = section.source.cornerThrough === "next" ? "next" : "this";
   return { through, lineMm, glassMm, gapMm, beforeMm: through === "this" ? over : short, afterMm: through === "this" ? short : over };
+}
+
+/** How far a mitred channel piece runs past the measured deck corner to its long point. Zero where the corner is not worked out. */
+export function channelCornerMm(input: DesignInput, code: string): number {
+  return channelPackingMm(input) + (CHANNEL_REACH_MM[code] ?? 0);
 }
 
 /** How far the glass line runs past each end of a section. Negative stops short. */
@@ -217,13 +239,16 @@ export function panoramaWarnings(system: SystemDef, input: DesignInput, segments
     }
     const [long, short] = corner.through === "this" ? [i + 1, i + 2] : [i + 2, i + 1];
     warn("panorama-corner", `${at}: section ${long}'s pane runs past, flush with the outside of section ${short}'s pane, which stops ${gapMm} clear of it. Outside corner, with the glass centreline ${corner.lineMm} out from the measured deck edge. The ${gapMm} gap is open, but Unex guide 4.2 says Panorama corners must be silicone filled (6 mm), so check with Unex before relying on their paperwork.`);
-    warn("panorama-corner-channel", `${at}: HOLD the channel${rail === "none" ? "" : " and rail"} lengths there. How they meet at the corner is not settled.`);
+out.push({ severity: "info", code: "panorama-corner-channel", message: `${at}: the back channel and front cover are mitred 45°, cut to the long point on the outside. Past the measured deck corner the back runs ${channelCornerMm(input, "ABS150-13R")} and the cover ${channelCornerMm(input, "AVS150-13")}.` });
+    if (rail !== "none") warn("panorama-corner-rail", `${at}: HOLD the rail lengths there. How the rail turns the corner is not settled.`);
   });
   if (rail !== "none" && (input.startEnd !== "wall" || input.finishEnd !== "wall")) {
     warn("panorama-ends", `This run has a free end. Unex wants each end of the ${rail} rail fixed to a wall or an end post (guide 1.3), and there is no end post in the parts.`);
   }
   if (input.startEnd !== "wall" || input.finishEnd !== "wall") out.push({ severity: "info", code: "panorama-caps", message: "The channel end caps add to the finished length at a free end. Their thickness is not on the Unex pages, so allow for it if the end is tight." });
-  if (input.substrate !== "steel") out.push({ severity: "info", code: "panorama-gasket", message: "The SG120-12 gasket behind the channel (Unex pp90-92) is not in the parts list yet. Add it by hand." });
+  const corners = segments.some((_, i) => !!glassCornerAt(input, segments, i, gapMm));
+  out.push({ severity: corners ? "warning" : "info", code: "panorama-packing", message: `${packingNote(input)}${corners ? " It moves the corner glass and the channel mitres, so check it before cutting or ordering." : ""}` });
+  if (input.substrate === "concrete" || input.substrate === "masonry") out.push({ severity: "info", code: "panorama-gasket", message: "The SG120-12 gasket behind the channel (Unex p92) is not in the parts list yet. Add it by hand." });
   if (input.substrate === "masonry") warn("panorama-fixing", "There is no Unex Panorama fixing for brick or block. It is counted as concrete.");
   if (input.substrate === "single_joist") warn("panorama-fixing", "Panorama needs an edge joist at least 90 thick in dry timber, or 135 in wet timber.");
   void system;

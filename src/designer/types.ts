@@ -122,6 +122,10 @@ export interface DesignInput {
    * the posts fix to. Omitted means that surface is the pitch line or FFL.
    */
   baseAbovePitchMm?: number;
+  /** Panorama: what sits between the face and the back of the channel. Blank uses the default for the substrate. */
+  channelPackingMm?: number;
+  /** Panorama on wet timber: a full length EPDM strip unless washers are picked. */
+  channelEpdm?: "washer" | "strip";
   fixing: Fixing;
   substrate: string;
   posts: number;

@@ -52,7 +52,7 @@ function bareGlass(model: DrawingModel): boolean {
   return !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
 }
 
-/** The Metro S25 comes satin stainless, not in the job's powder coat. */
+/** The Opus S25 comes satin stainless, not in the job's powder coat. */
 const SATIN = "#a9b0b5";
 function stainlessRail(model: DrawingModel): boolean {
   return model.capProfile === "S25";

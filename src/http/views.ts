@@ -405,7 +405,7 @@ function capHelp(system: SystemDef): string {
   const build = system.build;
   if (!build) return "Clips onto the inner rail.";
   const cut = build.capCut === "insert" ? "Each piece is cut to the same length as the inner rail, including the mitre." : "One length for the section.";
-  return `Clips onto ${build.insert}. ${cut}${system.code === "panorama" ? " The Metro S25 slots straight over the glass." : ""}`;
+  return `Clips onto ${build.insert}. ${cut}${system.code === "panorama" ? " The Opus S25 slots straight over the glass." : ""}`;
 }
 
 function box(label: string, control: string, help?: string): string {

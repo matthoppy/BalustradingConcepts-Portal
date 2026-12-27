@@ -50,7 +50,7 @@ const END_CAPS: Record<string, string> = {
   CRT: "CCT", // Unex NZBAL-E13.0 p17
   HRT: "HCG",
   ERT: "ECG",
-  S25: "300512", // Metro parts sheet
+  S25: "S25EC-SS", // Opus Section 2, p17
 };
 
 export function endCapFor(capProfile: string): string {

@@ -561,10 +561,10 @@ function finCornerDetail(model: DrawingModel, corner: FinCorner, index: number):
     ? `Section ${corner.through === "this" ? index + 1 : index + 2} channel through, section ${corner.through === "this" ? index + 2 : index + 1} butts`
     : "Mounting rail and top rails mitred";
   const stop = finline ? `Channel stops ${FIN_CHANNEL_DEEP_MM - CHANNEL_CAP_MM} past the back of the other one` : "";
-  // The clear gap on each leg. The one round the corner is the sharing leg's.
+  // The clear gap along each leg, which the corner itself does not follow.
   const gaps = spacing.filter((mm) => mm > 0).map((mm) => Math.round((mm - FIN_WIDTH_MM) * 10) / 10);
   const even = gaps.length > 0 && gaps.every((mm) => Math.abs(mm - gaps[0]!) < 0.15);
-  const gapWords = gaps.length === 0 ? "" : even ? `Clear gap ${gaps[0]}, round the corner too` : `Clear gaps ${gaps.join(" and ")}`;
+  const gapWords = gaps.length === 0 ? "" : even ? `Clear gap ${gaps[0]} along both sides` : `Clear gaps ${gaps.join(" and ")}`;
   const extra = [gapWords, stop].filter(Boolean);
   const wordsY = foot + 48 + extra.length * 28;
   extra.forEach((line, i) => out.push(text({ x: (minX + maxX) / 2, y: foot + 42 + i * 28 }, line, i === 0 && gapWords ? "t big" : "t")));

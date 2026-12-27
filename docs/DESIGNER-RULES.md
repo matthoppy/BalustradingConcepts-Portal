@@ -27,9 +27,9 @@ These are the business's rules for how the designer measures, sets out, cuts and
 - Siena has no bottom rail; its gap chip reads "under the glass".
 
 ## Topline and Finline corners (Matt, 27 Dec 2026)
-- One fin sits as close to the corner as it can and does both legs: the last fin of one section is the first fin of the next, so the gap is even round the corner. Both legs get the same spacing, inside the maximum centres, and the slack goes to the far ends (55 or more from rail end to fin centre). A leg with a corner at both ends sets the spacing. Very short legs, or runs with several such legs, can end up with slightly different gaps.
+- The last fin of one section and the first fin of the next sit the same distance from the corner, as close as they can both go, so the corner is even (Matt, 27 Dec 2026). Both legs get the same spacing, inside the maximum centres, and the slack goes to the far ends (55 or more from rail end to fin centre). A leg with a corner at both ends sets the spacing. Very short legs, or runs with several such legs, can end up with slightly different gaps.
 - Finline's bottom channels are not mitred. One runs through over the end of the other with an end cap on it (CCC, 6 thick, Unex p17). Both pieces of the through channel stop 33 past the back of the other channel, so the end cap finishes flush with the other front channel (Matt, 27 Dec 2026). Which one is picked at each corner when the run is measured (default: the section before the corner runs through). Only the top rails are mitred.
-- Rail corner to corner fin at 90°: Topline 28 (26 is where the mitre starts, plus 2, `cornerFinClearMm`), on the section before the corner. Finline 32, at the very end of the through channel behind the cap. The other leg counts its spaces from 14 inside the rail corner, which gives the same clear gap measured between the nearest edges of the two fins.
+- Rail corner to fin centre at 90°, both legs: Topline 28 (26 is touching, plus 2 clearance, `cornerFinClearMm`). Finline 65: the butting leg's first fin sits hard up against the end cap, and the through leg's fin sits back to match.
 - Our assumptions, not Matt's: Topline's mounting rail is mitred, the Finline channel sits hard on the deck face (`channelPackerMm` 0), and corners are outside corners. A Finline corner that isn't square is on HOLD.
 
 ## Drawings

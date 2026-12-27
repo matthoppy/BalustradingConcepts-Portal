@@ -3,7 +3,7 @@ import { complianceWarnings } from "./checks";
 import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
 import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
-import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finLegEnd, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
+import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
 import { capSize, colourHex, infillWidthMm } from "./profiles";
 import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
@@ -215,13 +215,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   });
   if (finBays.length > 0) {
     const most = Math.min(input.gapMm, finCentresLimit(system, input.heightMm));
-    const centres = finRunCentres(finBays.map(({ bay, start, end }) => ({ legMm: bay.widthMm, start: finLegEnd(start), end: finLegEnd(end) })), most);
-    finBays.forEach(({ bay, start, end }, i) => {
-      const marks = centres[i]!;
-      finMarks.set(bay.index, marks);
-      if (start && marks.length > 0) start.finMm = marks[0]!;
-      if (end && marks.length > 0) end.finMm = bay.widthMm - marks[marks.length - 1]!;
-    });
+    const centres = finRunCentres(finBays.map(({ bay, start, end }) => ({ legMm: bay.widthMm, startMm: start?.finMm, endMm: end?.finMm })), most);
+    finBays.forEach(({ bay }, i) => finMarks.set(bay.index, centres[i]!));
   }
   const extrusionPosts = system.postless ? Math.max(0, input.posts - (input.wallEnds || 0)) : input.posts;
   const lengthMm = sections.reduce((s, section) => s + section.slopeMm, 0);
@@ -794,8 +789,7 @@ function finCentresLimit(system: SystemDef, heightMm: number): number {
 
 function finCornerWarning(corner: FinCorner, index: number, system: SystemDef, input: DesignInput): DesignResult["warnings"][number] {
   const at = `Corner between sections ${index + 1} and ${index + 2}`;
-  const [has, next] = corner.before.shareMm == null ? [index + 1, index + 2] : [index + 2, index + 1];
-  const fins = `One corner fin does both sections: it is on section ${has}, and section ${next} starts one even gap from it.`;
+  const fins = `The fins either side of the corner are the same distance from it, as close as they both go: ${Math.round(corner.before.finMm)} mm from the rail corner to the centre of the fin.`;
   if (corner.kind === "topline") return { severity: "info", code: "fin-corner", message: `${at}: rails mitred. ${fins}` };
   if (!corner.settled) {
     return { severity: "warning", code: "fin-corner", message: `${at} turns ${corner.deg}°. Only a square Finline corner is worked out, so hold both channels there and cut them on site.` };
@@ -861,10 +855,6 @@ function applyFinCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, sections
       if (fins.length > 1) next.holeSpacingMm = Math.round((fins[1]! - fins[0]!) * 10) / 10;
       next.balusterQty = fins.length;
       words.push(channel ? "fin centres" : "at the mitred end the fin centre is from the long point");
-      const holds = [start?.after, end?.before].some((side) => side && side.shareMm == null);
-      if (holds) words.push(channel ? "corner fin sits flush with the end of the channel" : "corner fin is on this one");
-      if (start?.after.shareMm != null) words.push(`corner fin is on section ${i}`);
-      if (end?.before.shareMm != null) words.push(`corner fin is on section ${i + 2}`);
       if (system.code === "topline") words.unshift("HOLD, check these fin centres against the holes in the bar");
     }
     next.description = withNote(line.description, words.join(", "));

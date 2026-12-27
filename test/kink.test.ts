@@ -167,7 +167,7 @@ describe("deck edge, face fix", () => {
     expect(b!.horizontalMm).toBeCloseTo(3450, 0);
     expect(c!.horizontalMm).toBeCloseTo(2350, 0);
     const svg = renderElevation(result.drawing);
-    expect((svg.match(/class="post-tag"/g) ?? []).length).toBe(11);
+    expect((svg.match(/class="post-tag/g) ?? []).length).toBe(11);
   });
   it("mitres the top cap at each deck corner and adds a made-up inner rail corner", () => {
     const siena = getSystem("siena")!;

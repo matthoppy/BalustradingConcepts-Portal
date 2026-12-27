@@ -312,6 +312,18 @@ document.getElementById("elev-viewport")?.addEventListener("click", (event) => {
     if (previous.length) remember(previous);
     return;
   }
+  if (target.getAttribute("data-edit") === "turn_post") {
+    const form = formOf();
+    const field = form && named(form, "turned_posts");
+    if (!form || !field) return;
+    const post = Number(target.getAttribute("data-value"));
+    const now = (field.value.match(/\d+/g) ?? []).map(Number);
+    const next = now.includes(post) ? now.filter((p) => p !== post) : [...now, post].sort((a, b) => a - b);
+    const previous: Array<{ name: string; value: string }> = [];
+    writeField(form, "turned_posts", next.join(", "), previous);
+    if (previous.length) remember(previous);
+    return;
+  }
   if (target.getAttribute("data-edit") === "sides") {
     const form = formOf();
     if (!form) return;

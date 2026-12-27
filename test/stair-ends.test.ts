@@ -168,22 +168,3 @@ describe("stair dimensions", () => {
     expect(svg).toContain("3000 going");
   });
 });
-
-describe("face-fix holes drilled the other way", () => {
-  it("gives the turned end post its own line and changes nothing else", () => {
-    const plain = run();
-    const r = run({ finishHolesTurned: true });
-    const posts = (x: typeof r) => x.lines.filter((l) => l.role === "post");
-    expect(posts(r).map((l) => [l.qty, /other way/.test(l.cutNote ?? "")])).toEqual([[3, false], [1, true]]);
-    expect(new Set(posts(r).map((l) => `${l.lengthMm} ${l.endAngle2Deg}`)).size).toBe(1);
-    const rest = (x: typeof r) => x.lines.filter((l) => l.role !== "post").map((l) => [l.code, l.qty, l.lengthMm]);
-    expect(rest(r)).toEqual(rest(plain));
-    expect(qty(run({ startHolesTurned: true, finishHolesTurned: true }), "VPH2")).toBe(4);
-    expect(workshopSheet(r, "Test")).toContain("End post: drill the face-fix holes the other way");
-    // No holes in the side of a top-fixed post, and no post of ours at a wall mounted end.
-    expect(posts(run({ fixing: "top", finishHolesTurned: true })).some((l) => l.cutNote)).toBe(false);
-    expect(posts(run({ ...mounted, finishHolesTurned: true })).some((l) => l.cutNote)).toBe(false);
-    const form = parseDesignForm({ system: "ascot", holes_turned: "both", s0_length: "2400" } as never);
-    expect(form.input).toMatchObject({ startHolesTurned: true, finishHolesTurned: true });
-  });
-});

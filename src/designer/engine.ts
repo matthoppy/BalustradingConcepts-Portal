@@ -2,6 +2,7 @@ import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
 import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
 import { OWN_WALL_PLATE_CODE, OWN_WALL_PLATE_MM, plumbLongPointMm, END_CAP_MM, LOWER_RAIL_CAP_MM, LOWER_RAIL_PLATE_MM, landingRunHeights, onRun, shortCapPastPostMm, stairHere, wallOpeningMm, wallPieceAt, capFlush, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, spanLimitMm, wallPlateMm, workshopTopRail } from "./ends";
+import { numberedPosts, turnedPosts } from "./posts";
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
@@ -688,7 +689,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const raked = isFinStyle(system)
     ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system)
     : applyDeckCorners(topped, tags, sections, input, system);
-  const lines = [...turnPostHoles(raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), input, bays), ...endFittings(input, system, { start: sections[0]?.pitchDeg ?? 0, finish: sections[sections.length - 1]?.pitchDeg ?? 0 })];
+  const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system, { start: sections[0]?.pitchDeg ?? 0, finish: sections[sections.length - 1]?.pitchDeg ?? 0 })];
   const drawing = toDrawing(input, sections, bayDraw, system);
   if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
   finCorners.forEach((corner, i) => {
@@ -946,6 +947,10 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     });
   });
   const panes = buildPanes(lines, input, system);
+  drawing.turnedPosts = turnedPosts(drawing, input.turnedPosts);
+  lines.splice(0, lines.length, ...turnPostHoles(lines, drawing));
+  const missing = input.fixing === "face" ? (input.turnedPosts ?? []).filter((p) => !drawing.turnedPosts!.includes(p)) : [];
+  if (missing.length) warnings.push({ severity: "warning", code: "turned-posts", message: `${missing.map((p) => `P${p}`).join(" and ")} is set to have its fixing switched, but there is no such post in this run now. Check which posts to switch.` });
   // Both sides of a stair: the other side is the mirror image, with the same cuts, so every quantity doubles.
   const sides = input.sides === 2 ? 2 : 1;
   if (sides > 1) {
@@ -1292,22 +1297,26 @@ function raiseRakePosts(lines: BomLine[], sections: BuiltSection[], bays: BuiltB
   return out.filter((line) => !(line.role === "post" && line.qty <= 0));
 }
 
-/** Marks the end posts whose face-fix holes are drilled through the other two faces. The post itself doesn't change. */
-function turnPostHoles(lines: BomLine[], input: DesignInput, bays: BuiltBay[]): BomLine[] {
-  const [first, last] = [bays[0], bays[bays.length - 1]];
-  if (input.fixing !== "face" || !first || !last) return lines;
-  const ends = [
-    ...(input.startHolesTurned && first.postAtStart && !onRun(input, "start") ? [{ name: "Start", bay: first }] : []),
-    ...(input.finishHolesTurned && last.postAtEnd && !onRun(input, "finish") ? [{ name: "End", bay: last }] : []),
-  ];
+/** Gives the posts with switched fixing their own cutting list lines. The posts themselves don't change. */
+function turnPostHoles(lines: BomLine[], drawing: DrawingModel): BomLine[] {
+  const asked = drawing.turnedPosts ?? [];
+  if (!asked.length) return lines;
   const out = lines.map((line) => ({ ...line }));
-  for (const { name, bay } of ends) {
-    // The end post has the top cut of the bay it stands in, where the tops differ.
-    const posts = out.filter((line) => line.role === "post" && line.qty >= 1 && !line.cutNote);
-    const from = posts.find((line) => Math.abs(Number(line.endAngle2Deg ?? 0) - Math.abs(bay.pitchDeg)) < 0.1) ?? posts[0];
+  const plain = out.filter((line) => line.role === "post");
+  const shortest = Math.min(...plain.map((line) => line.lengthMm ?? 0));
+  const turned = new Map<BomLine, number[]>();
+  for (const post of numberedPosts(drawing).filter((p) => asked.includes(p.number))) {
+    // The line this post was counted on: same top cut, then the nearest length where a landing's posts rise with the rake.
+    const off = (line: BomLine) => (post.liftMm > 0.5 ? 0 : Math.abs(Number(line.endAngle2Deg ?? 0) - Math.abs(post.pitchDeg)) * 1000)
+      + Math.abs((line.lengthMm ?? 0) - shortest - post.liftMm);
+    const from = plain.filter((line) => line.qty >= 1).sort((a, b) => off(a) - off(b))[0];
     if (!from) continue;
     from.qty -= 1;
-    out.splice(out.indexOf(from) + 1, 0, { ...from, qty: 1, cutNote: `${name} post: drill the face-fix holes the other way, through the other two faces` });
+    turned.set(from, [...(turned.get(from) ?? []), post.number]);
+  }
+  for (const [from, numbers] of turned) {
+    const names = numbers.map((p) => `P${p}`).join(" and ");
+    out.splice(out.indexOf(from) + 1, 0, { ...from, qty: numbers.length, cutNote: `${names}: switch the fixing direction, drill the face-fix holes through the other two faces` });
   }
   return out.filter((line) => !(line.role === "post" && line.qty <= 0));
 }

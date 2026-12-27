@@ -346,8 +346,8 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
   if (body.finish_end === "run") input.finishOnRun = true;
   if (body.start_end === "flush") input.startCapFlush = true;
   if (body.finish_end === "flush") input.finishCapFlush = true;
-  if (body.holes_turned === "start" || body.holes_turned === "both") input.startHolesTurned = true;
-  if (body.holes_turned === "finish" || body.holes_turned === "both") input.finishHolesTurned = true;
+  const turned = [...new Set((body.turned_posts ?? "").match(/\d+/g)?.map(Number) ?? [])].filter((p) => p > 0).sort((a, b) => a - b);
+  if (turned.length) input.turnedPosts = turned;
   if (body.start_end === "stair") input.startStairHere = true;
   if (body.finish_end === "stair") input.finishStairHere = true;
   if ((input.startOnRun || input.finishOnRun) && num(body.landing_run_height) > 0) input.landingRunHeightMm = num(body.landing_run_height);

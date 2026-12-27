@@ -1,6 +1,7 @@
 import { postAlongMm } from "./ends";
 import { evenSlatCount, evenSlatGap } from "./formula";
 import { spanMax } from "./spans";
+import { extremeWarnings, isExtreme } from "./extreme";
 import { fixingMax } from "./fixings";
 import { stairOpening, type ResolvedSegment } from "./stairs";
 import type { BarrierRule, BayDrawing, DesignInput, DesignWarning, SystemDef } from "./types";
@@ -315,7 +316,11 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
   }
 
   // Unex maximum post centres (S max): the lesser of the style and the fixing specification.
-  if (input.loadingClass) {
+  if (isExtreme(system.code)) {
+    warnings.push(...extremeWarnings(system, input, Math.max(0, ...bays.map((bay) => bay.widthMm * Math.cos((bay.pitchDeg * Math.PI) / 180)))));
+  } else if (input.loadingClass === "N15" || input.loadingClass === "N20" || input.loadingClass === "N30") {
+    warnings.push({ severity: "warning", code: "post-centres", message: `${input.loadingClass} is a crowd loading. The Unex tables for ${system.name} do not cover it. Use Extreme.` });
+  } else if (input.loadingClass) {
     const span = spanMax(system.code, input);
     const fix = fixingMax(input, system.code);
     const limits = [span, fix].filter((r): r is Extract<typeof r, { ok: true }> => r.ok);

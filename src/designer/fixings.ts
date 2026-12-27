@@ -1,3 +1,4 @@
+import { isExtreme } from "./extreme";
 import type { DesignInput, LoadingClass } from "./types";
 
 /**
@@ -623,6 +624,7 @@ function postCode(p: string): string {
 /** S max (mm) from the Unex fixing specification for this job, or why there isn't one. 0 in the table means the fixing is not allowed. */
 /** The fixing specifications offered for a system: shared ones plus any written for that style. */
 export function fixingSpecsFor(code: string): FixingSpec[] {
+  if (isExtreme(code)) return []; // One fixing per series and substrate, so the design picks it.
   return FIXING_SPECS.filter((f) => !f.systems || f.systems.includes(code));
 }
 

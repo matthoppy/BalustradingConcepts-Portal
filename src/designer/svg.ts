@@ -166,6 +166,7 @@ export function renderElevation(model: DrawingModel): string {
       }
       if (top) metal.push(line(x0, yOf(y0 + top.lift(x0), postTop), x1, yOf(y1 + top.lift(x1), postTop), "rail raked"));
       else metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
+      if (model.mountRailMm) metal.push(railBand(ctx, x0, y0, x1, y1, base, base + model.mountRailMm, "rail-bottom"));
       const capStart = capExtend(section, model, "start", sectionIndex);
       const capEnd = capExtend(section, model, "end", sectionIndex);
       const prev = model.sections[sectionIndex - 1];
@@ -249,7 +250,7 @@ export function renderElevation(model: DrawingModel): string {
       ? { "data-edit": "height_p1", "data-value": String(p1), "data-offset": String(Math.round((firstLift - base) * 10) / 10) }
       : { "data-edit": "height", "data-value": String(model.heightMm) };
     dims.push(chip(ctx, dimX - font * 0.9, midY, heightLabel, heightAttrs, "middle", -90));
-    dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * 0.35)}" text-anchor="end">${base > 0 && firstLift <= 0.5 ? "Pitch line" : "FFL"}</text>`);
+    dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * (base > 0 || firstLift > 0.5 ? 0.35 : 1.15))}" text-anchor="end">${base > 0 && firstLift <= 0.5 ? "Pitch line" : "FFL"}</text>`);
     if (firstLift > 0.5 && base > 0) dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yOf(firstRise, 0) + font * 0.35)}" text-anchor="end">Pitch line</text>`);
   }
 
@@ -712,9 +713,10 @@ function drawBay(
   if (bay.glass) {
     const a = at(along + bay.glass.xMm);
     const b = at(along + bay.glass.xMm + bay.glass.widthMm);
-    const top = railUp + bay.glass.heightMm;
+    const foot = railUp + (bay.glass.upMm ?? 0);
+    const top = foot + bay.glass.heightMm;
     glass.push(
-      `<polygon class="glass" points="${n(a.x)},${n(yOf(a.rise, railUp))} ${n(b.x)},${n(yOf(b.rise, railUp))} ${n(b.x)},${n(yOf(b.rise, top))} ${n(a.x)},${n(yOf(a.rise, top))}" />`,
+      `<polygon class="glass" points="${n(a.x)},${n(yOf(a.rise, foot))} ${n(b.x)},${n(yOf(b.rise, foot))} ${n(b.x)},${n(yOf(b.rise, top))} ${n(a.x)},${n(yOf(a.rise, top))}" />`,
     );
     const w = b.x - a.x;
     const gx = a.x + w * 0.18;
@@ -736,8 +738,8 @@ function drawBay(
       const k = x1 - x0 > 0.5 ? (y1 - y0) / (x1 - x0) : 0;
       const l = p.rise - (k * w) / 2;
       const r = p.rise + (k * w) / 2;
-      const lo = railUp + rail;
-      const hi = postTop - 6;
+      const hi = postTop;
+      const lo = infill.lengthMm ? hi - infill.lengthMm : railUp + rail;
       // Under a raked top over a level landing, the baluster reaches up to the rake and its top is cut to it.
       const tl = topLine ? p.rise + topLine.lift(p.x) - (topLine.k * w) / 2 : l;
       const tr = topLine ? p.rise + topLine.lift(p.x) + (topLine.k * w) / 2 : r;
@@ -908,7 +910,8 @@ function bayDims(ctx: Ctx, dims: string[], section: SectionDrawing, sectionIndex
 function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const { model, font, underGap, base, coat } = ctx;
   const fixing = model.fixing === "face" ? "Face fix" : model.fixing === "top" ? "Top fix" : "";
-  const plate = model.plateCode && model.plateCode !== "NONE" ? `${model.plateCode} plate` : "";
+  const fascia = model.fixing === "face" && /timber|joist/.test(model.substrate ?? "") ? { HP: "EKT-024 plate", EP: "EKT-029 plate" }[(model.postProfile ?? "").slice(0, 2)] : "";
+  const plate = model.plateCode && model.plateCode !== "NONE" ? `${model.plateCode} plate` : fascia;
   const ends = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
@@ -920,8 +923,10 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const chips: string[] = [];
   const chipY = y + font * 2.9;
   const gapText = `${gap} mm under ${model.bottomRail === false ? "the glass" : "bottom rail"}`;
-  chips.push(chip(ctx, x, chipY, gapText, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
-  let chipX = x + textWidth(gapText, font) + font * 2;
+  // Fins have no bottom rail and no glass, so there is no gap to set.
+  const hasGap = model.bottomRail !== false || model.sections.some((section) => section.bays.some((bay) => bay.glass));
+  if (hasGap) chips.push(chip(ctx, x, chipY, gapText, { "data-edit": "underspace", "data-value": String(gap) }, "start"));
+  let chipX = hasGap ? x + textWidth(gapText, font) + font * 2 : x;
   if (base > 0) {
     const text = `${Math.round(base)} mm stringer above pitch line`;
     chips.push(chip(ctx, chipX, chipY, text, { "data-edit": "base", "data-value": String(base) }, "start"));

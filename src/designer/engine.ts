@@ -1,8 +1,9 @@
 import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
 import { evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
-import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
+import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
+import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
 import { capSize, colourHex, infillWidthMm } from "./profiles";
 import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
 import { applySurface, paneOutline, postTopSchedule, resolveSegments, roundAngle, surfaceSteps, type ResolvedSegment } from "./stairs";
@@ -188,6 +189,10 @@ function prepareInput(system: SystemDef, input: DesignInput): DesignInput {
 }
 
 export function design(system: SystemDef, input: DesignInput): DesignResult {
+  input = prepareExtreme(system, input);
+  // Topline's height is already overall, and its fin drop takes the rail off.
+  if (system.code === "topline") input = { ...input, heightDatum: "post" };
+  system = extremeSystem(system, input);
   input = prepareMeasuredInput(system, prepareInput(system, input));
   const { sections, bays } = layout(system, input);
   const plates = resolvePlates(system.code, input);
@@ -229,6 +234,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     plateStuds: studsPerPlate(plates.inline),
     endCapCode: endCapFor(input.capProfile),
     endCaps: endCapCount(input),
+    startOpen: input.startEnd === "wall" || input.startEnd === "existing" ? 0 : 1,
+    finishOpen: input.finishEnd === "wall" || input.finishEnd === "existing" ? 0 : 1,
     capEndStart: capEndDeduct(input.startEnd, input, system),
     capEndFinish: capEndDeduct(input.finishEnd, input, system),
     slatCode: input.slatCode || "SAF",
@@ -238,6 +245,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     infillCount: 0,
     sumBottomRail: 0,
     sumTopInner: 0,
+    sumFixRows: 0,
   };
 
   const railGap = input.underspaceMm ?? system.parameters.underspace ?? 68;
@@ -324,7 +332,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       mitreEnd: endMitre ? 1 : 0,
     };
   });
-  chainMitreHoles(bayContexts, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
+  // Drilled rails have no stock pitch, so a chain over a bend uses the widest pitch the gap allows.
+  const drilledPitch = system.parameters.balusterWidth && system.parameters.maxClearGap ? system.parameters.balusterWidth + system.parameters.maxClearGap : undefined;
+  chainMitreHoles(bayContexts, system.parameters.punchedPitch ?? drilledPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
   const along = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
   const capClear = buildingClearanceMm(input, system);
   const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
@@ -361,10 +371,12 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     base.infillCount = infillCount;
     base.sumBottomRail = sums.bottomRail ?? 0;
     base.sumTopInner = sums.topInner ?? 0;
+    base.sumFixRows = sums.fixRows ?? 0;
     for (const ctx of [...bayContexts, ...sectionContexts]) {
       ctx.infillCount = infillCount;
       ctx.sumBottomRail = sums.bottomRail ?? 0;
       ctx.sumTopInner = sums.topInner ?? 0;
+      ctx.sumFixRows = sums.fixRows ?? 0;
     }
   };
 
@@ -533,7 +545,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       message: `A wall end keeps the wall-bracket deduction on that top rail. The ${freeOverhang} mm end overhang and the ${system.parameters.railJointGapMm ?? 3} mm joint gap are not applied there, and First cut is omitted on that piece.`,
     });
   }
-  if (system.parameters.railEndOverhangMm != null) {
+  // A glass style has no baluster holes to place.
+  if (system.parameters.railEndOverhangMm != null && !(system.rules ?? []).some((rule) => rule.group === "glass")) {
     const width = system.parameters.balusterWidth;
     const pitch = system.parameters.punchedPitch;
     const maxClear = system.parameters.maxClearGap;
@@ -671,7 +684,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
   if (!sections.some((_, i) => corner(i))) return lines;
   const cap = capSize(input.capProfile);
   // Face fix: the post stands on the fascia, so the balustrade line is half a post outside the deck edge.
-  const offset = input.fixing === "face" ? postAlongMm(input.postProfile, 0) / 2 : 0;
+  const offset = input.fixing === "face" ? postAcrossMm(input.postProfile) / 2 : 0;
   const past = (inset: number | undefined) => (inset ?? 0) + offset + cap.widthMm / 2;
   const out: BomLine[] = [];
   let innerCode = "";
@@ -746,7 +759,7 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
       });
       continue;
     }
-    if (tag?.bay && rake && line.role === "topInner" && line.lengthMm) {
+    if (tag?.bay && rake && (line.role === "topInner" || (!line.role && tag.rule.holes)) && line.lengthMm) {
       const scale = (v: number | undefined) => (v == null ? v : Math.round(v / rake.cos));
       const standard = Math.abs((line.holeSpacingMm ?? 0) / rake.cos - 115) < 1;
       out.push({
@@ -1039,7 +1052,8 @@ function placeChain(chain: FormulaContext[], pitch: number, width: number, maxCl
 }
 
 function addExport(sums: Record<string, number>, name: string, line: BomLine): void {
-  const length = line.lengthMm ?? 0;
+  // A line with no length (hardware) adds its count.
+  const length = line.lengthMm ?? 1;
   sums[name] = (sums[name] ?? 0) + length * line.qty;
 }
 
@@ -1074,8 +1088,8 @@ function emit(
   }
   if (rule.width) line.widthMm = Math.round(evalNumber(rule.width, ctx, label));
   if (rule.height) line.heightMm = Math.round(evalNumber(rule.height, ctx, label));
-  if (Number(ctx.railWorkshop) === 1 && (rule.role === "topInner" || rule.role === "bottomRail")) {
-    const wallTop = rule.role === "topInner" && Number(ctx.railWall) === 1;
+  if (Number(ctx.railWorkshop) === 1 && (rule.holes ?? (rule.role === "topInner" || rule.role === "bottomRail"))) {
+    const wallTop = (rule.role === "topInner" || rule.length === "railLength") && Number(ctx.railWall) === 1;
     if (wallTop) {
       line.wallEndCut = true;
       line.notes = [line.notes, "Wall end: this top-rail length still uses the wall-bracket deduction. The overhang and joint gap are not applied, and First cut is omitted."].filter(Boolean).join(" ");
@@ -1087,11 +1101,14 @@ function emit(
       const centred = Number(ctx.bottomRailCentres) ? 0 : Number(ctx.postAlong) / 2;
       const insetStart = ctx.holeInsetStart != null ? Number(ctx.holeInsetStart) : centred;
       const insetEnd = ctx.holeInsetEnd != null ? Number(ctx.holeInsetEnd) : centred;
-      const start = rule.role === "topInner" ? bottomStart + Number(ctx.railStartExt) + insetStart : bottomStart;
-      const end = rule.role === "topInner" ? bottomEnd + Number(ctx.railEndExt) + insetEnd : bottomEnd;
+      // An insert cut to the inner top rail's length is measured from the same ends as that rail.
+      const onTop = rule.role === "topInner" || rule.length === "railLength";
+      const start = onTop ? bottomStart + Number(ctx.railStartExt) + insetStart : bottomStart;
+      const end = onTop ? bottomEnd + Number(ctx.railEndExt) + insetEnd : bottomEnd;
       line.firstCutMm = Math.round(start);
       line.firstCutEndMm = Math.round(end);
-      line.holeSpacingMm = Math.round(Number(ctx.holeSpacing));
+      // Drilled holes keep the decimal, so the pitch does not creep over a long rail.
+      line.holeSpacingMm = ctx.punchedPitch == null ? Math.round(Number(ctx.holeSpacing) * 10) / 10 : Math.round(Number(ctx.holeSpacing));
       line.balusterQty = Math.round(Number(ctx.holeCount));
     }
   }
@@ -1113,6 +1130,7 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
       xMm: (bayWidth - line.widthMm) / 2,
       widthMm: line.widthMm,
       heightMm: line.heightMm,
+      ...(ctx.glassUpMm != null ? { upMm: Number(ctx.glassUpMm) } : {}),
     };
   }
   if (rule.draw === "punched" && line.qty > 0) {
@@ -1123,7 +1141,8 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
     const pattern = (n - 1) * pitch + width;
     const endGap = (opening - pattern) / 2;
     const offset = ctx.bayInfillOffset != null ? Number(ctx.bayInfillOffset) : (bayWidth - opening) / 2;
-    const chained = Number(ctx.holeChain) === 1;
+    // No stock punching: the holes are drilled at an even spacing worked out for the bay.
+    const chained = Number(ctx.holeChain) === 1 || ctx.punchedPitch == null;
     bay.infill = Array.from({ length: n }, (_, i) => ({
       xMm: chained ? offset + Number(ctx.holeFirst) + i * Number(ctx.holeSpacing ?? pitch) : offset + endGap + width / 2 + i * pitch,
       widthMm: width,
@@ -1151,6 +1170,7 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
     bay.infill = Array.from({ length: n }, (_, i) => ({
       xMm: ((i + 1) * bayWidth) / lights,
       widthMm: width,
+      ...(line.lengthMm ? { lengthMm: line.lengthMm } : {}),
     }));
   }
 }
@@ -1243,6 +1263,8 @@ function toDrawing(
   const choice = resolvePlates(system.code, input);
   const footprint = plateFootprintMm(choice.inline);
   const gap = input.underspaceMm ?? system.parameters.underspace ?? 68;
+  // Topline height is overall: 16 top rail, the fin, then the 12 mounting rail on its 10 packer (Unex VD.74.15T).
+  const topline = system.code === "topline" ? { rail: 16, mount: (system.parameters.finDrop ?? 38) - 16 } : undefined;
   return {
     heightMm: input.heightMm,
     bottomRail: system.rules.some((rule) => rule.role === "bottomRail"),
@@ -1251,10 +1273,11 @@ function toDrawing(
     underspaceMm: gap,
     faceDownMm: input.fixing === "face" ? deck + joistDepth : 0,
     capAboveMm: capAllowanceMm(system),
-    postTopMm: postTopAbovePitchMm(input, system),
-    capTopMm: capTopAbovePitchMm(input, system),
+    postTopMm: topline ? input.heightMm - topline.rail : postTopAbovePitchMm(input, system),
+    capTopMm: topline ? input.heightMm : capTopAbovePitchMm(input, system),
+    ...(topline ? { mountRailMm: topline.mount } : {}),
     baseAboveMm: baseAbovePitchMm(input),
-    heightDatum: input.heightDatum ?? "post",
+    heightDatum: topline ? "cap" : input.heightDatum ?? "post",
     startLabel: endLabel(input.startEnd),
     finishLabel: endLabel(input.finishEnd),
     startPost: !postless && keepsEndPost(input.startEnd),
@@ -1264,7 +1287,7 @@ function toDrawing(
     deckingMm: deck,
     joistMm: joistDepth,
     postWidthMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
-    plateCode: choice.inline,
+    plateCode: postless ? undefined : choice.inline,
     plateAlongMm: footprint?.along,
     plateAcrossMm: footprint?.across,
     plateThickMm: input.fixing === "top" ? topPlateMm(input, system) : 0,
@@ -1273,7 +1296,7 @@ function toDrawing(
     colourHex: colourHex(input.colourName, input.finishGroup),
     capProfile: input.capProfile,
     postProfile: input.postProfile,
-    infillWidthMm: infillWidthMm(input),
+    infillWidthMm: infillWidthMm(input, system),
     systemName: system.name,
     finishGroup: input.finishGroup,
     startEnd: input.startEnd,
@@ -1283,6 +1306,7 @@ function toDrawing(
 
 function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
   const lines: BomLine[] = [];
+  const noWallPlate = isExtreme(system.code);
   const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
   const addWall = (where: string) => {
     lines.push({
@@ -1304,8 +1328,8 @@ function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
       });
     }
   };
-  if (input.startEnd === "wall") addWall("start");
-  if (input.finishEnd === "wall") addWall("finish");
+  if (input.startEnd === "wall" && !noWallPlate) addWall("start");
+  if (input.finishEnd === "wall" && !noWallPlate) addWall("finish");
   if (input.startEnd === "existing" || input.finishEnd === "existing") {
     lines.push({
       group: "note",

@@ -1373,18 +1373,22 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
   if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
   const settings = await loadSettings(c.env.DB);
-  const scheduled = await many<{ result_json: string; system_code: string }>(
-    c.env.DB, "SELECT result_json, system_code FROM quote_items WHERE version_id = ? ORDER BY sort_order, id", ctx.version.id,
+  const scheduled = await many<{ result_json: string; system_code: string; description: string | null }>(
+    c.env.DB, "SELECT result_json, system_code, description FROM quote_items WHERE version_id = ? ORDER BY sort_order, id", ctx.version.id,
   );
   const results = scheduled.map(item => JSON.parse(item.result_json) as DesignResult);
   const finishes = Array.from(new Set(results.map(r => [r.drawing?.colourName, r.drawing?.finishGroup].filter(Boolean).join(" / ") || "Finish unconfirmed")));
   const mixed = finishes.length > 1;
   const finish = finishes.join(" · ");
-  const groups = cutGroups(results.flatMap(result => result.lines));
+  const runOf = results.length > 1 ? new Map(results.flatMap((result, i) => result.lines.map(line => [line, i + 1] as const))) : undefined;
+  const groups = cutGroups(results.flatMap(result => result.lines), runOf);
+  const runKey = results.length > 1 ? scheduled.map((item, i) => `Run ${i + 1}: ${item.description || "Run"}`).join(" · ") : "";
+  const panes = results.reduce((sum, r) => sum + r.lines.filter(l => l.category === "glass" && l.widthMm).reduce((n, l) => n + l.qty, 0), 0);
   const plans = mixed ? [] : await cutPlans(c.env.DB, ctx.version.id, settings);
   const ref = [ctx.job.number, ctx.quote.number, revLabel(ctx.version.version_no), ctx.version.status.toUpperCase()].join(" · ");
   const holds = [
     ...(ctx.version.status !== "accepted" ? ["Review copy only · This revision has not been accepted for cutting."] : []),
+    ...Array.from(new Set(scheduled.map((item) => workshopSystem(item.system_code)).filter((s) => s?.completeness === "partial").map((s) => `HOLD · ${s!.name} is not fully set up in the Portal yet. Check the sizes against the Unex pages before cutting.`))),
     ...(mixed ? ["HOLD · Multiple finishes. Separate the runs by finish before planning stock."] : []),
     ...Array.from(new Set(results.flatMap(r => (r.warnings ?? []).filter(w => w.severity === "warning").map(w => w.message)))),
   ];
@@ -1407,6 +1411,8 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
       <b>${esc(ref)} · ${esc(finish)}</b>
       <p>All lengths in mm · Saw angles from square · Keep offcuts ≥ ${settings.min_offcut_mm} mm</p>
       <p>Sections are schematic. Match the stock code before cutting. Use the table for dimensions.</p>
+      ${runKey ? `<p><b>${esc(runKey)}</b></p>` : ""}
+      ${panes ? `<p><b>Aluminium only.</b> The ${panes} glass pane${panes === 1 ? " is" : "s are"} on the Glass PDF.</p>` : ""}
       ${holds.map(message => `<div class="hold">${esc(message)}</div>`).join("")}</div>
       ${mixed ? "" : cutListHtml(groups, plans, ref, finish, settings.kerf_mm)}
       ${mixed ? "" : results.map((r,i) => setupSheet(r,ref,i+1,scheduled[i]?.system_code ?? "")).join("")}

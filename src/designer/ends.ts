@@ -91,12 +91,20 @@ export function stairHere(input: Pick<DesignInput, "startEnd" | "finishEnd" | "s
 /** The top rail end cap plate (Unex A12.0: 4 thick on the cast caps). */
 export const END_CAP_MM = 4;
 
+/** The top cap finishes flush with the outside face of this end post. */
+export function capFlush(input: Pick<DesignInput, "startEnd" | "finishEnd" | "startCapFlush" | "finishCapFlush">, end: "start" | "finish"): boolean {
+  return end === "start" ? (input.startEnd ?? "post") === "post" && !!input.startCapFlush : (input.finishEnd ?? "post") === "post" && !!input.finishCapFlush;
+}
+
 /**
- * How far the landing's cap is cut past its end post so the finished end, end cap on, is in line with the side of the
- * stair rail. Both rails are the same section and share the post's centre line.
+ * How far the cap is cut past an end post that doesn't take the usual overhang, or undefined where it does.
+ * The end cap finishes in line with the side of a stair rail mounted to the post (both rails are the same section and
+ * share the post's centre line), or flush with the post itself, so the cut stops the end cap's thickness short of that.
  */
-export function stairCapPastPostMm(input: DesignInput, system: SystemDef): number {
-  return Math.max(0, capSize(input.capProfile).widthMm / 2 - postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2 - END_CAP_MM);
+export function shortCapPastPostMm(input: DesignInput, system: SystemDef, end: "start" | "finish"): number | undefined {
+  if (capFlush(input, end)) return -END_CAP_MM;
+  if (!stairHere(input, end)) return undefined;
+  return Math.max(0, capSize(input.capProfile).widthMm / 2 - postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2) - END_CAP_MM;
 }
 
 export function endCapCount(input: DesignInput): number {
@@ -404,7 +412,7 @@ export function workshopTopRail(opts: {
   finishEnd?: EndKind;
   postAlongMm: number;
   overhangMm: number;
-  /** Where a stair rail mounts to the end post, the rails stop at the side of the stair rail instead. */
+  /** An end post with a short cap: how far past it the rails are cut instead. */
   startOverhangMm?: number;
   finishOverhangMm?: number;
   jointGapMm: number;

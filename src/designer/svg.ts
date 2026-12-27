@@ -1206,13 +1206,13 @@ function capExtend(section: SectionDrawing, model: DrawingModel, side: "start" |
     if (model.startOnRun) return -postW / 2 / cosOf(section);
     if (model.startEnd === "wall" || model.startEnd === "existing" || model.startEnd === "corner") return 0;
     if (model.startPost === false) return 0;
-    return postW / 2 / (free ? cosOf(section) : 1) + (model.stairHere?.start ?? overhang);
+    return postW / 2 / (free ? cosOf(section) : 1) + (model.shortCap?.start ?? overhang);
   }
   if (!last) return 0;
   if (model.finishOnRun) return -postW / 2 / cosOf(section);
   if (model.finishEnd === "wall" || model.finishEnd === "existing" || model.finishEnd === "corner") return 0;
   if (model.finishPost === false) return 0;
-  return postW / 2 / (free ? cosOf(section) : 1) + (model.stairHere?.finish ?? overhang);
+  return postW / 2 / (free ? cosOf(section) : 1) + (model.shortCap?.finish ?? overhang);
 }
 
 /** The section length: its wording, and the edit it makes when tapped. */

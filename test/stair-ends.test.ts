@@ -85,6 +85,16 @@ describe("the landing's own run where a stair rail mounts", () => {
     const avon = getSystem("avon")!;
     const a = design(avon, { ...(avon.defaults as DesignInput), sections: [{ lengthMm: 2400 }], finishEnd: "post", finishStairHere: true });
     expect(a.lines.filter((l) => /HOLD, DON'T CUT: too long/.test(l.description)).map((l) => [l.code, l.qty])).toEqual([["PZT", 1]]);
+    // A separate stair post beside it: flush with the landing post, 25 - 4 past its centre.
+    const flush = run({ ...landing, finishCapFlush: true });
+    expect(cap(flush)).toBe(2400 + 50 + 21);
+    expect(inner(plain) - inner(flush)).toBe(29);
+    expect(flush.drawing.shortCap).toEqual({ finish: 0 });
+    expect(flush.lines.some((l) => /HOLD/.test(l.description))).toBe(false);
+    expect([qty(flush, "VPH2"), qty(flush, "VRCT")]).toEqual([qty(plain, "VPH2"), qty(plain, "VRCT")]);
+    expect(parseDesignForm({ system: "ascot", finish_end: "flush", s0_length: "2400" } as never).input).toMatchObject({ finishEnd: "post", finishCapFlush: true });
+    const sloped = run({ ...landing, sections: [{ lengthMm: 2400, pitchDeg: 35 }], finishCapFlush: true });
+    expect(sloped.lines.filter((l) => /short cap on a slope/.test(l.description)).map((l) => l.code)).toContain("VRR");
     expect([qty(r, "VPH2"), qty(r, "VRCT")]).toEqual([qty(plain, "VPH2"), qty(plain, "VRCT")]);
     const form = parseDesignForm({ system: "ascot", start_end: "stair", s0_length: "2400" } as never);
     expect(form.input).toMatchObject({ startEnd: "post", startStairHere: true });

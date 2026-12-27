@@ -1,7 +1,7 @@
 import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
 import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
-import { END_CAP_MM, landingRunHeights, onRun, stairCapPastPostMm, stairHere, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
+import { END_CAP_MM, landingRunHeights, onRun, shortCapPastPostMm, stairHere, capFlush, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
@@ -258,6 +258,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const ascotVre = system.code === "ascot" && input.capProfile === "VRE";
   // A plumb post takes up more than its width along a slope.
   const projection = (pitch: number) => ascotVre || system.code === "windsor" ? 1 / Math.max(.2, Math.cos(pitch * Math.PI / 180)) : 1;
+  const shortCap = { start: shortCapPastPostMm(input, system, "start"), finish: shortCapPastPostMm(input, system, "finish") };
   const freeOverhang = ascotVre ? (system.parameters.vreFreeOverhangMm ?? 35) : (system.parameters.railEndOverhangMm ?? 25);
   const corners = sections.filter((s) => s.cornerAfter).length;
   const finCorners: Array<FinCorner | undefined> = sections.map((section, i) => {
@@ -314,8 +315,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     endCaps: endCapCount(input),
     startOpen: input.startEnd === "wall" || input.startEnd === "existing" ? 0 : 1,
     finishOpen: input.finishEnd === "wall" || input.finishEnd === "existing" ? 0 : 1,
-    capEndStart: capEndDeduct(input.startEnd, input, system, stairHere(input, "start")),
-    capEndFinish: capEndDeduct(input.finishEnd, input, system, stairHere(input, "finish")),
+    capEndStart: capEndDeduct(input.startEnd, input, system, shortCap.start),
+    capEndFinish: capEndDeduct(input.finishEnd, input, system, shortCap.finish),
     slatCode: input.slatCode || "SAF",
     slatAxis: input.slatAxis || "horizontal",
     slatFace: (input.slatCode === "STH" ? system.parameters.slatFaceSth : system.parameters.slatFaceSaf) ?? 50,
@@ -374,8 +375,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       finishEnd: input.finishEnd,
       postAlongMm: postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0),
       overhangMm: freeOverhang + alongBay / 2 * (projection(bay.pitchDeg) - 1),
-      ...(stairHere(input, "start") ? { startOverhangMm: stairCapPastPostMm(input, system) } : {}),
-      ...(stairHere(input, "finish") ? { finishOverhangMm: stairCapPastPostMm(input, system) } : {}),
+      startOverhangMm: shortCap.start,
+      finishOverhangMm: shortCap.finish,
       jointGapMm: system.parameters.railJointGapMm ?? 3,
       innerDeductMm: Number(base.innerDeduct ?? 0),
       wallSetoffMm: input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55,
@@ -434,11 +435,11 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
   const joint = system.parameters.railJointGapMm ?? 3;
   const overhang = freeOverhang;
-  const capExt = (atRunEnd: boolean, mitre: boolean, kind: DesignInput["startEnd"], pitch: number, mounted = false, stair = false) => {
+  const capExt = (atRunEnd: boolean, mitre: boolean, kind: DesignInput["startEnd"], pitch: number, mounted = false, short?: number) => {
     if (mitre) return 0;
     if (!atRunEnd) return -joint;
     if (mounted) return -(along / 2 + wallPlateMm(system)) * projection(pitch);
-    if (stair) return along / 2 + stairCapPastPostMm(input, system);
+    if (short != null) return along / 2 + short;
     const end = kind ?? "post";
     const half = along / 2;
     if (end === "building") return setoffMm + half - capClear;
@@ -462,7 +463,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       cornerEnds: (previous?.cornerAfter ? 1 : 0) + (section.cornerAfter && !section.isLast ? 1 : 0),
       // Panorama channel ends at a corner that is not worked out.
       cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
-      capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg, onRun(input, "start"), stairHere(input, "start")) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg, onRun(input, "finish"), stairHere(input, "finish")),
+      capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg, onRun(input, "start"), shortCap.start) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg, onRun(input, "finish"), shortCap.finish),
     };
   });
 
@@ -571,11 +572,18 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       : tag.section === (end === "start" ? 0 : sections.length - 1));
     if (at("start") || at("finish")) line.description = withNote(line.description, "HOLD, DON'T CUT: wall mounted to the landing's straight run");
   }
-  // The landing run's own end where a stair rail mounts: the cap stops short there. An inner rail with a set end length would stick out past it.
+  // An end post with a short cap. An inner rail with a set end length would stick out past it, and a slope is not worked out.
   for (const line of raw) {
     const tag = tags.get(line);
-    if (!tag?.bay || !line.lengthMm || tag.rule.role !== "topInner" || !String(tag.rule.length).includes("isEnd")) continue;
-    if ((stairHere(input, "start") && tag.bay.isFirst) || (stairHere(input, "finish") && tag.bay.isLast)) line.description = withNote(line.description, "HOLD, DON'T CUT: too long for the short cap at the stair rail");
+    if (!tag || !line.lengthMm) continue;
+    const at = (end: "start" | "finish") => shortCap[end] != null && (tag.bay
+      ? (end === "start" ? tag.bay.isFirst : tag.bay.isLast)
+      : tag.section === (end === "start" ? 0 : sections.length - 1));
+    if (!at("start") && !at("finish")) continue;
+    const top = tag.rule.role === "cap" || tag.rule.role === "topInner";
+    const sloped = (at("start") && Math.abs(sections[0]!.pitchDeg) > 0.5) || (at("finish") && Math.abs(sections[sections.length - 1]!.pitchDeg) > 0.5);
+    if (top && sloped) line.description = withNote(line.description, "HOLD, DON'T CUT: a short cap on a slope is not worked out");
+    else if (tag.rule.role === "topInner" && String(tag.rule.length).includes("isEnd")) line.description = withNote(line.description, "HOLD, DON'T CUT: too long for the short cap at this end");
   }
   const topped = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
   const raked = isFinStyle(system)
@@ -621,7 +629,14 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     warnings.push({
       severity: "info",
       code: "stair-here",
-      message: `The top cap stops in line with the side of the stair rail, ${stairCapPastPostMm(input, system)} past the end post instead of ${freeOverhang}, plus the ${END_CAP_MM} end cap. That is for a stair rail with the same cap, centred on the post.`,
+      message: `The top cap stops in line with the side of the stair rail, ${shortCap.start ?? shortCap.finish} past the end post instead of ${freeOverhang}, plus the ${END_CAP_MM} end cap. That is for a stair rail with the same cap, centred on the post.`,
+    });
+  }
+  if (capFlush(input, "start") || capFlush(input, "finish")) {
+    warnings.push({
+      severity: "info",
+      code: "cap-flush",
+      message: `The top cap is cut ${END_CAP_MM} short of the end post's outside face, so the ${END_CAP_MM} end cap finishes flush with the post.`,
     });
   }
   if (onRun(input, "start") || onRun(input, "finish")) {
@@ -864,7 +879,7 @@ const CAP_END_OVERHANG_MM = 25;
  * the post: by default the cap overhangs an end post, and at a building it runs to the clearance
  * off the wall. A wall bracket end still stops at the bracket.
  */
-function capEndDeduct(kind: DesignInput["startEnd"], input: DesignInput, system: SystemDef, stair = false): number {
+function capEndDeduct(kind: DesignInput["startEnd"], input: DesignInput, system: SystemDef, short?: number): number {
   const end = kind ?? "post";
   if (end === "wall") return wallPlateMm(system);
   if (end === "open" || end === "existing" || end === "corner") return 0;
@@ -874,7 +889,7 @@ function capEndDeduct(kind: DesignInput["startEnd"], input: DesignInput, system:
     const setoff = deckEdge ? (system.parameters.cornerSetbackMm ?? 50) : (input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55);
     return -(half + Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system))));
   }
-  return -(half + (stair ? stairCapPastPostMm(input, system) : CAP_END_OVERHANG_MM));
+  return -(half + (short ?? CAP_END_OVERHANG_MM));
 }
 
 /**
@@ -1552,6 +1567,8 @@ function toDrawing(
   bayDraw: Map<number, BayDrawing>,
   system: SystemDef,
 ): DrawingModel {
+  const shortStart = shortCapPastPostMm(input, system, "start");
+  const shortFinish = shortCapPastPostMm(input, system, "finish");
   const postless = system.postless;
   // A length that runs to a kink with no post on it is not "to post centres".
   const kink = (index: number) => sections[index]?.transitionAfter === "mitre" && !sections[index]?.source.jointPost;
@@ -1647,9 +1664,9 @@ function toDrawing(
     finishEnd: input.finishEnd,
     ...(onRun(input, "start") ? { startOnRun: true } : {}),
     ...(onRun(input, "finish") ? { finishOnRun: true } : {}),
-    ...(stairHere(input, "start") || stairHere(input, "finish") ? { stairHere: {
-      ...(stairHere(input, "start") ? { start: stairCapPastPostMm(input, system) } : {}),
-      ...(stairHere(input, "finish") ? { finish: stairCapPastPostMm(input, system) } : {}),
+    ...(shortStart != null || shortFinish != null ? { shortCap: {
+      ...(shortStart != null ? { start: shortStart + END_CAP_MM } : {}),
+      ...(shortFinish != null ? { finish: shortFinish + END_CAP_MM } : {}),
     } } : {}),
     ...(onRun(input, "start") || onRun(input, "finish") ? { landingRun: landingRunHeights(input, system) } : {}),
   };

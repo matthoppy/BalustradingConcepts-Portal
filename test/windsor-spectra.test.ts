@@ -23,14 +23,25 @@ describe("Windsor to Unex AS.05.06T", () => {
     capProfile: "VRR", postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, sections: [{ lengthMm: 2700 }],
   });
 
-  it("cuts lower and mid rail to the post faces, with a DIAP in each", () => {
+  it("cuts lower and mid rail to the post faces, with a DIAP in the mid rail only", () => {
     const lower = r.lines.filter((l) => l.code === "VRL3 PU");
     // Second way: 1200 centres less half a 50 post at each end = the clear gap.
     const clear = 900 - 50;
     expect(qty(r, "VPH2")).toBe(4);
     expect(lower.every((l) => l.lengthMm === clear)).toBe(true);
-    expect(qty(r, "VRL3 PU")).toBe(6); // lower + mid, 3 panels
-    expect(qty(r, "DIAP", clear)).toBe(6);
+    expect(qty(r, "VRL3 PU", clear)).toBe(3); // lower rail, 3 panels
+    expect(qty(r, "VRL3", clear)).toBe(3); // mid rail, plain: the balusters screw to the DIA inside it
+    expect(qty(r, "DIAP", clear)).toBe(3);
+  });
+
+  it("joins the inner top rail over the post centres", () => {
+    const drh = r.lines.filter((l) => l.code === "DRH");
+    expect(qty(r, "DRH", 937)).toBe(2); // end bays: 900 + 40 - 3
+    expect(qty(r, "DRH", 897)).toBe(1);
+    // Second way: the pieces and two 3 gaps, plus 11.5 at each end, make the top rail.
+    const cap = r.lines.find((l) => l.role === "cap")!.lengthMm!;
+    expect(cap).toBe(2700 + 2 * 50);
+    expect(drh.reduce((n, l) => n + l.lengthMm! * l.qty, 0) + 2 * 3 + 2 * 11.5).toBe(cap);
   });
 
   it("counts the AS.05.06T hardware", () => {

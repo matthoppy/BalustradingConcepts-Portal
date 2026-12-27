@@ -19,6 +19,8 @@ These are the business's rules for how the designer measures, sets out, cuts and
 - The typed height is overall, to the top of the rail. Top rail above the post top: VRT 38, ART 26, PRR 24, VRE 26, VRR 30. Post = height less that, less the 12 base plate.
 - 99 clear under the top rail to the mid rail, 87 under the lower rail (post can grow up to 13 for an uneven deck without changing the baluster or passing 100).
 - Baluster = post top less 87, less 99, less 52. At 1000 high: VRT 724, ART and VRE 736, PRR 738, VRR 732.
+- Mid rail is plain (not punched). The DIA slides inside it and takes the baluster tops. The lower rail has no DIA (Unex AS.05).
+- The inner top rail joins over the centre of each post with a 3 gap, and stops 11.5 short of each end of the top rail.
 - The tables are for level runs. Balusters on a slope print HOLD.
 
 ## Top cap

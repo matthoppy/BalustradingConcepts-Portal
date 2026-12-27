@@ -441,7 +441,7 @@ const vetro: SystemDef = {
   completeness: "partial",
   postless: false,
   usesGlass: true,
-  summary: "Semi-frameless. Rail-free Vetro wants SentryGlas laminated glass, 11.2 or 13.2 mm.",
+  summary: "Semi-frameless. Rail-free Vetro takes toughened laminated glass (EVA or SentryGlas). With a side rail it takes toughened.",
   decisionNotes: "Parts follow Unex AS.35.00 (NZBAL-C12.0, Matt's photos): recess posts, AIA + AKS2 under the glass, SRG/SWE glazing seals, structural silicone on both vertical edges, ACPR/ACPE post caps. Post centres check against SS.35.00 and the Vetro-only fixing pages. Cut sizes follow VD.35.00. The VRE side rail follows AS.35.08S and VD.35.08S. Still partial: the side rail lengths are on HOLD (how far it runs past the end posts and round corners is not printed), and the LRR side rail is not generated. SS.35.00 asks for EVA toughened laminated glass.",
   sharedBlocks: ["base-plate-matrix"],
   defaults: { heightMm: 1030, gapMm: 0, fixing: "face", posts: 4, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "APS", glassCode: "13.2SGP", glassThicknessMm: 13.2, substrate: "concrete", finishGroup: "PC1" },

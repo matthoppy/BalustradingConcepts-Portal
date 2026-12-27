@@ -1566,7 +1566,8 @@
       fixing,
       model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate),
       plate,
-      ends2
+      ends2,
+      model.openTopMm != null && model.glassThicknessMm ? `${model.glassThicknessMm} mm glass${model.sideRailTopMm == null ? ", both upright edges siliconed" : ""}` : ""
     ].filter(Boolean).join(" \xB7 ");
     const sw = font * 1.9;
     const gap = Math.round(underGap);
@@ -1827,7 +1828,17 @@
         } else if (bay.glass) {
           if (model.sideRailTopMm != null) {
             const deep = capSize("VRE").heightMm;
-            box(off(p0, nx, ny, postW / 2 + 60), off(p1, nx, ny, postW / 2 + 60), capSize("VRE").widthMm, base + model.sideRailTopMm - deep, base + model.sideRailTopMm, "metal3d", 9e5);
+            const wide = capSize("VRE").widthMm;
+            const away = postW / 2 + 60;
+            const which = model.sections.indexOf(section);
+            const from = along === 0 && model.sections[which - 1]?.cornerAfter ? away - wide / 2 : 0;
+            const to = bay === section.bays[section.bays.length - 1] && section.cornerAfter && model.sections[which + 1] ? away - wide / 2 : 0;
+            for (const post of [from ? null : 0, bay.widthMm]) {
+              if (post == null || post && to) continue;
+              const c = toPlan(along + post);
+              box(off(c, nx, ny, postW / 2), off(c, nx, ny, away), 18, base + model.sideRailTopMm - 82, base + model.sideRailTopMm - deep, "metal3d", 8e5);
+            }
+            box(off(toPlan(along + from), nx, ny, away), off(toPlan(along + bay.widthMm - to), nx, ny, away), wide, base + model.sideRailTopMm - deep, base + model.sideRailTopMm, "metal3d", 9e5);
           }
           poly([up(g0, base + under), up(g1, base + under), up(g1, base + (model.openTopMm ?? capTop - capH)), up(g0, base + (model.openTopMm ?? capTop - capH))], "glass3d", 1);
         }
@@ -2835,7 +2846,7 @@
     completeness: "partial",
     postless: false,
     usesGlass: true,
-    summary: "Semi-frameless. Rail-free Vetro wants SentryGlas laminated glass, 11.2 or 13.2 mm.",
+    summary: "Semi-frameless. Rail-free Vetro takes toughened laminated glass (EVA or SentryGlas). With a side rail it takes toughened.",
     decisionNotes: "Parts follow Unex AS.35.00 (NZBAL-C12.0, Matt's photos): recess posts, AIA + AKS2 under the glass, SRG/SWE glazing seals, structural silicone on both vertical edges, ACPR/ACPE post caps. Post centres check against SS.35.00 and the Vetro-only fixing pages. Cut sizes follow VD.35.00. The VRE side rail follows AS.35.08S and VD.35.08S. Still partial: the side rail lengths are on HOLD (how far it runs past the end posts and round corners is not printed), and the LRR side rail is not generated. SS.35.00 asks for EVA toughened laminated glass.",
     sharedBlocks: ["base-plate-matrix"],
     defaults: { heightMm: 1030, gapMm: 0, fixing: "face", posts: 4, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "APS", glassCode: "13.2SGP", glassThicknessMm: 13.2, substrate: "concrete", finishGroup: "PC1" },
@@ -5294,6 +5305,9 @@
         message: "DKG2 bracket: the top of the bracket must be no more than 300 mm below FFL."
       });
     }
+    if (system.code === "vetro" && input.postProfile !== "APQ2" && input.sections.some((section, i) => section.cornerAfter && i < input.sections.length - 1)) {
+      warnings.push({ severity: "warning", code: "vetro-corner", message: "Unex uses one APQ2 corner recessed post at a 90\xB0 corner on Vetro. This run counts two posts of the chosen type at each corner, so check the posts and the glass widths there before ordering." });
+    }
     if (system.code === "vetro" && input.sideRail) {
       warnings.push({
         severity: "warning",
@@ -5307,12 +5321,15 @@
     if (system.code === "vetro" && !input.sideRail) {
       const interlayer = (input.glassInterlayer ?? "none").toUpperCase();
       const thick = input.glassThicknessMm;
-      const ok = !!input.glassLaminated && interlayer === "SGP" && (Math.abs(thick - 11.2) < 0.05 || Math.abs(thick - 13.2) < 0.05);
+      const sgp = interlayer === "SGP" && (Math.abs(thick - 11.2) < 0.05 || Math.abs(thick - 13.2) < 0.05);
+      const nominal = /^APE/.test(input.postProfile) ? [12, 15] : [10, 12];
+      const eva = interlayer === "EVA" && nominal.some((t) => thick > t - 0.05 && thick < t + 1.6);
+      const ok = !!input.glassLaminated && (sgp || eva);
       if (!ok) {
         warnings.push({
           severity: "warning",
           code: "vetro-laminate",
-          message: "Rail-free Vetro should be toughened laminated glass with a 1.2 mm SentryGlas interlayer, 11.2 or 13.2 mm overall. Grade A toughened is for Vetro with a side rail. This is a proposed rule (decision D2) and does not block the quote."
+          message: "Rail-free Vetro takes toughened laminated glass: EVA, 10 or 12 mm in APS and APR2 posts, 12 or 15 mm in APE posts (Unex SS.35.00), or SentryGlas 11.2 or 13.2 mm overall. Grade A toughened is for Vetro with a side rail. This does not block the quote."
         });
       }
     }
@@ -6830,6 +6847,7 @@
       // Unex VD.35.00 and VD.35.08S: the post runs 2 past the glass and its cap stands 13 above the post.
       ...system.code === "vetro" ? {
         openTopMm: input.heightMm,
+        glassThicknessMm: input.glassThicknessMm,
         postTopMm: input.heightMm + (system.parameters.topExtension ?? 2),
         capTopMm: input.heightMm + (system.parameters.topExtension ?? 2) + 13,
         capAboveMm: 0,

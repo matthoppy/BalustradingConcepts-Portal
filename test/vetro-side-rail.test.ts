@@ -54,7 +54,15 @@ describe("Vetro with the VRE side rail (Unex AS.35.08S, VD.35.08S, SS.35.08S)", 
     expect(at({ sideRail: false })).toMatchObject({ spec: "SS.35.00" });
     expect(codes(run())).toContain("vetro-side-rail");
     expect(codes(run())).not.toContain("vetro-side-glass");
+    expect(codes(run())).not.toContain("vetro-corner");
+    expect(codes(run({ sections: [{ lengthMm: 2000, cornerAfter: true }, { lengthMm: 1000 }] }))).toContain("vetro-corner");
     expect(codes(run({ glassLaminated: true, glassThicknessMm: 13.2 }))).toContain("vetro-side-glass");
+  });
+
+  it("takes EVA or SentryGlas laminated glass when there is no rail", () => {
+    const glass = (glassInterlayer: string, glassThicknessMm: number, glassLaminated = true, postProfile = "APS") => codes(run({ sideRail: false, glassLaminated, glassInterlayer, glassThicknessMm, postProfile })).includes("vetro-laminate");
+    expect([glass("EVA", 11.2), glass("EVA", 13.52), glass("SGP", 13.2)]).toEqual([false, false, false]);
+    expect([glass("none", 12, false), glass("PVB", 13.2), glass("EVA", 8.8), glass("EVA", 11.2, true, "APE")]).toEqual([true, true, true, true]);
   });
 
   it("draws no top rail, the posts past the glass and the side rail level with its top", () => {

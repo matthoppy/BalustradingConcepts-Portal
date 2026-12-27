@@ -228,7 +228,17 @@
         } else if (bay.glass) {
           if (model.sideRailTopMm != null) {
             const deep = capSize("VRE").heightMm;
-            box(off(p0, nx, ny, postW / 2 + 60), off(p1, nx, ny, postW / 2 + 60), capSize("VRE").widthMm, base + model.sideRailTopMm - deep, base + model.sideRailTopMm, "metal3d", 9e5);
+            const wide = capSize("VRE").widthMm;
+            const away = postW / 2 + 60;
+            const which = model.sections.indexOf(section);
+            const from = along === 0 && model.sections[which - 1]?.cornerAfter ? away - wide / 2 : 0;
+            const to = bay === section.bays[section.bays.length - 1] && section.cornerAfter && model.sections[which + 1] ? away - wide / 2 : 0;
+            for (const post of [from ? null : 0, bay.widthMm]) {
+              if (post == null || post && to) continue;
+              const c = toPlan(along + post);
+              box(off(c, nx, ny, postW / 2), off(c, nx, ny, away), 18, base + model.sideRailTopMm - 82, base + model.sideRailTopMm - deep, "metal3d", 8e5);
+            }
+            box(off(toPlan(along + from), nx, ny, away), off(toPlan(along + bay.widthMm - to), nx, ny, away), wide, base + model.sideRailTopMm - deep, base + model.sideRailTopMm, "metal3d", 9e5);
           }
           poly([up(g0, base + under), up(g1, base + under), up(g1, base + (model.openTopMm ?? capTop - capH)), up(g0, base + (model.openTopMm ?? capTop - capH))], "glass3d", 1);
         }

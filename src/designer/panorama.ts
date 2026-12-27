@@ -28,6 +28,16 @@ export const PANORAMA_TIGHTEST_MM = 300;
 export const CLAMP_END_MM = 200;
 export const PANORAMA_CHANNEL_MM = 150;
 
+/** Metro Glass S25 stainless link rail, 25 x 21, slotted over the glass. Matt, 27 Dec 2026: "we usually use a stainless steel link rail". */
+export function isLinkRail(input: Pick<DesignInput, "capProfile">): boolean {
+  return input.capProfile === "S25";
+}
+/**
+ * Top of the S25 down to the top of the glass. Metro does not publish it. Other sellers of a 25 x 21 rail give a
+ * 14 deep slot, which leaves 7 of steel, plus about 1 of rubber. So the glass stays on HOLD.
+ */
+export const LINK_RAIL_DROP_MM = 8;
+
 export function panoramaRail(input: DesignInput): PanoramaRail {
   return input.sideRail ? "side" : input.capProfile ? "top" : "none";
 }
@@ -88,6 +98,7 @@ export function panoramaGlass(input: DesignInput): { thicknessMm: number; label:
 export function panoramaPaneLimits(input: DesignInput): { minMm: number; maxMm: number } {
   const rail = panoramaRail(input);
   if (rail === "none") return { minMm: 1200, maxMm: 2000 };
+  if (isLinkRail(input)) return { minMm: 800, maxMm: 1900 };
   return rail === "side" ? { minMm: 800, maxMm: 1610 } : { minMm: 800, maxMm: 2000 };
 }
 
@@ -199,10 +210,17 @@ export function panoramaWarnings(system: SystemDef, input: DesignInput, segments
   }
   const { minMm, maxMm } = panoramaPaneLimits(input);
   const bad = [...new Set(paneWidths.filter((w) => w < minMm - 0.5 || w > maxMm + 0.5).map(Math.round))];
-  if (bad.length) warn("panorama-pane", `Panes of ${bad.join(", ")} mm are outside the Unex ${minMm} to ${maxMm} mm for this rail. Change the panel count.`);
+  if (bad.length) warn("panorama-pane", `Panes of ${bad.join(", ")} mm are outside the ${isLinkRail(input) && rail === "top" ? "Metro S25" : "Unex"} ${minMm} to ${maxMm} mm for this rail. Change the panel count.`);
 
   if (rail === "side") warn("panorama-height", "HOLD the glass height. There is no Unex height page for the side rail, so it is cut as if there was no rail. The top of the side rail must be at least the barrier height.");
-  if (rail === "top" && input.capProfile !== "VRE") warn("panorama-height", `HOLD the glass height. The Unex height page is for VRE. ${input.capProfile} is worked out from it by the difference in rail height.`);
+  if (rail === "top" && isLinkRail(input)) {
+    warn("panorama-height", `HOLD the glass height. Metro does not publish how far the glass goes up into the S25. It is worked out with the glass ${LINK_RAIL_DROP_MM} below the top of the rail. Measure that on an offcut with the rubber in.`);
+    warn("panorama-link-cut", "HOLD the S25 lengths. The rail is listed at the measured length. The Metro wall brackets, corners and end caps take some of it, and their sizes are not on Metro's sheet.");
+    if (input.heightMm > 1100) warn("panorama-link-glass", "Don't use the S25 at this height. Above 1100 Unex asks for 15 mm glass with a top rail, and the S25 only takes 10 to 12.");
+    else if (input.glassThicknessMm > 12 || input.glassThicknessMm < 10) warn("panorama-link-glass", "The S25 only takes 10 to 12 mm glass.");
+    out.push({ severity: "info", code: "panorama-link", message: "Clamp centres and glass are off the Unex pages for its own top rails. Unex does not show the Metro S25, so check with them if the job needs their paperwork. The grub screws (301978) and Loctite 243 (300961) for the fittings are not counted." });
+  }
+  if (rail === "top" && !isLinkRail(input) && input.capProfile !== "VRE") warn("panorama-height", `HOLD the glass height. The Unex height page is for VRE. ${input.capProfile} is worked out from it by the difference in rail height.`);
   const top = input.baseAbovePitchMm ?? 0;
   if (top) out.push({ severity: "info", code: "panorama-channel-top", message: `The top of the channel is ${Math.abs(top)} ${top > 0 ? "above" : "below"} FFL. Glass is ${input.heightMm} ${top > 0 ? "-" : "+"} ${Math.abs(top)} above the channel${rail === "top" ? ", less the rail," : ""} plus 98 in it.` });
   if (assumesFlush(input)) out.push({ severity: "info", code: "panorama-flush", message: FLUSH_NOTE });

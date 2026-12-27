@@ -88,6 +88,19 @@ describe("Panorama to Unex NZBAL-D13.0 (Matt's photos, 27 Dec 2026)", () => {
     // Short of the first corner, past the second: 46.5 is 34 + 12.5 behind the channel on concrete.
     expect(Math.abs(total + 20 - (3600 + (46.5 - 6.76 - 20) + (46.5 + 6.76)))).toBeLessThanOrEqual(1);
   });
+  it("offers the Metro S25 link rail with its own parts and limits, glass on HOLD", () => {
+    const s25 = { capProfile: "S25", glassCode: "012 TGH", glassThicknessMm: 12 };
+    const r = run({ ...s25, startEnd: "wall", finishEnd: "post", sections: [{ lengthMm: 6000, cornerAfter: true }, { lengthMm: 1800 }] });
+    expect(qty(r, "302091")).toBe(8);
+    expect([qty(r, "300861"), qty(r, "300864"), qty(r, "300118"), qty(r, "301854"), qty(r, "300512")]).toEqual([1, 1, 1, 0, 1]);
+    // Nothing from the Unex rail comes with it.
+    expect(["PZT", "SBC", "FS4-4", "TASV60C", "VWT", "VEWT", "VRWT"].map((code) => qty(r, code))).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(glass(r).every((l) => /HOLD/.test(l.description) && l.widthMm! <= 1900 && l.heightMm === 1000 + 98 - 8)).toBe(true);
+    expect(r.lines.filter((l) => l.code === "S25").every((l) => /HOLD/.test(l.description))).toBe(true);
+    // 3850 of deck is two panes at the Unex 2000, three at Metro's 1900.
+    expect(glass(run({ ...s25, sections: [{ lengthMm: 3850 }] })).reduce((n, l) => n + l.qty, 0)).toBe(3);
+    expect(run({ ...s25, heightMm: 1200 }).warnings.some((w) => /Don't use the S25/.test(w.message))).toBe(true);
+  });
   it("draws the channel, the glass foot and every clamp, with no rail line unless there is a rail", () => {
     const svg = renderElevation(run({}).drawing);
     expect(svg.match(/class="clamp"/g)).toHaveLength(10);

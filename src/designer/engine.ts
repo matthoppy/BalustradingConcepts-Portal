@@ -5,7 +5,7 @@ import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, c
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
-import { assumesFlush, clampCentres, clampLimit, PANORAMA_CHANNEL_MM, glassCornerAt, glassEnds, panoramaPanes, panoramaRail, panoramaWarnings, paneSpans, type PaneSpan } from "./panorama";
+import { assumesFlush, clampCentres, clampLimit, PANORAMA_CHANNEL_MM, glassCornerAt, glassEnds, isLinkRail, LINK_RAIL_DROP_MM, panoramaPanes, panoramaRail, panoramaWarnings, paneSpans, type PaneSpan } from "./panorama";
 import { capSize, colourHex, infillWidthMm } from "./profiles";
 import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
 import { applySurface, paneOutline, postTopSchedule, resolveSegments, roundAngle, surfaceSteps, type ResolvedSegment } from "./stairs";
@@ -1584,10 +1584,13 @@ function channelClamps(panes: PaneSpan[], maxMm: number): number[] {
 function panoramaContext(input: DesignInput): FormulaContext {
   const rail = panoramaRail(input);
   return {
-    railTop: rail === "top" ? 1 : 0,
+    railTop: rail === "top" && !isLinkRail(input) ? 1 : 0,
+    railLink: rail === "top" && isLinkRail(input) ? 1 : 0,
+    wallStart: input.startEnd === "wall" ? 1 : 0,
+    wallFinish: input.finishEnd === "wall" ? 1 : 0,
     railSide: rail === "side" ? 1 : 0,
     // Unex VD.61.08T: the glass stops 12 below the top of a VRE. Another rail moves that by its height over the same inner rail.
-    railTopDrop: rail === "top" ? 12 + capSize(input.capProfile).heightMm - capSize("VRE").heightMm : 0,
+    railTopDrop: rail === "top" && isLinkRail(input) ? LINK_RAIL_DROP_MM : rail === "top" ? 12 + capSize(input.capProfile).heightMm - capSize("VRE").heightMm : 0,
     glassUpMm: -98,
     glassHold: rail === "side" || (rail === "top" && input.capProfile !== "VRE") || input.sections.some((s) => s.pitchEntry === "steps" || Math.abs(s.pitchDeg ?? 0) > 0.5) ? 1 : 0,
   };
@@ -1596,7 +1599,7 @@ function panoramaContext(input: DesignInput): FormulaContext {
 function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
   const lines: BomLine[] = [];
   // Panorama with no top rail has nothing to fix to the wall.
-  const noWallPlate = isExtreme(system.code) || (system.code === "panorama" && !input.capProfile);
+  const noWallPlate = isExtreme(system.code) || (system.code === "panorama" && (!input.capProfile || isLinkRail(input)));
   const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
   const addWall = (where: string) => {
     lines.push({

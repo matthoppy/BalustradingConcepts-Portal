@@ -1,3 +1,4 @@
+import { capStockMm } from "./designer/unex";
 import { design as workshopDesign } from "./designer/engine";
 import { getSystem as workshopSystem } from "./designer/catalogue";
 import { profileImages } from "./http/section-assets";
@@ -2498,13 +2499,13 @@ async function cutPlans(db: D1Database, versionId: number, settings: SettingsRow
       code,
     );
     const plan = optimiseCuts({
-      stockLengthMm: profile?.stock_length_mm ?? 6000,
+      stockLengthMm: profile?.stock_length_mm ?? capStockMm(code),
       kerfMm: settings.kerf_mm,
       minOffcutMm: settings.min_offcut_mm,
       offcuts: offcuts.map((row) => ({ id: row.id, lengthMm: row.length_mm })),
       pieces: group.pieces,
     });
-    plans.push({ code, assumed: !profile?.stock_length_mm, description: profile?.description || group.description, stock: profile?.stock_length_mm ?? 6000, plan });
+    plans.push({ code, assumed: !profile?.stock_length_mm, description: profile?.description || group.description, stock: profile?.stock_length_mm ?? capStockMm(code), plan });
   }
   return plans;
 }

@@ -1663,7 +1663,7 @@ function buildPanes(lines: BomLine[], input: DesignInput, system: SystemDef): Gl
         shape: Math.abs(pitchDeg) > 0.05 ? "parallelogram" : "rectangle",
         pitchDeg,
         outline,
-        ...(system.code === "panorama" && assumesFlush(input) ? { note: "Check first: cut for the channel flush with the deck." } : {}),
+        ...(system.code === "panorama" && assumesFlush(input) ? { note: "BCL to check before sending: cut for the channel top flush with the deck (FFL)." } : {}),
         ...(/HOLD/.test(line.description) ? { hold: true } : {}),
       });
     }

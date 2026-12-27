@@ -313,7 +313,7 @@ export function renderElevation(model: DrawingModel): string {
       ? { "data-edit": "height_p1", "data-value": String(p1), "data-offset": String(Math.round((firstLift - base) * 10) / 10) }
       : { "data-edit": "height", "data-value": String(model.heightMm) };
     dims.push(chip(ctx, dimX - font * 0.9, midY, heightLabel, heightAttrs, "middle", -90));
-    dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * (base > 0 || firstLift > 0.5 ? 0.35 : 1.15))}" text-anchor="end">${base > 0 && firstLift <= 0.5 ? "Pitch line" : "FFL"}</text>`);
+    dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * (model.glassChannel || base > 0 || firstLift > 0.5 ? 0.35 : 1.15))}" text-anchor="end">${!model.glassChannel && base > 0 && firstLift <= 0.5 ? "Pitch line" : "FFL"}</text>`);
     if (firstLift > 0.5 && base > 0) dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yOf(firstRise, 0) + font * 0.35)}" text-anchor="end">Pitch line</text>`);
   }
 
@@ -1194,7 +1194,7 @@ function bayDims(ctx: Ctx, dims: string[], section: SectionDrawing, sectionIndex
     const mid = (a.x + b.x) / 2;
     const value = Math.round(bay.widthMm * 100) / 100;
     dims.push(
-      `${line(a.x, y, b.x, y, "dimline")}${tick(a.x, y, font, false)}${tick(b.x, y, font, false)}${chip(ctx, mid, y, String(Math.round(value)), {
+      `${line(a.x, y, b.x, y, "dimline")}${tick(a.x, y, font, false)}${tick(b.x, y, font, false)}${chip(ctx, mid, y, ctx.model.glassChannel ? `Panel ${Math.round(value)}` : String(Math.round(value)), {
         "data-edit": "bay",
         "data-section": String(sectionIndex),
         "data-bay": String(bayIndex),
@@ -1216,7 +1216,7 @@ function clampSpacings(model: DrawingModel): string {
     for (const bay of section.bays) {
       const pane = bay.glass;
       const mine = pane ? at.filter((x) => x > from + pane.xMm && x < from + pane.xMm + pane.widthMm) : [];
-      if (mine.length > 1) found.add(Math.round((mine[1]! - mine[0]!) * 10) / 10);
+      if (mine.length > 1) found.add(Math.round(mine[1]! - mine[0]!));
       from += bay.widthMm;
     }
   });
@@ -1289,7 +1289,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   <text class="title" x="${n(x + sw + font * 0.6)}" y="${n(y)}">${xml(title || "Balustrade")}</text>
   <text class="note" x="${n(x + sw + font * 0.6)}" y="${n(y + font * 0.95)}">${xml(parts)}</text>
   ${chips.join("\n  ")}
-  <text class="note" x="${n(x)}" y="${n(y + font * 4.6)}">${xml(model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5) ? "The rake is one straight line, first nosing to last. " : "")}Blue figures change the run. Colour on screen is a guide only.</text>`;
+  <text class="note" x="${n(x)}" y="${n(y + font * 4.6)}">${xml(model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5) ? "The rake is one straight line, first nosing to last. " : model.glassChannel?.corners?.some(Boolean) ? "Corner opened out flat, see the close-up. " : "")}Blue figures change the run. Colour on screen is a guide only.</text>`;
 }
 
 function finishLabel(group: string | undefined): string {

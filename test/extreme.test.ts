@@ -159,7 +159,8 @@ describe("Extreme (Unex EX-BA.01)", () => {
     const r = run("extreme", { fixing: "face", postProfile: "HPU2", substrate: "triple_joist", deckingMm: 20, sections: [{ lengthMm: 0, pitchEntry: "steps", stepCount: 9, riserMm: 175, treadMm: 280 }] });
     // Half of 115 at 175 in 280 is 35.9, so the low top corner lands on the stringer at 36 down. Foot at 36 + 240.
     expect(r.drawing.fasciaPlate).toMatchObject({ wideMm: 115, deepMm: 240, topDownMm: 36 });
-    expect(len(r, "ext-post")).toBe(1100 - 44 + 36 + 240);
+    // To the long point: the 60 post is 30 past its centre, 30 x 175 / 280 = 18.75 higher.
+    expect(len(r, "ext-post")).toBe(1100 - 44 + 36 + 240 + 19);
     expect(line(r, "ext-post")[0]!.description).not.toContain("HOLD");
     // 240 cos 32 + 115 sin 32 = 203.5 + 61.0.
     expect(r.warnings.find((w) => w.code === "extreme-stringer")!.message).toContain("at least 265 deep");

@@ -155,12 +155,12 @@ describe("Extreme (Unex EX-BA.01)", () => {
     for (let i = 0; i < edges.length; i += 2) expect(Math.abs(edges[i + 1]! - edges[i]! - level)).toBeLessThan(1);
   });
 
-  it("face fixed on a stair, drops the 115 wide plate onto the stringer and holds the posts", () => {
+  it("face fixed on a stair, drops the 115 wide plate onto the stringer", () => {
     const r = run("extreme", { fixing: "face", postProfile: "HPU2", substrate: "triple_joist", deckingMm: 20, sections: [{ lengthMm: 0, pitchEntry: "steps", stepCount: 9, riserMm: 175, treadMm: 280 }] });
     // Half of 115 at 175 in 280 is 35.9, so the low top corner lands on the stringer at 36 down. Foot at 36 + 240.
     expect(r.drawing.fasciaPlate).toMatchObject({ wideMm: 115, deepMm: 240, topDownMm: 36 });
     expect(len(r, "ext-post")).toBe(1100 - 44 + 36 + 240);
-    expect(line(r, "ext-post")[0]!.description).toContain("HOLD, DON'T CUT");
+    expect(line(r, "ext-post")[0]!.description).not.toContain("HOLD");
     // 240 cos 32 + 115 sin 32 = 203.5 + 61.0.
     expect(r.warnings.find((w) => w.code === "extreme-stringer")!.message).toContain("at least 265 deep");
     expect(renderElevation(r.drawing).match(/class="plate fascia-plate"/g)).toHaveLength(4);

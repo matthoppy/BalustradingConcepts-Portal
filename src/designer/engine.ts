@@ -642,7 +642,6 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   if (isExtreme(system.code)) for (const line of raw) {
     const tag = tags.get(line);
     if (tag?.bay && Math.abs(tag.bay.pitchDeg) > 0.5 && ["ext-dth", "exg-glass", "exg-aia"].includes(tag.rule.id)) line.description = withNote(line.description, "HOLD, DON'T CUT: Unex heights are for level runs only");
-    if (line.ruleId === "ext-post" && fasciaPlate(system, input) && sections.some((s) => Math.abs(s.pitchDeg) > 0.5)) line.description = withNote(line.description, "HOLD, DON'T CUT: how the fascia plate sits on a stringer is not confirmed");
   }
   // Only level Ascot and Windsor are worked out to a wall bracket. Elsewhere the bay is still sized as if a post stood at the wall.
   const atWall = (bay: BuiltBay | undefined, own: string | undefined) => !!bay && !system.postless && !(own ?? "").includes("capEnd")
@@ -771,7 +770,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   if (onStringer && steep > 0.5) {
     const rad = (steep * Math.PI) / 180;
     const need = Math.ceil(onStringer.deepMm * Math.cos(rad) + onStringer.wideMm * Math.sin(rad));
-    warnings.push({ severity: "warning", code: "extreme-stringer", message: `HOLD the posts. The fascia plate is ${onStringer.wideMm} wide and ${onStringer.deepMm} deep. Standing plumb it needs a stringer at least ${need} deep, measured square, to sit fully on the timber. Unex only shows it on a level deck.` });
+    warnings.push({ severity: "warning", code: "extreme-stringer", message: `The ${onStringer.wideMm} x ${onStringer.deepMm} fascia plate stands plumb on the stringer, with its top ${onStringer.topDownMm} below the stringer edge at the post centre. The stringer has to be at least ${need} deep, measured square, for the plate to sit fully on the timber. Check it on site.` });
   }
   const freeEnd = (kind: DesignInput["startEnd"]) => {
     const end = kind ?? "post";

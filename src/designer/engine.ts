@@ -193,12 +193,15 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   input = prepareExtreme(system, input);
   // Topline's height is already overall, and its fin drop takes the rail off.
   if (system.code === "topline") input = { ...input, heightDatum: "post" };
+  // Unex VD.05: the Windsor height is overall, to the top of the rail.
+  if (system.code === "windsor") input = { ...input, heightDatum: "cap" };
   system = extremeSystem(system, input);
   input = prepareMeasuredInput(system, prepareInput(system, input));
   const { sections, bays } = layout(system, input);
   const plates = resolvePlates(system.code, input);
   const ascotVre = system.code === "ascot" && input.capProfile === "VRE";
-  const projection = (pitch: number) => ascotVre ? 1 / Math.max(.2, Math.cos(pitch * Math.PI / 180)) : 1;
+  // A plumb post takes up more than its width along a slope.
+  const projection = (pitch: number) => ascotVre || system.code === "windsor" ? 1 / Math.max(.2, Math.cos(pitch * Math.PI / 180)) : 1;
   const freeOverhang = ascotVre ? (system.parameters.vreFreeOverhangMm ?? 35) : (system.parameters.railEndOverhangMm ?? 25);
   const corners = sections.filter((s) => s.cornerAfter).length;
   const finCorners: Array<FinCorner | undefined> = sections.map((section, i) => {
@@ -520,7 +523,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     });
   }
   if (input.heightDatum === "cap" || (input.baseAbovePitchMm ?? 0) > 0) {
-    const cap = system.parameters.postCapDeductMm ?? 0;
+    const cap = capAllowanceMm(system, input);
     const base = baseAbovePitchMm(input);
     const postTop = Math.round(postTopAboveBaseMm(input, system));
     const measured = input.heightDatum === "cap" ? `The typed ${input.heightMm} mm is to the top of the cap` : `The typed ${input.heightMm} mm is to the top of the post`;
@@ -1209,7 +1212,7 @@ function emit(
   const line: BomLine = {
     group: rule.group,
     code,
-    description: PROFILE_NAME[code] ?? rule.description,
+    description: rule.ownName ? rule.description : PROFILE_NAME[code] ?? rule.description,
     qty,
     unit: rule.unit,
     category: categoryOf(rule),
@@ -1223,7 +1226,7 @@ function emit(
   }
   if (rule.width) line.widthMm = Math.round(evalNumber(rule.width, ctx, label));
   if (rule.height) line.heightMm = Math.round(evalNumber(rule.height, ctx, label));
-  if (Number(ctx.railWorkshop) === 1 && (rule.holes ?? (rule.role === "topInner" || rule.role === "bottomRail"))) {
+  if (rule.holes || (Number(ctx.railWorkshop) === 1 && (rule.holes ?? (rule.role === "topInner" || rule.role === "bottomRail")))) {
     const wallTop = (rule.role === "topInner" || rule.length === "railLength") && Number(ctx.railWall) === 1;
     if (wallTop) {
       line.wallEndCut = true;
@@ -1412,7 +1415,8 @@ function toDrawing(
     sections: drawn,
     underspaceMm: gap,
     faceDownMm: input.fixing === "face" ? deck + joistDepth : 0,
-    capAboveMm: capAllowanceMm(system),
+    capAboveMm: capAllowanceMm(system, input),
+    ...(system.parameters.topSpace && system.rules.some((rule) => rule.role === "midRail") ? { midRailDownMm: system.parameters.topSpace } : {}),
     postTopMm: topline ? input.heightMm - topline.rail : postTopAbovePitchMm(input, system),
     capTopMm: topline ? input.heightMm : capTopAbovePitchMm(input, system),
     ...(topline ? { mountRailMm: topline.mount } : {}),

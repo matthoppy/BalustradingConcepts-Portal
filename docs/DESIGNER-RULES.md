@@ -15,6 +15,14 @@ These are the business's rules for how the designer measures, sets out, cuts and
 ## Source of truth for parts
 - The Unex fabrication manual pages Matt sends win over V6 quotes. Avon (AS.25.06T): VRL2 lower rail on ANG connectors (2 x FT10-32.T1 each), SBH setting blocks 30 from the rail ends, gasket and wedge by glass thickness from the B12.0 p52 table (6: SRG70+SWE70, 8: SRG70+SWE50, 10: SRG40+SWE55, 11.2: SRG40+SWE50, 12: SRG40+SWE35, 15: SWL15 both sides); Siena post recesses use the same table, PZT + PRR with SRD both sides.
 
+## Windsor heights (Unex VD.05, NZBAL-A12.0, Matt's photos 27 Dec 2026)
+- The typed height is overall, to the top of the rail. Top rail above the post top: VRT 38, ART 26, PRR 24, VRE 26, VRR 30. Post = height less that, less the 12 base plate.
+- 99 clear under the top rail to the mid rail, 87 under the lower rail (post can grow up to 13 for an uneven deck without changing the baluster or passing 100).
+- Baluster = post top less 87, less 99, less 52. At 1000 high: VRT 724, ART and VRE 736, PRR 738, VRR 732.
+- Mid rail is plain (not punched). The DIA slides inside it and takes the baluster tops. The lower rail has no DIA (Unex AS.05).
+- The inner top rail joins over the centre of each post with a 3 gap, and stops 11.5 short of each end of the top rail.
+- The tables are for level runs. Balusters on a slope print HOLD.
+
 ## Top cap
 - The cap always overhangs the end posts by default: 25 mm past the post face. This replaces the V6 rule (20 mm short of the post centre).
 - Free ends are cut square, also on a rake, and take end caps.

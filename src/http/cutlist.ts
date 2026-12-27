@@ -195,7 +195,7 @@ function hatRail(w: number, h: number): Shape {
 }
 
 function shapeFor(code: string, name: string): Shape | null {
-  const key = code.trim().toUpperCase().replace(/\s+(P|PU)$/, "").trim();
+  const key = code.trim().toUpperCase().replace(/\s+(P|PU)$/, "").replace(/^DIAP$/, "DIA").trim();
   const cap = CAP_SIZES[key];
   if (cap?.shape === "round") return { w: cap.widthMm, h: cap.heightMm, d: "", extra: `<circle cx="${cap.widthMm/2}" cy="${cap.heightMm/2}" r="${cap.widthMm/2-1.5}" fill="none" stroke-width="3"/>` };
   if (cap && key !== "ARN") return capShape(cap.widthMm, cap.heightMm, cap.shape !== "rect");
@@ -298,7 +298,7 @@ export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference:
   return groups.map((group,index) => {
     const plan = plans.find(p => p.code === group.code);
     const pieces = group.rows.reduce((sum,row) => sum + row.qty,0);
-    const trim = /\sP(U)?$/.test(group.code) || group.rows.some(r => r.holes.includes("Pre-punched") || r.leftDeg || r.rightDeg);
+    const trim = /\sP(U)?$|^DIAP$/.test(group.code) || group.rows.some(r => r.holes.includes("Pre-punched") || r.leftDeg || r.rightDeg);
     const newBars = plan?.plan.bars.filter(b => b.source === "bar").length ?? 0;
     const offcuts = (plan?.plan.bars.length ?? 0) - newBars;
     const missing = new Set(plan?.plan.unplaced.map(p => p.label));

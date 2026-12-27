@@ -608,6 +608,8 @@
         if (!top && !bareTop) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
         if (model.bottomRail !== false) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
         if (model.midRailDownMm) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next, model.midRailDownMm);
+        if (!model.postless && !raked && sectionIndex === 0 && model.startEnd === "wall") capLayer.push(wallMounts(ctx, x0, y0, 1));
+        if (!model.postless && !raked && sectionIndex === model.sections.length - 1 && model.finishEnd === "wall") capLayer.push(wallMounts(ctx, x1, y1, -1));
         if (section.topRakeOption && !model.bare) {
           const on = !!top;
           const attrs = { "data-edit": "top_rake", "data-section": String(sectionIndex), "data-value": on ? "1" : "0" };
@@ -651,7 +653,7 @@
       const midY = (yHi + yLo) / 2;
       const datumWord = model.glassChannel ? bareGlass(model) ? "glass" : "rail" : model.heightDatum === "cap" ? "cap" : "post";
       const p1 = Math.round(model.heightMm + firstLift - base);
-      const heightLabel = firstLift > 0.5 ? `${p1} at P1 above FFL` : `${Math.round(model.heightMm)} mm to top of ${datumWord}`;
+      const heightLabel = firstLift > 0.5 ? `${p1} at P1 above FFL` : `${Math.round(model.heightMm)} mm to ${noOwnPosts(model) && datumWord === "post" ? "underside of top rail" : `top of ${datumWord}`}`;
       const heightAttrs = firstLift > 0.5 ? { "data-edit": "height_p1", "data-value": String(p1), "data-offset": String(Math.round((firstLift - base) * 10) / 10) } : { "data-edit": "height", "data-value": String(model.heightMm) };
       dims.push(chip(ctx, dimX - font * 0.9, midY, heightLabel, heightAttrs, "middle", -90));
       dims.push(`<text class="datum" x="${n(padLeft - font * 0.4)}" y="${n(yLo + font * (model.glassChannel || base > 0 || firstLift > 0.5 ? 0.35 : 1.15))}" text-anchor="end">${!model.glassChannel && base > 0 && firstLift <= 0.5 ? "Pitch line" : "FFL"}</text>`);
@@ -1112,6 +1114,22 @@
     const riser = steps.reduce((most, step) => Math.max(most, step.riserMm), 0);
     return Math.max(220, base + riser + 40);
   }
+  function wallMounts(ctx, x, rise, dir) {
+    const { model, yOf, capTop, capH, bottomRailH } = ctx;
+    const wide = mountWide(ctx);
+    const plate = (low, high) => `<rect class="run-mount" x="${n(dir > 0 ? x : x - wide)}" y="${n(yOf(rise, high))}" width="${n(wide)}" height="${n(high - low)}" />`;
+    const foot = ctx.base + (model.sections[dir > 0 ? 0 : model.sections.length - 1]?.underspaceMm ?? ctx.underGap);
+    const out = [plate(capTop - capH - 30, capTop)];
+    if (model.bottomRail !== false) out.push(plate(foot - 11, foot + bottomRailH + 11));
+    if (model.midRailDownMm) {
+      const top = ctx.postTop - model.midRailDownMm;
+      out.push(plate(top - bottomRailH - 11, top + 11));
+    }
+    return out.join("");
+  }
+  function mountWide(ctx) {
+    return Math.max(6, ctx.font * 0.18);
+  }
   function wallMark(ctx, x, rise) {
     const { model, yOf, font } = ctx;
     const top = (model.capTopMm ?? model.heightMm) + font;
@@ -1158,7 +1176,7 @@
     const mountTop = railTop + 1;
     const mountLow = railTop - ctx.capH / cosOf(section) - 1;
     const dimX = mid + side * font * 1.35;
-    const mountW = Math.max(6, font * 0.28);
+    const mountW = mountWide(ctx);
     return `<rect class="structure" x="${n(x)}" y="${n(yOf(rise, 0))}" width="${n(Math.abs(deckTo - mid))}" height="${n(ctx.structureDrop * 0.5)}" />
   <rect class="run-end" x="${n(mid - postW / 2)}" y="${n(yOf(rise, run.postTopMm))}" width="${n(postW)}" height="${n(run.postTopMm)}" />
   <rect class="run-end" x="${n(mid - cap.widthMm / 2)}" y="${n(yOf(rise, run.capTopMm))}" width="${n(cap.widthMm)}" height="${n(Math.max(run.capTopMm - run.postTopMm, cap.heightMm))}" />
@@ -1541,6 +1559,9 @@
     }
     return between > 0 ? `Gaps ${Math.round(post)} at posts, ${Math.round(between)} between balusters` : "";
   }
+  function noOwnPosts(model) {
+    return !model.postless && model.startEnd === "wall" && model.finishEnd === "wall" && model.sections.length === 1 && model.sections[0].bays.length === 1;
+  }
   function titleBlock(ctx, y, x, right) {
     const { model, font, underGap, base, coat } = ctx;
     const fixing = model.fixing === "face" ? "Face fix" : model.fixing === "top" ? "Top fix" : "";
@@ -1548,7 +1569,7 @@
     const plate = model.plateCode && model.plateCode !== "NONE" ? `${model.plateCode} plate` : fascia;
     const between = !model.postless && model.startEnd === "wall" && model.finishEnd === "wall";
     const ends2 = between ? "Rails mounted between walls or existing posts" : [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
-    const noPosts = between && model.sections.length === 1 && model.sections[0].bays.length === 1;
+    const noPosts = noOwnPosts(model);
     const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
     const title = [model.systemName, finish].filter(Boolean).join(" \xB7 ");
     const parts = [
@@ -5662,6 +5683,8 @@
         plateStart,
         plateEnd,
         wallPlates: plateStart + plateEnd,
+        // Avon glass drops 7 into the 28 lower rail.
+        ...system.code === "avon" ? { glassUpMm: Number(base.lowerRailHeight) - Number(base.glassBite) } : {},
         ...system.code === "avon" && plateStart + plateEnd > 0 ? { paneInset: halfStart + Number(base.glassSideGap) + Number(base.glassClearance) / 2 } : {},
         wallSides: (plateStart ? 1 : 0) + (plateEnd ? 1 : 0),
         bayIndex: bay.index,
@@ -6933,6 +6956,12 @@
         unit: "each",
         category: "hardware"
       });
+      if (topOnly && castWallPlateCode(input.capProfile)) {
+        lines.push(
+          { group: "hardware", code: "FV8-19", description: "8G x 19 CSK, cast wall plate to the inner top rail", qty: 2, unit: "each", category: "hardware" },
+          { group: "hardware", code: "SCREW-10G-CSK-25", description: "10G x 1in CSK self tapper (Anzor), cast wall plate to the landing post", qty: 2, unit: "each", category: "hardware" }
+        );
+      }
       if (bottom && !topOnly) {
         lines.push({
           group: "hardware",

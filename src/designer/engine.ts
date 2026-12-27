@@ -427,6 +427,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       plateStart,
       plateEnd,
       wallPlates: plateStart + plateEnd,
+      // Avon glass drops 7 into the 28 lower rail.
+      ...(system.code === "avon" ? { glassUpMm: Number(base.lowerRailHeight) - Number(base.glassBite) } : {}),
       ...(system.code === "avon" && plateStart + plateEnd > 0 ? { paneInset: halfStart + Number(base.glassSideGap) + Number(base.glassClearance) / 2 } : {}),
       wallSides: (plateStart ? 1 : 0) + (plateEnd ? 1 : 0),
       bayIndex: bay.index,
@@ -1853,6 +1855,12 @@ function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
       unit: "each",
       category: "hardware",
     });
+    if (topOnly && castWallPlateCode(input.capProfile)) {
+      lines.push(
+        { group: "hardware", code: "FV8-19", description: "8G x 19 CSK, cast wall plate to the inner top rail", qty: 2, unit: "each", category: "hardware" },
+        { group: "hardware", code: "SCREW-10G-CSK-25", description: "10G x 1in CSK self tapper (Anzor), cast wall plate to the landing post", qty: 2, unit: "each", category: "hardware" },
+      );
+    }
     if (bottom && !topOnly) {
       lines.push({
         group: "hardware",

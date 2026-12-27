@@ -272,6 +272,8 @@ export function renderElevation(model: DrawingModel): string {
       if (!top && !bareTop) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
       if (model.bottomRail !== false) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
       if (model.midRailDownMm) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next, model.midRailDownMm);
+      if (!model.postless && !raked && sectionIndex === 0 && model.startEnd === "wall") capLayer.push(wallMounts(ctx, x0, y0, 1));
+      if (!model.postless && !raked && sectionIndex === model.sections.length - 1 && model.finishEnd === "wall") capLayer.push(wallMounts(ctx, x1, y1, -1));
       if (section.topRakeOption && !model.bare) {
         // Tap the top over a landing to switch it between level and following the stair.
         const on = !!top;
@@ -324,7 +326,7 @@ export function renderElevation(model: DrawingModel): string {
     const p1 = Math.round(model.heightMm + firstLift - base);
     const heightLabel = firstLift > 0.5
       ? `${p1} at P1 above FFL`
-      : `${Math.round(model.heightMm)} mm to top of ${datumWord}`;
+      : `${Math.round(model.heightMm)} mm to ${noOwnPosts(model) && datumWord === "post" ? "underside of top rail" : `top of ${datumWord}`}`;
     const heightAttrs: Record<string, string> = firstLift > 0.5
       ? { "data-edit": "height_p1", "data-value": String(p1), "data-offset": String(Math.round((firstLift - base) * 10) / 10) }
       : { "data-edit": "height", "data-value": String(model.heightMm) };
@@ -837,6 +839,28 @@ function stringerDepth(section: SectionDrawing, base: number): number {
   return Math.max(220, base + riser + 40);
 }
 
+/** The wall plates each rail's end screws to, where a level run is mounted on a wall or an existing post. */
+function wallMounts(ctx: Ctx, x: number, rise: number, dir: 1 | -1): string {
+  const { model, yOf, capTop, capH, bottomRailH } = ctx;
+  const wide = mountWide(ctx);
+  const plate = (low: number, high: number) =>
+    `<rect class="run-mount" x="${n(dir > 0 ? x : x - wide)}" y="${n(yOf(rise, high))}" width="${n(wide)}" height="${n(high - low)}" />`;
+  const foot = ctx.base + (model.sections[dir > 0 ? 0 : model.sections.length - 1]?.underspaceMm ?? ctx.underGap);
+  // VRWT hangs down past the rail to its two wall screws. AWL is 50 high on a 28 rail.
+  const out = [plate(capTop - capH - 30, capTop)];
+  if (model.bottomRail !== false) out.push(plate(foot - 11, foot + bottomRailH + 11));
+  if (model.midRailDownMm) {
+    const top = ctx.postTop - model.midRailDownMm;
+    out.push(plate(top - bottomRailH - 11, top + 11));
+  }
+  return out.join("");
+}
+
+/** A wall plate is only 4 to 6 thick, so it is drawn a little wider to show. */
+function mountWide(ctx: Ctx): number {
+  return Math.max(6, ctx.font * 0.18);
+}
+
 function wallMark(ctx: Ctx, x: number, rise: number): string {
   const { model, yOf, font } = ctx;
   const top = (model.capTopMm ?? model.heightMm) + font;
@@ -894,7 +918,7 @@ function landingRun(ctx: Ctx, section: SectionDrawing, mid: number, rise: number
   const mountTop = railTop + 1;
   const mountLow = railTop - ctx.capH / cosOf(section) - 1;
   const dimX = mid + side * font * 1.35;
-  const mountW = Math.max(6, font * 0.28);
+  const mountW = mountWide(ctx);
   return `<rect class="structure" x="${n(x)}" y="${n(yOf(rise, 0))}" width="${n(Math.abs(deckTo - mid))}" height="${n(ctx.structureDrop * 0.5)}" />
   <rect class="run-end" x="${n(mid - postW / 2)}" y="${n(yOf(rise, run.postTopMm))}" width="${n(postW)}" height="${n(run.postTopMm)}" />
   <rect class="run-end" x="${n(mid - cap.widthMm / 2)}" y="${n(yOf(rise, run.capTopMm))}" width="${n(cap.widthMm)}" height="${n(Math.max(run.capTopMm - run.postTopMm, cap.heightMm))}" />
@@ -1369,6 +1393,11 @@ function balusterGaps(model: DrawingModel): string {
   return between > 0 ? `Gaps ${Math.round(post)} at posts, ${Math.round(between)} between balusters` : "";
 }
 
+/** One bay between two walls or existing posts has none of our posts. */
+function noOwnPosts(model: DrawingModel): boolean {
+  return !model.postless && model.startEnd === "wall" && model.finishEnd === "wall" && model.sections.length === 1 && model.sections[0]!.bays.length === 1;
+}
+
 function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const { model, font, underGap, base, coat } = ctx;
   const fixing = model.fixing === "face" ? "Face fix" : model.fixing === "top" ? "Top fix" : "";
@@ -1377,7 +1406,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const between = !model.postless && model.startEnd === "wall" && model.finishEnd === "wall";
   const ends = between ? "Rails mounted between walls or existing posts" : [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
   // One bay between two walls has none of our posts, so no post or post fixing to name.
-  const noPosts = between && model.sections.length === 1 && model.sections[0]!.bays.length === 1;
+  const noPosts = noOwnPosts(model);
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
   const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless && !noPosts ? `${model.postProfile} posts` : "", noPosts ? "" : fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : noPosts ? "" : substrateLabel(model.substrate), noPosts ? "" : plate, ends,

@@ -111,7 +111,7 @@ describe("the little piece to the wall", () => {
     expect(none.lines.some((l) => l.code === "AWL")).toBe(false);
     // 180 post to wall: gap 82, baluster 16, gap 82.
     expect(r.drawing.wallPiece!.finish).toMatchObject({ openingMm: 180, gapMm: 82, centresMm: [90] });
-    expect(["DTS3", "SCREW-6G-CSK", "AWL", "VAL3", "FV8-19", "ANGG", "VPH2"].map((code) => qty(r, code) - qty(none, code))).toEqual([1, 2, 1, 1, 6, 0, 0]);
+    expect(["DTS3", "SCREW-6G-CSK", "AWL", "VAL3", "FV8-19", "SCREW-10G-CSK-25", "ANGG", "VPH2"].map((code) => qty(r, code) - qty(none, code))).toEqual([1, 2, 1, 1, 6, 2, 0, 0]);
     // The bottom rail's own cut hangs off the post, 20 clear of the wall, less the 6 mount and 3 end cap: 6 + 151 + 3 + 20 = 180.
     const piece = r.lines.find((l) => l.code === "VRL3")!;
     expect(piece).toMatchObject({ lengthMm: 151, qty: 1, cutNote: "Baluster centres 84 from the POST end of this rail" });

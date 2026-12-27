@@ -569,6 +569,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       }
     }
     raw.push({ group: "hardware", code: "AWL", description: `Bottom rail wall plate, fixed to the ${end} post for the piece to the wall`, qty: 1, unit: "each", category: "hardware" });
+    // Matt, 28 Dec 2026, on fixing the AWL to the post: "Just the 10x1". It has two 6.5 holes.
+    raw.push({ group: "hardware", code: "SCREW-10G-CSK-25", description: "10G x 1in CSK self tapper (Anzor), AWL to post", qty: 2, unit: "each", category: "hardware" });
     // Matt, 28 Dec 2026, with the Unex A12.0 blanks page: "Val2 I believe". VAL2 is the blank for VRL2; the price list has VAL3 for the VRL3 cut here.
     raw.push({ group: "hardware", code: "VAL3", description: `Bottom rail end cap, at the ${end} wall`, qty: 1, unit: "each", category: "hardware" });
     raw.push({ group: "hardware", code: "FV8-19", description: "8G x 19 CSK, bottom rail to its wall plate (4) and end cap (2)", qty: 6, unit: "each", category: "hardware" });

@@ -971,7 +971,8 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
     if (tag?.bay && rake && tag.rule.draw === "punched" && line.role === "infill" && line.lengthMm) {
       const drawn = bayDraw.get(tag.bay.index);
       const start = offsets.get(tag.bay.index) ?? 0;
-      for (const mark of drawn?.infill ?? []) {
+      const marks = drawn?.infill ?? [];
+      for (const [n, mark] of marks.entries()) {
         const x = start + mark.xMm;
         const d = rake.kinkAtEnd ? rake.horizontal - x : x;
         out.push({
@@ -981,7 +982,7 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
           lengthMm: Math.round(line.lengthMm + (Math.max(0, d) + (mark.widthMm || 0) / 2) * rake.tan),
           endAngleDeg: 0,
           endAngle2Deg: rake.deg,
-          description: `${line.description} (top cut ${rake.deg}°)`,
+          description: `${line.description} (landing, ${n + 1} of ${marks.length} along the run, top cut ${rake.deg}°)`,
         });
       }
       continue;

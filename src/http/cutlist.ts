@@ -54,8 +54,8 @@ function holesText(line: BomLine): string {
   }
   if (line.role === "infill" && line.code === "DTS3") {
     const [a, b] = [line.endAngleDeg ?? 0, line.endAngle2Deg ?? 0];
-    if (a > 0.05 && Math.abs(a - b) < 0.05) parts.push("Measure along one edge, long point to short point. Ends cut parallel");
-    else if (a > 0.05 || b > 0.05) parts.push("Square end to the long point");
+    if (a > 0.05 && Math.abs(a - b) < 0.05) parts.push("Measure along either edge, not tip to tip. Ends cut parallel");
+    else if (a > 0.05 || b > 0.05) parts.push("Square foot to the long point at the top");
   }
   return parts.join(" · ");
 }

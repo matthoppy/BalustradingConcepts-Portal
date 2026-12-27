@@ -6,7 +6,7 @@ import { capFlush, onRun, spanLimitMm, stairHere } from "../designer/ends";
 import { isExtreme } from "../designer/extreme";
 import { FINISHES, postsFor, SUBSTRATES, PANORAMA_SUBSTRATES, styleShape, type StyleShape } from "../designer/form";
 import { capsForSystem } from "../designer/unex";
-import { render3d, renderElevation, renderFinCorners, renderPlan } from "../designer/svg";
+import { render3d, renderElevation, renderFinCorners, renderPlan, renderSwitchedCorner } from "../designer/svg";
 import { colourHex, POWDER_COATS } from "../designer/profiles";
 import { stepsText } from "../designer/stairs";
 import { channelPackingMm, isWetTimber } from "../designer/panorama";
@@ -155,7 +155,7 @@ export function designerView(opts: {
 function livePlan(system: SystemDef, input: DesignInput, result: DesignResult | null): string {
   try {
     const drawing = result?.drawing ?? design(system, input).drawing;
-    return renderPlan(drawing) + renderFinCorners(drawing) + render3d(drawing);
+    return renderSwitchedCorner(drawing) + renderPlan(drawing) + renderFinCorners(drawing) + render3d(drawing);
   } catch {
     return "";
   }

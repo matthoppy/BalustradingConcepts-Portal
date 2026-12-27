@@ -312,9 +312,12 @@
   function numberedPosts(model) {
     const out = [];
     if (model.postless) return out;
-    const add = (before2, after, liftMm = 0) => {
+    const pitch = (section) => section == null ? void 0 : model.sections[section].pitchDeg;
+    const add = (from, to, liftMm = 0) => {
+      const before2 = pitch(from);
+      const after = pitch(to);
       const topCutDeg = Math.max(Math.abs(before2 ?? 0), Math.abs(after ?? 0));
-      out.push({ number: out.length + 1, topCutDeg, oneRake: topCutDeg > 0.05 && (before2 == null || after == null || Math.abs(before2 - after) < 0.05), liftMm });
+      out.push({ number: out.length + 1, topCutDeg, oneRake: topCutDeg > 0.05 && (before2 == null || after == null || Math.abs(before2 - after) < 0.05), before: from, after: to, liftMm });
     };
     let before;
     model.sections.forEach((section, i) => {
@@ -329,18 +332,33 @@
       };
       let along = 0;
       section.bays.forEach((bay, b) => {
-        if (bay.postAtStart && !(model.startOnRun && i === 0 && b === 0)) add(before, section.pitchDeg, lift(along));
-        before = section.pitchDeg;
+        if (bay.postAtStart && !(model.startOnRun && i === 0 && b === 0)) add(before, i, lift(along));
+        before = i;
         along += bay.widthMm;
-        if (bay.postAtEnd && i === model.sections.length - 1 && b === section.bays.length - 1 && !model.finishOnRun) add(section.pitchDeg, void 0, lift(along));
+        if (bay.postAtEnd && i === model.sections.length - 1 && b === section.bays.length - 1 && !model.finishOnRun) add(i, void 0, lift(along));
       });
-      if (section.bays.length === 0 && i === 0 && model.startPost !== false) add(void 0, section.pitchDeg);
+      if (section.bays.length === 0 && i === 0 && model.startPost !== false) add(void 0, i);
     });
     return out;
   }
   function turnedPosts(model, asked) {
     if (model.fixing !== "face" || !asked?.length) return [];
     return numberedPosts(model).map((post) => post.number).filter((number) => asked.includes(number));
+  }
+  function switchedFixing(model, post) {
+    const { before, after } = post;
+    if (before == null || after == null) return { section: before ?? after ?? 0, dir: before == null ? -1 : 1, corner: false };
+    if (before === after || !model.sections[before].cornerAfter) return { section: before, dir: 0, corner: false };
+    const long = (i) => model.sections[i].lengthMm;
+    return long(before) >= long(after) ? { section: before, dir: 1, corner: true } : { section: after, dir: -1, corner: true };
+  }
+  function switchedNote(model, post, posts) {
+    const fixing = switchedFixing(model, post);
+    if (!fixing.corner) return "drill the face-fix holes side to side, in line with the rail, not front to back";
+    const other = posts.find((p) => p.number === post.number - fixing.dir);
+    const joined = other && (fixing.dir > 0 ? other.after : other.before) === fixing.section;
+    const rail = joined ? `the P${Math.min(post.number, other.number)} to P${Math.max(post.number, other.number)} rail` : `the rail ${fixing.dir > 0 ? "before" : "after"} P${post.number}`;
+    return `drill the face-fix holes in line with ${rail}, not square to it`;
   }
 
   // src/designer/profiles.ts
@@ -662,7 +680,7 @@
           const highAtStart = !top || top.lift(x0) >= top.lift(x1);
           const postX = highAtStart ? x0 : x1;
           const chipY = yOf((highAtStart ? y0 : y1) + (top ? top.lift(postX) : 0), capTop) - font * 1.5;
-          topChips.push(on ? chip(ctx, postX + (highAtStart ? font * 1.1 : -font * 1.1), chipY, "Top follows stair", attrs, highAtStart ? "start" : "end", 0, true) : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.75, "Level top", attrs, "middle", 0, true));
+          topChips.push(on ? chip(ctx, postX + (highAtStart ? font * 1.1 : -font * 1.1), chipY, "Top follows stair", attrs, highAtStart ? "start" : "end", 0, true) : chip(ctx, mid, yOf(riseMid, capTop) + (levelRows % 2 === 0 ? -font * 2.75 : font * 2.4), "Level top", attrs, "middle", 0, true));
         }
         if (sectionIndex === 0) wallPiece(ctx, metal, dims, "start", x0, y0);
         if (sectionIndex === model.sections.length - 1) wallPiece(ctx, metal, dims, "finish", x1, y1);
@@ -843,6 +861,107 @@
   <rect width="100%" height="100%" fill="#fbfaf7" />
   <text class="label" x="${n(font * 0.6)}" y="${n(font * 1.2)}">Plan</text>
   ${out.join("\n  ")}
+</svg>`;
+  }
+  function renderSwitchedCorner(model) {
+    const posts = numberedPosts(model);
+    const switched = posts.filter((post) => model.turnedPosts?.includes(post.number));
+    if (!switched.some((post) => switchedFixing(model, post).corner)) return "";
+    const BAY = 170;
+    const half = 23;
+    const edges = [];
+    const rails = [];
+    const marks = [];
+    const pts = [];
+    const placed = /* @__PURE__ */ new Set();
+    let heading = 0;
+    let at = { x: 0, y: 0 };
+    model.sections.forEach((section, i) => {
+      const u = { x: Math.cos(heading), y: Math.sin(heading) };
+      const go = (d2) => ({ x: at.x + u.x * d2, y: at.y + u.y * d2 });
+      const start = posts.find((p) => p.after === i && p.before !== i);
+      const end = posts.find((p) => p.before === i && p.after !== i);
+      const mids = posts.filter((p) => p.before === i && p.after === i);
+      const shown = mids.length > 2 ? [mids[0], void 0, mids[mids.length - 1]] : mids;
+      const line2 = (a, b, dashed) => {
+        const p = go(a);
+        const q = go(b);
+        rails.push(`<line class="rail" x1="${n(p.x)}" y1="${n(p.y)}" x2="${n(q.x)}" y2="${n(q.y)}"${dashed ? ' stroke-dasharray="10 12"' : ""} />`);
+      };
+      const put = (post, d2) => {
+        const c = go(d2);
+        pts.push(c);
+        if (!post || placed.has(post.number)) return;
+        placed.add(post.number);
+        const on = switched.includes(post);
+        marks.push(`<rect class="post${on ? " on" : ""}" x="${-half}" y="${-half}" width="${half * 2}" height="${half * 2}" transform="translate(${n(c.x)} ${n(c.y)}) rotate(${n(heading * 180 / Math.PI)})" />`);
+        if (on) {
+          const fixing = switchedFixing(model, post);
+          const turn = fixing.section === i ? 0 : (section.cornerDeg ?? 90) * Math.PI / 180;
+          const a = heading + turn + (fixing.dir < 0 ? Math.PI : 0);
+          const v = { x: Math.cos(a), y: Math.sin(a) };
+          const tail = { x: c.x - v.x * 74, y: c.y - v.y * 74 };
+          const tip = { x: c.x + v.x * 76, y: c.y + v.y * 76 };
+          const deg = n(a * 180 / Math.PI);
+          const head = (p, flip) => `<path class="head" d="M0 0L-22 -13V13Z" transform="translate(${n(p.x)} ${n(p.y)}) rotate(${deg})${flip ? " rotate(180)" : ""}" />`;
+          if (fixing.corner) {
+            const near = { x: c.x + v.x * (half + 31), y: c.y + v.y * (half + 31) };
+            edges.push(`<rect class="edge" x="-31" y="${-BAY / 2}" width="62" height="${BAY}" transform="translate(${n(near.x)} ${n(near.y)}) rotate(${deg})" />`);
+            for (const side of [-1, 1]) pts.push({ x: near.x + v.x * 31 - side * v.y * (BAY / 2), y: near.y + v.y * 31 + side * v.x * (BAY / 2) });
+          }
+          marks.push(`<line class="screw" x1="${n(tail.x)}" y1="${n(tail.y)}" x2="${n(tip.x - v.x * 18)}" y2="${n(tip.y - v.y * 18)}" />${head(tip, false)}${fixing.dir === 0 ? head(tail, true) : ""}`);
+          pts.push(tip, tail);
+        }
+        const corner = post.before != null && post.after != null && post.before !== post.after;
+        const inside = { x: -u.y, y: u.x };
+        const tag = corner ? { x: c.x + (inside.x - u.x) * 44, y: c.y + (inside.y - u.y) * 44 } : { x: c.x + inside.x * 50, y: c.y + inside.y * 50 };
+        marks.push(`<text class="num" x="${n(tag.x)}" y="${n(tag.y + 8)}" text-anchor="middle">P${post.number}</text>`);
+        pts.push(tag);
+      };
+      const split = cornerGap(model, i) > 0 ? 45 : 0;
+      const splitNext = i + 1 < model.sections.length && cornerGap(model, i + 1) > 0 ? 45 : 0;
+      let d = split;
+      put(start, d);
+      for (const [k, post] of [...shown, end].entries()) {
+        const last = k === shown.length;
+        line2(d, d + BAY, !post && !last);
+        d += BAY;
+        if (post || last) put(post, d);
+      }
+      const middle = go((split + d) / 2);
+      const name = Math.abs(section.pitchDeg) > 0.5 ? section.pitchDeg < 0 ? "stair, going down" : "stair, going up" : "";
+      if (name) {
+        marks.push(`<text class="name" transform="translate(${n(middle.x + u.y * 38)} ${n(middle.y - u.x * 38)}) rotate(${n((heading * 180 / Math.PI + 90) % 180 - 90)})" text-anchor="middle" dy="8">${name}</text>`);
+        pts.push({ x: middle.x + u.y * 50, y: middle.y - u.x * 50 });
+      }
+      at = go(d + splitNext);
+      if (section.cornerAfter) heading += (section.cornerDeg ?? 90) * Math.PI / 180;
+    });
+    const x0 = Math.min(...pts.map((p) => p.x)) - 40;
+    const y0 = Math.min(...pts.map((p) => p.y)) - 90;
+    const w = Math.max(500, Math.max(...pts.map((p) => p.x)) + 40 - x0);
+    const h = Math.max(...pts.map((p) => p.y)) + 92 - y0;
+    drawingCount += 1;
+    const id = `switched${drawingCount}`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan switched" viewBox="${n(x0)} ${n(y0)} ${n(w)} ${n(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Switched posts from above">
+  <style>${scoped(id, `
+    .edge { fill: #e3caa3; stroke: #e3caa3; }
+    .rail { stroke: #b4bac0; stroke-width: 14; }
+    .post { fill: #33363b; }
+    .post.on { fill: #d08a2e; stroke: #7a4b0d; stroke-width: 2; }
+    .screw { stroke: #7a3f00; stroke-width: 7; }
+    .head { fill: #7a3f00; }
+    .num { fill: #1f2933; font: 700 24px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .name, .foot { fill: #5c6670; font: 20px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .head-text { fill: #1f2933; font: 700 24px system-ui, -apple-system, "Segoe UI", sans-serif; }`)}
+  </style>
+  <rect x="${n(x0)}" y="${n(y0)}" width="100%" height="100%" fill="#fbfaf7" />
+  <text class="head-text" x="${n(x0 + 20)}" y="${n(y0 + 36)}">Switched posts, from above</text>
+  ${edges.join("\n  ")}
+  ${rails.join("\n  ")}
+  ${marks.join("\n  ")}
+  <text class="foot" x="${n(x0 + 20)}" y="${n(y0 + h - 44)}">Arrow = way the screws go, into the timber edge.</text>
+  <text class="foot" x="${n(x0 + 20)}" y="${n(y0 + h - 18)}">Not to scale. Always drawn turning right.</text>
 </svg>`;
   }
   function planChip(font, x, y, text, attrs) {
@@ -1340,7 +1459,7 @@
     const tagY = Math.min(top, yOf(rise + lift, ctx.capTop + climb + (topLine ? Math.abs(topLine.k) * (postW / 2 + font * 0.62) : 0))) - font * 1.15;
     const r2 = font * 0.62;
     const tap = model.fixing === "face" ? `<circle class="tag-tap" cx="${n(x)}" cy="${n(tagY)}" r="${n(font * 1.8)}" />` : "";
-    const mark = turned ? turnedMark(x, yOf(rise, -faceDown), postW, font) : "";
+    const mark = turned ? switchedMark(model, index, x, yOf(rise, -faceDown), postW, font) : "";
     const tag = `${mark}<g class="post-tag${turned ? " turned" : ""}${tap ? " edit" : ""}"${tap ? ` data-edit="turn_post" data-value="${index}"` : ""}>${tap}<circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r2)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
     if (plated && Math.abs(pitch) > 0.5) {
       const rad = pitch * Math.PI / 180;
@@ -1386,12 +1505,17 @@
     const screws = plate.holesDownMm.flatMap((down) => [-1, 1].map((side) => `<circle class="plate-screw" cx="${n(x + side * plate.holeWideMm / 2)}" cy="${n(top + down)}" r="6.5" />`)).join("");
     return `<rect class="plate fascia-plate" x="${n(x - plate.wideMm / 2)}" y="${n(top)}" width="${plate.wideMm}" height="${plate.deepMm}" rx="4" />${screws}`;
   }
-  function turnedMark(x, foot, postW, font) {
+  function switchedMark(model, number, x, foot, postW, font) {
+    const post = numberedPosts(model).find((p) => p.number === number);
+    const fixing = post && switchedFixing(model, post);
+    return !fixing || fixing.corner ? "" : turnedMark(x, foot, postW, font, fixing.dir);
+  }
+  function turnedMark(x, foot, postW, font, dir) {
     const y = foot + font * 0.75;
     const reach = postW / 2 + font * 0.7;
     const head = font * 0.28;
     const arrow = (side) => `<path d="M${n(x + side * (reach - head))} ${n(y - head)}L${n(x + side * reach)} ${n(y)}L${n(x + side * (reach - head))} ${n(y + head)}" />`;
-    return `<g class="turned-mark"><path d="M${n(x - reach)} ${n(y)}L${n(x + reach)} ${n(y)}" />${arrow(-1)}${arrow(1)}</g>`;
+    return `<g class="turned-mark"><path d="M${n(x - reach)} ${n(y)}L${n(x + reach)} ${n(y)}" />${dir > 0 ? "" : arrow(-1)}${dir < 0 ? "" : arrow(1)}</g>`;
   }
   var STAIR_PLATE_ALONG_MM = 115;
   function plateShape(ctx, x, rise, pitch) {
@@ -1648,7 +1772,7 @@
       noPosts ? "" : fixing,
       model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : noPosts ? "" : substrateLabel(model.substrate),
       noPosts ? "" : plate,
-      model.turnedPosts?.length ? `${model.turnedPosts.map((p) => `P${p}`).join(", ")} drilled side to side (orange arrows)` : "",
+      model.turnedPosts?.length ? `${model.turnedPosts.map((p) => `P${p}`).join(", ")} fixing switched (orange)` : "",
       ends2
     ].filter(Boolean).join(" \xB7 ");
     const sw = font * 1.9;
@@ -1685,7 +1809,17 @@
   <text class="title" x="${n(x + sw + font * 0.6)}" y="${n(y)}">${xml(title || "Balustrade")}</text>
   <text class="note" x="${n(x + sw + font * 0.6)}" y="${n(y + font * 0.95)}">${xml(parts)}</text>
   ${chips.join("\n  ")}
-  <text class="note" x="${n(x)}" y="${n(y + font * 4.6)}">${xml(model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5) ? "The rake is one straight line, first nosing to last. " : model.glassChannel?.corners?.some(Boolean) ? "Corner opened out flat, see the close-up. " : "")}Blue figures change the run. Colour on screen is a guide only.</text>`;
+  <text class="note" x="${n(x)}" y="${n(y + font * 4.6)}">${flatNote(model)}${xml(flatNote(model) ? "" : model.sections.some((section) => Math.abs(section.pitchDeg) > 0.5) ? "The rake is one straight line, first nosing to last. " : model.glassChannel?.corners?.some(Boolean) ? "Corner opened out flat, see the close-up. " : "")}Blue figures change the run. Colour on screen is a guide only.</text>`;
+  }
+  function flatNote(model) {
+    const posts = numberedPosts(model);
+    const turns = model.sections.flatMap((section, i) => {
+      if (!section.cornerAfter || i === model.sections.length - 1) return [];
+      const last = posts.find((p) => p.before === i && p.after !== i);
+      if (!last) return [];
+      return [last.after === i + 1 ? `P${last.number}` : `P${last.number}/P${last.number + 1}`];
+    });
+    return turns.length ? `<tspan font-weight="700">Drawn flat: it turns a corner at ${turns.join(" and ")}.</tspan> ` : "";
   }
   function finishLabel(group) {
     if (!group) return "";
@@ -2217,7 +2351,7 @@
     <b>${checks.length || angled || ref.includes("DRAFT") ? "REVIEW ONLY \xB7 DO NOT CUT" : "Workshop review"}<br>${sides === 2 ? "Both sides \xB7 totals shown" : "All lengths in mm"}</b></header>
     <div class="ws-columns"><div><h3>Elevation</h3><div class="ws-elev">${svg}</div>
       ${detail}
-      <p>${d.freeRailOverhangMm != null ? `VRE + DRI2 \xB7 ${d.freeRailOverhangMm} mm past free post faces along rail. ` : ""}${angled ? "Verify treads and plate footprints." : ""}</p>
+      <p>${d.freeRailOverhangMm != null ? `VRE + DRI2 \xB7 ${d.freeRailOverhangMm} mm past free post faces along rail. ` : ""}${angled ? "Verify treads and plate footprints." : ""}</p>${renderSwitchedCorner(d).replace("<svg ", '<svg class="ws-switched" ').replace('class="plan switched" ', "")}
     </div><div><h3>Cut list</h3>
       <table><thead><tr><th>Section</th><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Right</th><th>L \xB0</th><th>R \xB0</th></tr></thead><tbody>${table}</tbody></table>
       <p>VRL3 + AIR \xB7 Cut together per pair. First cut to hole centre from the top long point on VRL3 and ${plumbTop ? "the end shown on DRI2, long point where it is cut plumb" : "square end on DRI2"}. Right offset from opposite end. ${pitch ? "* Continuous punching assumed at " + pitch + " mm centres. A * hole is the first one punched from that end and can sit empty over or past a post." : ""}</p>
@@ -6319,6 +6453,16 @@
   }
   function applyDeckCorners(lines, tags, sections, input, system) {
     const corner = (i) => sections[i]?.source.measure === "deck_edge" && !!sections[i]?.cornerAfter && !!sections[i + 1];
+    const loose = (i) => !corner(i) && !!sections[i]?.cornerAfter && !!sections[i + 1];
+    if (!system.postless && sections.some((_, i) => loose(i))) {
+      lines = lines.map((line2) => {
+        const i = tags.get(line2)?.section;
+        if (i == null || line2.role !== "cap" || !line2.lengthMm || !(loose(i) || loose(i - 1))) return line2;
+        const held = { ...line2, description: withNote(line2.description, "HOLD, DON'T CUT: listed square to the corner post's centre, the mitre is not worked out") };
+        tags.set(held, tags.get(line2));
+        return held;
+      });
+    }
     if (!sections.some((_, i) => corner(i))) return lines;
     const cap = capSize(input.capProfile);
     const offset = input.fixing === "face" ? postAcrossMm(input.postProfile) / 2 : 0;
@@ -6571,16 +6715,21 @@
     const plain = out.filter((line2) => line2.role === "post");
     const shortest = Math.min(...plain.map((line2) => line2.lengthMm ?? 0));
     const turned = /* @__PURE__ */ new Map();
-    for (const post of numberedPosts(drawing).filter((p) => asked.includes(p.number))) {
+    const posts = numberedPosts(drawing);
+    for (const post of posts.filter((p) => asked.includes(p.number))) {
       const off = (line2) => (post.liftMm > 0.5 ? 0 : Math.abs(Number(line2.endAngle2Deg ?? 0) - post.topCutDeg) * 1e3) + (post.liftMm > 0.5 ? Math.abs((line2.lengthMm ?? 0) - shortest - post.liftMm) : /to the long point/.test(line2.description) === post.oneRake ? 0 : 10);
       const from = plain.filter((line2) => line2.qty >= 1).sort((a, b) => off(a) - off(b))[0];
       if (!from) continue;
       from.qty -= 1;
-      turned.set(from, [...turned.get(from) ?? [], post.number]);
+      const note = switchedNote(drawing, post, posts);
+      const key = `${plain.indexOf(from)} ${note}`;
+      const group = turned.get(key) ?? { from, note, numbers: [] };
+      group.numbers.push(post.number);
+      turned.set(key, group);
     }
-    for (const [from, numbers] of turned) {
+    for (const { from, note, numbers } of [...turned.values()].reverse()) {
       const names = numbers.map((p) => `P${p}`).join(" and ");
-      out.splice(out.indexOf(from) + 1, 0, { ...from, qty: numbers.length, cutNote: `${names}: switch the fixing direction, drill the face-fix holes side to side, in line with the rail, not front to back` });
+      out.splice(out.indexOf(from) + 1, 0, { ...from, qty: numbers.length, cutNote: `${names}: switch the fixing direction, ${note}` });
     }
     return out.filter((line2) => !(line2.role === "post" && line2.qty <= 0));
   }

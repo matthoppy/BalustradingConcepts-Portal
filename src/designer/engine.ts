@@ -3,7 +3,7 @@ import { complianceWarnings } from "./checks";
 import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
 import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
-import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCentres, finCornerAt, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
+import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finLegEnd, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
 import { capSize, colourHex, infillWidthMm } from "./profiles";
 import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
@@ -208,6 +208,21 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     return finCornerAt(system, input, section.source);
   });
   const finMarks = new Map<number, number[]>();
+  const finBays = bays.flatMap((bay) => {
+    const start = bay.isFirstInSection ? finCorners[bay.sectionIndex - 1]?.after : undefined;
+    const end = bay.isLastInSection ? finCorners[bay.sectionIndex]?.before : undefined;
+    return start || end ? [{ bay, start, end }] : [];
+  });
+  if (finBays.length > 0) {
+    const most = Math.min(input.gapMm, finCentresLimit(system, input.heightMm));
+    const centres = finRunCentres(finBays.map(({ bay, start, end }) => ({ legMm: bay.widthMm, start: finLegEnd(start), end: finLegEnd(end) })), most);
+    finBays.forEach(({ bay, start, end }, i) => {
+      const marks = centres[i]!;
+      finMarks.set(bay.index, marks);
+      if (start && marks.length > 0) start.finMm = marks[0]!;
+      if (end && marks.length > 0) end.finMm = bay.widthMm - marks[marks.length - 1]!;
+    });
+  }
   const extrusionPosts = system.postless ? Math.max(0, input.posts - (input.wallEnds || 0)) : input.posts;
   const lengthMm = sections.reduce((s, section) => s + section.slopeMm, 0);
 
@@ -307,12 +322,6 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const rakeCos = Math.cos((bay.pitchDeg * Math.PI) / 180);
     // A landing whose top follows the stair: its bottom rail is unpunched and drilled at the stair's level spacing.
     const matchRake = topRakeOf(sections, bay.sectionIndex);
-    const cornerStart = bay.isFirstInSection ? finCorners[bay.sectionIndex - 1]?.after : undefined;
-    const cornerEnd = bay.isLastInSection ? finCorners[bay.sectionIndex]?.before : undefined;
-    if (cornerStart || cornerEnd) {
-      const most = Math.min(input.gapMm, finCentresLimit(system, input.heightMm));
-      finMarks.set(bay.index, finCentres(bay.widthMm, cornerStart?.finMm, cornerEnd?.finMm, most));
-    }
     const finCount = finMarks.get(bay.index)?.length
       ?? balusterCount(bay.widthMm, system.parameters.postWidthForCount ?? 0, input.gapMm, system.parameters.endGapMin ?? 0, system.parameters.endGapMax ?? 0);
     const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
@@ -785,7 +794,8 @@ function finCentresLimit(system: SystemDef, heightMm: number): number {
 
 function finCornerWarning(corner: FinCorner, index: number, system: SystemDef, input: DesignInput): DesignResult["warnings"][number] {
   const at = `Corner between sections ${index + 1} and ${index + 2}`;
-  const fins = `The corner fins are as close as they go: ${Math.round(corner.before.finMm)} mm on section ${index + 1} and ${Math.round(corner.after.finMm)} mm on section ${index + 2}, from the rail corner to the centre of the fin.`;
+  const [has, next] = corner.before.shareMm == null ? [index + 1, index + 2] : [index + 2, index + 1];
+  const fins = `One corner fin does both sections: it is on section ${has}, and section ${next} starts one even gap from it.`;
   if (corner.kind === "topline") return { severity: "info", code: "fin-corner", message: `${at}: rails mitred. ${fins}` };
   if (!corner.settled) {
     return { severity: "warning", code: "fin-corner", message: `${at} turns ${corner.deg}°. Only a square Finline corner is worked out, so hold both channels there and cut them on site.` };
@@ -850,7 +860,11 @@ function applyFinCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, sections
       next.firstCutEndMm = Math.round(legMm - fins[fins.length - 1]! + p1);
       if (fins.length > 1) next.holeSpacingMm = Math.round((fins[1]! - fins[0]!) * 10) / 10;
       next.balusterQty = fins.length;
-      words.push(channel ? "fin centres put the corner fin flush with the end of the channel" : "at the mitred end the fin centre is from the long point");
+      words.push(channel ? "fin centres" : "at the mitred end the fin centre is from the long point");
+      const holds = [start?.after, end?.before].some((side) => side && side.shareMm == null);
+      if (holds) words.push(channel ? "corner fin sits flush with the end of the channel" : "corner fin is on this one");
+      if (start?.after.shareMm != null) words.push(`corner fin is on section ${i}`);
+      if (end?.before.shareMm != null) words.push(`corner fin is on section ${i + 2}`);
       if (system.code === "topline") words.unshift("HOLD, check these fin centres against the holes in the bar");
     }
     next.description = withNote(line.description, words.join(", "));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getSystem } from "../src/designer/catalogue";
 import { design } from "../src/designer/engine";
-import { finCentres } from "../src/designer/finCorners";
+import { finRunCentres } from "../src/designer/finCorners";
 import { parseDesignForm } from "../src/http/calc";
 import { cutGroups } from "../src/http/cutlist";
 import type { DesignInput, SectionInput } from "../src/designer/types";
@@ -25,19 +25,20 @@ function clearAcross(d1: number, d2: number) {
 }
 
 describe("corners on Topline and Finline (Matt, 27 Dec 2026)", () => {
-  it("puts the Topline corner fins as close as they go and mitres every rail", () => {
+  it("shares one Topline corner fin, keeps every gap even and mitres every rail", () => {
     const r = run("topline", [leg(3000, { cornerAfter: true }), leg(2000)]);
     const a = marks(r, 0);
     const b = marks(r, 1);
     expect(3000 - a[a.length - 1]!).toBeCloseTo(28);
-    expect(b[0]).toBeCloseTo(28);
-    // They clear each other, and 2 mm closer they would touch.
-    expect(clearAcross(28, 28)).toBeGreaterThan(2);
-    expect(clearAcross(26, 26)).toBe(0);
-    // Second way: the spaces and the corner distance add up to the leg.
     const step = a[1]! - a[0]!;
-    expect(step * a.length + 28).toBeCloseTo(3000);
     expect(step).toBeLessThanOrEqual(100);
+    expect(b[1]! - b[0]!).toBeCloseTo(step);
+    // Round the corner the clear gap is the same as everywhere else.
+    expect(Math.abs(clearAcross(28, b[0]!) - (step - 12))).toBeLessThan(0.5);
+    // Second way: far end, spaces and corner add up to each leg.
+    expect(a[0]! + step * (a.length - 1) + 28).toBeCloseTo(3000);
+    expect(a[0]).toBeGreaterThanOrEqual(55);
+    expect(2000 - b[b.length - 1]!).toBeGreaterThanOrEqual(55);
     expect(qty(r, "CTL")).toBe(a.length + b.length);
     const ends = r.lines.find((l) => l.code === "CRT")!;
     expect(ends.endAngle2Deg).toBe(45);
@@ -66,11 +67,16 @@ describe("corners on Topline and Finline (Matt, 27 Dec 2026)", () => {
     expect(qty(one, "CCC")).toBe(1);
     expect(qty(one, "FV8-19")).toBe(2);
     expect(cuts(one, "CRT").map((c) => [c[1], c[2]])).toEqual([[0, 45], [45, 0]]);
-    for (const [r, d1, d2] of [[one, 32, 65], [two, 65, 32]] as const) {
+    for (const [r, through] of [[one, 0], [two, 1]] as const) {
       const a = marks(r, 0);
-      expect(3000 - a[a.length - 1]!).toBeCloseTo(d1);
-      expect(marks(r, 1)[0]).toBeCloseTo(d2);
-      expect(clearAcross(d1, d2)).toBeLessThan(100);
+      const b = marks(r, 1);
+      const near = [3000 - a[a.length - 1]!, b[0]!];
+      const gap = a[1]! - a[0]! - 12;
+      // The one corner fin is at the end of the through channel, and the gap round the corner matches both legs.
+      expect(near[through]).toBeCloseTo(32);
+      expect(b[1]! - b[0]! - 12).toBeCloseTo(gap);
+      expect(Math.abs(clearAcross(near[0]!, near[1]!) - gap)).toBeLessThan(0.5);
+      expect(gap).toBeLessThan(100);
       expect(qty(r, "CTL")).toBe(a.length + marks(r, 1).length);
     }
     expect(qty(one, "DNP90")).toBe(1);
@@ -81,7 +87,8 @@ describe("corners on Topline and Finline (Matt, 27 Dec 2026)", () => {
     const r = run("finline", [leg(3000, { cornerAfter: true }), leg(2000)]);
     const cfc = r.lines.filter((l) => l.code === "CFC");
     expect(cfc[0]!.firstCutEndMm).toBe(6);
-    expect(cfc[1]!.firstCutMm).toBe(6);
+    // No fin at the butting end: 32 + 99.8 spacing puts it well up the channel.
+    expect(cfc[1]!.firstCutMm).toBeGreaterThan(40);
     for (const line of cfc) {
       const sum = line.firstCutMm! + (line.balusterQty! - 1) * line.holeSpacingMm! + line.firstCutEndMm!;
       expect(Math.abs(sum - line.lengthMm!)).toBeLessThan(3);
@@ -116,9 +123,16 @@ describe("corners on Topline and Finline (Matt, 27 Dec 2026)", () => {
   });
 
   it("spaces a leg with a corner at both ends", () => {
-    expect(finCentres(500, 28, 28, 100)).toHaveLength(6);
-    expect(finCentres(500, 28, 28, 100)[5]).toBeCloseTo(472);
-    expect(finCentres(60, 28, 28, 100)).toEqual([30]);
+    const own = { atMm: 28, shared: false };
+    const other = { atMm: 14, shared: true };
+    const mid = finRunCentres([{ legMm: 500, start: own, end: own }], 100)[0]!;
+    expect(mid).toHaveLength(6);
+    expect(mid[5]).toBeCloseTo(472);
+    // Shared at one end: same spaces, one fin fewer.
+    const shared = finRunCentres([{ legMm: 486, start: other, end: own }], 100)[0]!;
+    expect(shared).toHaveLength(5);
+    expect(shared[0]).toBeCloseTo(14 + 444 / 5);
+    expect(finRunCentres([{ legMm: 60, start: own, end: own }], 100)[0]).toEqual([30]);
   });
 
   it("takes the choice from the form", () => {

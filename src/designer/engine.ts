@@ -653,7 +653,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const raked = isFinStyle(system)
     ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system)
     : applyDeckCorners(topped, tags, sections, input, system);
-  const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
+  const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system, input), sections, bays, rakes), ...endFittings(input, system)];
   const drawing = toDrawing(input, sections, bayDraw, system);
   if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
   finCorners.forEach((corner, i) => {
@@ -1254,15 +1254,28 @@ function pitchText(deg: number): string {
   return deg < -0.05 ? `${abs}° down` : `${abs}°`;
 }
 
-function splitPostTops(lines: BomLine[], bays: BuiltBay[], system: SystemDef): BomLine[] {
+function splitPostTops(lines: BomLine[], bays: BuiltBay[], system: SystemDef, input: DesignInput): BomLine[] {
   const follow = (system.parameters.stairPostTopFollowsPitch ?? 1) !== 0;
   const hasPost = bays.length ? [bays[0]!.postAtStart, ...bays.map((bay) => bay.postAtEnd)] : [];
   const schedule = postTopSchedule(
     bays.map((bay) => bay.pitchDeg),
     follow,
     hasPost,
+    input.fixing === "face",
   );
   const geometric = schedule.reduce((sum, group) => sum + group.count, 0);
+  // A face fixed post has a square foot, so its length to the long point is half its width up the slope past the centre.
+  // On a stringer top fix the foot is cut to the pitch too, so either edge is the same length.
+  const half = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2;
+  const cut = (line: BomLine, group: { topCutDeg: number; oneRake?: boolean }, plain: string) => {
+    const long = !!group.oneRake && line.lengthMm != null;
+    return {
+      ...(long ? { lengthMm: Math.round(line.lengthMm! + half * Math.tan((group.topCutDeg * Math.PI) / 180)) } : {}),
+      endAngleDeg: 0,
+      endAngle2Deg: group.topCutDeg,
+      description: group.topCutDeg > 0.05 ? `${line.description} (top cut ${group.topCutDeg}°${long ? ", to the long point" : ""})` : plain,
+    };
+  };
   const out: BomLine[] = [];
   for (const line of lines) {
     if (line.role !== "post") {
@@ -1270,13 +1283,7 @@ function splitPostTops(lines: BomLine[], bays: BuiltBay[], system: SystemDef): B
       continue;
     }
     if (schedule.length <= 1) {
-      const top = schedule[0]?.topCutDeg ?? 0;
-      out.push({
-        ...line,
-        endAngleDeg: 0,
-        endAngle2Deg: top,
-        description: top > 0.05 ? `${line.description} (top cut ${top}°)` : line.description,
-      });
+      out.push({ ...line, ...cut(line, schedule[0] ?? { topCutDeg: 0 }, line.description) });
       continue;
     }
     if (Math.round(line.qty) !== geometric) {
@@ -1294,12 +1301,7 @@ function splitPostTops(lines: BomLine[], bays: BuiltBay[], system: SystemDef): B
       out.push({
         ...line,
         qty: group.count,
-        endAngleDeg: 0,
-        endAngle2Deg: group.topCutDeg,
-        description:
-          group.topCutDeg > 0.05
-            ? `${line.description} (top cut ${group.topCutDeg}°)`
-            : `${line.description} (square top)`,
+        ...cut(line, group, `${line.description} (square top)`),
       });
     }
   }

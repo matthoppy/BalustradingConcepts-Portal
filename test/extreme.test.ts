@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getSystem } from "../src/designer/catalogue";
 import { design } from "../src/designer/engine";
+import { renderElevation } from "../src/designer/svg";
 import { extremeSpan } from "../src/designer/extreme";
 import { applyStyleDefaults, postsFor, styleShape } from "../src/designer/form";
 import type { DesignInput, DesignResult } from "../src/designer/types";
@@ -123,6 +124,58 @@ describe("Extreme (Unex EX-BA.01)", () => {
     expect(auto.warnings.filter((w) => w.code === "post-centres").map((w) => w.severity)).toEqual(["info"]);
     expect(run("extreme").warnings.find((w) => w.code === "post-centres")!.severity).toBe("warning"); // 1200 typed
     expect(run("extreme", { substrate: "timber" }).warnings.find((w) => w.code === "extreme-fixing")!.severity).toBe("warning");
+  });
+
+  it("on a slope, cuts the lower rail to fit between the plumb posts and holds what stands between the rails", () => {
+    const sections = [{ lengthMm: 2400, bays: 3, pitchDeg: 30 }];
+    const cos = Math.cos(Math.PI / 6);
+    const glass = run("extreme-glass", { sections });
+    // 800 along the slope is 692.8 level, less a 60 post is 632.8 level: 730.7 back along the slope.
+    expect(len(glass, "exg-arn")).toBe(Math.round((800 * cos - 60) / cos));
+    // Level, the pane goes 20 into each post.
+    expect(Math.abs(line(glass, "exg-glass")[0]!.widthMm! * cos - (800 * cos - 60 + 40))).toBeLessThan(1);
+    const held = (r: DesignResult) => [...new Set(r.lines.filter((l) => /HOLD, DON'T CUT/.test(l.description)).map((l) => l.ruleId))].sort();
+    expect(held(glass)).toEqual(["exg-aia", "exg-glass"]);
+    expect(held(run("extreme", { sections }))).toEqual(["ext-dth"]);
+    expect(glass.warnings.map((w) => w.code)).toContain("extreme-slope");
+    expect(held(run("extreme-glass"))).toEqual([]);
+    expect(len(run("extreme-glass", { sections: [{ lengthMm: 2400, bays: 3 }] }), "exg-arn")).toBe(740);
+  });
+
+  it("on a slope, counts and spaces the balusters by the level gap", () => {
+    const r = run("extreme", { sections: [{ lengthMm: 0, pitchEntry: "steps", stepCount: 9, riserMm: 175, treadMm: 280 }] });
+    // 2520 going in 4 bays is 630 level, less a 50 post is 580: 5 balusters leave 6 gaps of 80.8.
+    const level = (580 - 5 * 19) / 6;
+    const cos = 280 / Math.hypot(280, 175);
+    const bays = r.drawing.sections[0]!.bays;
+    expect(bays.map((b) => b.infill.length)).toEqual([5, 5, 5, 5]);
+    expect(line(r, "ext-dth").reduce((n, l) => n + l.qty, 0)).toBe(20);
+    const at = bays[0]!.infill.map((b) => b.xMm * cos);
+    const edges = [25, ...at.flatMap((x) => [x - 9.5, x + 9.5]), 605];
+    for (let i = 0; i < edges.length; i += 2) expect(Math.abs(edges[i + 1]! - edges[i]! - level)).toBeLessThan(1);
+  });
+
+  it("face fixed on a stair, drops the 115 wide plate onto the stringer", () => {
+    const r = run("extreme", { fixing: "face", postProfile: "HPU2", substrate: "triple_joist", deckingMm: 20, sections: [{ lengthMm: 0, pitchEntry: "steps", stepCount: 9, riserMm: 175, treadMm: 280 }] });
+    // Half of 115 at 175 in 280 is 35.9, so the low top corner lands on the stringer at 36 down. Foot at 36 + 240.
+    expect(r.drawing.fasciaPlate).toMatchObject({ wideMm: 115, deepMm: 240, topDownMm: 36 });
+    // To the long point: the 60 post is 30 past its centre, 30 x 175 / 280 = 18.75 higher.
+    expect(len(r, "ext-post")).toBe(1100 - 44 + 36 + 240 + 19);
+    expect(line(r, "ext-post")[0]!.description).not.toContain("HOLD");
+    // 240 cos 32 + 115 sin 32 = 203.5 + 61.0.
+    expect(r.warnings.find((w) => w.code === "extreme-stringer")!.message).toContain("at least 265 deep");
+    expect(renderElevation(r.drawing).match(/class="plate fascia-plate"/g)).toHaveLength(4);
+    const level = run("extreme", { fixing: "face", postProfile: "HPU2", substrate: "triple_joist", deckingMm: 20 });
+    expect(level.drawing.fasciaPlate!.topDownMm).toBe(20);
+    expect(level.warnings.some((w) => w.code === "extreme-stringer")).toBe(false);
+  });
+
+  it("leaves the fascia plate off a post with its fixing switched, and says to check the timber", () => {
+    const r = run("extreme", { fixing: "face", postProfile: "HPU2", substrate: "triple_joist", deckingMm: 20, turnedPosts: [1] });
+    const posts = r.lines.filter((l) => l.role === "post").reduce((sum, l) => sum + l.qty, 0);
+    expect(renderElevation(r.drawing).match(/class="plate fascia-plate"/g)).toHaveLength(posts - 1);
+    expect(r.warnings.some((w) => w.code === "turned-plate")).toBe(true);
+    expect(line(r, "ext-post").map((l) => l.qty).sort()).toEqual([1, posts - 1].sort());
   });
 
   it("keeps the baluster gap at a bend with no post", () => {

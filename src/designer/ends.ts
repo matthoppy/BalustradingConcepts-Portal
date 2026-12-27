@@ -95,6 +95,21 @@ export const LOWER_RAIL_CAP_MM = 3;
 /** AWL, the flat wallplate for the lower rail (Unex NZBAL-A12.0 p33). */
 export const LOWER_RAIL_PLATE_MM = 6;
 
+/**
+ * The plate a sloped top rail is wall mounted on, made in the workshop. Matt, 28 Dec 2026: "it's an angled plate, we make
+ * it out of 4mm and paint it, unex ones are quite expensive I believe they are 6mm".
+ */
+export const OWN_WALL_PLATE_MM = 4;
+export const OWN_WALL_PLATE_CODE = "BCL-WALLPLATE-4";
+
+/**
+ * How much a rail's long point is past the length on its underside, where an end is cut plumb to a post face.
+ * The underside sits on the line the posts are set out on. At the top of a slope the top edge reaches further.
+ */
+export function plumbLongPointMm(pitchDeg: number, end: "start" | "finish", railHeightMm: number): number {
+  return Math.max(0, Math.tan((pitchDeg * Math.PI) / 180) * (end === "finish" ? 1 : -1)) * railHeightMm;
+}
+
 /** The top cap finishes flush with the outside face of this end post. */
 export function capFlush(input: Pick<DesignInput, "startEnd" | "finishEnd" | "startCapFlush" | "finishCapFlush">, end: "start" | "finish"): boolean {
   return end === "start" ? (input.startEnd ?? "post") === "post" && !!input.startCapFlush : (input.finishEnd ?? "post") === "post" && !!input.finishCapFlush;
@@ -357,7 +372,11 @@ function assignSpans(sections: SectionInput[], limit: number, start: EndKind, fi
       return (section.bayWidthsMm != null && section.bayWidthsMm.length > 0) || (section.bays != null && section.bays > 0);
     });
     const chainPosts = chain.length > 1 && !manual ? equalChain(sections, chain, limit) : manualOrSingle(sections, chain, limit);
-    posts += chainPosts - (chainIndex > 0 ? 1 : 0);
+    const first = chain[0]!;
+    const before = sections[first - 1];
+    // A corner on a deck edge is two posts, one each side of it, so the two faces don't share one.
+    const splitCorner = !!before?.cornerAfter && (before.insetEndMm ?? 0) + (sections[first]!.insetStartMm ?? 0) > 0;
+    posts += chainPosts - (chainIndex > 0 && !splitCorner ? 1 : 0);
   });
   if (dropsPost(start)) posts -= 1;
   if (dropsPost(finish)) posts -= 1;
@@ -449,6 +468,9 @@ export function workshopTopRail(opts: {
   finishOverhangMm?: number;
   jointGapMm: number;
   innerDeductMm: number;
+  /** A top rail wall mounted to a post in the landing's straight run: its long point past the post centre. */
+  startMountMm?: number;
+  finishMountMm?: number;
   /** Building face to the outside face of a post set off the wall. */
   wallSetoffMm?: number;
   /** A level rail on a wall bracket: the plate its end screws to. Left out, a wall end keeps the old deduction. */
@@ -462,17 +484,18 @@ export function workshopTopRail(opts: {
     return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
   }
   const half = opts.postAlongMm / 2;
-  const extension = (atRunEnd: boolean, mitre: boolean, kind: EndKind | undefined, own?: number) => {
+  const extension = (atRunEnd: boolean, mitre: boolean, kind: EndKind | undefined, own?: number, mount?: number) => {
     if (mitre) return 0;
     if (!atRunEnd) return -opts.jointGapMm;
+    if (mount != null) return mount;
     const end = kind ?? "post";
     if (end === "corner" || end === "existing") return -opts.jointGapMm;
     if (end === "wall") return -(opts.wallPlateMm ?? 0);
     if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
     return half + (own ?? opts.overhangMm);
   };
-  const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startOverhangMm);
-  const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishOverhangMm);
+  const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startOverhangMm, opts.startMountMm);
+  const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishOverhangMm, opts.finishMountMm);
   return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
 }
 
@@ -514,10 +537,12 @@ export function balusterHoles(openingMm: number, pitchMm: number | undefined, wi
     const firstCutMm = Math.floor(leftover / 2);
     return { count, spacingMm: pitchMm, firstCutMm, firstCutEndMm: leftover - firstCutMm, derivedPitch: false, missing: false };
   }
-  const count = evenSlatCount(openingMm, widthMm, maxClear);
+  // Balusters are plumb, so the gap is even and limited level. The holes are then marked along the slope.
+  const count = evenSlatCount(openingMm * cos, widthMm, maxClear);
   if (count < 1) return blank;
-  const gap = evenSlatGap(openingMm, count, widthMm);
-  return { count, spacingMm: widthMm + gap, firstCutMm: gap + widthMm / 2, firstCutEndMm: gap + widthMm / 2, derivedPitch: true, missing: false };
+  const gap = evenSlatGap(openingMm * cos, count, widthMm);
+  const first = (gap + widthMm / 2) / cos;
+  return { count, spacingMm: (widthMm + gap) / cos, firstCutMm: first, firstCutEndMm: first, derivedPitch: true, missing: false };
 }
 
 /** Face-fix drop below FFL. The bolt pattern can make this longer than decking plus joist. */

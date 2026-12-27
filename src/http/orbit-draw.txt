@@ -92,7 +92,7 @@
     const postW = model.postWidthMm ?? 50;
     const under = model.underspaceMm ?? 68;
     const railH = 28;
-    const down = model.faceDownMm ? Math.min(model.faceDownMm, 260) : 0;
+    const down = model.faceDownMm ? Math.min(model.faceDownMm, model.fasciaPlate ? 340 : 260) : 0;
     const fascia = Math.max(down, 180);
     const runs = [];
     let heading = 0;
@@ -290,6 +290,12 @@
       const diry = (b.y - a.y) / len;
       for (const at2 of posts) {
         const c = toPlan(at2);
+        const fp = model.fasciaPlate;
+        if (fp) {
+          const back = off(edgeAt(at2), nx, ny, -3);
+          const end = (side2) => ({ x: back.x + side2 * dirx * fp.wideMm / 2, y: back.y + side2 * diry * fp.wideMm / 2, z: back.z });
+          box(end(-1), end(1), 6, -fp.topDownMm - fp.deepMm, -fp.topDownMm, "plate3d", facing ? -200 : -16e8);
+        }
         const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
         const p1 = { x: c.x + dirx * postW / 2, y: c.y + diry * postW / 2, z: c.z };
         if (facing || down <= 0) {
@@ -421,6 +427,7 @@
     .glass3d { fill: #bfe0ea; fill-opacity: .45; stroke: #6f97a8; stroke-width: ${stroke}; }
     .channel3d { fill: ${mixWhite(coat, 0.2)}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
+    .plate3d { fill: ${mixWhite(coat, 0.35)}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d.face-top, .metal3d.face-top, .cap3d.face-top { fill: ${mixWhite(coat, 0.35)}; }
     .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
     .metal3d.face-side.slice { stroke: ${coat}; stroke-opacity: 1; }

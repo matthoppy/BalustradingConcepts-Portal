@@ -451,12 +451,14 @@ export function workshopTopRail(opts: {
   innerDeductMm: number;
   /** Building face to the outside face of a post set off the wall. */
   wallSetoffMm?: number;
+  /** A level rail on a wall bracket: the plate its end screws to. Left out, a wall end keeps the old deduction. */
+  wallPlateMm?: number;
   /** How far a building-end top rail stops short of the wall. */
   railClearanceMm?: number;
 }): WorkshopRail {
   const startWall = opts.runStart && !opts.startMitre && opts.startEnd === "wall";
   const finishWall = opts.runFinish && !opts.endMitre && opts.finishEnd === "wall";
-  if (startWall || finishWall) {
+  if ((startWall || finishWall) && opts.wallPlateMm == null) {
     return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
   }
   const half = opts.postAlongMm / 2;
@@ -465,6 +467,7 @@ export function workshopTopRail(opts: {
     if (!atRunEnd) return -opts.jointGapMm;
     const end = kind ?? "post";
     if (end === "corner" || end === "existing") return -opts.jointGapMm;
+    if (end === "wall") return -(opts.wallPlateMm ?? 0);
     if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
     return half + (own ?? opts.overhangMm);
   };

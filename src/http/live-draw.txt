@@ -3142,7 +3142,7 @@
       ...extremeCommon(750),
       { id: "ext-arn", scope: "bay", group: "cut", code: "ARN", description: "Lower rail, mouth down (2 x 4.1 holes a baluster, 10 apart across the rail)", qty: "1", length: "bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "The clear gap between the posts, no gap at the ends (Unex p67). Drill 4.1, two holes a baluster." },
       { id: "ext-dia", scope: "bay", group: "cut", code: "DIA", description: "Insert in the inner top rail, takes the balusters (2 x 4.1 holes a baluster, 10 apart across the rail)", qty: "1", length: "railLength", unit: "mm", holes: true, notes: "Slides into the inner rail and runs the same length, joined over the centre of the post (Unex p46). Grooved side to the balusters. Drill 4.1, two holes a baluster." },
-      { id: "ext-dth", scope: "bay", group: "cut", code: "DTH", description: "Baluster, 19 square", qty: "evenSlatCount(bottomRail, balusterWidth, maxClearGap)", length: "H - underspace - balusterDrop", unit: "mm", role: "infill", draw: "punched", notes: "Unex p46 and p49: BH = H - U - 72 (X1500) or H - U - 78 (X3000)." },
+      { id: "ext-dth", scope: "bay", group: "cut", code: "DTH", description: "Baluster, 19 square", qty: "evenSlatCount(bottomRail * rakeCos, balusterWidth, maxClearGap)", length: "H - underspace - balusterDrop", unit: "mm", role: "infill", draw: "punched", notes: "Unex p46 and p49: BH = H - U - 72 (X1500) or H - U - 78 (X3000)." },
       { id: "ext-aia", scope: "run", group: "cut", code: "AIA", description: "Insert closing both recesses of the post, full height", qty: "2 * posts", length: "postLength + pla", unit: "mm", when: 'postProfile == "HPU2" || postProfile == "EPU2"', notes: "Unex SS.01.31 and SS.01.51 list AIA but give no length. Full height is assumed. Fit it before drilling for the lower rail connectors." },
       { id: "ext-bal-screw", scope: "run", pass: 2, group: "hardware", code: "FV6-19", description: "6G x 19 CSK, balusters to the rails", qty: "4 * infillCount", unit: "each", notes: "2 each end, one each side of the rail centreline." },
       { id: "ext-drill", scope: "run", pass: 2, group: "milling", code: "DRILL-HOLE-BAL", description: "Drill baluster holes", qty: "4 * infillCount", unit: "each" },
@@ -4279,10 +4279,11 @@
       const firstCutMm = Math.floor(leftover / 2);
       return { count: count2, spacingMm: pitchMm, firstCutMm, firstCutEndMm: leftover - firstCutMm, derivedPitch: false, missing: false };
     }
-    const count = evenSlatCount(openingMm, widthMm, maxClear);
+    const count = evenSlatCount(openingMm * cos, widthMm, maxClear);
     if (count < 1) return blank;
-    const gap = evenSlatGap(openingMm, count, widthMm);
-    return { count, spacingMm: widthMm + gap, firstCutMm: gap + widthMm / 2, firstCutEndMm: gap + widthMm / 2, derivedPitch: true, missing: false };
+    const gap = evenSlatGap(openingMm * cos, count, widthMm);
+    const first = (gap + widthMm / 2) / cos;
+    return { count, spacingMm: (widthMm + gap) / cos, firstCutMm: first, firstCutEndMm: first, derivedPitch: true, missing: false };
   }
   function faceDropMm(deckingMm, joistMm, system) {
     const screwTop = system.parameters.faceScrewTopMm ?? 30;

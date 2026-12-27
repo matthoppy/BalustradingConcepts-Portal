@@ -141,6 +141,19 @@ describe("Extreme (Unex EX-BA.01)", () => {
     expect(len(run("extreme-glass", { sections: [{ lengthMm: 2400, bays: 3 }] }), "exg-arn")).toBe(740);
   });
 
+  it("on a slope, counts and spaces the balusters by the level gap", () => {
+    const r = run("extreme", { sections: [{ lengthMm: 0, pitchEntry: "steps", stepCount: 9, riserMm: 175, treadMm: 280 }] });
+    // 2520 going in 4 bays is 630 level, less a 50 post is 580: 5 balusters leave 6 gaps of 80.8.
+    const level = (580 - 5 * 19) / 6;
+    const cos = 280 / Math.hypot(280, 175);
+    const bays = r.drawing.sections[0]!.bays;
+    expect(bays.map((b) => b.infill.length)).toEqual([5, 5, 5, 5]);
+    expect(line(r, "ext-dth").reduce((n, l) => n + l.qty, 0)).toBe(20);
+    const at = bays[0]!.infill.map((b) => b.xMm * cos);
+    const edges = [25, ...at.flatMap((x) => [x - 9.5, x + 9.5]), 605];
+    for (let i = 0; i < edges.length; i += 2) expect(Math.abs(edges[i + 1]! - edges[i]! - level)).toBeLessThan(1);
+  });
+
   it("keeps the baluster gap at a bend with no post", () => {
     const r = run("extreme", { sections: [{ lengthMm: 700, bays: 1, transitionAfter: "mitre" }, { lengthMm: 700, bays: 1, pitchDeg: 30, lengthKind: "slope" }] });
     const [a, b] = r.drawing.sections.map((s) => s.bays[0]!);

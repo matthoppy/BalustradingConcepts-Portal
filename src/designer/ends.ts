@@ -514,10 +514,12 @@ export function balusterHoles(openingMm: number, pitchMm: number | undefined, wi
     const firstCutMm = Math.floor(leftover / 2);
     return { count, spacingMm: pitchMm, firstCutMm, firstCutEndMm: leftover - firstCutMm, derivedPitch: false, missing: false };
   }
-  const count = evenSlatCount(openingMm, widthMm, maxClear);
+  // Balusters are plumb, so the gap is even and limited level. The holes are then marked along the slope.
+  const count = evenSlatCount(openingMm * cos, widthMm, maxClear);
   if (count < 1) return blank;
-  const gap = evenSlatGap(openingMm, count, widthMm);
-  return { count, spacingMm: widthMm + gap, firstCutMm: gap + widthMm / 2, firstCutEndMm: gap + widthMm / 2, derivedPitch: true, missing: false };
+  const gap = evenSlatGap(openingMm * cos, count, widthMm);
+  const first = (gap + widthMm / 2) / cos;
+  return { count, spacingMm: (widthMm + gap) / cos, firstCutMm: first, firstCutEndMm: first, derivedPitch: true, missing: false };
 }
 
 /** Face-fix drop below FFL. The bolt pattern can make this longer than decking plus joist. */

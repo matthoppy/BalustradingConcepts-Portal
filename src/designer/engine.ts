@@ -539,9 +539,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
         raw.push({
           ...plain,
           code: bottom ? "VRL3" : line.code,
-          lengthMm: piece.openingMm,
-          description: withNote(bottom ? "Rail Lower, piece to the wall" : line.description, "HOLD, DON'T CUT: length is post face to wall, take the AWL wall mount off it"),
-          ...(bottom ? { cutNote: `Drill baluster centres ${piece.centresMm.join(", ")} from the post end` } : {}),
+          lengthMm: piece.openingMm - piece.capClearMm,
+          description: withNote(bottom ? "Rail Lower, piece to the wall" : line.description, "HOLD, DON'T CUT: post face to the finished end, take the mount and end cap off it"),
+          ...(bottom ? { cutNote: `Baluster centres ${piece.centresMm.join(", ")} from the post face` } : {}),
         });
       } else if (line.role === "infill") {
         raw.push({ ...plain, qty: count });
@@ -553,8 +553,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
         line.cutNote = [line.cutNote, note].filter(Boolean).join(". ");
       }
     }
-    raw.push({ group: "hardware", code: "AWL", description: `Bottom rail wall plate, ${end}`, qty: 1, unit: "each", category: "hardware" });
-    raw.push({ group: "hardware", code: "ANGG", description: "Grub screw", qty: 1, unit: "each", category: "hardware", notes: "Post end of the piece to the wall." });
+    raw.push({ group: "hardware", code: "AWL", description: `Bottom rail wall plate, fixed to the ${end} post for the piece to the wall`, qty: 1, unit: "each", category: "hardware" });
+    raw.push({ group: "note", code: "NOTE", description: `End cap for the bottom rail at the ${end} wall. Unex lists none for VRL3, so add the one you use.`, qty: 1, unit: "each", category: "other" });
   }
   syncAggregates();
   evaluateScope(2);
@@ -722,7 +722,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       ? {
         severity: "warning",
         code: "wall-piece",
-        message: `The ${end} post is ${opening} mm off the wall, so a little piece goes in there: ${count} baluster${count === 1 ? "" : "s"}, ${piece.gapMm} mm gaps, bottom rail on an AWL wall mount. Its bottom rail is on HOLD until the wall mount's thickness is known.`,
+        message: `The ${end} post is ${opening} mm off the wall, so a little piece goes in there: ${count} baluster${count === 1 ? "" : "s"}, ${piece.gapMm} mm gaps, bottom rail on an AWL wall mount fixed to the post, with an end cap ${piece.capClearMm} mm off the wall. Nothing fixes to the wall. The bottom rail is on HOLD until the mount and end cap thicknesses are known.`,
       }
       : { severity: "warning", code: "wall-gap", message: `The ${end} post is ${opening} mm off the wall. That opening is over 100 mm and nothing is worked out to fill it here.` });
   }

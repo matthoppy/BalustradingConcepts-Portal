@@ -102,7 +102,7 @@ function patchBom(lines: BomLine[]): void {
       const size = line.lengthMm ? String(line.lengthMm) : "";
       const angles = line.endAngleDeg || line.endAngle2Deg ? `${line.endAngleDeg ?? 0}° / ${line.endAngle2Deg ?? 0}°` : "";
       const extra = cols > 5 ? `<td>Save to price</td>`.repeat(cols - 5) : "";
-      return `<tr><td>${line.code}</td><td>${line.description}</td><td>${line.qty}</td><td>${size}</td><td>${angles}</td>${extra}</tr>`;
+      return `<tr><td>${line.code}</td><td>${line.description}${line.cutNote ? `<br>${line.cutNote}` : ""}</td><td>${line.qty}</td><td>${size}</td><td>${angles}</td>${extra}</tr>`;
     })
     .join("");
 }

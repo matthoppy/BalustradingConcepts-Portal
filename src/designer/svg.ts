@@ -291,7 +291,7 @@ export function renderElevation(model: DrawingModel): string {
         const chipY = yOf((highAtStart ? y0 : y1) + (top ? top.lift(postX) : 0), capTop) - font * 1.5;
         topChips.push(on
           ? chip(ctx, postX + (highAtStart ? font * 1.1 : -font * 1.1), chipY, "Top follows stair", attrs, highAtStart ? "start" : "end", 0, true)
-          : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, "Level top", attrs, "middle", 0, true));
+          : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.75, "Level top", attrs, "middle", 0, true));
       }
       if (sectionIndex === 0) wallPiece(ctx, metal, dims, "start", x0, y0);
       if (sectionIndex === model.sections.length - 1) wallPiece(ctx, metal, dims, "finish", x1, y1);
@@ -1043,7 +1043,7 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   const r = font * 0.62;
   // On a face fix, tapping the number switches that post's fixing direction.
   const turned = !!model.turnedPosts?.includes(index);
-  const tap = model.fixing === "face" ? `<circle class="tag-tap" cx="${n(x)}" cy="${n(tagY)}" r="${n(font * 1.1)}" />` : "";
+  const tap = model.fixing === "face" ? `<circle class="tag-tap" cx="${n(x)}" cy="${n(tagY)}" r="${n(font * 1.8)}" />` : "";
   const mark = turned ? turnedMark(x, yOf(rise, -faceDown), postW, font) : "";
   const tag = `${mark}<g class="post-tag${turned ? " turned" : ""}${tap ? " edit" : ""}"${tap ? ` data-edit="turn_post" data-value="${index}"` : ""}>${tap}<circle class="tag" cx="${n(x)}" cy="${n(tagY)}" r="${n(r)}" /><text class="tagtext" x="${n(x)}" y="${n(tagY + font * 0.22)}" text-anchor="middle">P${index}</text></g>`;
   if (plated && Math.abs(pitch) > 0.5) {

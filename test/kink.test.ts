@@ -169,6 +169,21 @@ describe("deck edge, face fix", () => {
     const svg = renderElevation(result.drawing);
     expect((svg.match(/class="post-tag"/g) ?? []).length).toBe(11);
   });
+  it("counts both posts at a deck corner on the cutting list, with their blanks and fixings", () => {
+    const ascot = getSystem("ascot")!;
+    const deck = (measure: "deck_edge" | "centres") => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "face", substrate: "timber",
+      sections: [{ lengthMm: 1800, cornerAfter: true, measure }, { lengthMm: 2400, measure }] } as any);
+    const qty = (r: ReturnType<typeof deck>, code: string) => r.lines.filter((l) => l.code === code).reduce((n, l) => n + l.qty, 0);
+    const split = deck("deck_edge");
+    // Two bays a side is three posts a side, and none shared: 3 + 3.
+    expect(split.drawing.sections.map((s) => s.bays.length)).toEqual([2, 2]);
+    expect(qty(split, "VPH2")).toBe(6);
+    expect(qty(split, "VAP")).toBe(6);
+    expect(qty(split, "BCSM608165")).toBe(24);
+    expect((renderElevation(split.drawing).match(/class="post-tag"/g) ?? []).length).toBe(6);
+    // Measured to post centres the two faces share the corner post.
+    expect(qty(deck("centres"), "VPH2")).toBe(5);
+  });
   it("mitres the top cap at each deck corner and adds a made-up inner rail corner", () => {
     const siena = getSystem("siena")!;
     const input: any = { ...siena.defaults, wallEnds: 0, plaMm: 0, glassLaminated: false, glassInterlayer: "none", occupancy: "housing", childrenPresent: true, edgework: "flat polish",

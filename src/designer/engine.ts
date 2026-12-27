@@ -1316,7 +1316,7 @@ function turnPostHoles(lines: BomLine[], drawing: DrawingModel): BomLine[] {
   }
   for (const [from, numbers] of turned) {
     const names = numbers.map((p) => `P${p}`).join(" and ");
-    out.splice(out.indexOf(from) + 1, 0, { ...from, qty: numbers.length, cutNote: `${names}: switch the fixing direction, drill the face-fix holes through the other two faces` });
+    out.splice(out.indexOf(from) + 1, 0, { ...from, qty: numbers.length, cutNote: `${names}: switch the fixing direction, drill the face-fix holes side to side, in line with the rail, not front to back` });
   }
   return out.filter((line) => !(line.role === "post" && line.qty <= 0));
 }
@@ -1345,7 +1345,7 @@ function splitPostTops(lines: BomLine[], bays: BuiltBay[], system: SystemDef, in
       ...(long ? { lengthMm: Math.round(line.lengthMm! + half * Math.tan((group.topCutDeg * Math.PI) / 180)) } : {}),
       endAngleDeg: 0,
       endAngle2Deg: group.topCutDeg,
-      description: group.topCutDeg > 0.05 ? `${line.description} (top cut ${group.topCutDeg}°${long ? ", to the long point" : ""})` : plain,
+      description: group.topCutDeg > 0.05 ? `${line.description} (top cut ${group.topCutDeg}°${long ? ", to the long point" : input.fixing === "face" ? ", to the middle of the top" : ""})` : plain,
     };
   };
   const out: BomLine[] = [];

@@ -1627,7 +1627,7 @@
       noPosts ? "" : fixing,
       model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : noPosts ? "" : substrateLabel(model.substrate),
       noPosts ? "" : plate,
-      model.turnedPosts?.length ? `${model.turnedPosts.map((p) => `P${p}`).join(", ")} fixed the other way` : "",
+      model.turnedPosts?.length ? `${model.turnedPosts.map((p) => `P${p}`).join(", ")} drilled side to side (orange arrows)` : "",
       ends2
     ].filter(Boolean).join(" \xB7 ");
     const sw = font * 1.9;
@@ -2163,7 +2163,7 @@
       const punched = l.code === "DRI2 P" || l.code === "VRL3 PU";
       const same = rows[i - 1]?.code === l.code;
       const drill = l.landingCentres ? `<td colspan="2">${l.bendMm ? "Redrill" : "Drill"} ${l.landingCentres.join(", ")}</td>` : punched ? `<td class="ws-offset">${wsOffset(l.firstCutMm, l.holeSpacingMm)}</td><td>${wsOffset(l.firstCutEndMm, l.holeSpacingMm)}</td>` : "<td>\u2013</td><td>\u2013</td>";
-      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}${l.code === "DTS3" && l.endAngle2Deg ? l.endAngleDeg ? "<br>Along either edge" : "<br>To long point" : ""}${l.cutNote ? "<br>" + wsText(l.cutNote) : ""}${/HOLD/.test(l.description) ? `<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)[0])}</b>` : ""}</td>
+      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}${l.role === "post" ? (/to the (?:long point|middle of the top)/.exec(l.description) ?? []).map((t) => `<br>T${t.slice(1)}`).join("") : ""}${l.code === "DTS3" && l.endAngle2Deg ? l.endAngleDeg ? "<br>Along either edge" : "<br>To long point" : ""}${l.cutNote ? "<br>" + wsText(l.cutNote) : ""}${/HOLD/.test(l.description) ? `<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)[0])}</b>` : ""}</td>
       <td>${l.qty}</td><td><strong>${/to the wall/.test(l.description) && /HOLD/.test(l.description) ? "HOLD" : l.lengthMm + (l.bendMm ? "\u2020" : "")}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
     }).join("");
     const hardware = lines.filter((l) => l.category === "hardware" && l.code !== d.plateCode);
@@ -6526,7 +6526,7 @@
     }
     for (const [from, numbers] of turned) {
       const names = numbers.map((p) => `P${p}`).join(" and ");
-      out.splice(out.indexOf(from) + 1, 0, { ...from, qty: numbers.length, cutNote: `${names}: switch the fixing direction, drill the face-fix holes through the other two faces` });
+      out.splice(out.indexOf(from) + 1, 0, { ...from, qty: numbers.length, cutNote: `${names}: switch the fixing direction, drill the face-fix holes side to side, in line with the rail, not front to back` });
     }
     return out.filter((line2) => !(line2.role === "post" && line2.qty <= 0));
   }
@@ -6551,7 +6551,7 @@
         ...long ? { lengthMm: Math.round(line2.lengthMm + half * Math.tan(group.topCutDeg * Math.PI / 180)) } : {},
         endAngleDeg: 0,
         endAngle2Deg: group.topCutDeg,
-        description: group.topCutDeg > 0.05 ? `${line2.description} (top cut ${group.topCutDeg}\xB0${long ? ", to the long point" : ""})` : plain
+        description: group.topCutDeg > 0.05 ? `${line2.description} (top cut ${group.topCutDeg}\xB0${long ? ", to the long point" : input.fixing === "face" ? ", to the middle of the top" : ""})` : plain
       };
     };
     const out = [];

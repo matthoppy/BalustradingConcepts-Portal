@@ -34,6 +34,10 @@ These are the business's rules for how the designer measures, sets out, cuts and
 - Corners are split posts: two posts, each 50 mm in from the corner to the edge of the post. The post at the house is 50 mm off the wall to its edge.
 - Siena has no bottom rail; its gap chip reads "under the glass".
 
+## Panorama glass (Matt, 27 Dec 2026)
+- 20 clear gap between panes and at the corner. At a corner one pane runs past the other.
+- Glass height: FFL to the top of the channel, then what is in the channel (98) plus what is above it. The channel is flush unless a size is typed.
+
 ## Topline and Finline corners (Matt, 27 Dec 2026)
 - The last fin of one section and the first fin of the next sit the same distance from the corner, as close as they can both go, so the corner is even (Matt, 27 Dec 2026). Both legs get the same spacing, inside the maximum centres, and the slack goes to the far ends (55 or more from rail end to fin centre). A leg with a corner at both ends sets the spacing. Very short legs, or runs with several such legs, can end up with slightly different gaps.
 - Finline's bottom channels are not mitred. One runs through over the end of the other with an end cap on it (CCC, 6 thick, Unex p17). Both pieces of the through channel stop 33 past the back of the other channel, so the end cap finishes flush with the other front channel (Matt, 27 Dec 2026). Which one is picked at each corner when the run is measured (default: the section before the corner runs through). Only the top rails are mitred.

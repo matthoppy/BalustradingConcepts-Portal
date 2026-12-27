@@ -43,6 +43,7 @@ function summaryPage(doc: GlassOrderDoc): string {
     if (row > 28) break;
   }
   lines.push("");
+  for (const note of new Set(doc.panes.flatMap((pane) => (pane.note ? [pane.note] : [])))) lines.push(note);
   lines.push(`Panes ${doc.panes.length}. Default edgework is flat polish, editable per pane.`);
   lines.push("Raked panes are parallelograms: plumb ends, top and bottom along the pitch.");
   lines.push("Safety standard on each page. Dimensions are finished size, millimetres, 1:1 in the DXF.");
@@ -96,6 +97,7 @@ function panePage(doc: GlassOrderDoc, pane: GlassPane, index: number): string {
     `Edgework: ${pane.edgework}`,
     pane.interlayer !== "NONE" ? `Interlayer: ${pane.interlayer}` : "",
     `Holes ${pane.holes.length}   Cutouts ${pane.cutouts.length}`,
+    pane.note ?? "",
     "Finished size. Flat polish unless this page says otherwise.",
   ].filter(Boolean);
   ops.push(textOps(block, 40, 120, 11));

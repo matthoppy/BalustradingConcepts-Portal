@@ -490,7 +490,7 @@ function panoramaRules(): Rule[] {
     ...holdWhen({ id: "pan-pzt", scope: "section", group: "cut", code: "PZT", description: "Inner top rail, siliconed to the glass", qty: "1", length: "sectionLength", when: "railTop == 1", unit: "mm" }, "cornerEnds", "corner end"),
     ...holdWhen({ id: "pan-side", scope: "section", group: "cut", code: "VRE", description: "Side rail", qty: "1", length: "sectionLength", when: "railSide == 1", unit: "mm" }, "cornerEnds", "corner end"),
     ...holdWhen({ id: "pan-side-drh", scope: "section", group: "cut", code: "DRH", description: "Inner side rail", qty: "1", length: "sectionLength", when: "railSide == 1", unit: "mm" }, "cornerEnds", "corner end"),
-    ...holdWhen({ id: "pan-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, into the channel", qty: "1", width: "bay - glassWidthDeduct", height: "H + glassInChannel - channelUp - railTopDrop", unit: "pane", draw: "glass", notes: "Unex VD.61.00 and VD.61.08T: H + 98 with no rail, H + 98 - 12 under a VRE top rail." }, "glassHold", "see the notes"),
+    ...holdWhen({ id: "pan-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, into the channel", qty: "1", width: "paneWidth", height: "H + glassInChannel - railTopDrop", unit: "pane", draw: "glass", notes: "Unex VD.61.00 and VD.61.08T: H + 98 with no rail, H + 98 - 12 under a VRE top rail. H is from the top of the channel." }, "glassHold", "see the notes"),
     ...clamp(12, "glassT < 13"),
     ...clamp(13, "glassT >= 13 && glassT < 14"),
     ...clamp(14, "glassT >= 14 && glassT < 14.8"),
@@ -522,7 +522,7 @@ function panoramaRules(): Rule[] {
     { id: "pan-joiner", scope: "section", group: "hardware", code: "AIVS3-02", description: "Front cover joiner", qty: "ceil(sectionLength / 6000) - 1", when: "sectionLength > 6000", unit: "each", notes: "Unex guide 5.1 calls it AVIS-02." },
     each("end", "ACS-13", "Channel end cap", "endCaps", "endCaps > 0", "Unex guide 5.4: every free end."),
     each("end-screw", "FV8-19", "Screw, end cap", "2 * endCaps", "endCaps > 0", "Unex guide 5.4: 2 an end cap."),
-    each("silicone", "TASV60C", "Structural silicone (Bostik V60), glass joints and top rail bead", "ceil((glassJoints * H + (railTop ? L : 0)) / 1000 / 4)", "glassJoints > 0 || railTop == 1", "Unex guide 4.2 and 5.2. About 4 m a cartridge is our estimate."),
+    each("silicone", "TASV60C", "Structural silicone (Bostik V60), top rail bead", "ceil(L / 1000 / 4)", "railTop == 1", "Unex guide 5.2. The gaps between panes are open. About 4 m a cartridge is our estimate."),
     { id: "pan-fab", scope: "run", group: "labour", code: "FAB", description: "Fabrication", qty: "20 * panelCount", unit: "min", notes: "Placeholder until Matt gives a time." },
     { id: "pan-install", scope: "run", pass: 2, group: "labour", code: "INSTALL", description: "Installation, channel, clamps and glass", qty: "10 * sumClamps + 20 * panelCount", unit: "min", notes: "Placeholder until Matt gives a time." },
   ];
@@ -537,14 +537,14 @@ const panorama: SystemDef = {
   postless: true,
   usesGlass: true,
   summary: "Frameless glass clamped in a side fixed channel (Unex AZS3). No posts. With no rail, or a top rail or side rail on the glass.",
-  decisionNotes: "Built from Unex NZBAL-D13.0 (Matt's photos, 27 Dec 2026). The height is overall, above the deck. Glass is H + 98 with no rail (VD.61.00) and H + 86 under a VRE top rail (VD.61.08T), replacing the V6 H + 93. Clamps go 200 in from each end of a pane, then even, inside the Unex centres for the height and wind. Panes have a 6 mm silicone joint. Still partial: corners, slopes, the side rail glass height and ART and PRR heights are on HOLD, and the workshop and install minutes are placeholders.",
+  decisionNotes: "Built from Unex NZBAL-D13.0 (Matt's photos, 27 Dec 2026). The height is overall, above the deck. Glass is H + 98 with no rail (VD.61.00) and H + 86 under a VRE top rail (VD.61.08T), replacing the V6 H + 93. Clamps go 200 in from each end of a pane, then even, inside the Unex centres for the height and wind. Panes have a 20 mm open gap, along the run and at a square corner, where one pane runs past the other (Matt, 27 Dec 2026). Still partial: channel and rail lengths at corners, slopes, the side rail glass height and ART and PRR heights are on HOLD, and the workshop and install minutes are placeholders.",
   sharedBlocks: [],
   defaults: { heightMm: 1000, gapMm: 0, fixing: "face", posts: 0, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "", glassCode: "013.52  SEN TGH LAM", glassThicknessMm: 13.52, substrate: "concrete", finishGroup: "PC1" },
   parameters: {
     ...POST_PARAMS,
     underspace: 0,
-    /** 3 off each side of a pane, so two panes meet with the 6 silicone joint. */
-    glassWidthDeduct: 6,
+    /** Clear gap between panes and at a corner (Matt, 27 Dec 2026). Unex guide 4.2 allows 12 to 95 along a run. */
+    paneGapMm: 20,
     /** Unex VD.61: the glass goes 98 down into the 150 channel. */
     glassInChannel: 98,
     /** The height is overall. The rail comes off the glass in the glass rule. */

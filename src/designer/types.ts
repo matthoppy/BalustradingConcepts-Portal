@@ -1,4 +1,5 @@
 import type { FinCorner } from "./finCorners";
+import type { GlassCorner } from "./panorama";
 export type Fixing = "face" | "top";
 /** Deck default is the top of the post. A stair can be measured to the top of the cap. */
 export type HeightDatum = "post" | "cap";
@@ -382,7 +383,7 @@ export interface DrawingModel {
   /** Finline: the rail line stands this far out from the deck face. */
   finLineOutMm?: number;
   /** Panorama: the channel on the deck face, its top above FFL, and the clamp centres along each section. */
-  glassChannel?: { topMm: number; depthMm: number; clampsMm: number[][]; sideRail?: boolean };
+  glassChannel?: { topMm: number; depthMm: number; clampsMm: number[][]; sideRail?: boolean; corners?: Array<GlassCorner | undefined> };
   freeRailOverhangMm?: number;
   heightMm: number;
   /** False for a style with no bottom rail (glass held in the posts, such as Siena). */
@@ -456,6 +457,8 @@ export interface GlassPane {
   pitchDeg: number;
   /** Closed outline, 1:1 mm, origin at the lower plumb corner. */
   outline: Array<{ x: number; y: number }>;
+  /** Something to check before ordering, printed on the glass order. */
+  note?: string;
   /** The size is not settled, so it must not be ordered. */
   hold?: boolean;
 }

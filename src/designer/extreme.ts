@@ -3,7 +3,7 @@
  * The post decides the series: HPH and HPU2 are X1500, EPE and EPU2 are X3000. The
  * manual calls the recess posts HPU and EPU; the price list sells them as HPU2 and EPU2.
  */
-import type { DesignInput, DesignWarning, LoadingClass, SystemDef } from "./types";
+import type { DesignInput, DesignWarning, DrawingModel, LoadingClass, SystemDef } from "./types";
 
 export const EXTREME_POSTS: Array<[string, string]> = [
   ["HPH", "HPH 50 x 70 hollow (X1500)"],
@@ -28,6 +28,21 @@ function sideDepthMm(post: string, substrate: string): number {
   const big = extremeSeries(post) === 3000;
   if (TIMBER.includes(substrate)) return big ? 290 : 240;
   return big ? 300 : 250;
+}
+
+/** EKT-024 and EKT-029, Unex EX-BA.01 p8: 115 wide, 12 thick, screws at 91 centres each side of the post. */
+export function fasciaPlate(system: SystemDef, input: DesignInput): NonNullable<DrawingModel["fasciaPlate"]> | undefined {
+  if (!isExtreme(system.code) || input.fixing !== "face" || !TIMBER.includes(input.substrate)) return undefined;
+  const deepMm = extremeSeries(input.postProfile) === 3000 ? 290 : 240;
+  return { wideMm: 115, deepMm, thickMm: 12, topDownMm: input.deckingMm ?? 20, holeWideMm: 91, holesDownMm: [30, 70, deepMm - 30] };
+}
+
+/** On a stair the plate stands plumb with the post, so it drops until its low top corner is on the stringer. */
+export function plateDropMm(system: SystemDef, input: DesignInput, pitches: number[]): DesignInput {
+  const plate = fasciaPlate(system, input);
+  if (!plate) return input;
+  const steepest = Math.max(0, ...pitches.map((deg) => Math.abs(Math.tan((deg * Math.PI) / 180))));
+  return { ...input, deckingMm: Math.max(plate.topDownMm, Math.ceil((plate.wideMm / 2) * steepest)) };
 }
 
 /** The manual's H is the overall height to the top of the rail, and the top rail follows the post. */

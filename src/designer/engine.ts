@@ -4,7 +4,7 @@ import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext 
 import { END_CAP_MM, LOWER_RAIL_CAP_MM, LOWER_RAIL_PLATE_MM, landingRunHeights, onRun, shortCapPastPostMm, stairHere, wallOpeningMm, wallPieceAt, capFlush, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
-import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
+import { extremeSystem, fasciaPlate, isExtreme, plateDropMm, prepareExtreme } from "./extreme";
 import { assumesFlush, channelCornerMm, channelPackingMm, clampCentres, clampLimit, PANORAMA_CHANNEL_MM, glassCornerAt, glassEnds, isLinkRail, LINK_RAIL_DROP_MM, panoramaPanes, panoramaRail, panoramaWarnings, packingNote, paneSpans, type PaneSpan } from "./panorama";
 import { capSize, colourHex, infillWidthMm } from "./profiles";
 import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
@@ -254,6 +254,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   system = extremeSystem(system, input);
   input = prepareMeasuredInput(system, prepareInput(system, input));
   const { sections, bays } = layout(system, input);
+  input = plateDropMm(system, input, sections.map((s) => s.pitchDeg));
   const plates = resolvePlates(system.code, input);
   const ascotVre = system.code === "ascot" && input.capProfile === "VRE";
   // A plumb post takes up more than its width along a slope.
@@ -641,6 +642,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   if (isExtreme(system.code)) for (const line of raw) {
     const tag = tags.get(line);
     if (tag?.bay && Math.abs(tag.bay.pitchDeg) > 0.5 && ["ext-dth", "exg-glass", "exg-aia"].includes(tag.rule.id)) line.description = withNote(line.description, "HOLD, DON'T CUT: Unex heights are for level runs only");
+    if (line.ruleId === "ext-post" && fasciaPlate(system, input) && sections.some((s) => Math.abs(s.pitchDeg) > 0.5)) line.description = withNote(line.description, "HOLD, DON'T CUT: how the fascia plate sits on a stringer is not confirmed");
   }
   // Only level Ascot and Windsor are worked out to a wall bracket. Elsewhere the bay is still sized as if a post stood at the wall.
   const atWall = (bay: BuiltBay | undefined, own: string | undefined) => !!bay && !system.postless && !(own ?? "").includes("capEnd")
@@ -764,6 +766,13 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       : { severity: "warning", code: "wall-gap", message: `The ${end} post is ${opening} mm off the wall. That opening is over 100 mm and nothing is worked out to fill it here.` });
   }
   if (isExtreme(system.code) && sections.some((s) => Math.abs(s.pitchDeg) > 0.5)) warnings.push({ severity: "warning", code: "extreme-slope", message: `HOLD the ${system.usesGlass ? "glass and its AIA inserts" : "balusters"} on the slope. The Unex Extreme height pages are for level runs, and sloping rails take up more height.` });
+  const onStringer = fasciaPlate(system, input);
+  const steep = Math.max(0, ...sections.map((s) => Math.abs(s.pitchDeg)));
+  if (onStringer && steep > 0.5) {
+    const rad = (steep * Math.PI) / 180;
+    const need = Math.ceil(onStringer.deepMm * Math.cos(rad) + onStringer.wideMm * Math.sin(rad));
+    warnings.push({ severity: "warning", code: "extreme-stringer", message: `HOLD the posts. The fascia plate is ${onStringer.wideMm} wide and ${onStringer.deepMm} deep. Standing plumb it needs a stringer at least ${need} deep, measured square, to sit fully on the timber. Unex only shows it on a level deck.` });
+  }
   const freeEnd = (kind: DesignInput["startEnd"]) => {
     const end = kind ?? "post";
     return end === "post" || end === "open" || end === "edge";
@@ -1710,6 +1719,7 @@ function toDrawing(
     sections: drawn,
     underspaceMm: gap,
     faceDownMm: input.fixing === "face" ? deck + joistDepth : 0,
+    fasciaPlate: fasciaPlate(system, input),
     capAboveMm: capAllowanceMm(system, input),
     ...(system.parameters.topSpace && system.rules.some((rule) => rule.role === "midRail") ? { midRailDownMm: system.parameters.topSpace } : {}),
     postTopMm: topline ? input.heightMm - topline.rail : postTopAbovePitchMm(input, system),

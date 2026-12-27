@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getSystem } from "../src/designer/catalogue";
 import { design } from "../src/designer/engine";
+import { renderElevation } from "../src/designer/svg";
 import { extremeSpan } from "../src/designer/extreme";
 import { applyStyleDefaults, postsFor, styleShape } from "../src/designer/form";
 import type { DesignInput, DesignResult } from "../src/designer/types";
@@ -152,6 +153,20 @@ describe("Extreme (Unex EX-BA.01)", () => {
     const at = bays[0]!.infill.map((b) => b.xMm * cos);
     const edges = [25, ...at.flatMap((x) => [x - 9.5, x + 9.5]), 605];
     for (let i = 0; i < edges.length; i += 2) expect(Math.abs(edges[i + 1]! - edges[i]! - level)).toBeLessThan(1);
+  });
+
+  it("face fixed on a stair, drops the 115 wide plate onto the stringer and holds the posts", () => {
+    const r = run("extreme", { fixing: "face", postProfile: "HPU2", substrate: "triple_joist", deckingMm: 20, sections: [{ lengthMm: 0, pitchEntry: "steps", stepCount: 9, riserMm: 175, treadMm: 280 }] });
+    // Half of 115 at 175 in 280 is 35.9, so the low top corner lands on the stringer at 36 down. Foot at 36 + 240.
+    expect(r.drawing.fasciaPlate).toMatchObject({ wideMm: 115, deepMm: 240, topDownMm: 36 });
+    expect(len(r, "ext-post")).toBe(1100 - 44 + 36 + 240);
+    expect(line(r, "ext-post")[0]!.description).toContain("HOLD, DON'T CUT");
+    // 240 cos 32 + 115 sin 32 = 203.5 + 61.0.
+    expect(r.warnings.find((w) => w.code === "extreme-stringer")!.message).toContain("at least 265 deep");
+    expect(renderElevation(r.drawing).match(/class="plate fascia-plate"/g)).toHaveLength(4);
+    const level = run("extreme", { fixing: "face", postProfile: "HPU2", substrate: "triple_joist", deckingMm: 20 });
+    expect(level.drawing.fasciaPlate!.topDownMm).toBe(20);
+    expect(level.warnings.some((w) => w.code === "extreme-stringer")).toBe(false);
   });
 
   it("keeps the baluster gap at a bend with no post", () => {

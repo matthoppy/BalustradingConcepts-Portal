@@ -1986,7 +1986,7 @@
       const punched = l.code === "DRI2 P" || l.code === "VRL3 PU";
       const same = rows[i - 1]?.code === l.code;
       const drill = l.landingCentres ? `<td colspan="2">${l.bendMm ? "Redrill" : "Drill"} ${l.landingCentres.join(", ")}</td>` : punched ? `<td class="ws-offset">${wsOffset(l.firstCutMm, l.holeSpacingMm)}</td><td>${wsOffset(l.firstCutEndMm, l.holeSpacingMm)}</td>` : "<td>\u2013</td><td>\u2013</td>";
-      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}</td>
+      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}${l.code === "DTS3" && l.endAngle2Deg ? l.endAngleDeg ? "<br>Along either edge" : "<br>To long point" : ""}</td>
       <td>${l.qty}</td><td><strong>${l.lengthMm}${l.bendMm ? "\u2020" : ""}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
     }).join("");
     const hardware = lines.filter((l) => l.category === "hardware" && l.code !== d.plateCode);
@@ -2032,7 +2032,7 @@
     ${spacer ? `<aside><b>TJN-AL \xB7 ${spacer} mm</b> \xB7 Slide a matching finished baluster into the preset clamp with its fitted offcut. No deduction.</aside>` : ""}
     ${angled ? `<aside><b>Angled posts</b> \xB7 Match the cut baluster and VRL3 for each bay. Fit the spigot and mark on the post. Verify the hand, top long point, angle and all offsets before drilling. Do not use the straight jig.</aside>` : ""}
     ${!spacer && !angled ? "<p>HOLD \xB7 No verified spacer for this combination.</p>" : ""}
-    <p>VRL3 \xB7 Measure from the long point on the top face to the first hole centre. DRI2 \xB7 Square ends. Cut VRL3 and matching AIR together.</p>
+    <p>VRL3 \xB7 Measure from the long point on the top face to the first hole centre. DRI2 \xB7 Square ends. Cut VRL3 and matching AIR together.${bal.some((l) => (l.endAngleDeg || 0) > 0.05 || (l.endAngle2Deg || 0) > 0.05) ? " DTS3 \xB7 Both ends angled: measure along either edge, not tip to tip, ends cut parallel. Square foot: foot to the long point at the top." : ""}</p>
     ${stair ? "<p>Check the VRL3 mitre against the actual long point before using model offsets. Confirm stair plates against the drawing. The raked illustration uses a 115 mm minimum plate length. Check edge setback and baluster allowance.</p>" : ""}
     </div></div>
     ${checks.length ? `<div class="ws-hold">HOLD \xB7 ${checks.join(" ")}</div>` : ""}
@@ -6026,16 +6026,18 @@
       if (tag?.bay && rake && tag.rule.draw === "punched" && line2.role === "infill" && line2.lengthMm) {
         const drawn = bayDraw.get(tag.bay.index);
         const start = offsets.get(tag.bay.index) ?? 0;
-        for (const mark of drawn?.infill ?? []) {
+        const marks = drawn?.infill ?? [];
+        for (const [n2, mark] of marks.entries()) {
           const x = start + mark.xMm;
           const d = rake.kinkAtEnd ? rake.horizontal - x : x;
           out.push({
             ...line2,
             qty: 1,
-            lengthMm: line2.lengthMm + Math.round(Math.max(0, d) * rake.tan),
+            // To the long point: the centre meets the rake, and the high side is half a baluster further up it.
+            lengthMm: Math.round(line2.lengthMm + (Math.max(0, d) + (mark.widthMm || 0) / 2) * rake.tan),
             endAngleDeg: 0,
             endAngle2Deg: rake.deg,
-            description: `${line2.description} (top cut ${rake.deg}\xB0)`
+            description: `${line2.description} (landing, ${n2 + 1} of ${marks.length} along the run, top cut ${rake.deg}\xB0)`
           });
         }
         continue;
@@ -6338,8 +6340,10 @@
       }
     }
     if (rule.group === "cut" || rule.group === "glass") {
-      const pitch = rule.group === "glass" ? Number(ctx.pitch ?? 0) : cutStart;
-      const pitchEnd = rule.group === "glass" ? Number(ctx.pitch ?? 0) : cutEnd;
+      const plain = rule.group === "glass" || rule.draw === "punched";
+      const own = Number(ctx.pitch ?? 0);
+      const pitch = rule.group === "glass" ? own : plain ? Math.abs(own) : cutStart;
+      const pitchEnd = plain ? pitch : cutEnd;
       line2.endAngleDeg = roundAngle(pitch);
       line2.endAngle2Deg = roundAngle(pitchEnd);
       if (rule.group === "cut" && (!line2.lengthMm || line2.lengthMm <= 0)) return;

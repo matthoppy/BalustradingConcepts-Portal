@@ -1009,16 +1009,18 @@ function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: Bui
     if (tag?.bay && rake && tag.rule.draw === "punched" && line.role === "infill" && line.lengthMm) {
       const drawn = bayDraw.get(tag.bay.index);
       const start = offsets.get(tag.bay.index) ?? 0;
-      for (const mark of drawn?.infill ?? []) {
+      const marks = drawn?.infill ?? [];
+      for (const [n, mark] of marks.entries()) {
         const x = start + mark.xMm;
         const d = rake.kinkAtEnd ? rake.horizontal - x : x;
         out.push({
           ...line,
           qty: 1,
-          lengthMm: line.lengthMm + Math.round(Math.max(0, d) * rake.tan),
+          // To the long point: the centre meets the rake, and the high side is half a baluster further up it.
+          lengthMm: Math.round(line.lengthMm + (Math.max(0, d) + (mark.widthMm || 0) / 2) * rake.tan),
           endAngleDeg: 0,
           endAngle2Deg: rake.deg,
-          description: `${line.description} (top cut ${rake.deg}°)`,
+          description: `${line.description} (landing, ${n + 1} of ${marks.length} along the run, top cut ${rake.deg}°)`,
         });
       }
       continue;
@@ -1358,8 +1360,11 @@ function emit(
     }
   }
   if (rule.group === "cut" || rule.group === "glass") {
-    const pitch = rule.group === "glass" ? Number(ctx.pitch ?? 0) : cutStart;
-    const pitchEnd = rule.group === "glass" ? Number(ctx.pitch ?? 0) : cutEnd;
+    // Balusters are plumb and cut to the pitch at both ends, also in a bay that ends at a mitre.
+    const plain = rule.group === "glass" || rule.draw === "punched";
+    const own = Number(ctx.pitch ?? 0);
+    const pitch = rule.group === "glass" ? own : plain ? Math.abs(own) : cutStart;
+    const pitchEnd = plain ? pitch : cutEnd;
     line.endAngleDeg = roundAngle(pitch);
     line.endAngle2Deg = roundAngle(pitchEnd);
     if (rule.group === "cut" && (!line.lengthMm || line.lengthMm <= 0)) return;

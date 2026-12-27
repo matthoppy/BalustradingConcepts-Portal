@@ -54,6 +54,11 @@ function holesText(line: BomLine): string {
     const qty = line.balusterQty != null ? line.balusterQty + (/holes a baluster/.test(line.description) ? " balusters" : /fin centre/.test(line.description) ? " fins" : " holes") : "Holes";
     parts.push((punched ? "Pre-punched · " : "") + qty + (line.holeSpacingMm != null ? " at " + line.holeSpacingMm + " c/c" : ""));
   }
+  if (line.role === "infill" && line.code === "DTS3") {
+    const [a, b] = [line.endAngleDeg ?? 0, line.endAngle2Deg ?? 0];
+    if (a > 0.05 && Math.abs(a - b) < 0.05) parts.push("Measure along either edge, not tip to tip. Ends cut parallel");
+    else if (a > 0.05 || b > 0.05) parts.push("Square foot to the long point at the top");
+  }
   return parts.join(" · ");
 }
 

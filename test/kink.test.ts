@@ -194,6 +194,9 @@ describe("deck edge, face fix", () => {
     expect(posts(make("face", [stair]))).toEqual([[4, level + 16, 32]]);
     // The post where a landing turns down the stair is at its full height in the middle, so it keeps its length.
     expect(posts(make("face", [{ lengthMm: 1200 }, { ...stair, descends: true }]))).toEqual([[1, level, 0], [1, level, 32], [3, level + 16, 32]]);
+    const sheet = workshopSheet(make("face", [{ lengthMm: 1200 }, { ...stair, descends: true }]), "Sample");
+    expect(sheet).toContain("To the long point");
+    expect(sheet).toContain("To the middle of the top");
     // Top fixed, the foot is cut to the pitch as well, so nothing is added.
     expect(new Set(posts(make("top", [stair])).map((p) => p[1])).size).toBe(1);
     expect(posts(make("top", [stair]))[0]![1]).toBe(posts(make("top", [{ lengthMm: 2400 }]))[0]![1]);

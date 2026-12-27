@@ -70,7 +70,7 @@ export function styleShape(system: SystemDef): StyleShape {
   else if (finline || topOnly || code === "keston") gap = "fins";
   else if (!glass && (system.defaults.gapMm > 0 || code === "ascot" || code === "windsor")) gap = "balusters";
   return {
-    overallHeight: isExtreme(code) || topOnly,
+    overallHeight: isExtreme(code) || topOnly || code === "windsor",
     fixings: channel ? ["face"] : topOnly ? ["top"] : ["top", "face"],
     substrates: !channel,
     posts: posted,
@@ -124,7 +124,7 @@ export function applyStyleDefaults(input: DesignInput, system: SystemDef, previo
     next.capProfile = system.defaults.capProfile;
     next.fixingSpec = undefined;
     next.fixingDetail = undefined;
-    if (isExtreme(system.code)) next.heightDatum = "cap";
+    if (isExtreme(system.code) || system.code === "windsor") next.heightDatum = "cap";
     else {
       if (next.heightDatum === "cap") next.heightDatum = "post";
       if (next.loadingClass === "N15" || next.loadingClass === "N20" || next.loadingClass === "N30") next.loadingClass = undefined;

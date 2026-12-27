@@ -193,6 +193,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   input = prepareExtreme(system, input);
   // Topline's height is already overall, and its fin drop takes the rail off.
   if (system.code === "topline") input = { ...input, heightDatum: "post" };
+  // Unex VD.05: the Windsor height is overall, to the top of the rail.
+  if (system.code === "windsor") input = { ...input, heightDatum: "cap" };
   system = extremeSystem(system, input);
   input = prepareMeasuredInput(system, prepareInput(system, input));
   const { sections, bays } = layout(system, input);
@@ -518,7 +520,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     });
   }
   if (input.heightDatum === "cap" || (input.baseAbovePitchMm ?? 0) > 0) {
-    const cap = system.parameters.postCapDeductMm ?? 0;
+    const cap = capAllowanceMm(system, input);
     const base = baseAbovePitchMm(input);
     const postTop = Math.round(postTopAboveBaseMm(input, system));
     const measured = input.heightDatum === "cap" ? `The typed ${input.heightMm} mm is to the top of the cap` : `The typed ${input.heightMm} mm is to the top of the post`;
@@ -1207,7 +1209,7 @@ function emit(
   const line: BomLine = {
     group: rule.group,
     code,
-    description: PROFILE_NAME[code] ?? rule.description,
+    description: rule.ownName ? rule.description : PROFILE_NAME[code] ?? rule.description,
     qty,
     unit: rule.unit,
     category: categoryOf(rule),
@@ -1410,7 +1412,8 @@ function toDrawing(
     sections: drawn,
     underspaceMm: gap,
     faceDownMm: input.fixing === "face" ? deck + joistDepth : 0,
-    capAboveMm: capAllowanceMm(system),
+    capAboveMm: capAllowanceMm(system, input),
+    ...(system.parameters.topSpace && system.rules.some((rule) => rule.role === "midRail") ? { midRailDownMm: system.parameters.topSpace } : {}),
     postTopMm: topline ? input.heightMm - topline.rail : postTopAbovePitchMm(input, system),
     capTopMm: topline ? input.heightMm : capTopAbovePitchMm(input, system),
     ...(topline ? { mountRailMm: topline.mount } : {}),

@@ -167,6 +167,8 @@
           poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
         }
         if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
+        const midTop = model.midRailDownMm ? base + capTop - capH - model.midRailDownMm : void 0;
+        if (midTop != null) box(g0, g1, 36, midTop - railH, midTop, "metal3d", 2);
         for (const mark of bay.infill) {
           const m2 = toPlan(along + mark.xMm);
           const w2 = mark.widthMm || 16;
@@ -174,7 +176,7 @@
           const diry2 = (b.y - a.y) / len;
           const m0 = { x: m2.x - dirx2 * w2 / 2, y: m2.y - diry2 * w2 / 2, z: m2.z };
           const m1 = { x: m2.x + dirx2 * w2 / 2, y: m2.y + diry2 * w2 / 2, z: m2.z };
-          const top3d = base + capTop - capH;
+          const top3d = midTop != null ? midTop - railH : base + capTop - capH;
           if (finned && mark.lengthMm) box(m0, m1, FIN_ACROSS_MM, top3d - mark.lengthMm, top3d, "metal3d", 3);
           else box(m0, m1, 19, base + under + railH, top3d, "metal3d", 3);
         }

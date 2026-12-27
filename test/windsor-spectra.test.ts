@@ -31,7 +31,6 @@ describe("Windsor to Unex AS.05.06T", () => {
     expect(lower.every((l) => l.lengthMm === clear)).toBe(true);
     expect(qty(r, "VRL3 PU")).toBe(6); // lower + mid, 3 panels
     expect(qty(r, "DIAP", clear)).toBe(6);
-    expect(r.lines.find((l) => l.code === "DTS3")?.notes).toContain("HOLD");
   });
 
   it("counts the AS.05.06T hardware", () => {
@@ -46,6 +45,46 @@ describe("Windsor to Unex AS.05.06T", () => {
     const perBay = bal / 3;
     const gap = (850 - perBay * 16) / (perBay + 1);
     expect(gap).toBeLessThan(100);
+  });
+});
+
+describe("Windsor heights to Unex VD.05 (NZBAL-A12.0)", () => {
+  const at = (heightMm: number, capProfile: string, more = {}) => design(getSystem("windsor")!, {
+    ...base, heightMm, fixing: "top", substrate: "concrete", posts: 4, gapMm: 115,
+    capProfile, postProfile: "VPH2", glassCode: "", glassThicknessMm: 0, sections: [{ lengthMm: 2700 }], ...more,
+  });
+  const cut = (r: ReturnType<typeof design>, code: string) => [...new Set(r.lines.filter((l) => l.code === code).map((l) => l.lengthMm))];
+
+  // Post height and baluster height at 1000 / 1100 / 1200, as printed.
+  it.each([
+    ["VRT", [950, 1050, 1150], [724, 824, 924], 38],
+    ["ART", [962, 1062, 1162], [736, 836, 936], 26],
+    ["PRR", [964, 1064, 1164], [738, 838, 938], 24],
+    ["VRE", [962, 1062, 1162], [736, 836, 936], 26],
+    ["VRR", [958, 1058, 1158], [732, 832, 932], 30],
+  ] as const)("matches the printed table for %s", (cap, posts, balusters, rail) => {
+    [1000, 1100, 1200].forEach((height, i) => {
+      const r = at(height, cap);
+      expect(cut(r, "VPH2")).toEqual([posts[i]]);
+      expect(cut(r, "DTS3")).toEqual([balusters[i]]);
+      // Second way, up from the deck: gap, lower rail 28, baluster, mid rail 28 less the 4 it goes in, space, top rail.
+      expect(87 + 28 + balusters[i]! + 24 + 99 + rail).toBe(height);
+      expect(12 + posts[i]! + rail).toBe(height);
+    });
+  });
+
+  it("reads the height as overall whatever was saved, and draws the mid rail", () => {
+    const r = at(1000, "VRR", { heightDatum: "post" });
+    expect(cut(r, "DTS3")).toEqual([732]);
+    expect(r.drawing).toMatchObject({ postTopMm: 970, capTopMm: 1000, midRailDownMm: 99, underspaceMm: 87 });
+    expect(r.lines.some((l) => /HOLD/.test(`${l.description} ${l.notes ?? ""}`))).toBe(false);
+  });
+
+  it("holds the baluster on a slope", () => {
+    const r = at(1000, "VRR", { sections: [{ lengthMm: 2700, pitchDeg: 35 }] });
+    const bal = r.lines.filter((l) => l.code === "DTS3");
+    expect(bal.length).toBeGreaterThan(0);
+    expect(bal.every((l) => l.description.includes("HOLD"))).toBe(true);
   });
 });
 

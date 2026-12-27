@@ -303,6 +303,8 @@ export interface BomLine {
   balusterQty?: number;
   /** Panorama back channel: clamp centres from the left end. */
   clampsMm?: number[];
+  /** A short note for the workshop, printed beside the cut. */
+  cutNote?: string;
   /** Top-rail length still uses the wall-bracket deduction. */
   wallEndCut?: boolean;
   category: LineCategory;

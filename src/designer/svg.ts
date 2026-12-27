@@ -1119,6 +1119,7 @@ function clampSpacings(model: DrawingModel): string {
       from += bay.widthMm;
     }
   });
+  if (model.sections.some((section) => section.cornerAfter)) return " · corner panes and their clamps on HOLD";
   return found.size ? ` · 200 in from each pane end, then ${[...found].join(" or ")} centres` : "";
 }
 

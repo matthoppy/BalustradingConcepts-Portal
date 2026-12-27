@@ -523,7 +523,10 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     // The workshop needs the clamp centres to place the channel's drilled holes.
     for (const line of raw) {
       const index = tags.get(line)?.section;
-      if (index == null || line.code !== "ABS150-13R" || /HOLD/.test(line.description)) continue;
+      if (index == null || !/^A[BV]S150-13/.test(line.code) || /HOLD/.test(line.description)) continue;
+      const caps = (index === 0 && input.startEnd !== "wall" ? 1 : 0) + (index === sections.length - 1 && input.finishEnd !== "wall" ? 1 : 0);
+      if (caps) line.cutNote = caps === 2 ? "End caps go on past this length at both ends" : "The end cap goes on past this length at the free end";
+      if (line.code !== "ABS150-13R") continue;
       line.clampsMm = channelClamps(bays.filter((bay) => bay.sectionIndex === index), system.parameters.glassWidthDeduct ?? 0, clamps.maxMm);
     }
   }

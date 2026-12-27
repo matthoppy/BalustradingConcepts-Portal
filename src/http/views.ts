@@ -110,7 +110,7 @@ export function designerView(opts: {
       </section>
       <section class="card" id="sections">
         <h2>The run</h2>
-        <p class="help">Add each straight piece in the order you walk it. Start at the top post, add the flat landing, then a stair that descends. A positive angle still rises when Direction is Rises.</p>
+        <p class="help">${system.code === "panorama" ? "Add each straight piece in the order you walk it. A corner goes between two pieces." : "Add each straight piece in the order you walk it. Start at the top post, add the flat landing, then a stair that descends. A positive angle still rises when Direction is Rises."}</p>
         ${box("Sides", `<select name="sides" ${lock}>${option("1", "One side", (input.sides ?? 1) !== 2)}${option("2", "Both sides of the stair (x 2)", input.sides === 2)}</select>`, "Both sides builds the same run again on the other side as a mirror image, so every part and the price double.")}
         ${shape.posts ? endSelect("start_end", "Start of the run", input.startEnd, lock) : system.code === "panorama" ? glassEnd("start_end", "Start of the run", input.startEnd, lock) : ""}
         ${sections.map((section, index) => sectionCard(section, index, sections.length, lock, system.code)).join("")}

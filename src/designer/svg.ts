@@ -1256,7 +1256,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const ends = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
-  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, substrateLabel(model.substrate), plate, ends,
+  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate), plate, ends,
   ]
     .filter(Boolean)
     .join(" · ");

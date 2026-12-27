@@ -1446,7 +1446,7 @@
       model.glassChannel ? model.glassChannel.sideRail ? "Side rail, height not set" : model.capProfile ? `${model.capProfile} top rail` : "No rail" : model.capProfile ? `${model.capProfile} cap` : "",
       model.postProfile && !model.postless ? `${model.postProfile} posts` : "",
       fixing,
-      substrateLabel(model.substrate),
+      model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate),
       plate,
       ends2
     ].filter(Boolean).join(" \xB7 ");

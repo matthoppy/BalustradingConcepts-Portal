@@ -467,7 +467,8 @@
       minRise = Math.min(minRise, cursor);
       maxRise = Math.max(maxRise, cursor);
     }
-    const firstInset = model.sections[0]?.insetStartMm ?? 0;
+    const firstInset = (model.sections[0]?.insetStartMm ?? 0) + pieceRoom(model, "start");
+    horizontal += pieceRoom(model, "finish");
     model.sections.forEach((section, index) => {
       horizontal += cornerGap(model, index);
     });
@@ -620,6 +621,8 @@
           const chipY = yOf((highAtStart ? y0 : y1) + (top ? top.lift(postX) : 0), capTop) - font * 1.5;
           topChips.push(on ? chip(ctx, postX + (highAtStart ? font * 1.1 : -font * 1.1), chipY, "Top follows stair", attrs, highAtStart ? "start" : "end", 0, true) : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, "Level top", attrs, "middle", 0, true));
         }
+        if (sectionIndex === 0) wallPiece(ctx, metal, dims, "start", x0, y0);
+        if (sectionIndex === model.sections.length - 1) wallPiece(ctx, metal, dims, "finish", x1, y1);
         if (model.startOnRun && sectionIndex === 0) capLayer.push(landingRun(ctx, section, x0, y0, -1));
         if (model.finishOnRun && sectionIndex === model.sections.length - 1) capLayer.push(landingRun(ctx, section, x1, y1, 1));
         const row2 = raked || levelRows % 2 === 0 ? 0 : font * 1.9;
@@ -836,8 +839,8 @@
       const plateHalf = model.postless || !pitched ? 0 : model.fixing === "top" ? (model.plateAlongMm ?? 0) / 2 : ctx.postW / 2;
       const hold = plateHalf > 0 ? plateHalf * cosOf(section) + 15 : 0;
       const free = (kind) => (kind ?? "post") === "post";
-      const before = index === 0 && free(model.startEnd) ? hold : 0;
-      const after = index === model.sections.length - 1 && free(model.finishEnd) ? hold : 0;
+      const before = index !== 0 ? 0 : pieceRoom(model, "start") || (free(model.startEnd) ? hold : 0);
+      const after = index !== model.sections.length - 1 ? 0 : pieceRoom(model, "finish") || (free(model.finishEnd) ? hold : 0);
       const k = kOf(section);
       const xStart = x0 - before;
       const yStart = y0 - before * k;
@@ -858,8 +861,8 @@
         const board = model.deckingMm ?? 32;
         out.push(band(xStart, yStart, xEnd, yEnd, base, base - board, yOf, "timber"));
       }
-      if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(ctx, d0 - font * 1.1, y0));
-      if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(ctx, d1, y1));
+      if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(ctx, d0 - pieceRoom(model, "start") - font * 1.1, y0));
+      if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(ctx, d1 + pieceRoom(model, "finish"), y1));
       x = x1;
       rise = y1;
     });
@@ -1112,7 +1115,36 @@
   function wallMark(ctx, x, rise) {
     const { model, yOf, font } = ctx;
     const top = (model.capTopMm ?? model.heightMm) + font;
-    return `<rect class="hatch" x="${n(x)}" y="${n(yOf(rise, top))}" width="${n(font * 1.1)}" height="${n(font * 8)}" />`;
+    const height = model.wallPiece ? yOf(rise, 0) - yOf(rise, top) : font * 8;
+    return `<rect class="hatch" x="${n(x)}" y="${n(yOf(rise, top))}" width="${n(font * 1.1)}" height="${n(height)}" />`;
+  }
+  function pieceRoom(model, side) {
+    const piece = model.wallPiece?.[side];
+    return piece ? piece.openingMm + (model.postWidthMm ?? 50) / 2 : 0;
+  }
+  function pieceCap(model, side) {
+    const piece = model.wallPiece?.[side];
+    return piece ? piece.openingMm - piece.capClearMm : void 0;
+  }
+  function wallPiece(ctx, metal, dims, side, centre, rise) {
+    const { model, yOf, font, postW, base, underGap, postTop, infillW } = ctx;
+    const piece = model.wallPiece?.[side];
+    if (!piece || model.bare) return;
+    const dir = side === "start" ? -1 : 1;
+    const face = centre + dir * postW / 2;
+    const wall = face + dir * piece.openingMm;
+    const up = base + underGap;
+    const [a, b] = face < wall ? [face, wall] : [wall, face];
+    metal.push(railBand(ctx, a, rise, b, rise, up, up + ctx.bottomRailH, "rail-bottom wall-piece"));
+    const mount = wall - dir * 6;
+    metal.push(railBand(ctx, Math.min(mount, wall), rise, Math.max(mount, wall), rise, up - 12, up + ctx.bottomRailH + 12, "run-mount"));
+    for (const at of piece.centresMm) {
+      const x = face + dir * at;
+      metal.push(`<rect class="infill" x="${n(x - infillW / 2)}" y="${n(yOf(rise, postTop))}" width="${n(infillW)}" height="${n(yOf(rise, up + ctx.bottomRailH) - yOf(rise, postTop))}" />`);
+    }
+    const y = yOf(rise, -ctx.structureDrop) + font * 1.6;
+    dims.push(line(a, y, b, y, "dimline"), tick(a, y, font, false), tick(b, y, font, false));
+    dims.push(`<text class="dim" x="${n((a + b) / 2)}" y="${n(y + font * 1.4)}" text-anchor="middle">${Math.round(piece.openingMm)} to wall</text>`);
   }
   function landingRun(ctx, section, mid, rise, side) {
     const { model, yOf, font, postW } = ctx;
@@ -1402,13 +1434,13 @@
       if (model.startOnRun) return -postW / 2 / cosOf(section);
       if (model.startEnd === "wall" || model.startEnd === "existing" || model.startEnd === "corner") return 0;
       if (model.startPost === false) return 0;
-      return postW / 2 / (free ? cosOf(section) : 1) + (model.shortCap?.start ?? overhang);
+      return postW / 2 / (free ? cosOf(section) : 1) + (model.shortCap?.start ?? pieceCap(model, "start") ?? overhang);
     }
     if (!last) return 0;
     if (model.finishOnRun) return -postW / 2 / cosOf(section);
     if (model.finishEnd === "wall" || model.finishEnd === "existing" || model.finishEnd === "corner") return 0;
     if (model.finishPost === false) return 0;
-    return postW / 2 / (free ? cosOf(section) : 1) + (model.shortCap?.finish ?? overhang);
+    return postW / 2 / (free ? cosOf(section) : 1) + (model.shortCap?.finish ?? pieceCap(model, "finish") ?? overhang);
   }
   function lengthChip(model, section, index) {
     const typed = Math.round(section.typedLengthMm ?? section.lengthMm);
@@ -1735,8 +1767,11 @@
       }
       const outward = rot({ x: -nx, y: -ny, z: 0 });
       const facing = outward.x + outward.y > 0;
-      if (facing || down > 0) poly([a, b, up(b, -fascia), up(a, -fascia)], "fascia", -2e9);
-      if (!flat || runs.length < 2) poly([a, b, off(b, nx, ny, 900), off(a, nx, ny, 900)], "deck", -400);
+      const index = model.sections.indexOf(section);
+      const fa = lerp(a, b, index === 0 ? -pieceRoom(model, "start") / len : 0);
+      const fb = lerp(a, b, 1 + (index === model.sections.length - 1 ? pieceRoom(model, "finish") / len : 0));
+      if (facing || down > 0) poly([fa, fb, up(fb, -fascia), up(fa, -fascia)], "fascia", -2e9);
+      if (!flat || runs.length < 2) poly([fa, fb, off(fb, nx, ny, 900), off(fa, nx, ny, 900)], "deck", -400);
       if (model.bare) continue;
       let along = 0;
       const slopeLen = section.lengthMm || len;
@@ -1808,10 +1843,18 @@
         void p0;
         void p1;
       });
+      for (const side2 of ["start", "finish"]) {
+        const piece = model.wallPiece?.[side2];
+        const here = model.sections.indexOf(section);
+        if (!piece || here !== (side2 === "start" ? 0 : model.sections.length - 1)) continue;
+        const out = (d2) => toPlan(side2 === "start" ? -postW / 2 - d2 : slopeLen + postW / 2 + d2);
+        box(out(0), out(piece.openingMm), 36, base + under, base + under + railH, "metal3d", 2);
+        for (const at2 of piece.centresMm) box(out(at2 - 8), out(at2 + 8), 19, base + under + railH, base + capTop - capH, "metal3d", 3);
+      }
       let d = 0;
       const posts = [];
-      section.bays.forEach((bay, index) => {
-        if (index === 0 && bay.postAtStart !== false) posts.push(0);
+      section.bays.forEach((bay, index2) => {
+        if (index2 === 0 && bay.postAtStart !== false) posts.push(0);
         d += bay.widthMm;
         if (bay.postAtEnd !== false) posts.push(d);
       });
@@ -1993,7 +2036,7 @@
     </g></svg><div>Centres from P1 end &nbsp; <b>${centres.join(" &nbsp; / &nbsp; ")} mm</b> &nbsp; \xB7 &nbsp; End gaps and pitches &nbsp; ${gaps.join(" / ")} mm</div></div>`;
   }
   function landingStrips(lines) {
-    const bottom = lines.find((l) => l.code === "VRL3" && l.lengthMm);
+    const bottom = lines.find((l) => l.code === "VRL3" && l.lengthMm && !/to the wall/.test(l.description));
     const top = lines.find((l) => l.bendMm);
     if (!bottom?.lengthMm) return "";
     const centres = bottom.landingCentres ?? (bottom.firstCutMm != null && bottom.holeSpacingMm && bottom.balusterQty ? Array.from({ length: bottom.balusterQty }, (_, i) => Math.round((bottom.firstCutMm + i * bottom.holeSpacingMm) * 10) / 10) : []);
@@ -2045,8 +2088,8 @@
       const punched = l.code === "DRI2 P" || l.code === "VRL3 PU";
       const same = rows[i - 1]?.code === l.code;
       const drill = l.landingCentres ? `<td colspan="2">${l.bendMm ? "Redrill" : "Drill"} ${l.landingCentres.join(", ")}</td>` : punched ? `<td class="ws-offset">${wsOffset(l.firstCutMm, l.holeSpacingMm)}</td><td>${wsOffset(l.firstCutEndMm, l.holeSpacingMm)}</td>` : "<td>\u2013</td><td>\u2013</td>";
-      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}${l.code === "DTS3" && l.endAngle2Deg ? l.endAngleDeg ? "<br>Along either edge" : "<br>To long point" : ""}</td>
-      <td>${l.qty}</td><td><strong>${l.lengthMm}${l.bendMm ? "\u2020" : ""}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
+      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}${l.code === "DTS3" && l.endAngle2Deg ? l.endAngleDeg ? "<br>Along either edge" : "<br>To long point" : ""}${l.cutNote ? "<br>" + wsText(l.cutNote) : ""}${/HOLD/.test(l.description) ? `<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)[0])}${/to the wall/.test(l.description) ? " (" + l.lengthMm + ")" : ""}</b>` : ""}</td>
+      <td>${l.qty}</td><td><strong>${/to the wall/.test(l.description) && /HOLD/.test(l.description) ? "HOLD" : l.lengthMm + (l.bendMm ? "\u2020" : "")}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
     }).join("");
     const hardware = lines.filter((l) => l.category === "hardware" && l.code !== d.plateCode);
     const plates2 = lines.filter((l) => l.code === d.plateCode).reduce((n3, l) => n3 + l.qty, 0);
@@ -2074,7 +2117,7 @@
       <p>${d.freeRailOverhangMm != null ? `VRE + DRI2 \xB7 ${d.freeRailOverhangMm} mm past free post faces along rail. ` : ""}${angled ? "Verify treads and plate footprints." : ""}</p>
     </div><div><h3>Cut list</h3>
       <table><thead><tr><th>Section</th><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Right</th><th>L \xB0</th><th>R \xB0</th></tr></thead><tbody>${table}</tbody></table>
-      <p>VRL3 + AIR \xB7 Cut together per pair. First cut to hole centre from the top long point on VRL3 and square end on DRI2. Right offset from opposite end. ${pitch ? "* Continuous punching assumed at " + pitch + " mm centres." : ""}</p>
+      <p>VRL3 + AIR \xB7 Cut together per pair. First cut to hole centre from the top long point on VRL3 and square end on DRI2. Right offset from opposite end. ${pitch ? "* Continuous punching assumed at " + pitch + " mm centres. A * hole is the first one punched from that end and can sit empty over or past a post." : ""}</p>
       <h3>Components</h3><div class="ws-parts">
       ${plates2 ? `<span>${plates2} \xD7 ${wsText(d.plateCode)} plates${stair && plates2 === (n2 + 1) * sides ? ` \xB7 ${sides} standard P1, ${n2 * sides} angled holes P2\u2013P${n2 + 1}` : ""}</span>` : ""}
       ${hardware.map((l) => `<span>${l.qty} \xD7 ${wsText(l.code)} \xB7 ${wsText(l.description)}</span>`).join("")}
@@ -3970,6 +4013,25 @@
     if (!stairHere(input, end)) return void 0;
     return Math.max(0, capSize(input.capProfile).widthMm / 2 - postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2) - END_CAP_MM;
   }
+  function wallOpeningMm(input, system, end) {
+    if ((end === "start" ? input.startEnd : input.finishEnd) !== "building") return 0;
+    const section = end === "start" ? input.sections[0] : input.sections[input.sections.length - 1];
+    return section?.measure === "deck_edge" ? system.parameters.cornerSetbackMm ?? 50 : input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+  }
+  function wallPieceAt(input, system, end) {
+    const openingMm = wallOpeningMm(input, system, end);
+    const maxGap = system.parameters.maxClearGap ?? 100;
+    const width = system.parameters.balusterWidth;
+    if (system.code !== "ascot" || !width || openingMm <= maxGap) return void 0;
+    const count = evenSlatCount(openingMm, width, maxGap);
+    const gapMm = (openingMm - count * width) / (count + 1);
+    return {
+      openingMm,
+      gapMm: Math.round(gapMm * 10) / 10,
+      centresMm: Array.from({ length: count }, (_, i) => Math.round((gapMm + width / 2 + i * (gapMm + width)) * 10) / 10),
+      capClearMm: buildingClearanceMm(input, system)
+    };
+  }
   function endCapCount(input) {
     const want = (kind) => {
       const end = kind ?? "post";
@@ -5686,6 +5748,37 @@
       }
     };
     evaluateScope(1);
+    for (const end of ["start", "finish"]) {
+      const piece = wallPieceAt(input, system, end);
+      if (!piece) continue;
+      const bay = end === "start" ? bays[0] : bays[bays.length - 1];
+      if (Math.abs(bay.pitchDeg) > 0.5) continue;
+      const count = piece.centresMm.length;
+      const own = raw.filter((line2) => tags.get(line2)?.bay === bay);
+      for (const line2 of own) {
+        const { firstCutMm: _first, firstCutEndMm: _last, holeSpacingMm: _pitch, balusterQty: _qty, ...plain } = line2;
+        if (line2.role === "bottomRail" || line2.code === "AIR") {
+          const bottom = line2.role === "bottomRail";
+          raw.push({
+            ...plain,
+            code: bottom ? "VRL3" : line2.code,
+            lengthMm: piece.openingMm,
+            description: withNote(bottom ? "Rail Lower, piece to the wall" : line2.description, "HOLD, DON'T CUT: length is post face to wall, take the AWL wall mount off it"),
+            ...bottom ? { cutNote: `Drill baluster centres ${piece.centresMm.join(", ")} from the post end` } : {}
+          });
+        } else if (line2.role === "infill") {
+          raw.push({ ...plain, qty: count });
+          infillCount += count;
+        } else if (line2.role === "topInner") {
+          const clear = railBuildingClearanceMm(input, system);
+          const from = piece.centresMm.map((x) => Math.round((piece.openingMm - x - clear) * 10) / 10).reverse();
+          const note = `Drill for the piece to the wall, centres ${from.join(", ")} from the ${end === "start" ? "LEFT" : "RIGHT"} (wall) end`;
+          line2.cutNote = [line2.cutNote, note].filter(Boolean).join(". ");
+        }
+      }
+      raw.push({ group: "hardware", code: "AWL", description: `Bottom rail wall plate, ${end}`, qty: 1, unit: "each", category: "hardware" });
+      raw.push({ group: "hardware", code: "ANGG", description: "Grub screw", qty: 1, unit: "each", category: "hardware", notes: "Post end of the piece to the wall." });
+    }
     syncAggregates();
     evaluateScope(2);
     if (clamps) {
@@ -5815,11 +5908,25 @@
       }
     }
     if (input.startEnd === "building" || input.finishEnd === "building") {
+      const toWall = Math.max(0, setoff - buildingClearanceMm(input, system));
+      const capPast = system.rules.some((rule) => rule.role === "cap" && String(rule.length).includes("capLength")) ? toWall : Math.min(CAP_END_OVERHANG_MM, toWall);
       warnings.push({
         severity: "info",
         code: "building-overhang",
-        message: `A building end sets the post ${setoff} mm off the wall, to the outside face. The cap overhangs the post by ${Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system)))} mm, stopping ${setoff - Math.max(0, Math.min(CAP_END_OVERHANG_MM, setoff - buildingClearanceMm(input, system)))} mm off the wall, and the top rail stops ${railBuildingClearanceMm(input, system)} mm off the wall.`
+        message: `A building end sets the post ${setoff} mm off the wall, to the outside face. The cap overhangs the post by ${capPast} mm, stopping ${setoff - capPast} mm off the wall, and the top rail stops ${railBuildingClearanceMm(input, system)} mm off the wall.`
       });
+    }
+    for (const end of ["start", "finish"]) {
+      const opening = wallOpeningMm(input, system, end);
+      if (opening <= (system.parameters.maxClearGap ?? 100) || system.postless) continue;
+      const piece = wallPieceAt(input, system, end);
+      const flat = Math.abs((end === "start" ? sections[0] : sections[sections.length - 1]).pitchDeg) <= 0.5;
+      const count = piece?.centresMm.length ?? 0;
+      warnings.push(piece && flat ? {
+        severity: "warning",
+        code: "wall-piece",
+        message: `The ${end} post is ${opening} mm off the wall, so a little piece goes in there: ${count} baluster${count === 1 ? "" : "s"}, ${piece.gapMm} mm gaps, bottom rail on an AWL wall mount. Its bottom rail is on HOLD until the wall mount's thickness is known.`
+      } : { severity: "warning", code: "wall-gap", message: `The ${end} post is ${opening} mm off the wall. That opening is over 100 mm and nothing is worked out to fill it here.` });
     }
     const freeEnd = (kind) => {
       const end = kind ?? "post";
@@ -6589,6 +6696,7 @@
         line2.firstCutEndMm ?? "",
         line2.holeSpacingMm ?? "",
         line2.balusterQty ?? "",
+        line2.cutNote ?? "",
         line2.wallEndCut ? "wall" : "",
         line2.unit,
         line2.description
@@ -6601,6 +6709,8 @@
   }
   function toDrawing(input, sections, bayDraw, system) {
     const shortStart = shortCapPastPostMm(input, system, "start");
+    const pieceStart = Math.abs(sections[0]?.pitchDeg ?? 0) <= 0.5 ? wallPieceAt(input, system, "start") : void 0;
+    const pieceFinish = Math.abs(sections[sections.length - 1]?.pitchDeg ?? 0) <= 0.5 ? wallPieceAt(input, system, "finish") : void 0;
     const shortFinish = shortCapPastPostMm(input, system, "finish");
     const postless = system.postless;
     const kink = (index) => sections[index]?.transitionAfter === "mitre" && !sections[index]?.source.jointPost;
@@ -6699,6 +6809,7 @@
         ...shortStart != null ? { start: shortStart + END_CAP_MM } : {},
         ...shortFinish != null ? { finish: shortFinish + END_CAP_MM } : {}
       } } : {},
+      ...pieceStart || pieceFinish ? { wallPiece: { ...pieceStart ? { start: pieceStart } : {}, ...pieceFinish ? { finish: pieceFinish } : {} } } : {},
       ...onRun(input, "start") || onRun(input, "finish") ? { landingRun: landingRunHeights(input, system) } : {}
     };
   }

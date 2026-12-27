@@ -28,6 +28,7 @@ These are the business's rules for how the designer measures, sets out, cuts and
 - The cap always overhangs the end posts by default: 25 mm past the post face. This replaces the V6 rule (20 mm short of the post centre).
 - Free ends are cut square, also on a rake, and take end caps.
 - At a building end the cap overhangs but keeps the wall clearance.
+- Last post more than 100 off the wall ("we had to put a little piece in that's where the fixing was where the post is but a gap more than 100 to the wall, we use a wall mount for the bottom rail there", Matt, 27 Dec 2026): Ascot adds a short bottom rail on an AWL wall mount and the fewest balusters that keep the gaps to 100, evenly spaced. The cap and top rail already run on to their wall clearance. HOLD: the short bottom rail and its infill clip, until the AWL's thickness is known. Other styles and slopes only warn.
 - At deck corners the cap is mitred 45°, with its length to the long point. The inner top rail turns the corner on corner pieces made up and cut to size on site.
 
 ## Face-fix decks

@@ -82,8 +82,8 @@ describe("switched fixing direction", () => {
     ]);
     const lengths = (x: Result) => posts(x).flatMap((l) => Array(l.qty).fill(`${l.lengthMm} ${l.endAngle2Deg ?? 0}`)).sort();
     expect(lengths(r)).toEqual(lengths(run(well)));
-    // The caps at those corners aren't mitred yet, so they are held.
-    expect(r.lines.filter((l) => l.role === "cap").every((l) => l.description.includes("HOLD, DON'T CUT"))).toBe(true);
+    // The link and the stair meet on a slope, so those two caps are held. The deck rail's is an ordinary mitre.
+    expect(r.lines.filter((l) => l.role === "cap").map((l) => l.description.includes("HOLD, DON'T CUT"))).toEqual([false, true, true]);
     const plan = renderSwitchedCorner(r.drawing);
     expect(plan.match(/class="post on"/g)).toHaveLength(2);
     expect(renderElevation(r.drawing)).toContain("Drawn flat: it turns a corner at P3 and P4.");

@@ -201,6 +201,22 @@ describe("deck edge, face fix", () => {
     expect(new Set(posts(make("top", [stair])).map((p) => p[1])).size).toBe(1);
     expect(posts(make("top", [stair]))[0]![1]).toBe(posts(make("top", [{ lengthMm: 2400 }]))[0]![1]);
   });
+  it("mitres the caps at a corner measured to post centres", () => {
+    const ascot = getSystem("ascot")!;
+    const caps = (second: any, first: any = {}) => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "face", substrate: "timber", capProfile: "VRR", sections: [{ lengthMm: 2000, bays: 2, cornerAfter: true, ...first }, second] } as any)
+      .lines.filter((l) => l.role === "cap");
+    const show = (l: ReturnType<typeof caps>) => l.map((c) => [c.lengthMm, c.endAngleDeg ?? 0, c.endAngle2Deg ?? 0]);
+    // Free end 25 post + 25 past it - 3 end cap = 47. The corner's long point is half the 64 cap, 32, past the post's centre.
+    expect(show(caps({ lengthMm: 1000, bays: 1 }))).toEqual([[2000 + 47 + 32, 0, 45], [1000 + 47 + 32, 45, 0]]);
+    // A 45 degree turn is a 22.5 mitre: 32 x tan 22.5 = 13.3.
+    expect(show(caps({ lengthMm: 1000, bays: 1 }, { cornerDeg: 45 }))).toEqual([[2060, 0, 22.5], [1060, 22.5, 0]]);
+    // The same balustrade measured on the deck edge: 75 in to the free end post's centre, and the rail line 25 outside the deck.
+    const edge = caps({ lengthMm: 1050, bays: 1, measure: "deck_edge" }, { lengthMm: 2050, measure: "deck_edge" });
+    expect(show(edge)).toEqual(show(caps({ lengthMm: 1000, bays: 1 })));
+    // Into a stair the mitre is cut on two angles, which is not worked out.
+    const stair = { lengthMm: 0, pitchEntry: "steps", stepCount: 9, riserMm: 175, treadMm: 280, descends: true };
+    for (const measure of ["centres", "deck_edge"]) expect(caps(stair, { measure }).every((c) => c.description.includes("HOLD, DON'T CUT"))).toBe(true);
+  });
   it("mitres the top cap at each deck corner and adds a made-up inner rail corner", () => {
     const siena = getSystem("siena")!;
     const input: any = { ...siena.defaults, wallEnds: 0, plaMm: 0, glassLaminated: false, glassInterlayer: "none", occupancy: "housing", childrenPresent: true, edgework: "flat polish",

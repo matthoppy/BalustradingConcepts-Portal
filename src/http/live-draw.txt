@@ -6454,13 +6454,27 @@
   function applyDeckCorners(lines, tags, sections, input, system) {
     const corner = (i) => sections[i]?.source.measure === "deck_edge" && !!sections[i]?.cornerAfter && !!sections[i + 1];
     const loose = (i) => !corner(i) && !!sections[i]?.cornerAfter && !!sections[i + 1];
+    const level = (i) => Math.abs(sections[i].pitchDeg) < 0.05 && Math.abs(sections[i + 1].pitchDeg) < 0.05;
+    const compound = "HOLD, DON'T CUT: the mitre into a stair at this corner is not worked out";
     if (!system.postless && sections.some((_, i) => loose(i))) {
+      const half = (k) => (sections[k].source.cornerDeg ?? 90) / 2;
+      const reach = (k) => capSize(input.capProfile).widthMm / 2 * Math.tan(half(k) * Math.PI / 180);
       lines = lines.map((line2) => {
         const i = tags.get(line2)?.section;
-        if (i == null || line2.role !== "cap" || !line2.lengthMm || !(loose(i) || loose(i - 1))) return line2;
-        const held = { ...line2, description: withNote(line2.description, "HOLD, DON'T CUT: listed square to the corner post's centre, the mitre is not worked out") };
-        tags.set(held, tags.get(line2));
-        return held;
+        if (i == null || line2.role !== "cap" || !line2.lengthMm) return line2;
+        const before = loose(i - 1);
+        const after = loose(i);
+        if (!before && !after) return line2;
+        const held = before && !level(i - 1) || after && !level(i);
+        const next = held ? { ...line2, description: withNote(line2.description, compound) } : {
+          ...line2,
+          lengthMm: Math.round(line2.lengthMm + (before ? reach(i - 1) : 0) + (after ? reach(i) : 0)),
+          ...before ? { endAngleDeg: roundAngle(half(i - 1)) } : {},
+          ...after ? { endAngle2Deg: roundAngle(half(i)) } : {},
+          notes: [line2.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" ")
+        };
+        tags.set(next, tags.get(line2));
+        return next;
       });
     }
     if (!sections.some((_, i) => corner(i))) return lines;
@@ -6488,8 +6502,10 @@
         continue;
       }
       const half = (k) => roundAngle((sections[k]?.source.cornerDeg ?? 90) / 2);
+      const held = before && !level(i - 1) || after && !level(i);
       out.push({
         ...line2,
+        ...held ? { description: withNote(line2.description, compound) } : {},
         lengthMm: Math.round(line2.lengthMm + (before ? past(sections[i].source.insetStartMm) : 0) + (after ? past(sections[i].source.insetEndMm) : 0)),
         ...before ? { endAngleDeg: half(i - 1) } : {},
         ...after ? { endAngle2Deg: half(i) } : {},

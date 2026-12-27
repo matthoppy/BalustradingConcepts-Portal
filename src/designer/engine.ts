@@ -364,7 +364,13 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const previous = bay.sectionIndex > 0 ? sections[bay.sectionIndex - 1] : undefined;
     const startMitre = bay.isFirstInSection && !bay.postAtStart && previous?.transitionAfter === "mitre";
     const endMitre = bay.isLastInSection && !bay.postAtEnd && sections[bay.sectionIndex]?.transitionAfter === "mitre";
-    const bayPostDeduct = (startMitre ? 0 : halfBay) + (endMitre ? 0 : halfBay);
+    // A run that ends on wall brackets has no post there: the opening runs to the wall, and the bottom rail stops the AWL short of it.
+    const onWall = (system.code === "ascot" || system.code === "windsor") && Math.abs(bay.pitchDeg) <= 0.5;
+    const plateStart = onWall && bay.isFirst && input.startEnd === "wall" ? LOWER_RAIL_PLATE_MM : 0;
+    const plateEnd = onWall && bay.isLast && input.finishEnd === "wall" ? LOWER_RAIL_PLATE_MM : 0;
+    const halfStart = startMitre || plateStart ? 0 : halfBay;
+    const halfEnd = endMitre || plateEnd ? 0 : halfBay;
+    const bayPostDeduct = halfStart + halfEnd + plateStart + plateEnd;
     const cut = workshopTopRail({
       bayMm: bay.widthMm,
       runStart: bay.isFirst,
@@ -381,8 +387,9 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       innerDeductMm: Number(base.innerDeduct ?? 0),
       wallSetoffMm: input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55,
       railClearanceMm: railBuildingClearanceMm(input, system),
+      wallPlateMm: onWall ? wallPlateMm(system) : undefined,
     });
-    const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - bayPostDeduct;
+    const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - halfStart - halfEnd;
     const rakeCos = Math.cos((bay.pitchDeg * Math.PI) / 180);
     // A landing whose top follows the stair: its bottom rail is unpunched and drilled at the stair's level spacing.
     const matchRake = topRakeOf(sections, bay.sectionIndex);
@@ -397,9 +404,12 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       bay: bay.widthMm,
       finCount,
       bayPostDeduct,
-      bayInfillOffset: startMitre ? 0 : halfBay,
-      holeInsetStart: startMitre ? 0 : halfBay,
-      holeInsetEnd: endMitre ? 0 : halfBay,
+      bayInfillOffset: halfStart,
+      holeInsetStart: halfStart + plateStart,
+      holeInsetEnd: halfEnd + plateEnd,
+      plateStart,
+      plateEnd,
+      wallPlates: plateStart + plateEnd,
       bayIndex: bay.index,
       isFirst: bay.isFirst,
       isLast: bay.isLast,
@@ -430,6 +440,11 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   // Drilled rails have no stock pitch, so a chain over a bend uses the widest pitch the gap allows.
   const drilledPitch = system.parameters.balusterWidth && system.parameters.maxClearGap ? system.parameters.balusterWidth + system.parameters.maxClearGap : undefined;
   chainMitreHoles(bayContexts, system.parameters.punchedPitch ?? drilledPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
+  // The set-out is from the wall. The rail's own first hole is from its end, a wall plate in from there.
+  for (const ctx of bayContexts) {
+    ctx.holeFirst = Number(ctx.holeFirst) - Number(ctx.plateStart);
+    ctx.holeFirstEnd = Number(ctx.holeFirstEnd) - Number(ctx.plateEnd);
+  }
   const along = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
   const capClear = buildingClearanceMm(input, system);
   const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
@@ -619,6 +634,18 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     if (top && sloped) line.description = withNote(line.description, "HOLD, DON'T CUT: a short cap on a slope is not worked out");
     else if (tag.rule.role === "topInner" && String(tag.rule.length).includes("isEnd")) line.description = withNote(line.description, "HOLD, DON'T CUT: too long for the short cap at this end");
   }
+  // Only level Ascot and Windsor are worked out to a wall bracket. Elsewhere the bay is still sized as if a post stood at the wall.
+  const atWall = (bay: BuiltBay | undefined, own: string | undefined) => !!bay && !system.postless && !(own ?? "").includes("capEnd")
+    && ((bay.isFirst && input.startEnd === "wall") || (bay.isLast && input.finishEnd === "wall"))
+    && !((system.code === "ascot" || system.code === "windsor") && Math.abs(bay.pitchDeg) <= 0.5);
+  let wallHeld = false;
+  for (const line of raw) {
+    const tag = tags.get(line);
+    if (!atWall(tag?.bay, String(tag?.rule.length ?? ""))) continue;
+    if (tag!.rule.group !== "glass" && tag!.rule.role !== "topInner" && tag!.rule.role !== "bottomRail" && tag!.rule.role !== "midRail" && tag!.rule.length !== "bottomRail" && tag!.rule.length !== "railLength") continue;
+    line.description = withNote(line.description, "HOLD, DON'T CUT: measure this bay, it ends on the wall");
+    wallHeld = true;
+  }
   const topped = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
   const raked = isFinStyle(system)
     ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system)
@@ -799,6 +826,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       message: "This length is wall to wall, but neither end is a post set off the building, so the length was left on the typed figure.",
     });
   }
+  if (wallHeld) warnings.push({ severity: "warning", code: "wall-end-hold", message: "HOLD the rails and glass in the bay that ends on the wall. They are sized as if there was a post there, so they come out short. Measure that bay before you cut or order." });
   if (lines.some((line) => line.wallEndCut)) {
     warnings.push({
       severity: "info",
@@ -1512,7 +1540,7 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
     };
   }
   if (rule.draw === "punched" && line.qty > 0) {
-    const opening = Number(ctx.bottomRail ?? bay.bottomRailMm ?? bayWidth);
+    const opening = Number(ctx.bottomRail ?? bay.bottomRailMm ?? bayWidth) + Number(ctx.wallPlates ?? 0);
     const pitch = Number(ctx.punchedPitch ?? 115);
     const width = Number(ctx.balusterWidth ?? 16);
     const n = Math.round(line.qty);
@@ -1522,7 +1550,7 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
     // No stock punching: the holes are drilled at an even spacing worked out for the bay.
     const chained = Number(ctx.holeChain) === 1 || ctx.punchedPitch == null;
     bay.infill = Array.from({ length: n }, (_, i) => ({
-      xMm: chained ? offset + Number(ctx.holeFirst) + i * Number(ctx.holeSpacing ?? pitch) : offset + endGap + width / 2 + i * pitch,
+      xMm: chained ? offset + Number(ctx.plateStart ?? 0) + Number(ctx.holeFirst) + i * Number(ctx.holeSpacing ?? pitch) : offset + endGap + width / 2 + i * pitch,
       widthMm: width,
     }));
   }

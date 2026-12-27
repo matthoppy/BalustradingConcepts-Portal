@@ -2527,7 +2527,7 @@
       { id: "ascot-dri2", scope: "bay", group: "cut", code: "DRI2 P", description: "Rail Inner Top Punched 115mm Centres", qty: "1", length: "railWorkshop ? railLength : bay - innerDeduct", unit: "mm", role: "topInner", notes: "A building end stops 19 mm off the wall. Free ends follow the cap overhang. A joining post stops short by the joint gap." },
       { id: "ascot-bottom", scope: "bay", group: "cut", code: "VRL3 PU", description: "Rail Lower Punched 115mm Centres", qty: "1", length: "bottomRailCentres ? bay : bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", notes: "The clear gap between the posts. A mitre end has no post, so that end is not deducted. Joined by spigots. Set bottomRailCentres to 1 for a centre-to-centre bay. The old bay minus 130 figure was not stable across the fleet." },
       { id: "ascot-air", scope: "bay", group: "cut", code: "AIR", description: "Infill Clip Concealed", qty: "1", length: "bottomRail", unit: "mm" },
-      { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster Standard", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap, extraBaluster)", length: "H - underspace - vrl3AboveGapMm - balusterHeadroomMm", unit: "mm", role: "infill", draw: "punched", notes: "885 mm on quote 13158 is 1000 minus 68 minus 24 minus 23. H is the top of the post above the fixing surface. The 23 mm is not a labeled profile size." },
+      { id: "ascot-bal", scope: "bay", group: "cut", code: "DTS3", description: "Baluster Standard", qty: "punchedCount((bottomRail + wallPlates) * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap, extraBaluster)", length: "H - underspace - vrl3AboveGapMm - balusterHeadroomMm", unit: "mm", role: "infill", draw: "punched", notes: "885 mm on quote 13158 is 1000 minus 68 minus 24 minus 23. H is the top of the post above the fixing surface. The 23 mm is not a labeled profile size." },
       { id: "ascot-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post", notes: "Face fix is the FFL height, minus 26 mm for the cap, plus decking and joist. Top fix subtracts the base plate instead of adding the drop." },
       ...plates(),
       { id: "ascot-coach", scope: "run", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw", qty: "4 * posts", unit: "each", notes: "The top-fix worked example still carries coach screws. Confirm before switching concrete top-fix to rod." },
@@ -2725,7 +2725,7 @@
       { id: "wind-bottom", ownName: true, scope: "bay", group: "cut", code: "VRL3 PU", description: "Lower rail, punched, mouth down", qty: "1", length: "bay - bayPostDeduct", unit: "mm", role: "bottomRail", exportAs: "bottomRail", holes: true, notes: "Unex AS.05.06T: lower rail (VRL2 on the sheet, VRL3 in the price list) on ANG connectors. Stops at the post faces (Matt), replacing the V6 bay - 90." },
       { id: "wind-mid", ownName: true, scope: "bay", group: "cut", code: "VRL3", description: "Mid rail, plain, mouth down", qty: "1", length: "bottomRail", unit: "mm", role: "midRail", notes: "Unex AS.05.06T: VRL2 mid rail (VRL3 in the price list) on ANG connectors, the DIA slides into it, so it needs no baluster holes. Set-out (VD.05): post top down to the connector screws is 112, which leaves 99 clear under the top rail." },
       { id: "wind-diap-mid", scope: "bay", group: "cut", code: "DIAP", description: "Infill adaptor, punched (slides in the mid rail, recessed side to the balusters)", qty: "1", length: "bottomRail", unit: "mm", holes: true, notes: "Unex AS.05.06T: the recessed side of the DIA takes the DTS3 baluster." },
-      { id: "wind-bal", ownName: true, scope: "bay", group: "cut", code: "DTS3", description: "Baluster, lower rail to mid rail", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap, extraBaluster)", length: "H - underspace - topSpace - balusterRailsMm", when: "pitch == 0", unit: "mm", role: "infill", draw: "punched", notes: "Unex VD.05: lower rail set-out less mid rail set-out less 24. H here is the post top. 732 / 832 / 932 at 1000 / 1100 / 1200 overall with a VRR top rail." },
+      { id: "wind-bal", ownName: true, scope: "bay", group: "cut", code: "DTS3", description: "Baluster, lower rail to mid rail", qty: "punchedCount((bottomRail + wallPlates) * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap, extraBaluster)", length: "H - underspace - topSpace - balusterRailsMm", when: "pitch == 0", unit: "mm", role: "infill", draw: "punched", notes: "Unex VD.05: lower rail set-out less mid rail set-out less 24. H here is the post top. 732 / 832 / 932 at 1000 / 1100 / 1200 overall with a VRR top rail." },
       { id: "wind-bal-rake", ownName: true, scope: "bay", group: "cut", code: "DTS3", description: "Baluster, lower rail to mid rail (HOLD, slope)", qty: "punchedCount(bottomRail * rakeCos, punchedPitch * rakeCos, balusterWidth, maxClearGap, extraBaluster)", length: "H - underspace - topSpace - balusterRailsMm / rakeCos", when: "pitch != 0", unit: "mm", role: "infill", draw: "punched", notes: "HOLD, DON'T CUT: the Unex VD.05 tables are for level runs. This allows for the rails being on the slope but needs checking on the job." },
       { id: "wind-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
       ...plates(),
@@ -4247,7 +4247,7 @@
   function workshopTopRail(opts) {
     const startWall = opts.runStart && !opts.startMitre && opts.startEnd === "wall";
     const finishWall = opts.runFinish && !opts.endMitre && opts.finishEnd === "wall";
-    if (startWall || finishWall) {
+    if ((startWall || finishWall) && opts.wallPlateMm == null) {
       return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
     }
     const half = opts.postAlongMm / 2;
@@ -4256,6 +4256,7 @@
       if (!atRunEnd) return -opts.jointGapMm;
       const end = kind ?? "post";
       if (end === "corner" || end === "existing") return -opts.jointGapMm;
+      if (end === "wall") return -(opts.wallPlateMm ?? 0);
       if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
       return half + (own ?? opts.overhangMm);
     };
@@ -5597,7 +5598,12 @@
       const previous = bay.sectionIndex > 0 ? sections[bay.sectionIndex - 1] : void 0;
       const startMitre = bay.isFirstInSection && !bay.postAtStart && previous?.transitionAfter === "mitre";
       const endMitre = bay.isLastInSection && !bay.postAtEnd && sections[bay.sectionIndex]?.transitionAfter === "mitre";
-      const bayPostDeduct = (startMitre ? 0 : halfBay) + (endMitre ? 0 : halfBay);
+      const onWall = (system.code === "ascot" || system.code === "windsor") && Math.abs(bay.pitchDeg) <= 0.5;
+      const plateStart = onWall && bay.isFirst && input.startEnd === "wall" ? LOWER_RAIL_PLATE_MM : 0;
+      const plateEnd = onWall && bay.isLast && input.finishEnd === "wall" ? LOWER_RAIL_PLATE_MM : 0;
+      const halfStart = startMitre || plateStart ? 0 : halfBay;
+      const halfEnd = endMitre || plateEnd ? 0 : halfBay;
+      const bayPostDeduct = halfStart + halfEnd + plateStart + plateEnd;
       const cut = workshopTopRail({
         bayMm: bay.widthMm,
         runStart: bay.isFirst,
@@ -5613,9 +5619,10 @@
         jointGapMm: system.parameters.railJointGapMm ?? 3,
         innerDeductMm: Number(base.innerDeduct ?? 0),
         wallSetoffMm: input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55,
-        railClearanceMm: railBuildingClearanceMm(input, system)
+        railClearanceMm: railBuildingClearanceMm(input, system),
+        wallPlateMm: onWall ? wallPlateMm(system) : void 0
       });
-      const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - bayPostDeduct;
+      const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - halfStart - halfEnd;
       const rakeCos = Math.cos(bay.pitchDeg * Math.PI / 180);
       const matchRake = topRakeOf(sections, bay.sectionIndex);
       const finCount = finMarks.get(bay.index)?.length ?? balusterCount(bay.widthMm, system.parameters.postWidthForCount ?? 0, input.gapMm, system.parameters.endGapMin ?? 0, system.parameters.endGapMax ?? 0);
@@ -5628,9 +5635,12 @@
         bay: bay.widthMm,
         finCount,
         bayPostDeduct,
-        bayInfillOffset: startMitre ? 0 : halfBay,
-        holeInsetStart: startMitre ? 0 : halfBay,
-        holeInsetEnd: endMitre ? 0 : halfBay,
+        bayInfillOffset: halfStart,
+        holeInsetStart: halfStart + plateStart,
+        holeInsetEnd: halfEnd + plateEnd,
+        plateStart,
+        plateEnd,
+        wallPlates: plateStart + plateEnd,
         bayIndex: bay.index,
         isFirst: bay.isFirst,
         isLast: bay.isLast,
@@ -5660,6 +5670,10 @@
     });
     const drilledPitch = system.parameters.balusterWidth && system.parameters.maxClearGap ? system.parameters.balusterWidth + system.parameters.maxClearGap : void 0;
     chainMitreHoles(bayContexts, system.parameters.punchedPitch ?? drilledPitch, system.parameters.balusterWidth, system.parameters.maxClearGap);
+    for (const ctx of bayContexts) {
+      ctx.holeFirst = Number(ctx.holeFirst) - Number(ctx.plateStart);
+      ctx.holeFirstEnd = Number(ctx.holeFirstEnd) - Number(ctx.plateEnd);
+    }
     const along = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
     const capClear = buildingClearanceMm(input, system);
     const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
@@ -5831,6 +5845,15 @@
       if (top && sloped) line2.description = withNote(line2.description, "HOLD, DON'T CUT: a short cap on a slope is not worked out");
       else if (tag.rule.role === "topInner" && String(tag.rule.length).includes("isEnd")) line2.description = withNote(line2.description, "HOLD, DON'T CUT: too long for the short cap at this end");
     }
+    const atWall = (bay, own) => !!bay && !system.postless && !(own ?? "").includes("capEnd") && (bay.isFirst && input.startEnd === "wall" || bay.isLast && input.finishEnd === "wall") && !((system.code === "ascot" || system.code === "windsor") && Math.abs(bay.pitchDeg) <= 0.5);
+    let wallHeld = false;
+    for (const line2 of raw) {
+      const tag = tags.get(line2);
+      if (!atWall(tag?.bay, String(tag?.rule.length ?? ""))) continue;
+      if (tag.rule.group !== "glass" && tag.rule.role !== "topInner" && tag.rule.role !== "bottomRail" && tag.rule.role !== "midRail" && tag.rule.length !== "bottomRail" && tag.rule.length !== "railLength") continue;
+      line2.description = withNote(line2.description, "HOLD, DON'T CUT: measure this bay, it ends on the wall");
+      wallHeld = true;
+    }
     const topped = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
     const raked = isFinStyle(system) ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system) : applyDeckCorners(topped, tags, sections, input, system);
     const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
@@ -6000,6 +6023,7 @@
         message: "This length is wall to wall, but neither end is a post set off the building, so the length was left on the typed figure."
       });
     }
+    if (wallHeld) warnings.push({ severity: "warning", code: "wall-end-hold", message: "HOLD the rails and glass in the bay that ends on the wall. They are sized as if there was a post there, so they come out short. Measure that bay before you cut or order." });
     if (lines.some((line2) => line2.wallEndCut)) {
       warnings.push({
         severity: "info",
@@ -6621,7 +6645,7 @@
       };
     }
     if (rule.draw === "punched" && line2.qty > 0) {
-      const opening = Number(ctx.bottomRail ?? bay.bottomRailMm ?? bayWidth);
+      const opening = Number(ctx.bottomRail ?? bay.bottomRailMm ?? bayWidth) + Number(ctx.wallPlates ?? 0);
       const pitch = Number(ctx.punchedPitch ?? 115);
       const width = Number(ctx.balusterWidth ?? 16);
       const n2 = Math.round(line2.qty);
@@ -6630,7 +6654,7 @@
       const offset = ctx.bayInfillOffset != null ? Number(ctx.bayInfillOffset) : (bayWidth - opening) / 2;
       const chained = Number(ctx.holeChain) === 1 || ctx.punchedPitch == null;
       bay.infill = Array.from({ length: n2 }, (_, i) => ({
-        xMm: chained ? offset + Number(ctx.holeFirst) + i * Number(ctx.holeSpacing ?? pitch) : offset + endGap + width / 2 + i * pitch,
+        xMm: chained ? offset + Number(ctx.plateStart ?? 0) + Number(ctx.holeFirst) + i * Number(ctx.holeSpacing ?? pitch) : offset + endGap + width / 2 + i * pitch,
         widthMm: width
       }));
     }

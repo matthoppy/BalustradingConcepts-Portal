@@ -4007,6 +4007,7 @@
   }
   var END_CAP_MM = 4;
   var LOWER_RAIL_CAP_MM = 3;
+  var LOWER_RAIL_PLATE_MM = 6;
   function capFlush(input, end) {
     return end === "start" ? (input.startEnd ?? "post") === "post" && !!input.startCapFlush : (input.finishEnd ?? "post") === "post" && !!input.finishCapFlush;
   }
@@ -5764,9 +5765,9 @@
           raw.push({
             ...plain,
             code: bottom ? "VRL3" : line2.code,
-            lengthMm: piece.openingMm - piece.capClearMm - LOWER_RAIL_CAP_MM,
-            description: withNote(bottom ? "Rail Lower, piece to the wall" : line2.description, `HOLD, DON'T CUT: ${piece.openingMm - piece.capClearMm - LOWER_RAIL_CAP_MM} is from the post face with the ${LOWER_RAIL_CAP_MM} end cap already off, still take the mount thickness off it`),
-            ...bottom ? { cutNote: `Baluster centres ${piece.centresMm.join(", ")} from the post face` } : {}
+            lengthMm: piece.openingMm - piece.capClearMm - LOWER_RAIL_CAP_MM - LOWER_RAIL_PLATE_MM,
+            description: bottom ? "Rail Lower, piece to the wall" : withNote(line2.description, "piece to the wall"),
+            ...bottom ? { cutNote: `Baluster centres ${piece.centresMm.map((x) => Math.round((x - LOWER_RAIL_PLATE_MM) * 10) / 10).join(", ")} from the POST end of this rail` } : {}
           });
         } else if (line2.role === "infill") {
           raw.push({ ...plain, qty: count });
@@ -5780,7 +5781,7 @@
       }
       raw.push({ group: "hardware", code: "AWL", description: `Bottom rail wall plate, fixed to the ${end} post for the piece to the wall`, qty: 1, unit: "each", category: "hardware" });
       raw.push({ group: "hardware", code: "VAL3", description: `Bottom rail end cap, at the ${end} wall`, qty: 1, unit: "each", category: "hardware" });
-      raw.push({ group: "hardware", code: "FV8-19", description: "8G x 19 CSK, bottom rail end cap", qty: 2, unit: "each", category: "hardware" });
+      raw.push({ group: "hardware", code: "FV8-19", description: "8G x 19 CSK, bottom rail to its wall plate (4) and end cap (2)", qty: 6, unit: "each", category: "hardware" });
     }
     syncAggregates();
     evaluateScope(2);
@@ -5926,9 +5927,9 @@
       const flat = Math.abs((end === "start" ? sections[0] : sections[sections.length - 1]).pitchDeg) <= 0.5;
       const count = piece?.centresMm.length ?? 0;
       warnings.push(piece && flat ? {
-        severity: "warning",
+        severity: "info",
         code: "wall-piece",
-        message: `The ${end} post is ${opening} mm off the wall, so a little piece goes in there: ${count} baluster${count === 1 ? "" : "s"}, ${piece.gapMm} mm gaps, bottom rail on an AWL wall mount fixed to the post, with a VAL3 end cap ${piece.capClearMm} mm off the wall. Nothing fixes to the wall. The bottom rail is on HOLD until the mount thickness is known.`
+        message: `The ${end} post is ${opening} mm off the wall, so a little piece goes in there: ${count} baluster${count === 1 ? "" : "s"}, ${piece.gapMm} mm gaps, bottom rail on an AWL wall mount fixed to the post, with a VAL3 end cap ${piece.capClearMm} mm off the wall. Nothing fixes to the wall. Cut length allows ${LOWER_RAIL_PLATE_MM} for the mount and ${LOWER_RAIL_CAP_MM} for the end cap.`
       } : { severity: "warning", code: "wall-gap", message: `The ${end} post is ${opening} mm off the wall. That opening is over 100 mm and nothing is worked out to fill it here.` });
     }
     const freeEnd = (kind) => {

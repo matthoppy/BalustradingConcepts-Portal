@@ -869,7 +869,7 @@ function wallPiece(ctx: Ctx, metal: string[], dims: string[], side: "start" | "f
   const [a, b] = face < wall ? [face, wall] : [wall, face];
   const end = wall - dir * piece.capClearMm;
   metal.push(railBand(ctx, Math.min(face, end), rise, Math.max(face, end), rise, up, up + ctx.bottomRailH, "rail-bottom wall-piece"));
-  // The mount on the post, a plate a little taller than the rail. Its thickness is for the picture only.
+  // The mount on the post, a plate a little taller than the rail. 6 thick (Unex AWL).
   const mount = face + dir * 6;
   metal.push(railBand(ctx, Math.min(face, mount), rise, Math.max(face, mount), rise, up - 12, up + ctx.bottomRailH + 12, "run-mount"));
   for (const at of piece.centresMm) {

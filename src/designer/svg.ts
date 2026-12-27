@@ -52,6 +52,12 @@ function bareGlass(model: DrawingModel): boolean {
   return !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
 }
 
+/** The Metro S25 comes satin stainless, not in the job's powder coat. */
+const SATIN = "#a9b0b5";
+function stainlessRail(model: DrawingModel): boolean {
+  return model.capProfile === "S25";
+}
+
 const SIDE_RAIL_DRAWN_MM = 900;
 
 
@@ -334,6 +340,7 @@ export function renderElevation(model: DrawingModel): string {
     .clamp { stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1.5, font / 14))}; stroke-dasharray: ${n(font * 0.3)} ${n(font * 0.18)}; }
     .fin-channel { fill: ${mixWhite(coat, 0.45)}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; }
     .cap, .rail-bottom, .post-body, .infill, .plate { fill: ${coat}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; stroke-linejoin: round; }
+    ${stainlessRail(model) ? `.cap { fill: ${SATIN}; stroke: #6d747a; }` : ""}
     .glass { fill: url(#${id}-glassfill); stroke: #6f97a8; stroke-width: ${n(Math.max(1, font / 30))}; }
     .glint { stroke: #ffffff; stroke-opacity: .65; stroke-width: ${n(Math.max(2, font / 10))}; }
     .structure { fill: #e6ddd0; stroke: #a69a88; stroke-width: ${n(Math.max(1, font / 24))}; stroke-linejoin: round; }
@@ -1256,7 +1263,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const ends = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
-  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate), plate, ends,
+  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate), plate, ends,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1742,6 +1749,7 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     .metal3d.face-side.slice { stroke: ${coat}; stroke-opacity: 1; }
     .metal3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; stroke-opacity: 1; }
     .cap3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; }
+    ${stainlessRail(model) ? `.cap3d, .cap3d.slice { fill: ${SATIN}; stroke: ${SATIN}; } .cap3d.face-top, .cap3d.face-top.slice { fill: ${mixWhite(SATIN, 0.45)}; stroke: ${mixWhite(SATIN, 0.45)}; }` : ""}
     .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
   </style>

@@ -1,3 +1,4 @@
+import { capStockMm } from "../designer/unex";
 import { optimiseCuts } from "../cutting";
 import { getSystem } from "../designer/catalogue";
 import { SEEDED_PARAMETERS } from "./seed-params";
@@ -232,7 +233,7 @@ async function barCostByCode(
     const rate = lookup.extrusionPerM(code, finishGroup);
     if (rate == null) continue;
     const profile = await one<{ stock_length_mm: number }>(db, "SELECT stock_length_mm FROM profiles WHERE code = ?", code);
-    const stock = profile?.stock_length_mm ?? 6000;
+    const stock = profile?.stock_length_mm ?? capStockMm(code);
     const offcuts = await many<{ id: number; length_mm: number }>(
       db,
       "SELECT id, length_mm FROM offcuts WHERE profile_code = ? AND status = 'available' ORDER BY length_mm",

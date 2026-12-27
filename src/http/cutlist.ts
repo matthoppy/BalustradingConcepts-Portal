@@ -200,6 +200,8 @@ function shapeFor(code: string, name: string): Shape | null {
   const key = code.trim().toUpperCase().replace(/\s+(P|PU)$/, "").replace(/^DIAP$/, "DIA").trim();
   const cap = CAP_SIZES[key];
   if (cap?.shape === "round") return { w: cap.widthMm, h: cap.heightMm, d: "", extra: `<circle cx="${cap.widthMm/2}" cy="${cap.heightMm/2}" r="${cap.widthMm/2-1.5}" fill="none" stroke-width="3"/>` };
+  // Slot size off other sellers of the same 25 x 21 rail, for the picture only.
+  if (key === "S25") return { w: 25, h: 21, d: "M0,0 H25 V21 H19.5 V7 H5.5 V21 H0 Z" };
   if (cap && key !== "ARN") return capShape(cap.widthMm, cap.heightMm, cap.shape !== "rect");
   const inner = INNER_RAIL_SIZES[key];
   if (inner) {
@@ -318,8 +320,8 @@ export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference:
       <div class="profile-id">${sectionSvg(group.code,group.name)}
         <div><div class="sheet-ref">${esc(reference)} · Profile ${index+1} of ${groups.length}</div>
         <h2>${esc(group.code)} <span>${esc(group.name)}</span></h2>
-        <div>${esc(finish)} · ${pieces} pcs · ${trim ? "Allow for trim · check stock manually" : `${newBars} new bar${newBars===1?"":"s"} · ${offcuts} offcut${offcuts===1?"":"s"}`} · Kerf ${kerf} mm</div>
-        ${plan?.assumed ? "<b>Check stock · 6000 mm assumed</b>" : ""}
+        <div>${esc(group.code === "S25" ? "Satin stainless, not coated" : finish)} · ${pieces} pcs · ${trim ? "Allow for trim · check stock manually" : `${newBars} new bar${newBars===1?"":"s"} · ${offcuts} offcut${offcuts===1?"":"s"}`} · Kerf ${kerf} mm</div>
+        ${plan?.assumed ? `<b>Check stock · ${plan.stock} mm assumed</b>` : ""}
         ${missing.size ? "<b>HOLD · Some cuts do not fit stock</b>" : ""}</div>
       </div></th></tr><tr><th>Mark</th><th>Length mm</th><th>Qty</th><th>Left</th><th>Right</th><th>Holes &amp; notes · mm</th><th>Done</th></tr></thead>
       <tbody>${rows}</tbody></table>

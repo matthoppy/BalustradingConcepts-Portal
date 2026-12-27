@@ -57,6 +57,10 @@
   var PANORAMA_TIGHTEST_MM = 300;
   var CLAMP_END_MM = 200;
   var PANORAMA_CHANNEL_MM = 150;
+  function isLinkRail(input) {
+    return input.capProfile === "S25";
+  }
+  var LINK_RAIL_DROP_MM = 8;
   function panoramaRail(input) {
     return input.sideRail ? "side" : input.capProfile ? "top" : "none";
   }
@@ -101,6 +105,7 @@
   function panoramaPaneLimits(input) {
     const rail = panoramaRail(input);
     if (rail === "none") return { minMm: 1200, maxMm: 2e3 };
+    if (isLinkRail(input)) return { minMm: 800, maxMm: 1900 };
     return rail === "side" ? { minMm: 800, maxMm: 1610 } : { minMm: 800, maxMm: 2e3 };
   }
   var PANE_GAP_MM = 20;
@@ -187,9 +192,16 @@
     }
     const { minMm, maxMm } = panoramaPaneLimits(input);
     const bad = [...new Set(paneWidths.filter((w) => w < minMm - 0.5 || w > maxMm + 0.5).map(Math.round))];
-    if (bad.length) warn("panorama-pane", `Panes of ${bad.join(", ")} mm are outside the Unex ${minMm} to ${maxMm} mm for this rail. Change the panel count.`);
+    if (bad.length) warn("panorama-pane", `Panes of ${bad.join(", ")} mm are outside the ${isLinkRail(input) && rail === "top" ? "Metro S25" : "Unex"} ${minMm} to ${maxMm} mm for this rail. Change the panel count.`);
     if (rail === "side") warn("panorama-height", "HOLD the glass height. There is no Unex height page for the side rail, so it is cut as if there was no rail. The top of the side rail must be at least the barrier height.");
-    if (rail === "top" && input.capProfile !== "VRE") warn("panorama-height", `HOLD the glass height. The Unex height page is for VRE. ${input.capProfile} is worked out from it by the difference in rail height.`);
+    if (rail === "top" && isLinkRail(input)) {
+      warn("panorama-height", `HOLD the glass height. Metro does not publish how far the glass goes up into the S25. It is worked out with the glass ${LINK_RAIL_DROP_MM} below the top of the rail. Measure that on an offcut with the rubber in.`);
+      warn("panorama-link-cut", "HOLD the S25 lengths. The rail is listed at the measured deck length. At a corner the glass line runs further out than that, and the Metro wall brackets, corners and end caps take some off. Their sizes are not on Metro's sheet.");
+      if (input.heightMm > 1100) warn("panorama-link-glass", "Don't use the S25 at this height. Above 1100 Unex asks for 15 mm glass with a top rail, and the S25 only takes 10 to 12.");
+      else if (input.glassThicknessMm > 12 || input.glassThicknessMm < 10) warn("panorama-link-glass", "The S25 only takes 10 to 12 mm glass.");
+      out.push({ severity: "info", code: "panorama-link", message: "Clamp centres and glass are off the Unex pages for its own top rails. Unex does not show the Metro S25, so check with them if the job needs their paperwork. The grub screws (301978) and Loctite 243 (300961) for the fittings are not counted." });
+    }
+    if (rail === "top" && !isLinkRail(input) && input.capProfile !== "VRE") warn("panorama-height", `HOLD the glass height. The Unex height page is for VRE. ${input.capProfile} is worked out from it by the difference in rail height.`);
     const top = input.baseAbovePitchMm ?? 0;
     if (top) out.push({ severity: "info", code: "panorama-channel-top", message: `The top of the channel is ${Math.abs(top)} ${top > 0 ? "above" : "below"} FFL. Glass is ${input.heightMm} ${top > 0 ? "-" : "+"} ${Math.abs(top)} above the channel${rail === "top" ? ", less the rail," : ""} plus 98 in it.` });
     if (assumesFlush(input)) out.push({ severity: "info", code: "panorama-flush", message: FLUSH_NOTE });
@@ -304,6 +316,7 @@
     ARN: { widthMm: 39, heightMm: 30, shape: "rect" },
     ERT: { widthMm: 100, heightMm: 50, shape: "rect" },
     HRT: { widthMm: 80, heightMm: 44, shape: "rect" },
+    S25: { widthMm: 25, heightMm: 21, shape: "rect" },
     LRR: { widthMm: 44.5, heightMm: 44.5, shape: "round" }
   };
   function capSize(code) {
@@ -403,6 +416,10 @@
   var BOTTOM_RAIL_MM = 28;
   function bareGlass(model) {
     return !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
+  }
+  var SATIN = "#a9b0b5";
+  function stainlessRail(model) {
+    return model.capProfile === "S25";
   }
   var SIDE_RAIL_DRAWN_MM = 900;
   var GLASS_IN_CHANNEL_MM = 98;
@@ -650,6 +667,7 @@
     .clamp { stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1.5, font / 14))}; stroke-dasharray: ${n(font * 0.3)} ${n(font * 0.18)}; }
     .fin-channel { fill: ${mixWhite(coat, 0.45)}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; }
     .cap, .rail-bottom, .post-body, .infill, .plate { fill: ${coat}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; stroke-linejoin: round; }
+    ${stainlessRail(model) ? `.cap { fill: ${SATIN}; stroke: #6d747a; }` : ""}
     .glass { fill: url(#${id}-glassfill); stroke: #6f97a8; stroke-width: ${n(Math.max(1, font / 30))}; }
     .glint { stroke: #ffffff; stroke-opacity: .65; stroke-width: ${n(Math.max(2, font / 10))}; }
     .structure { fill: #e6ddd0; stroke: #a69a88; stroke-width: ${n(Math.max(1, font / 24))}; stroke-linejoin: round; }
@@ -1443,7 +1461,7 @@
     const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
     const title = [model.systemName, finish].filter(Boolean).join(" \xB7 ");
     const parts = [
-      model.glassChannel ? model.glassChannel.sideRail ? "Side rail, height not set" : model.capProfile ? `${model.capProfile} top rail` : "No rail" : model.capProfile ? `${model.capProfile} cap` : "",
+      model.glassChannel ? model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail" : model.capProfile ? `${model.capProfile} cap` : "",
       model.postProfile && !model.postless ? `${model.postProfile} posts` : "",
       fixing,
       model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate),
@@ -1879,6 +1897,7 @@
     .metal3d.face-side.slice { stroke: ${coat}; stroke-opacity: 1; }
     .metal3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; stroke-opacity: 1; }
     .cap3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; }
+    ${stainlessRail(model) ? `.cap3d, .cap3d.slice { fill: ${SATIN}; stroke: ${SATIN}; } .cap3d.face-top, .cap3d.face-top.slice { fill: ${mixWhite(SATIN, 0.45)}; stroke: ${mixWhite(SATIN, 0.45)}; }` : ""}
     .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
   </style>
@@ -2031,7 +2050,9 @@
     { code: "CRT", label: "CRT postless outer", stockMm: 6e3, inserts: ["CRH"] },
     { code: "DRO", label: "DRO offset", stockMm: 6e3, inserts: ["DRS"] },
     { code: "HRT", label: "HRT Extreme X1500", stockMm: 6e3, inserts: ["HRZ"] },
-    { code: "ERT", label: "ERT Extreme X3000", stockMm: 6e3, inserts: ["ERZ"] }
+    { code: "ERT", label: "ERT Extreme X3000", stockMm: 6e3, inserts: ["ERZ"] },
+    // Metro Glass S25, slots over the glass with no inner rail. Metro parts sheet: 5800 lengths.
+    { code: "S25", label: "S25 stainless link rail (Metro)", stockMm: 5800, inserts: ["GLASS"] }
   ];
   function capsForInsert(inserts) {
     return CAPS.filter((cap) => cap.inserts.some((insert) => inserts.includes(insert)));
@@ -2255,7 +2276,7 @@
     panorama: build({
       manual: "NZBAL-D13.1",
       insert: "PZT",
-      caps: capsForInsert(["PZT"]).filter((cap) => ["VRE", "ART", "PRR"].includes(cap.code)),
+      caps: [...capsForInsert(["GLASS"]), ...capsForInsert(["PZT"]).filter((cap) => ["VRE", "ART", "PRR"].includes(cap.code))],
       capCut: "section",
       posts: [],
       infill: "Glass clamped in an AZS3 side channel. No posts. SentryGlas when there is no rail, toughened with a top or side rail.",
@@ -2265,6 +2286,7 @@
       ],
       unknown: [
         "There is no Unex height page for the side rail, or for ART and PRR top rails. Those glass heights are on HOLD.",
+        "How far the glass goes up into the Metro S25 link rail is not published, so its glass height is on HOLD. Its bracket and corner sizes are not known either.",
         "Corners and slopes are on HOLD."
       ]
     }),
@@ -2742,6 +2764,7 @@
       ...holdWhen({ id: "pan-back", scope: "section", group: "cut", code: "ABS150-13R", description: "Back channel, pre-drilled", qty: "1", length: "sectionLength", unit: "mm", notes: "Unex guide 2.1: place the cuts so the clamps land on the drilled holes, or drill new ones at the clamp centres." }, "cornerHold", "corner end"),
       ...holdWhen({ id: "pan-cover", scope: "section", group: "cut", code: "AVS150-13", description: "Front cover", qty: "1", length: "sectionLength", unit: "mm", notes: "Unex p152: AVS150-13 is the front, ABS150-13R the back." }, "cornerHold", "corner end"),
       ...holdWhen({ id: "pan-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: "sectionLength", when: "railTop == 1", unit: "mm", role: "cap", notes: "Unex guide 1.6: keep its joins away from joins in the inner rail." }, "cornerEnds", "corner end"),
+      { id: "pan-link", scope: "section", group: "cut", code: "S25", description: "Link rail, stainless (HOLD, DON'T CUT: bracket and corner sizes not known)", qty: "1", length: "sectionLength", when: "railLink == 1", unit: "mm", role: "cap", ownName: true, notes: "Metro 300738, 25 x 21, 2205 stainless, 5800 lengths. Satin, or powder coated on request." },
       ...holdWhen({ id: "pan-pzt", scope: "section", group: "cut", code: "PZT", description: "Inner top rail, siliconed to the glass", qty: "1", length: "sectionLength", when: "railTop == 1", unit: "mm" }, "cornerEnds", "corner end"),
       ...holdWhen({ id: "pan-side", scope: "section", group: "cut", code: "VRE", description: "Side rail", qty: "1", length: "sectionLength", when: "railSide == 1", unit: "mm" }, "cornerEnds", "corner end"),
       ...holdWhen({ id: "pan-side-drh", scope: "section", group: "cut", code: "DRH", description: "Inner side rail", qty: "1", length: "sectionLength", when: "railSide == 1", unit: "mm" }, "cornerEnds", "corner end"),
@@ -2772,6 +2795,13 @@
       roll("SWE25-25", "Wedge, 14.28 and 15 mm glass", "glassT >= 14 && glassT < 15.8"),
       roll("SWE20-25", "Wedge, 16.28 mm glass", "glassT >= 15.8"),
       { id: "pan-sbc", scope: "bay", group: "hardware", code: "SBC", description: "Setting block in the top rail, 500 centres", qty: "ceil(bay / 500) + 1", when: "railTop == 1", unit: "each", notes: "Unex AS.61.08T." },
+      { id: "pan-link-rubber", scope: "run", group: "hardware", code: "302091", description: "S25 rubber gasket, 12 mm glass", qty: "ceil(L / 1000)", when: "railLink == 1", unit: "m", notes: "Metro, sold by the metre." },
+      each("link-corner", "300861", "S25 fixed 90\xB0 corner", "cornersSquare", "railLink == 1 && cornersSquare > 0", "Metro."),
+      each("link-corner-adj", "300862", "S25 horizontal adjustable joiner", "corners - cornersSquare", "railLink == 1 && corners > cornersSquare", "Metro: 90 to 180."),
+      { id: "pan-link-join", scope: "section", group: "hardware", code: "300864", description: "S25 inline joiner", qty: "ceil(sectionLength / 5800) - 1", when: "railLink == 1 && sectionLength > 5800", unit: "each", notes: "Metro." },
+      each("link-wall-l", "300118", "S25 wall bracket, left hand", "1", "railLink == 1 && wallStart == 1", "Metro. Start of the run taken as the left hand end. Check the hand."),
+      each("link-wall-r", "301854", "S25 wall bracket, right hand", "1", "railLink == 1 && wallFinish == 1", "Metro. End of the run taken as the right hand end. Check the hand."),
+      each("link-end", "300512", "S25 end cap", "endCaps", "railLink == 1 && endCaps > 0", "Metro."),
       { id: "pan-lbwg", scope: "bay", group: "hardware", code: "LBWG.PF", description: "Side rail bracket, 150 in from each end of the pane", qty: "2", when: "railSide == 1", unit: "each", notes: "Unex guide 5.2: at least 2 a pane." },
       { id: "pan-lbwg-screw", scope: "bay", group: "hardware", code: "SCREW-10G-CSK-25", description: "Screw, bracket to inner side rail (drill 4.1)", qty: "4", when: "railSide == 1", unit: "each", notes: "Unex AS.61.08S: 2 a bracket." },
       { id: "pan-rivet", scope: "section", group: "hardware", code: "FS4-4", description: "Rivet, inner rail to rail (pair 150 from each end, 1000 max between)", qty: "2 * (1 + max(1, ceil((sectionLength - 300) / 1000)))", when: "railTop == 1 || railSide == 1", unit: "each", notes: "Unex AS.61: drill 3.3." },
@@ -3596,7 +3626,9 @@
     CRT: "CCT",
     // Unex NZBAL-E13.0 p17
     HRT: "HCG",
-    ERT: "ECG"
+    ERT: "ECG",
+    S25: "300512"
+    // Metro parts sheet
   };
   function endCapFor(capProfile) {
     return END_CAPS[capProfile] ?? "PRCT";
@@ -6521,19 +6553,22 @@
   function panoramaContext(input) {
     const rail = panoramaRail(input);
     return {
-      railTop: rail === "top" ? 1 : 0,
+      railTop: rail === "top" && !isLinkRail(input) ? 1 : 0,
+      railLink: rail === "top" && isLinkRail(input) ? 1 : 0,
+      wallStart: input.startEnd === "wall" ? 1 : 0,
+      wallFinish: input.finishEnd === "wall" ? 1 : 0,
       railSide: rail === "side" ? 1 : 0,
       channelPacking: channelPackingMm(input),
       epdmStrip: input.channelEpdm === "washer" ? 0 : 1,
       // Unex VD.61.08T: the glass stops 12 below the top of a VRE. Another rail moves that by its height over the same inner rail.
-      railTopDrop: rail === "top" ? 12 + capSize(input.capProfile).heightMm - capSize("VRE").heightMm : 0,
+      railTopDrop: rail === "top" && isLinkRail(input) ? LINK_RAIL_DROP_MM : rail === "top" ? 12 + capSize(input.capProfile).heightMm - capSize("VRE").heightMm : 0,
       glassUpMm: -98,
       glassHold: rail === "side" || rail === "top" && input.capProfile !== "VRE" || input.sections.some((s2) => s2.pitchEntry === "steps" || Math.abs(s2.pitchDeg ?? 0) > 0.5) ? 1 : 0
     };
   }
   function endFittings(input, system) {
     const lines = [];
-    const noWallPlate = isExtreme(system.code) || system.code === "panorama" && !input.capProfile;
+    const noWallPlate = isExtreme(system.code) || system.code === "panorama" && (!input.capProfile || isLinkRail(input));
     const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
     const addWall = (where) => {
       lines.push({

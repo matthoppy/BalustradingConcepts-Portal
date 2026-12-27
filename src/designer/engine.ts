@@ -1,8 +1,9 @@
 import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
-import { evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
+import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
 import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, wallPlateMm, workshopTopRail } from "./ends";
 import { capStockMm } from "./unex";
+import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finLegEnd, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
 import { capSize, colourHex, infillWidthMm } from "./profiles";
 import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
@@ -200,6 +201,28 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   const projection = (pitch: number) => ascotVre ? 1 / Math.max(.2, Math.cos(pitch * Math.PI / 180)) : 1;
   const freeOverhang = ascotVre ? (system.parameters.vreFreeOverhangMm ?? 35) : (system.parameters.railEndOverhangMm ?? 25);
   const corners = sections.filter((s) => s.cornerAfter).length;
+  const finCorners: Array<FinCorner | undefined> = sections.map((section, i) => {
+    const next = sections[i + 1];
+    // On a slope the fins would need setting out on the rake, so it keeps the even spacing and says so.
+    if (!section.cornerAfter || !next || Math.abs(section.pitchDeg) > 0.5 || Math.abs(next.pitchDeg) > 0.5) return undefined;
+    return finCornerAt(system, input, section.source);
+  });
+  const finMarks = new Map<number, number[]>();
+  const finBays = bays.flatMap((bay) => {
+    const start = bay.isFirstInSection ? finCorners[bay.sectionIndex - 1]?.after : undefined;
+    const end = bay.isLastInSection ? finCorners[bay.sectionIndex]?.before : undefined;
+    return start || end ? [{ bay, start, end }] : [];
+  });
+  if (finBays.length > 0) {
+    const most = Math.min(input.gapMm, finCentresLimit(system, input.heightMm));
+    const centres = finRunCentres(finBays.map(({ bay, start, end }) => ({ legMm: bay.widthMm, start: finLegEnd(start), end: finLegEnd(end) })), most);
+    finBays.forEach(({ bay, start, end }, i) => {
+      const marks = centres[i]!;
+      finMarks.set(bay.index, marks);
+      if (start && marks.length > 0) start.finMm = marks[0]!;
+      if (end && marks.length > 0) end.finMm = bay.widthMm - marks[marks.length - 1]!;
+    });
+  }
   const extrusionPosts = system.postless ? Math.max(0, input.posts - (input.wallEnds || 0)) : input.posts;
   const lengthMm = sections.reduce((s, section) => s + section.slopeMm, 0);
 
@@ -215,6 +238,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     wallEnds: input.wallEnds || 0,
     extrusionPosts,
     corners,
+    cornersSquare: sections.filter((s) => s.cornerAfter && Math.abs((s.source.cornerDeg ?? 90) - 90) < 0.01).length,
     gap: input.gapMm,
     pla: input.plaMm || 0,
     postLength: postCutMm(input, system),
@@ -298,10 +322,13 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     const rakeCos = Math.cos((bay.pitchDeg * Math.PI) / 180);
     // A landing whose top follows the stair: its bottom rail is unpunched and drilled at the stair's level spacing.
     const matchRake = topRakeOf(sections, bay.sectionIndex);
+    const finCount = finMarks.get(bay.index)?.length
+      ?? balusterCount(bay.widthMm, system.parameters.postWidthForCount ?? 0, input.gapMm, system.parameters.endGapMin ?? 0, system.parameters.endGapMax ?? 0);
     const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
     return {
       ...base,
       bay: bay.widthMm,
+      finCount,
       bayPostDeduct,
       bayInfillOffset: startMitre ? 0 : halfBay,
       holeInsetStart: startMitre ? 0 : halfBay,
@@ -363,6 +390,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       isFirst: section.isFirst,
       isLast: section.isLast,
       isEnd: section.isFirst || section.isLast,
+      cornerEnds: (previous?.cornerAfter ? 1 : 0) + (section.cornerAfter && !section.isLast ? 1 : 0),
       capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg),
     };
   });
@@ -394,6 +422,10 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
               if (rule.role === "infill") infillCount += line.qty;
               if (rule.exportAs) addExport(sums, rule.exportAs, line);
               drawBay(bayDraw.get(bay.index)!, rule, line, ctxAfter, bay.widthMm);
+              const marks = finMarks.get(bay.index);
+              if (rule.draw === "even" && marks) {
+                bayDraw.get(bay.index)!.infill = marks.map((xMm) => ({ xMm, widthMm: Number(ctxAfter.finWidth ?? FIN_WIDTH_MM), ...(line.lengthMm ? { lengthMm: line.lengthMm } : {}) }));
+              }
             });
           });
         } else if (scope === "section") {
@@ -432,10 +464,22 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     if (index === 0 && keepsEndPost(input.startEnd) && input.startEnd !== "wall") line.endAngleDeg = 0;
     if (index === sections.length - 1 && keepsEndPost(input.finishEnd) && input.finishEnd !== "wall") line.endAngle2Deg = 0;
   }
-  const raked = applyDeckCorners(applyTopRake(raw, tags, sections, bays, bayDraw, rakes), tags, sections, input, system);
+  const topped = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
+  const raked = isFinStyle(system)
+    ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system)
+    : applyDeckCorners(topped, tags, sections, input, system);
   const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
   const drawing = toDrawing(input, sections, bayDraw, system);
   if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
+  finCorners.forEach((corner, i) => {
+    if (!corner) return;
+    drawing.sections[i]!.finCorner = corner;
+    if (corner.kind !== "finline") return;
+    // Measured to the rail line, the deck corner is inside it. Measured on the deck, the inset already says so.
+    const back = -finDeckLineMm(system) * cornerTan(sections[i]!.source);
+    if (sections[i]!.source.measure !== "deck_edge") drawing.sections[i]!.deckInsetEndMm = back;
+    if (sections[i + 1]!.source.measure !== "deck_edge") drawing.sections[i + 1]!.deckInsetStartMm = back;
+  });
   sections.forEach((section, i) => {
     const drawn = drawing.sections[i];
     if (!drawn || Math.abs(section.pitchDeg) > 0.5) return;
@@ -584,7 +628,14 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       message: "A section without a bay count was treated as one bay. Set bays per section when the posts are not evenly the whole run.",
     });
   }
-  if (corners > 0) {
+  if (isFinStyle(system)) {
+    finCorners.forEach((corner, i) => {
+      if (corner) warnings.push(finCornerWarning(corner, i, system, input));
+      else if (sections[i]!.cornerAfter && sections[i + 1]) {
+        warnings.push({ severity: "warning", code: "fin-corner", message: `Corner after section ${i + 1} meets a slope. The fins and channels there are not set out to the corner. Measure it on site before cutting.` });
+      }
+    });
+  } else if (corners > 0) {
     warnings.push({
       severity: "info",
       code: "corner-posts",
@@ -732,6 +783,98 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
   }
   void system;
   return out;
+}
+
+/** Fin centres never go past the style's limit for the height. Above the table the tightest row holds. */
+function finCentresLimit(system: SystemDef, heightMm: number): number {
+  const table = system.finCentresMax ?? [];
+  const row = table.find(([h]) => heightMm <= h + 0.5) ?? table[table.length - 1];
+  return row ? row[1] : Infinity;
+}
+
+function finCornerWarning(corner: FinCorner, index: number, system: SystemDef, input: DesignInput): DesignResult["warnings"][number] {
+  const at = `Corner between sections ${index + 1} and ${index + 2}`;
+  const [has, next] = corner.before.shareMm == null ? [index + 1, index + 2] : [index + 2, index + 1];
+  const fins = `One corner fin does both sections: it is on section ${has}, and section ${next} starts one even gap from it.`;
+  if (corner.kind === "topline") return { severity: "info", code: "fin-corner", message: `${at}: rails mitred. ${fins}` };
+  if (!corner.settled) {
+    return { severity: "warning", code: "fin-corner", message: `${at} turns ${corner.deg}°. Only a square Finline corner is worked out, so hold both channels there and cut them on site.` };
+  }
+  const through = corner.through === "this" ? index + 1 : index + 2;
+  const butts = corner.through === "this" ? index + 2 : index + 1;
+  const packer = system.parameters.channelPackerMm ?? 0;
+  const deck = input.sections.some((section) => section.measure === "deck_edge")
+    ? ` Worked out for an outside corner with the channel ${packer > 0 ? `${packer} mm off` : "hard against"} the deck face.`
+    : " Worked out for an outside corner.";
+  return { severity: "info", code: "fin-corner", message: `${at}: section ${through}'s channel runs through over the end of section ${butts}'s. It stops ${FIN_CHANNEL_DEEP_MM - CHANNEL_CAP_MM} mm past the back of the other channel, so the ${CHANNEL_CAP_MM} mm end cap finishes flush with the other front channel. Top rails are mitred. ${fins}${deck}` };
+}
+
+/**
+ * Topline and Finline corners. Top rails and the Topline mounting rail are mitred to the long point.
+ * Finline's channels are cut square: one runs through and the other stops on the back of it. The rails
+ * the fins screw to also say where the first and last fin go.
+ */
+function applyFinCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, sections: BuiltSection[], bays: BuiltBay[], corners: Array<FinCorner | undefined>, marks: Map<number, number[]>, system: SystemDef): BomLine[] {
+  if (!corners.some(Boolean)) return lines;
+  return lines.map((line) => {
+    const i = tags.get(line)?.section;
+    if (i == null || !line.lengthMm) return line;
+    const start = corners[i - 1];
+    const end = corners[i];
+    if (!start && !end) return line;
+    const wide = line.code === "CRT" ? CRT_WIDE_MM : /^CRH/.test(line.code) ? CRH_WIDE_MM : 0;
+    const channel = line.code === "CBC" || line.code === "CFC";
+    const mounting = /^CBB/.test(line.code);
+    if (!wide && !channel && !mounting) return line;
+    // How far this piece runs past the rail corner at each end.
+    const past = (corner: FinCorner | undefined, side: "before" | "after") =>
+      !corner ? 0 : wide ? (wide / 2) * Math.tan((corner.deg * Math.PI) / 360) : -corner[side].bottomShortMm;
+    // What a run end takes off, as in the style's own length rule. Worked from the leg itself so nothing is rounded twice.
+    const deduct = wide ? 0 : ((channel ? system.parameters.channelDeduct : system.parameters.angleDeduct) ?? 0) / 2;
+    const p0 = start ? past(start, "after") : i === 0 ? -deduct : 0;
+    const p1 = end ? past(end, "before") : i === sections.length - 1 ? -deduct : 0;
+    const legMm = sections[i]!.slopeMm;
+    const angle = (corner: FinCorner | undefined) => (corner && !channel ? roundAngle(corner.deg / 2) : undefined);
+    const a0 = angle(start);
+    const a1 = angle(end);
+    const next: BomLine = {
+      ...line,
+      lengthMm: Math.round(legMm + p0 + p1),
+      ...(a0 != null ? { endAngleDeg: a0 } : {}),
+      ...(a1 != null ? { endAngle2Deg: a1 } : {}),
+    };
+    const words: string[] = [`Section ${i + 1}${channel ? " seen from the deck" : ""}`];
+    if (channel) {
+      const says = (corner: FinCorner | undefined, side: "this" | "next", where: string) => {
+        if (!corner) return;
+        if (!corner.settled) words.push(`HOLD ${where}: not a square corner, cut on site`);
+        else words.push(corner.through === side ? `${where} is the corner end, runs through, ${line.code === "CFC" ? `one ${CHANNEL_CAP_MM} mm thick end cap (CCC) screws on here` : `cut short to leave room for the ${CHANNEL_CAP_MM} mm thick end cap`}` : `${where} is the corner end, butts up to the other channel`);
+      };
+      says(start, "next", "LEFT");
+      says(end, "this", "RIGHT");
+    } else words.push("mitred in plan, length to the long point");
+    const mine = bays.filter((bay) => bay.sectionIndex === i);
+    const fins = mine.length === 1 ? marks.get(mine[0]!.index) : undefined;
+    if (fins && fins.length > 0 && line.code !== "CRT" && line.code !== "CBC") {
+      next.firstCutMm = Math.round(fins[0]! + p0);
+      next.firstCutEndMm = Math.round(legMm - fins[fins.length - 1]! + p1);
+      if (fins.length > 1) next.holeSpacingMm = Math.round((fins[1]! - fins[0]!) * 10) / 10;
+      next.balusterQty = fins.length;
+      words.push(channel ? "fin centres" : "at the mitred end the fin centre is from the long point");
+      const holds = [start?.after, end?.before].some((side) => side && side.shareMm == null);
+      if (holds) words.push(channel ? "corner fin sits flush with the end of the channel" : "corner fin is on this one");
+      if (start?.after.shareMm != null) words.push(`corner fin is on section ${i}`);
+      if (end?.before.shareMm != null) words.push(`corner fin is on section ${i + 2}`);
+      if (system.code === "topline") words.unshift("HOLD, check these fin centres against the holes in the bar");
+    }
+    next.description = withNote(line.description, words.join(", "));
+    return next;
+  });
+}
+
+function withNote(description: string, note: string): string {
+  const match = /^(.*?)\s*\((.*)\)\s*$/.exec(description);
+  return match ? `${match[1]} (${match[2]}, ${note})` : `${description} (${note})`;
 }
 
 function applyTopRake(raw: BomLine[], tags: Map<BomLine, LineTag>, sections: BuiltSection[], bays: BuiltBay[], bayDraw: Map<number, BayDrawing>, rakes: Array<TopRake | null>): BomLine[] {
@@ -1164,7 +1307,8 @@ function drawBay(bay: BayDrawing, rule: Rule, line: BomLine, ctx: FormulaContext
     );
   }
   if (rule.draw === "even" && line.qty > 0) {
-    const n = Math.round(line.qty);
+    // Every fin, the solid ones at a free end too.
+    const n = Math.round(Number(ctx.finCount ?? line.qty));
     const width = Number(ctx.finWidth ?? 12);
     const lights = n + 1;
     bay.infill = Array.from({ length: n }, (_, i) => ({
@@ -1196,7 +1340,11 @@ function splitCapStock(lines: BomLine[]): BomLine[] {
     let left = line.lengthMm;
     while (left > 0.5) {
       const piece = Math.min(stock, left);
-      out.push({ ...line, lengthMm: Math.round(piece) });
+      // Joints along a level cap are square: only the outer ends keep a corner mitre.
+      const square = /mitred in plan/.test(line.description);
+      const first = left === line.lengthMm;
+      const last = left - piece <= 0.5;
+      out.push({ ...line, lengthMm: Math.round(piece), ...(square && !first ? { endAngleDeg: 0 } : {}), ...(square && !last ? { endAngle2Deg: 0 } : {}) });
       left -= piece;
     }
   }
@@ -1276,6 +1424,7 @@ function toDrawing(
     postTopMm: topline ? input.heightMm - topline.rail : postTopAbovePitchMm(input, system),
     capTopMm: topline ? input.heightMm : capTopAbovePitchMm(input, system),
     ...(topline ? { mountRailMm: topline.mount } : {}),
+    ...(system.code === "finline" && input.fixing === "face" ? { finLineOutMm: finDeckLineMm(system) } : {}),
     baseAboveMm: baseAbovePitchMm(input),
     heightDatum: topline ? "cap" : input.heightDatum ?? "post",
     startLabel: endLabel(input.startEnd),

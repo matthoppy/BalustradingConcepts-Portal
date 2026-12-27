@@ -49,7 +49,7 @@ function holesText(line: BomLine): string {
   if (line.firstCutEndMm != null) parts.push("Last centre " + line.firstCutEndMm + " from RIGHT");
   if (line.holeSpacingMm != null || line.balusterQty != null) {
     const punched = /\bpunched\b/i.test(line.description) || /\sP(U)?$/.test(line.code);
-    const qty = line.balusterQty != null ? line.balusterQty + (/holes a baluster/.test(line.description) ? " balusters" : " holes") : "Holes";
+    const qty = line.balusterQty != null ? line.balusterQty + (/holes a baluster/.test(line.description) ? " balusters" : /fin centre/.test(line.description) ? " fins" : " holes") : "Holes";
     parts.push((punched ? "Pre-punched · " : "") + qty + (line.holeSpacingMm != null ? " at " + line.holeSpacingMm + " c/c" : ""));
   }
   return parts.join(" · ");

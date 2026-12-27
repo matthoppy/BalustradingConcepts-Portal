@@ -1,7 +1,7 @@
 import { workshopSheet } from "../src/http/workshop";
 import { parseDesignForm } from "../src/http/calc";
 import { design } from "../src/designer/engine";
-import { render3d, renderElevation, renderPlan } from "../src/designer/svg";
+import { render3d, renderElevation, renderFinCorners, renderPlan } from "../src/designer/svg";
 import { parseSteps, stepsText } from "../src/designer/stairs";
 import type { BomLine, DesignResult, SystemDef } from "../src/designer/types";
 
@@ -136,7 +136,7 @@ function draw(): void {
       lastDrawing = key;
       host.innerHTML = renderElevation(result.drawing);
       const planHost = document.getElementById("live-plan");
-      if (planHost) planHost.innerHTML = renderPlan(result.drawing) + render3d(result.drawing);
+      if (planHost) planHost.innerHTML = renderPlan(result.drawing) + renderFinCorners(result.drawing) + render3d(result.drawing);
     }
   } catch {
     if (cuts) cuts.innerHTML = "";
@@ -302,6 +302,14 @@ document.getElementById("elev-viewport")?.addEventListener("click", (event) => {
   event.preventDefault();
   if (target.getAttribute("data-edit") === "top_rake") {
     toggleTopRake(target);
+    return;
+  }
+  if (target.getAttribute("data-edit") === "corner_through") {
+    const form = formOf();
+    if (!form) return;
+    const previous: Array<{ name: string; value: string }> = [];
+    writeField(form, `s${target.getAttribute("data-section")}_corner_through`, target.getAttribute("data-value") === "next" ? "this" : "next", previous);
+    if (previous.length) remember(previous);
     return;
   }
   if (target.getAttribute("data-edit") === "sides") {

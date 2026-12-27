@@ -40,6 +40,85 @@
     </g></svg>`;
   }
 
+  // src/designer/finCorners.ts
+  var FIN_WIDTH_MM = 12;
+  var FIN_ACROSS_MM = 40;
+  var FIN_CHANNEL_DEEP_MM = 39;
+  var CHANNEL_CAP_MM = 6;
+  var FIN_BACKING_DEEP_MM = 37;
+  var FIN_LINE_OFF_BACK_MM = FIN_CHANNEL_DEEP_MM + FIN_ACROSS_MM / 2;
+  var CRT_WIDE_MM = 50;
+  var CRH_WIDE_MM = 44;
+  function cornerTan(section) {
+    return Math.tan((section?.cornerDeg ?? 90) / 2 * Math.PI / 180);
+  }
+  function isFinStyle(system) {
+    return system.code === "finline" || system.code === "topline";
+  }
+  function finDeckLineMm(system) {
+    return FIN_LINE_OFF_BACK_MM + (system.parameters.channelPackerMm ?? 0);
+  }
+  function mountingRailMm(substrate) {
+    return /^(timber|(single|double|triple)_joist)$/.test(substrate ?? "") ? 90 : 75;
+  }
+  function finCornerAt(system, input, section) {
+    if (!isFinStyle(system)) return void 0;
+    const deg = section.cornerDeg ?? 90;
+    const t = cornerTan(section);
+    const half = FIN_WIDTH_MM / 2;
+    const touching = half + FIN_ACROSS_MM / 2 * t;
+    const rad = deg * Math.PI / 180;
+    const share = (finMm) => touching - FIN_WIDTH_MM - (finMm - touching) * Math.cos(rad);
+    if (system.code === "topline") {
+      const railMm = mountingRailMm(input.substrate);
+      const bottomShortMm = -(railMm / 2) * t;
+      const finMm = touching + (system.parameters.cornerFinClearMm ?? 2);
+      const shareMm2 = share(finMm);
+      return { kind: "topline", deg, before: { finMm, bottomShortMm }, after: { finMm: shareMm2, shareMm: shareMm2, bottomShortMm }, railMm, settled: true };
+    }
+    const settled = Math.abs(deg - 90) < 0.01;
+    const throughEnd = FIN_ACROSS_MM / 2 + CHANNEL_CAP_MM;
+    const throughLeg = settled ? { finMm: throughEnd + half, bottomShortMm: throughEnd, capMm: CHANNEL_CAP_MM } : { finMm: touching, bottomShortMm: 0 };
+    const shareMm = share(throughLeg.finMm);
+    const buttLeg = { finMm: shareMm, shareMm, bottomShortMm: settled ? FIN_LINE_OFF_BACK_MM : FIN_LINE_OFF_BACK_MM * t };
+    const through = section.cornerThrough === "next" ? "next" : "this";
+    return { kind: "finline", deg, through, before: through === "this" ? throughLeg : buttLeg, after: through === "this" ? buttLeg : throughLeg, settled };
+  }
+  var FREE_END_MIN_MM = 55;
+  function finLegEnd(leg) {
+    return leg && { atMm: leg.shareMm ?? leg.finMm, shared: leg.shareMm != null };
+  }
+  function finRunCentres(legs, maxCentresMm) {
+    const span = (leg) => leg.legMm - (leg.start?.atMm ?? 0) - (leg.end?.atMm ?? 0);
+    const spacesFor = (leg) => Math.max(1, Math.ceil(span(leg) / maxCentresMm - 1e-6));
+    const free = legs.filter((leg) => !(leg.start && leg.end));
+    const between = legs.filter((leg) => leg.start && leg.end);
+    const suits = (step) => free.every((leg) => {
+      const spaces = Math.floor((span(leg) - FREE_END_MIN_MM) / step + 1e-9);
+      const left = span(leg) - spaces * step;
+      return spaces >= 1 && left <= step + 1e-6;
+    });
+    const tries = between.length === 1 ? [0, 1, 2].map((more) => span(between[0]) / (spacesFor(between[0]) + more)) : between.length === 0 ? Array.from({ length: 400 }, (_, i) => Math.round(maxCentresMm * 10 - i) / 10).filter((step) => step >= maxCentresMm * 0.6) : [];
+    const same = tries.find((step) => step <= maxCentresMm + 1e-6 && suits(step));
+    return legs.map((leg) => {
+      const length = span(leg);
+      if (length <= 0) return [];
+      const from = leg.start?.atMm ?? 0;
+      const to = leg.legMm - (leg.end?.atMm ?? 0);
+      if (leg.start && leg.end) {
+        if (length < FIN_WIDTH_MM + 1) return leg.start.shared && leg.end.shared ? [] : [leg.legMm / 2];
+        const spaces2 = same ? Math.round(length / same) : spacesFor(leg);
+        const all = Array.from({ length: spaces2 + 1 }, (_, i) => from + length * i / spaces2);
+        return all.slice(leg.start.shared ? 1 : 0, leg.end.shared ? -1 : void 0);
+      }
+      const step = same ?? length / spacesFor(leg);
+      const spaces = same ? Math.floor((length - FREE_END_MIN_MM) / same + 1e-9) : spacesFor(leg) - 1;
+      const out = Array.from({ length: spaces + 1 }, (_, i) => i * step);
+      if ((leg.start ?? leg.end)?.shared) out.shift();
+      return leg.start ? out.map((mm) => from + mm) : out.map((mm) => to - mm).reverse();
+    });
+  }
+
   // src/designer/profiles.ts
   var CAP_SIZES = {
     ART: { widthMm: 84, heightMm: 26, shape: "rect" },
@@ -263,6 +342,13 @@
         }
         if (top) metal.push(line(x0, yOf(y0 + top.lift(x0), postTop), x1, yOf(y1 + top.lift(x1), postTop), "rail raked"));
         else metal.push(line(x0, yOf(y0, postTop), x1, yOf(y1, postTop), `rail${raked}`));
+        const finMm = section.bays[0]?.infill[0]?.lengthMm;
+        if (model.finLineOutMm != null && finMm) {
+          const foot = postTop - finMm;
+          const from = sectionIndex === 0 ? x0 + 25 : x0;
+          const to = sectionIndex === model.sections.length - 1 ? x1 - 25 : x1;
+          if (!raked) metal.unshift(railBand(ctx, from, y0, to, y1, foot, foot + 180, "fin-channel"));
+        }
         if (model.mountRailMm) metal.push(railBand(ctx, x0, y0, x1, y1, base, base + model.mountRailMm, "rail-bottom"));
         const capStart = capExtend(section, model, "start", sectionIndex);
         const capEnd = capExtend(section, model, "end", sectionIndex);
@@ -307,7 +393,7 @@
           topChips.push(on ? chip(ctx, postX + (highAtStart ? font * 1.1 : -font * 1.1), chipY, "Top follows stair", attrs, highAtStart ? "start" : "end", 0, true) : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, "Level top", attrs, "middle", 0, true));
         }
         const row2 = sectionIndex % 2 === 0 ? 0 : font * 1.9;
-        dims.push(sectionDim(ctx, section, sectionIndex, x0 - (section.insetStartMm ?? 0), x1 + (section.insetEndMm ?? 0), dimRowTop - font * 1.9 + row2));
+        dims.push(sectionDim(ctx, section, sectionIndex, x0 - (model.sections[sectionIndex - 1]?.finCorner ? 0 : section.insetStartMm ?? 0), x1 + (section.finCorner ? 0 : section.insetEndMm ?? 0), dimRowTop - font * 1.9 + row2));
         if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1, structureDrop));
         dims.push(stairDims(ctx, section, sectionIndex, x0, y0));
         if (section.bays.length > 1) bayDims(ctx, dims, section, sectionIndex, x0, x1, y0, y1, structureDrop);
@@ -350,6 +436,7 @@
     .rail { stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1.5, font / 18))}; fill: none; }
     .screw { stroke: #c9cdd1; stroke-width: ${n(Math.max(1, font / 34))}; stroke-dasharray: ${n(font * 0.18)} ${n(font * 0.12)}; }
     .post { stroke: ${ctx.edge}; stroke-opacity: .55; stroke-width: ${n(Math.max(1, font / 40))}; stroke-dasharray: ${n(font * 0.6)} ${n(font * 0.2)} ${n(font * 0.1)} ${n(font * 0.2)}; }
+    .fin-channel { fill: ${mixWhite(coat, 0.45)}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; }
     .cap, .rail-bottom, .post-body, .infill, .plate { fill: ${coat}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; stroke-linejoin: round; }
     .glass { fill: url(#${id}-glassfill); stroke: #6f97a8; stroke-width: ${n(Math.max(1, font / 30))}; }
     .glint { stroke: #ffffff; stroke-opacity: .65; stroke-width: ${n(Math.max(2, font / 10))}; }
@@ -504,8 +591,8 @@
       const y1 = rise + section.riseMm;
       const raked = Math.abs(section.pitchDeg) > 0.5;
       const extend = endExtension(model, section, index);
-      const d0 = x0 - (section.insetStartMm ?? 0);
-      const d1 = x1 + (section.insetEndMm ?? 0);
+      const d0 = x0 - Math.max(0, section.insetStartMm ?? 0);
+      const d1 = x1 + Math.max(0, section.insetEndMm ?? 0);
       const xEnd = x1 + extend.dx;
       const yEnd = y1 + extend.dy;
       if (raked && slab) {
@@ -530,11 +617,129 @@
     });
     return out.join("\n  ");
   }
+  function renderFinCorners(model) {
+    if (model.bare) return "";
+    return model.sections.map((section, i) => section.finCorner?.settled ? finCornerDetail(model, section.finCorner, i) : "").join("");
+  }
+  function finCornerDetail(model, corner, index) {
+    const coat = model.colourHex ?? "#2f3a42";
+    const LEG = 300;
+    const font = 20;
+    const rad = corner.deg * Math.PI / 180;
+    const t = Math.tan(rad / 2);
+    const finline2 = corner.kind === "finline";
+    const legs = [
+      { d: { x: -1, y: 0 }, o: { x: 0, y: -1 }, leg: corner.before, name: `Section ${index + 1}`, next: false },
+      { d: { x: Math.cos(rad), y: Math.sin(rad) }, o: { x: Math.sin(rad), y: -Math.cos(rad) }, leg: corner.after, name: `Section ${index + 2}`, next: true }
+    ];
+    const P = (l, along, out2) => ({ x: l.d.x * along + l.o.x * out2, y: l.d.y * along + l.o.y * out2 });
+    const shape = (pts, cls) => `<polygon class="${cls}" points="${pts.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" />`;
+    const mitred = (l, w, cls) => shape([P(l, -w / 2 * t, w / 2), P(l, LEG, w / 2), P(l, LEG, -w / 2), P(l, w / 2 * t, -w / 2)], cls);
+    const out = [];
+    const text = (p, s2, cls = "t", anchor = "middle") => `<text class="${cls}" x="${n(p.x)}" y="${n(p.y + font * 0.35)}" text-anchor="${anchor}">${xml(s2)}</text>`;
+    const deckLine = finline2 ? -(model.finLineOutMm ?? FIN_LINE_OFF_BACK_MM) : 75;
+    const deckAt = (l, along) => P(l, along, deckLine);
+    const meet = P(legs[0], -deckLine * t, deckLine);
+    const inner = { x: -LEG, y: Math.max(P(legs[1], LEG, 0).y, 0) };
+    out.push(shape([deckAt(legs[0], LEG), meet, deckAt(legs[1], LEG), inner], "deck"));
+    for (const l of legs) {
+      if (finline2) {
+        const back = -FIN_LINE_OFF_BACK_MM;
+        const face = -FIN_ACROSS_MM / 2;
+        const front = back + FIN_BACKING_DEEP_MM;
+        const end = l.leg.bottomShortMm;
+        out.push(shape([P(l, end, back), P(l, LEG, back), P(l, LEG, front), P(l, end, front)], "channel"));
+        out.push(shape([P(l, end, front), P(l, LEG, front), P(l, LEG, face), P(l, end, face)], "front"));
+        if (l.leg.capMm) out.push(shape([P(l, end - l.leg.capMm, back), P(l, end, back), P(l, end, face), P(l, end - l.leg.capMm, face)], "endcap"));
+      } else out.push(mitred(l, corner.railMm ?? 75, "channel"));
+    }
+    const spacing = legs.map((l) => finSpacing(model, index + (l.next ? 1 : 0)));
+    legs.forEach((l, k) => {
+      for (let at = l.leg.finMm; at < LEG - 6; at += spacing[k] || LEG) {
+        out.push(shape([P(l, at - 6, 20), P(l, at + 6, 20), P(l, at + 6, -20), P(l, at - 6, -20)], "fin"));
+      }
+    });
+    for (const l of legs) out.push(mitred(l, CRT_WIDE_MM, "rail"));
+    legs.forEach((l, k) => {
+      const row2 = 62;
+      const a = P(l, 0, row2);
+      const b = P(l, l.leg.finMm, row2);
+      const c = P(l, l.leg.finMm + (spacing[k] || 0), row2);
+      const mark = (at) => `<line class="dim" x1="${n(P(l, at, row2 - 7).x)}" y1="${n(P(l, at, row2 - 7).y)}" x2="${n(P(l, at, row2 + 7).x)}" y2="${n(P(l, at, row2 + 7).y)}" />`;
+      const lead = (at, from) => `<line class="lead" x1="${n(P(l, at, from).x)}" y1="${n(P(l, at, from).y)}" x2="${n(P(l, at, row2).x)}" y2="${n(P(l, at, row2).y)}" />`;
+      out.push(lead(0, 0), lead(l.leg.finMm, 20));
+      out.push(`<line class="dim" x1="${n(a.x)}" y1="${n(a.y)}" x2="${n(spacing[k] ? c.x : b.x)}" y2="${n(spacing[k] ? c.y : b.y)}" />`, mark(0), mark(l.leg.finMm));
+      const side = l.next && Math.abs(l.o.x) > 0.5 ? "start" : "middle";
+      out.push(text(P(l, l.leg.finMm / 2, row2 + 22), String(Math.round(l.leg.finMm)), "t big", side));
+      if (spacing[k]) {
+        out.push(lead(l.leg.finMm + spacing[k], 20), mark(l.leg.finMm + spacing[k]));
+        out.push(text(P(l, l.leg.finMm + spacing[k] / 2, row2 + 22), String(Math.round(spacing[k] * 10) / 10), "t", side));
+      }
+      out.push(text(P(l, l.next ? LEG - 24 : LEG - 60, l.next ? -118 : -84), l.name, "t name"));
+    });
+    if (finline2) {
+      const a = legs[0];
+      const b = legs[1];
+      const capped = a.leg.capMm ? a : b;
+      const cap = P(capped, capped.leg.bottomShortMm - CHANNEL_CAP_MM / 2, -38);
+      const at = { x: -112, y: 150 };
+      out.push(`<line class="call" x1="${n(at.x)}" y1="${n(at.y)}" x2="${n(cap.x)}" y2="${n(cap.y)}" />`, `<circle class="dot" cx="${n(cap.x)}" cy="${n(cap.y)}" r="2.6" />`);
+      out.push(text({ x: at.x - 6, y: at.y + 4 }, `End cap ${CHANNEL_CAP_MM}, flush`, "t big", "end"));
+    }
+    const foot = Math.max(...legs.flatMap((l) => [P(l, LEG, 80).y, P(l, LEG, -80).y, 0]));
+    const minX = -LEG - 20;
+    const maxX = Math.max(P(legs[1], LEG, 110).x + 90, 210);
+    const minY = -160;
+    const words = finline2 ? `Section ${corner.through === "this" ? index + 1 : index + 2} channel through, section ${corner.through === "this" ? index + 2 : index + 1} butts` : "Mounting rail and top rails mitred";
+    const stop = finline2 ? `Channel stops ${FIN_CHANNEL_DEEP_MM - CHANNEL_CAP_MM} past the back of the other one` : "";
+    const gaps = spacing.filter((mm) => mm > 0).map((mm) => Math.round((mm - FIN_WIDTH_MM) * 10) / 10);
+    const even = gaps.length > 0 && gaps.every((mm) => Math.abs(mm - gaps[0]) < 0.15);
+    const gapWords = gaps.length === 0 ? "" : even ? `Clear gap ${gaps[0]}, round the corner too` : `Clear gaps ${gaps.join(" and ")}`;
+    const extra = [gapWords, stop].filter(Boolean);
+    const wordsY = foot + 48 + extra.length * 28;
+    extra.forEach((line2, i) => out.push(text({ x: (minX + maxX) / 2, y: foot + 42 + i * 28 }, line2, i === 0 && gapWords ? "t big" : "t")));
+    const wide = textWidth(words, font) + 28;
+    const mid = (minX + maxX) / 2;
+    const chipAttrs = finline2 ? ` data-edit="corner_through" data-section="${index}" data-value="${corner.through}"` : "";
+    out.push(finline2 ? `<g class="chip edit"${chipAttrs}><rect x="${n(mid - wide / 2)}" y="${n(wordsY - 15)}" width="${n(wide)}" height="30" rx="15" />${text({ x: mid, y: wordsY }, words, "chiptext")}</g>` : text({ x: mid, y: wordsY }, words, "t name"));
+    drawingCount += 1;
+    const id = `fincorner${drawingCount}`;
+    const h = wordsY + 30 - minY;
+    return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan fin-corner" viewBox="${n(minX)} ${n(minY)} ${n(maxX - minX)} ${n(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Corner close-up, section ${index + 1} to ${index + 2}">
+  <style>${scoped(id, `
+    .deck { fill: #eee3d0; stroke: #a08a6c; stroke-width: 1.5; }
+    .channel { fill: ${mixWhite(coat, 0.6)}; stroke: #222; stroke-width: 1.2; }
+    .front { fill: ${mixWhite(coat, 0.25)}; stroke: #222; stroke-width: 0.8; }
+    .endcap { fill: #f0a030; stroke: #222; stroke-width: 0.8; }
+    .call { stroke: #222; stroke-width: 1; }
+    .dot { fill: #222; }
+    .fin { fill: ${coat}; stroke: #111; stroke-width: 0.8; }
+    .rail { fill: none; stroke: #2f3a42; stroke-width: 1.4; stroke-dasharray: 7 4; }
+    .dim { stroke: #333; stroke-width: 1.2; }
+    .lead { stroke: #777; stroke-width: 0.8; }
+    .t { fill: #222; font: 500 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .t.big { font-weight: 700; }
+    .t.name { fill: #4b535b; }
+    .label { fill: #6b6357; font: italic ${font}px system-ui, sans-serif; }
+    .chip rect { fill: #e8f1fd; stroke: #2f6fd6; stroke-width: 1; }
+    .chiptext { fill: #1452b8; font: 600 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .edit { cursor: pointer; }`)}
+  </style>
+  <rect x="${n(minX)}" y="${n(minY)}" width="${n(maxX - minX)}" height="${n(h)}" fill="#fbfaf7" />
+  ${out.join("\n  ")}
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 20)}">Corner ${index + 1} from above. Top rail dashed.</text>
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 44)}">mm, rail centreline corner to fin centres.</text>
+</svg>`;
+  }
+  function finSpacing(model, index) {
+    const fins = model.sections[index]?.bays[0]?.infill ?? [];
+    return fins.length > 1 ? fins[1].xMm - fins[0].xMm : 0;
+  }
   function cornerGap(model, index) {
     if (index === 0) return 0;
     const prev = model.sections[index - 1];
-    if (!prev.cornerAfter) return 0;
-    return (prev.insetEndMm ?? 0) + (model.sections[index].insetStartMm ?? 0);
+    if (!prev.cornerAfter || prev.finCorner) return 0;
+    return Math.max(0, (prev.insetEndMm ?? 0) + (model.sections[index].insetStartMm ?? 0));
   }
   function deck(ctx, x0, x1, rise) {
     const { model, yOf } = ctx;
@@ -1004,8 +1209,9 @@
     const base = model.baseAboveMm ?? 0;
     const postTop = model.postTopMm ?? model.heightMm;
     const capTop = model.capTopMm ?? postTop + 26;
-    const capH = 30;
-    const capW = 64;
+    const finned = model.finLineOutMm != null || model.mountRailMm != null;
+    const capH = finned ? 16 : 30;
+    const capW = finned ? CRT_WIDE_MM : 64;
     const postW = model.postWidthMm ?? 50;
     const under = model.underspaceMm ?? 68;
     const railH = 28;
@@ -1017,7 +1223,7 @@
     for (const section of model.sections) {
       const ux = Math.cos(heading);
       const uy = Math.sin(heading);
-      const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+      const edge = section.horizontalMm + inset3d(section, "start") + inset3d(section, "end");
       const b = { x: at.x + ux * edge, y: at.y + uy * edge, z: at.z + section.riseMm };
       runs.push({ a: at, b, ux, uy, section });
       at = b;
@@ -1070,9 +1276,9 @@
         const mid2 = lerp(face[0], face[1], 0.5);
         const centre = lerp(lerp(lo[0], lo[2], 0.5), mid2, 0);
         const outward = rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
-        if (outward.x + outward.y > 1e-3) poly(face, `${cls} side`, bias);
+        if (outward.x + outward.y > 1e-3) poly(face, `${cls} face-side`, bias);
       }
-      poly(hi, `${cls} top`, bias + 0.5);
+      poly(hi, `${cls} face-top`, bias + 0.5);
     };
     const ends2 = runs.flatMap((r2) => [r2.a, r2.b]);
     const mid = { x: ends2.reduce((s2, p) => s2 + p.x, 0) / ends2.length, y: ends2.reduce((s2, p) => s2 + p.y, 0) / ends2.length };
@@ -1099,10 +1305,23 @@
       if (model.bare) continue;
       let along = 0;
       const slopeLen = section.lengthMm || len;
-      const inset0 = section.insetStartMm ?? 0;
-      const shift = model.fixing === "face" ? postW / 2 + 6 : 0;
+      const inset0 = inset3d(section, "start");
+      const shift = model.finLineOutMm ?? (model.fixing === "face" ? postW / 2 + 6 : 0);
       const edgeAt = (d2) => lerp(a, b, (inset0 + d2 / slopeLen * section.horizontalMm) / len);
       const toPlan = (d2) => off(edgeAt(d2), nx, ny, -shift);
+      if (finned) {
+        const at2 = model.sections.indexOf(section);
+        const short0 = model.sections[at2 - 1]?.finCorner?.after.bottomShortMm ?? 0;
+        const short1 = section.finCorner?.before.bottomShortMm ?? 0;
+        const cap0 = model.sections[at2 - 1]?.finCorner?.after.capMm ?? 0;
+        const cap1 = section.finCorner?.before.capMm ?? 0;
+        const finMm = section.bays[0]?.infill[0]?.lengthMm;
+        if (model.finLineOutMm != null && finMm) {
+          const foot = base + capTop - capH - finMm;
+          const back = (p) => off(p, nx, ny, FIN_LINE_OFF_BACK_MM - FIN_CHANNEL_DEEP_MM / 2);
+          box(back(toPlan(short0 - cap0)), back(toPlan(slopeLen - short1 + cap1)), FIN_CHANNEL_DEEP_MM, foot, foot + 180, "channel3d", facing ? -1e8 : -16e8);
+        } else if (model.mountRailMm) box(toPlan(Math.abs(short0)), toPlan(slopeLen - short1), section.finCorner?.railMm ?? 75, base + 10, base + model.mountRailMm, "metal3d", -300);
+      }
       section.bays.forEach((bay) => {
         const p0 = toPlan(along);
         const p1 = toPlan(along + bay.widthMm);
@@ -1119,7 +1338,9 @@
           const diry2 = (b.y - a.y) / len;
           const m0 = { x: m2.x - dirx2 * w2 / 2, y: m2.y - diry2 * w2 / 2, z: m2.z };
           const m1 = { x: m2.x + dirx2 * w2 / 2, y: m2.y + diry2 * w2 / 2, z: m2.z };
-          box(m0, m1, 19, base + under + railH, base + capTop - capH, "metal3d", 3);
+          const top3d = base + capTop - capH;
+          if (finned && mark.lengthMm) box(m0, m1, FIN_ACROSS_MM, top3d - mark.lengthMm, top3d, "metal3d", 3);
+          else box(m0, m1, 19, base + under + railH, top3d, "metal3d", 3);
         }
         along += bay.widthMm;
         void p0;
@@ -1183,12 +1404,12 @@
         const sides = [[lo[0], lo[1], hi[1], hi[0]], [lo[2], lo[3], hi[3], hi[2]]];
         if (k === 0 && !prev) sides.push([lo[3], lo[0], hi[0], hi[3]]);
         if (k === slices - 1 && !next) sides.push([lo[1], lo[2], hi[2], hi[1]]);
-        for (const face of sides) {
+        sides.forEach((face, side) => {
           const mid2 = lerp(face[0], face[1], 0.5);
-          const outward = rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
-          if (outward.x + outward.y > 1e-3) poly(face, "cap3d side slice", 1e9);
-        }
-        poly(hi, "cap3d top slice", 1e9 + 0.5);
+          const outward = side < 2 ? rot({ x: side === 0 ? -c.nx : c.nx, y: side === 0 ? -c.ny : c.ny, z: 0 }) : rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
+          if (outward.x + outward.y > 1e-3) poly(face, "cap3d face-side slice", 1e9);
+        });
+        poly(hi, "cap3d face-top slice", 1e9 + 0.5);
       }
       const line2 = (pts) => {
         const ps = pts.map(proj);
@@ -1265,10 +1486,11 @@
     .fascia { fill: #d8c7a8; stroke: #a08a6c; stroke-width: ${stroke}; }
     .deck { fill: #eee3d0; fill-opacity: .82; stroke: #c9b79a; stroke-width: ${stroke}; }
     .glass3d { fill: #bfe0ea; fill-opacity: .45; stroke: #6f97a8; stroke-width: ${stroke}; }
+    .channel3d { fill: ${mixWhite(coat, 0.2)}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
-    .post3d.top, .metal3d.top, .cap3d.top { fill: ${mixWhite(coat, 0.35)}; }
+    .post3d.face-top, .metal3d.face-top, .cap3d.face-top { fill: ${mixWhite(coat, 0.35)}; }
     .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
-    .cap3d.top.slice { stroke: ${mixWhite(coat, 0.35)}; }
+    .cap3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; }
     .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
   </style>
@@ -1276,6 +1498,9 @@
   <text class="label" x="${n(minX + font * 0.6)}" y="${n(minY + font * 1.2)}">3D view</text>
   ${faces.map((f) => f.svg).join("\n  ")}
 </svg>`;
+  }
+  function inset3d(section, end) {
+    return end === "start" ? section.deckInsetStartMm ?? section.insetStartMm ?? 0 : section.deckInsetEndMm ?? section.insetEndMm ?? 0;
   }
   function mixWhite(hex, t) {
     const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
@@ -1846,6 +2071,11 @@
       { id: "avon-install", scope: "run", group: "labour", code: "INSTALL", description: "Installation", qty: "71 * panelCount - 15.5 * posts", unit: "min", notes: "Approximate." }
     ]
   };
+  var FIN_GUSSETS = [
+    { id: "fin-dnp90", scope: "run", group: "hardware", code: "DNP90", description: "Corner gusset for the CRH inner rail, 90\xB0", qty: "cornersSquare", when: "cornersSquare > 0", unit: "each", notes: "Unex p47." },
+    { id: "fin-dnp135", scope: "run", group: "hardware", code: "DNP135", description: "Corner gusset for the CRH inner rail, DNP135 or similar to suit the angle", qty: "corners - cornersSquare", when: "corners > cornersSquare", unit: "each", notes: "Unex p47." },
+    { id: "fin-fs510", scope: "run", group: "hardware", code: "FS5-10", description: "Rivet, corner gusset to inner rail (drill 4.1), 4 a corner", qty: "4 * corners", when: "corners > 0", unit: "each", notes: "Unex p47." }
+  ];
   var finline = {
     code: "finline",
     name: "Finline",
@@ -1865,7 +2095,10 @@
       { id: "fin-crh", scope: "section", group: "cut", code: "CRH", description: "Top rail, inner", qty: "1", length: "sectionLength", unit: "mm" },
       { id: "fin-cbc", scope: "section", group: "cut", code: "CBC", description: "Backing channel", qty: "1", length: ends("channelDeduct"), unit: "mm" },
       { id: "fin-cfc", scope: "section", group: "cut", code: "CFC", description: "Front cover channel", qty: "1", length: ends("channelDeduct"), unit: "mm" },
-      { id: "fin-ctl", scope: "bay", group: "cut", code: "CTL", description: "Fin", qty: "balusterCount(bay, postWidthForCount, gap, endGapMin, endGapMax)", length: 'H + (fixing == "face" ? finAddFace : finAddTop)', unit: "mm", role: "infill", draw: "even" },
+      { id: "fin-ctl", scope: "bay", group: "cut", code: "CTL", description: "Fin", qty: "finCount", length: 'H + (fixing == "face" ? finAddFace : finAddTop)', unit: "mm", role: "infill", draw: "even" },
+      ...FIN_GUSSETS,
+      { id: "fin-ccc", scope: "run", group: "hardware", code: "CCC", description: "Channel end cap, 6 thick, on the open end of the channel that runs through a corner", qty: "corners", when: "corners > 0", unit: "each", notes: "Unex p17." },
+      { id: "fin-ccc-screw", scope: "run", group: "hardware", code: "FV8-19", description: "Screw, channel end cap to the CFC, 2 a cap", qty: "2 * corners", when: "corners > 0", unit: "each", notes: "Unex p17." },
       { id: "fin-post", scope: "run", group: "cut", code: "APQ2", description: "End post", qty: "extrusionPosts", length: "H + pla", unit: "mm", role: "post" },
       { id: "fin-air", scope: "run", group: "cut", code: "AIR", description: "Post insert", qty: "extrusionPosts", length: "H", unit: "mm" },
       { id: "fin-zpr", scope: "run", pass: 2, group: "hardware", code: "ZPR", description: "Punch rail", qty: "2 * infillCount", unit: "each" },
@@ -1995,7 +2228,7 @@
   var TOPLINE_NOT_TIMBER = 'substrate != "timber" && substrate != "single_joist" && substrate != "double_joist" && substrate != "triple_joist"';
   var TOPLINE_CSL = "(H > 1100 ? 4 : (H > 1000 ? 2 : 0))";
   var TOPLINE_CSL_HERE = `((isFirst ? startOpen : 0) + (isLast ? finishOpen : 0)) * ${TOPLINE_CSL}`;
-  var TOPLINE_GAPS = "max(0, balusterCount(bay, postWidthForCount, gap, endGapMin, endGapMax) - 1)";
+  var TOPLINE_GAPS = "max(0, finCount - 1)";
   var TOPLINE_ROWS = `(min(${TOPLINE_GAPS}, 4) + max(0, floor((${TOPLINE_GAPS} - 4) / (H > 1100 ? 3 : 2))))`;
   var topline = {
     code: "topline",
@@ -2009,14 +2242,14 @@
     decisionNotes: "Built from Unex NZBAL-E13.0 (Matt's scans, 27 Dec 2026). Fin is H \u2212 38 (VD.74.15T), replacing the V6 H \u2212 8. CBB90 mounting rail and double hole packers on timber, CBB75 and single hole packers on concrete, masonry and steel (FS.1T.20.74, FS.3T.19.74, FS.5T.17.74). Fixing rows per SS.74.15T: centred between fins 1 and 2 and fins 2 and 3 at each end, then every 2nd gap (every 3rd at 1.2 m). Solid CSL fins at each free end: none at 1.0 m, 2 at 1.1 m, 4 at 1.2 m. Labour is a placeholder at the Finline per-fin rates.",
     sharedBlocks: ["equal-gap-count", "fin-centres"],
     defaults: { heightMm: 1e3, gapMm: 100, fixing: "top", posts: 0, wallEnds: 0, plaMm: 0, capProfile: "CRT", postProfile: "", glassCode: "", glassThicknessMm: 0, substrate: "concrete", finishGroup: "PC1" },
-    parameters: { ...POST_PARAMS, finDrop: 38, angleDeduct: 25, endGapMin: 55, endGapMax: 100, postWidthForCount: 50, finWidth: 12 },
+    parameters: { ...POST_PARAMS, finDrop: 38, angleDeduct: 25, endGapMin: 55, endGapMax: 100, postWidthForCount: 50, finWidth: 12, cornerFinClearMm: 2 },
     finCentresMax: [[1e3, 110], [1100, 100], [1200, 75]],
     rules: [
       { id: "top-crt", scope: "section", group: "cut", code: "CRT", description: "Top rail, outer", qty: "1", length: "sectionLength", unit: "mm", role: "cap" },
       { id: "top-crh", scope: "section", group: "cut", code: "CRHP", description: "Top rail, inner, drilled for the fins", qty: "1", length: "sectionLength", unit: "mm" },
       { id: "top-cbb90", scope: "section", group: "cut", code: "CBBN90", description: "Mounting rail 90 x 12, drilled for the fins (timber)", qty: "1", length: ends("angleDeduct"), when: TOPLINE_TIMBER, unit: "mm", notes: "Unex FS.1T.20.74." },
       { id: "top-cbb75", scope: "section", group: "cut", code: "CBBN75", description: "Mounting rail 75 x 12, drilled for the fins (concrete or steel)", qty: "1", length: ends("angleDeduct"), when: TOPLINE_NOT_TIMBER, unit: "mm", notes: "Unex FS.3T.19.74 / FS.5T.17.74." },
-      { id: "top-fin", scope: "bay", group: "cut", code: "CTL", description: "Fin, light", qty: `max(0, balusterCount(bay, postWidthForCount, gap, endGapMin, endGapMax) - ${TOPLINE_CSL_HERE})`, length: "H - finDrop", unit: "mm", role: "infill", draw: "even", notes: "Unex VD.74.15T: FH = H \u2212 38." },
+      { id: "top-fin", scope: "bay", group: "cut", code: "CTL", description: "Fin, light", qty: `max(0, finCount - ${TOPLINE_CSL_HERE})`, length: "H - finDrop", unit: "mm", role: "infill", draw: "even", notes: "Unex VD.74.15T: FH = H \u2212 38." },
       { id: "top-csl", scope: "bay", group: "cut", code: "CSL", description: "Fin, solid 40 x 12, at a free end", qty: TOPLINE_CSL_HERE, length: "H - finDrop", unit: "mm", notes: "Unex SS.74.15T: 2 at 1.1 m, 4 at 1.2 m at each free end. Drill per p51 (2 x 4.3 blind 20 deep top, 2 x 4.3 blind 43 deep bottom)." },
       { id: "top-packer-j", scope: "bay", group: "hardware", code: "PK090-100BTJ", description: "Packer 90 x 100 x 10, 2 holes (timber), centred on each pair of coach screws", qty: TOPLINE_ROWS, when: TOPLINE_TIMBER, exportAs: "fixRows", unit: "each", notes: "Manual calls it PK090-090BTJ; the price list has PK090-100BTJ." },
       { id: "top-coach", scope: "bay", group: "hardware", code: "BCSM608165", description: "M8 x 165 coach screw, 2 per fixing row", qty: `2 * ${TOPLINE_ROWS}`, when: TOPLINE_TIMBER, unit: "each", notes: "Unex FC8-165 (FS.1T.20.74). BCL buys coach screws from Anzor." },
@@ -2033,9 +2266,9 @@
       { id: "top-tape", scope: "run", group: "hardware", code: "TSS75", description: "Separation tape 75 mm x 25 m, rail to steel", qty: "ceil(L / 25000)", when: 'substrate == "steel"', unit: "each", notes: "Rolls of 25 m." },
       { id: "top-fv10", scope: "run", pass: 2, group: "hardware", code: "FV10-19.T1", description: "Screw, inner top rail to fin (drill 5.5 in the rail)", qty: "2 * infillCount", unit: "each", notes: "Unex AS.74.15T: 2 per fin." },
       { id: "top-fvht", scope: "run", pass: 2, group: "hardware", code: "FVHT10-50.T1", description: "Screw, mounting rail to fin (5.5 clearance hole in the rail)", qty: "2 * infillCount", unit: "each", notes: "Unex AS.74.15T / p48: 2 per fin, Unex screws only." },
-      { id: "top-rivet", scope: "section", group: "hardware", code: "FS4-4", description: "Rivet, outer top rail to inner (drill 3.3)", qty: "2 * (1 + max(1, ceil((sectionLength - 300) / 1000)))", unit: "each", notes: "Unex AS.74.15T: a pair within 150 of each end and at 1000 max between. Add a pair each side of any joint." },
+      { id: "top-rivet", scope: "section", group: "hardware", code: "FS4-4", description: "Rivet, outer top rail to inner (drill 3.3)", qty: "2 * (1 + max(1, ceil((sectionLength - 300) / 1000)) + cornerEnds)", unit: "each", notes: "Unex AS.74.15T: a pair within 150 of each end, 2 pairs at a corner end (p47) and at 1000 max between. Add a pair each side of any joint." },
       { id: "top-cct", scope: "run", group: "hardware", productFrom: "endCapCode", description: "End cap for the CRT top rail", qty: "endCaps", when: "endCaps > 0", unit: "each" },
-      { id: "top-dnp90", scope: "run", group: "hardware", code: "DNP90", description: "Corner gusset for the CRH inner rail (with 4 FS5-10 rivets)", qty: "corners", when: "corners > 0", unit: "each", notes: "Unex p47." },
+      ...FIN_GUSSETS,
       { id: "top-fab", scope: "run", pass: 2, group: "labour", code: "FAB", description: "Fabrication", qty: "3 * infillCount", unit: "min", notes: "Estimate. Matt, 27 Dec 2026: the rails come drilled, so it is cut the fins and put the screws in, probably the easiest style to make. About half the Ascot minutes a metre." },
       { id: "top-install", scope: "run", pass: 2, group: "labour", code: "INSTALL", description: "Installation", qty: "5 * infillCount + 5 * sumFixRows", unit: "min", notes: "Placeholder: Finline per-fin rate plus 5 min a fixing." }
     ]
@@ -3227,7 +3460,7 @@
     const clearance = input.plateClearanceMm ?? 0;
     const last = input.sections.length - 1;
     const sections = input.sections.map(
-      (section, index) => section.measure === "deck_edge" ? deckEdgeSection(section, index === 0, index === last, index > 0 && !!input.sections[index - 1]?.cornerAfter, start, finish, postAlong, cornerSetback, cornerSetback) : adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff, edgeAlong, clearance)
+      (section, index) => section.measure === "deck_edge" ? deckEdgeSection(section, index === 0, index === last, index > 0 && !!input.sections[index - 1]?.cornerAfter, start, finish, postAlong, cornerSetback, cornerSetback, isFinStyle(system) ? { start: finDeckInset(system, input.sections[index - 1], cornerSetback + postAlong / 2), end: finDeckInset(system, section, cornerSetback + postAlong / 2) } : void 0) : adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff, edgeAlong, clearance)
     );
     const next = { ...input, sections };
     const limit = spanLimitMm(system, input);
@@ -3246,7 +3479,11 @@
     if (section.lengthKind === "horizontal" && pitch > 0.5) return setback * Math.cos(pitch * Math.PI / 180);
     return setback;
   }
-  function deckEdgeSection(section, isFirst, isLast, cornerBefore, start, finish, postAlong, wallSetoff, cornerSetback) {
+  function finDeckInset(system, corner, inMm) {
+    const off = system.code === "finline" ? -finDeckLineMm(system) : inMm;
+    return off * cornerTan(corner);
+  }
+  function deckEdgeSection(section, isFirst, isLast, cornerBefore, start, finish, postAlong, wallSetoff, cornerSetback, finInset) {
     const typed = typedLengthOf(section) > 0 ? typedLengthOf(section) : section.lengthMm;
     const half = postAlong / 2;
     const atEnd = (kind) => {
@@ -3254,8 +3491,8 @@
       if (kind === "post" || kind === "edge") return cornerSetback + half;
       return 0;
     };
-    const insetStartMm = isFirst ? atEnd(start) : cornerBefore ? cornerSetback + half : 0;
-    const insetEndMm = isLast ? atEnd(finish) : section.cornerAfter ? cornerSetback + half : 0;
+    const insetStartMm = isFirst ? atEnd(start) : cornerBefore ? finInset?.start ?? cornerSetback + half : 0;
+    const insetEndMm = isLast ? atEnd(finish) : section.cornerAfter ? finInset?.end ?? cornerSetback + half : 0;
     return { ...section, typedLengthMm: typed, lengthMm: Math.max(1, section.lengthMm - insetStartMm - insetEndMm), insetStartMm, insetEndMm };
   }
   function adjustSection(section, isFirst, isLast, start, finish, postAlong, plate, wall, wallSetoff, edgeAlong, clearance) {
@@ -4573,6 +4810,27 @@
     const projection = (pitch) => ascotVre ? 1 / Math.max(0.2, Math.cos(pitch * Math.PI / 180)) : 1;
     const freeOverhang = ascotVre ? system.parameters.vreFreeOverhangMm ?? 35 : system.parameters.railEndOverhangMm ?? 25;
     const corners = sections.filter((s2) => s2.cornerAfter).length;
+    const finCorners = sections.map((section, i) => {
+      const next = sections[i + 1];
+      if (!section.cornerAfter || !next || Math.abs(section.pitchDeg) > 0.5 || Math.abs(next.pitchDeg) > 0.5) return void 0;
+      return finCornerAt(system, input, section.source);
+    });
+    const finMarks = /* @__PURE__ */ new Map();
+    const finBays = bays.flatMap((bay) => {
+      const start = bay.isFirstInSection ? finCorners[bay.sectionIndex - 1]?.after : void 0;
+      const end = bay.isLastInSection ? finCorners[bay.sectionIndex]?.before : void 0;
+      return start || end ? [{ bay, start, end }] : [];
+    });
+    if (finBays.length > 0) {
+      const most = Math.min(input.gapMm, finCentresLimit(system, input.heightMm));
+      const centres = finRunCentres(finBays.map(({ bay, start, end }) => ({ legMm: bay.widthMm, start: finLegEnd(start), end: finLegEnd(end) })), most);
+      finBays.forEach(({ bay, start, end }, i) => {
+        const marks = centres[i];
+        finMarks.set(bay.index, marks);
+        if (start && marks.length > 0) start.finMm = marks[0];
+        if (end && marks.length > 0) end.finMm = bay.widthMm - marks[marks.length - 1];
+      });
+    }
     const extrusionPosts = system.postless ? Math.max(0, input.posts - (input.wallEnds || 0)) : input.posts;
     const lengthMm = sections.reduce((s2, section) => s2 + section.slopeMm, 0);
     let glassHeightDrop = system.parameters.glassHeightDrop ?? 0;
@@ -4586,6 +4844,7 @@
       wallEnds: input.wallEnds || 0,
       extrusionPosts,
       corners,
+      cornersSquare: sections.filter((s2) => s2.cornerAfter && Math.abs((s2.source.cornerDeg ?? 90) - 90) < 0.01).length,
       gap: input.gapMm,
       pla: input.plaMm || 0,
       postLength: postCutMm(input, system),
@@ -4665,10 +4924,12 @@
       const opening = system.parameters.bottomRailCentres ? bay.widthMm : bay.widthMm - bayPostDeduct;
       const rakeCos = Math.cos(bay.pitchDeg * Math.PI / 180);
       const matchRake = topRakeOf(sections, bay.sectionIndex);
+      const finCount = finMarks.get(bay.index)?.length ?? balusterCount(bay.widthMm, system.parameters.postWidthForCount ?? 0, input.gapMm, system.parameters.endGapMin ?? 0, system.parameters.endGapMax ?? 0);
       const holes = balusterHoles(opening, system.parameters.punchedPitch, system.parameters.balusterWidth, system.parameters.maxClearGap, rakeCos);
       return {
         ...base,
         bay: bay.widthMm,
+        finCount,
         bayPostDeduct,
         bayInfillOffset: startMitre ? 0 : halfBay,
         holeInsetStart: startMitre ? 0 : halfBay,
@@ -4729,6 +4990,7 @@
         isFirst: section.isFirst,
         isLast: section.isLast,
         isEnd: section.isFirst || section.isLast,
+        cornerEnds: (previous?.cornerAfter ? 1 : 0) + (section.cornerAfter && !section.isLast ? 1 : 0),
         capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg)
       };
     });
@@ -4758,6 +5020,10 @@
                 if (rule.role === "infill") infillCount += line2.qty;
                 if (rule.exportAs) addExport(sums, rule.exportAs, line2);
                 drawBay2(bayDraw.get(bay.index), rule, line2, ctxAfter, bay.widthMm);
+                const marks = finMarks.get(bay.index);
+                if (rule.draw === "even" && marks) {
+                  bayDraw.get(bay.index).infill = marks.map((xMm) => ({ xMm, widthMm: Number(ctxAfter.finWidth ?? FIN_WIDTH_MM), ...line2.lengthMm ? { lengthMm: line2.lengthMm } : {} }));
+                }
               });
             });
           } else if (scope === "section") {
@@ -4793,10 +5059,19 @@
       if (index === 0 && keepsEndPost(input.startEnd) && input.startEnd !== "wall") line2.endAngleDeg = 0;
       if (index === sections.length - 1 && keepsEndPost(input.finishEnd) && input.finishEnd !== "wall") line2.endAngle2Deg = 0;
     }
-    const raked = applyDeckCorners(applyTopRake(raw, tags, sections, bays, bayDraw, rakes), tags, sections, input, system);
+    const topped = applyTopRake(raw, tags, sections, bays, bayDraw, rakes);
+    const raked = isFinStyle(system) ? applyFinCorners(topped, tags, sections, bays, finCorners, finMarks, system) : applyDeckCorners(topped, tags, sections, input, system);
     const lines = [...raiseRakePosts(splitPostTops(mergeLines(splitCapStock(raked)), bays, system), sections, bays, rakes), ...endFittings(input, system)];
     const drawing = toDrawing(input, sections, bayDraw, system);
     if (ascotVre) drawing.freeRailOverhangMm = freeOverhang;
+    finCorners.forEach((corner, i) => {
+      if (!corner) return;
+      drawing.sections[i].finCorner = corner;
+      if (corner.kind !== "finline") return;
+      const back = -finDeckLineMm(system) * cornerTan(sections[i].source);
+      if (sections[i].source.measure !== "deck_edge") drawing.sections[i].deckInsetEndMm = back;
+      if (sections[i + 1].source.measure !== "deck_edge") drawing.sections[i + 1].deckInsetStartMm = back;
+    });
     sections.forEach((section, i) => {
       const drawn = drawing.sections[i];
       if (!drawn || Math.abs(section.pitchDeg) > 0.5) return;
@@ -4937,7 +5212,14 @@
         message: "A section without a bay count was treated as one bay. Set bays per section when the posts are not evenly the whole run."
       });
     }
-    if (corners > 0) {
+    if (isFinStyle(system)) {
+      finCorners.forEach((corner, i) => {
+        if (corner) warnings.push(finCornerWarning(corner, i, system, input));
+        else if (sections[i].cornerAfter && sections[i + 1]) {
+          warnings.push({ severity: "warning", code: "fin-corner", message: `Corner after section ${i + 1} meets a slope. The fins and channels there are not set out to the corner. Measure it on site before cutting.` });
+        }
+      });
+    } else if (corners > 0) {
       warnings.push({
         severity: "info",
         code: "corner-posts",
@@ -5054,6 +5336,83 @@
     }
     void system;
     return out;
+  }
+  function finCentresLimit(system, heightMm) {
+    const table = system.finCentresMax ?? [];
+    const row2 = table.find(([h]) => heightMm <= h + 0.5) ?? table[table.length - 1];
+    return row2 ? row2[1] : Infinity;
+  }
+  function finCornerWarning(corner, index, system, input) {
+    const at = `Corner between sections ${index + 1} and ${index + 2}`;
+    const [has, next] = corner.before.shareMm == null ? [index + 1, index + 2] : [index + 2, index + 1];
+    const fins = `One corner fin does both sections: it is on section ${has}, and section ${next} starts one even gap from it.`;
+    if (corner.kind === "topline") return { severity: "info", code: "fin-corner", message: `${at}: rails mitred. ${fins}` };
+    if (!corner.settled) {
+      return { severity: "warning", code: "fin-corner", message: `${at} turns ${corner.deg}\xB0. Only a square Finline corner is worked out, so hold both channels there and cut them on site.` };
+    }
+    const through = corner.through === "this" ? index + 1 : index + 2;
+    const butts = corner.through === "this" ? index + 2 : index + 1;
+    const packer = system.parameters.channelPackerMm ?? 0;
+    const deck2 = input.sections.some((section) => section.measure === "deck_edge") ? ` Worked out for an outside corner with the channel ${packer > 0 ? `${packer} mm off` : "hard against"} the deck face.` : " Worked out for an outside corner.";
+    return { severity: "info", code: "fin-corner", message: `${at}: section ${through}'s channel runs through over the end of section ${butts}'s. It stops ${FIN_CHANNEL_DEEP_MM - CHANNEL_CAP_MM} mm past the back of the other channel, so the ${CHANNEL_CAP_MM} mm end cap finishes flush with the other front channel. Top rails are mitred. ${fins}${deck2}` };
+  }
+  function applyFinCorners(lines, tags, sections, bays, corners, marks, system) {
+    if (!corners.some(Boolean)) return lines;
+    return lines.map((line2) => {
+      const i = tags.get(line2)?.section;
+      if (i == null || !line2.lengthMm) return line2;
+      const start = corners[i - 1];
+      const end = corners[i];
+      if (!start && !end) return line2;
+      const wide = line2.code === "CRT" ? CRT_WIDE_MM : /^CRH/.test(line2.code) ? CRH_WIDE_MM : 0;
+      const channel = line2.code === "CBC" || line2.code === "CFC";
+      const mounting = /^CBB/.test(line2.code);
+      if (!wide && !channel && !mounting) return line2;
+      const past = (corner, side) => !corner ? 0 : wide ? wide / 2 * Math.tan(corner.deg * Math.PI / 360) : -corner[side].bottomShortMm;
+      const deduct = wide ? 0 : ((channel ? system.parameters.channelDeduct : system.parameters.angleDeduct) ?? 0) / 2;
+      const p0 = start ? past(start, "after") : i === 0 ? -deduct : 0;
+      const p1 = end ? past(end, "before") : i === sections.length - 1 ? -deduct : 0;
+      const legMm = sections[i].slopeMm;
+      const angle = (corner) => corner && !channel ? roundAngle(corner.deg / 2) : void 0;
+      const a0 = angle(start);
+      const a1 = angle(end);
+      const next = {
+        ...line2,
+        lengthMm: Math.round(legMm + p0 + p1),
+        ...a0 != null ? { endAngleDeg: a0 } : {},
+        ...a1 != null ? { endAngle2Deg: a1 } : {}
+      };
+      const words = [`Section ${i + 1}${channel ? " seen from the deck" : ""}`];
+      if (channel) {
+        const says = (corner, side, where) => {
+          if (!corner) return;
+          if (!corner.settled) words.push(`HOLD ${where}: not a square corner, cut on site`);
+          else words.push(corner.through === side ? `${where} is the corner end, runs through, ${line2.code === "CFC" ? `one ${CHANNEL_CAP_MM} mm thick end cap (CCC) screws on here` : `cut short to leave room for the ${CHANNEL_CAP_MM} mm thick end cap`}` : `${where} is the corner end, butts up to the other channel`);
+        };
+        says(start, "next", "LEFT");
+        says(end, "this", "RIGHT");
+      } else words.push("mitred in plan, length to the long point");
+      const mine = bays.filter((bay) => bay.sectionIndex === i);
+      const fins = mine.length === 1 ? marks.get(mine[0].index) : void 0;
+      if (fins && fins.length > 0 && line2.code !== "CRT" && line2.code !== "CBC") {
+        next.firstCutMm = Math.round(fins[0] + p0);
+        next.firstCutEndMm = Math.round(legMm - fins[fins.length - 1] + p1);
+        if (fins.length > 1) next.holeSpacingMm = Math.round((fins[1] - fins[0]) * 10) / 10;
+        next.balusterQty = fins.length;
+        words.push(channel ? "fin centres" : "at the mitred end the fin centre is from the long point");
+        const holds = [start?.after, end?.before].some((side) => side && side.shareMm == null);
+        if (holds) words.push(channel ? "corner fin sits flush with the end of the channel" : "corner fin is on this one");
+        if (start?.after.shareMm != null) words.push(`corner fin is on section ${i}`);
+        if (end?.before.shareMm != null) words.push(`corner fin is on section ${i + 2}`);
+        if (system.code === "topline") words.unshift("HOLD, check these fin centres against the holes in the bar");
+      }
+      next.description = withNote(line2.description, words.join(", "));
+      return next;
+    });
+  }
+  function withNote(description, note) {
+    const match = /^(.*?)\s*\((.*)\)\s*$/.exec(description);
+    return match ? `${match[1]} (${match[2]}, ${note})` : `${description} (${note})`;
   }
   function applyTopRake(raw, tags, sections, bays, bayDraw, rakes) {
     if (!rakes.some(Boolean)) return raw;
@@ -5437,7 +5796,7 @@
       );
     }
     if (rule.draw === "even" && line2.qty > 0) {
-      const n2 = Math.round(line2.qty);
+      const n2 = Math.round(Number(ctx.finCount ?? line2.qty));
       const width = Number(ctx.finWidth ?? 12);
       const lights = n2 + 1;
       bay.infill = Array.from({ length: n2 }, (_, i) => ({
@@ -5466,7 +5825,10 @@
       let left = line2.lengthMm;
       while (left > 0.5) {
         const piece = Math.min(stock, left);
-        out.push({ ...line2, lengthMm: Math.round(piece) });
+        const square = /mitred in plan/.test(line2.description);
+        const first = left === line2.lengthMm;
+        const last = left - piece <= 0.5;
+        out.push({ ...line2, lengthMm: Math.round(piece), ...square && !first ? { endAngleDeg: 0 } : {}, ...square && !last ? { endAngle2Deg: 0 } : {} });
         left -= piece;
       }
     }
@@ -5538,6 +5900,7 @@
       postTopMm: topline2 ? input.heightMm - topline2.rail : postTopAbovePitchMm(input, system),
       capTopMm: topline2 ? input.heightMm : capTopAbovePitchMm(input, system),
       ...topline2 ? { mountRailMm: topline2.mount } : {},
+      ...system.code === "finline" && input.fixing === "face" ? { finLineOutMm: finDeckLineMm(system) } : {},
       baseAboveMm: baseAbovePitchMm(input),
       heightDatum: topline2 ? "cap" : input.heightDatum ?? "post",
       startLabel: endLabel(input.startEnd),
@@ -5668,6 +6031,7 @@
       if (kind === "flat" && body[prefix + "top_rake"] === "1") section.topRake = true;
       const cornerDeg = num2(body[prefix + "corner_deg"]);
       if (section.cornerAfter && cornerDeg > 0 && Math.abs(cornerDeg - 90) > 0.01) section.cornerDeg = cornerDeg;
+      if (section.cornerAfter && body[prefix + "corner_through"] === "next") section.cornerThrough = "next";
       if (surfaceMode === "each_step") {
         section.surface = { mode: "each_step", steps: parseSteps(body[prefix + "each"] ?? "") };
       } else if (surfaceMode === "rise_going") {
@@ -5917,7 +6281,7 @@
         lastDrawing = key;
         host.innerHTML = renderElevation(result.drawing);
         const planHost = document.getElementById("live-plan");
-        if (planHost) planHost.innerHTML = renderPlan(result.drawing) + render3d(result.drawing);
+        if (planHost) planHost.innerHTML = renderPlan(result.drawing) + renderFinCorners(result.drawing) + render3d(result.drawing);
       }
     } catch {
       if (cuts) cuts.innerHTML = "";
@@ -6071,6 +6435,14 @@
     event.preventDefault();
     if (target.getAttribute("data-edit") === "top_rake") {
       toggleTopRake(target);
+      return;
+    }
+    if (target.getAttribute("data-edit") === "corner_through") {
+      const form2 = formOf();
+      if (!form2) return;
+      const previous = [];
+      writeField(form2, `s${target.getAttribute("data-section")}_corner_through`, target.getAttribute("data-value") === "next" ? "this" : "next", previous);
+      if (previous.length) remember(previous);
       return;
     }
     if (target.getAttribute("data-edit") === "sides") {

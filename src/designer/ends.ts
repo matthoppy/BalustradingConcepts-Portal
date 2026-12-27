@@ -1,3 +1,4 @@
+import { cornerTan, finDeckLineMm, isFinStyle } from "./finCorners";
 import { extremeSpanLimitMm, isExtreme } from "./extreme";
 import type { DesignInput, EndKind, MeasureRef, SectionInput, SystemDef } from "./types";
 import { evenSlatCount, evenSlatGap, punchedCount } from "./formula";
@@ -153,7 +154,9 @@ export function prepareMeasuredInput(system: SystemDef, input: DesignInput): Des
   const last = input.sections.length - 1;
   const sections = input.sections.map((section, index) =>
     section.measure === "deck_edge"
-      ? deckEdgeSection(section, index === 0, index === last, index > 0 && !!input.sections[index - 1]?.cornerAfter, start, finish, postAlong, cornerSetback, cornerSetback)
+      ? deckEdgeSection(section, index === 0, index === last, index > 0 && !!input.sections[index - 1]?.cornerAfter, start, finish, postAlong, cornerSetback, cornerSetback, isFinStyle(system)
+        ? { start: finDeckInset(system, input.sections[index - 1], cornerSetback + postAlong / 2), end: finDeckInset(system, section, cornerSetback + postAlong / 2) }
+        : undefined)
       : adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff, edgeAlong, clearance),
   );
   const next: DesignInput = { ...input, sections };
@@ -177,6 +180,15 @@ function alongLoss(section: SectionInput, setback: number): number {
 }
 
 /**
+ * Deck corner to rail corner on a postless style. Topline stands in from the edge. Finline hangs
+ * outside it, so its rail line meets past the deck corner and the inset is negative.
+ */
+export function finDeckInset(system: SystemDef, corner: SectionInput | undefined, inMm: number): number {
+  const off = system.code === "finline" ? -finDeckLineMm(system) : inMm;
+  return off * cornerTan(corner);
+}
+
+/**
  * A length along the deck edge, corner to corner or house to corner. A corner is two posts, each
  * set back from the corner to its near edge; a house end is set off the wall the same way
  * (Matt, Dec 2026: 50 mm for face fix).
@@ -191,6 +203,7 @@ function deckEdgeSection(
   postAlong: number,
   wallSetoff: number,
   cornerSetback: number,
+  finInset?: { start: number; end: number },
 ): SectionInput {
   const typed = typedLengthOf(section) > 0 ? typedLengthOf(section) : section.lengthMm;
   const half = postAlong / 2;
@@ -199,8 +212,8 @@ function deckEdgeSection(
     if (kind === "post" || kind === "edge") return cornerSetback + half;
     return 0;
   };
-  const insetStartMm = isFirst ? atEnd(start) : cornerBefore ? cornerSetback + half : 0;
-  const insetEndMm = isLast ? atEnd(finish) : section.cornerAfter ? cornerSetback + half : 0;
+  const insetStartMm = isFirst ? atEnd(start) : cornerBefore ? finInset?.start ?? cornerSetback + half : 0;
+  const insetEndMm = isLast ? atEnd(finish) : section.cornerAfter ? finInset?.end ?? cornerSetback + half : 0;
   return { ...section, typedLengthMm: typed, lengthMm: Math.max(1, section.lengthMm - insetStartMm - insetEndMm), insetStartMm, insetEndMm };
 }
 

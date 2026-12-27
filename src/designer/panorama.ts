@@ -28,12 +28,15 @@ export const PANORAMA_TIGHTEST_MM = 300;
 export const CLAMP_END_MM = 200;
 export const PANORAMA_CHANNEL_MM = 150;
 
-/** Metro Glass S25 stainless link rail, 25 x 21, slotted over the glass. Matt, 27 Dec 2026: "we usually use a stainless steel link rail". */
+/**
+ * Opus S25 stainless link rail, 25 x 21, slotted over the glass. Matt, 27 Dec 2026: "we usually use a stainless steel
+ * link rail", "we use opus hardware for the link rail". Metro sold an S25 too, but its hardware side has shut.
+ */
 export function isLinkRail(input: Pick<DesignInput, "capProfile">): boolean {
   return input.capProfile === "S25";
 }
 /**
- * Top of the S25 down to the top of the glass. Metro does not publish it. Other sellers of a 25 x 21 rail give a
+ * Top of the S25 down to the top of the glass. Opus does not publish it. Other sellers of a 25 x 21 rail give a
  * 14 deep slot, which leaves 7 of steel, plus about 1 of rubber. So the glass stays on HOLD.
  */
 export const LINK_RAIL_DROP_MM = 8;
@@ -232,15 +235,15 @@ export function panoramaWarnings(system: SystemDef, input: DesignInput, segments
   }
   const { minMm, maxMm } = panoramaPaneLimits(input);
   const bad = [...new Set(paneWidths.filter((w) => w < minMm - 0.5 || w > maxMm + 0.5).map(Math.round))];
-  if (bad.length) warn("panorama-pane", `Panes of ${bad.join(", ")} mm are outside the ${isLinkRail(input) && rail === "top" ? "Metro S25" : "Unex"} ${minMm} to ${maxMm} mm for this rail. Change the panel count.`);
+  if (bad.length) warn("panorama-pane", `Panes of ${bad.join(", ")} mm are outside the ${isLinkRail(input) && rail === "top" ? "S25" : "Unex"} ${minMm} to ${maxMm} mm for this rail. Change the panel count.`);
 
   if (rail === "side") warn("panorama-height", "HOLD the glass height. There is no Unex height page for the side rail, so it is cut as if there was no rail. The top of the side rail must be at least the barrier height.");
   if (rail === "top" && isLinkRail(input)) {
-    warn("panorama-height", `HOLD the glass height. Metro does not publish how far the glass goes up into the S25. It is worked out with the glass ${LINK_RAIL_DROP_MM} below the top of the rail. Measure that on an offcut with the rubber in.`);
-    warn("panorama-link-cut", "HOLD the S25 lengths. The rail is listed at the measured deck length. At a corner the glass line runs further out than that, and the Metro wall brackets, corners and end caps take some off. Their sizes are not on Metro's sheet.");
-    if (input.heightMm > 1100) warn("panorama-link-glass", "Don't use the S25 at this height. Above 1100 Unex asks for 15 mm glass with a top rail, and the S25 only takes 10 to 12.");
-    else if (input.glassThicknessMm > 12 || input.glassThicknessMm < 10) warn("panorama-link-glass", "The S25 only takes 10 to 12 mm glass.");
-    out.push({ severity: "info", code: "panorama-link", message: "Clamp centres and glass are off the Unex pages for its own top rails. Unex does not show the Metro S25, so check with them if the job needs their paperwork. The grub screws (301978) and Loctite 243 (300961) for the fittings are not counted." });
+    warn("panorama-height", `HOLD the glass height. Opus does not publish how far the glass goes up into the S25. It is worked out with the glass ${LINK_RAIL_DROP_MM} below the top of the rail. Measure that on an offcut with the rubber in.`);
+    warn("panorama-link-cut", "HOLD the S25 lengths. The rail is listed at the measured deck length. At a corner the glass line runs further out than that, and the Opus wall brackets, corners and end caps take some off. Opus does not publish their sizes.");
+    if (input.heightMm > 1100) warn("panorama-link-glass", "Don't use the S25 at this height. Above 1100 Unex asks for 15 mm glass with a top rail, and the S25 only takes 12 to 13.5.");
+    else if (input.glassThicknessMm > 13.6 || input.glassThicknessMm < 12) warn("panorama-link-glass", "The S25 only takes 12 to 13.5 mm glass (Opus).");
+    out.push({ severity: "info", code: "panorama-link", message: "Clamp centres and glass are off the Unex pages for its own top rails. Unex does not show the Opus S25, so check with them if the job needs their paperwork. Opus publishes no longest pane for it. 1900 is from Metro's sheet for its own 25 x 21 rail." });
   }
   if (rail === "top" && !isLinkRail(input) && input.capProfile !== "VRE") warn("panorama-height", `HOLD the glass height. The Unex height page is for VRE. ${input.capProfile} is worked out from it by the difference in rail height.`);
   const top = input.baseAbovePitchMm ?? 0;

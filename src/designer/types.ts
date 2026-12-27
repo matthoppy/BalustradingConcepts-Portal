@@ -453,6 +453,10 @@ export interface DrawingModel {
   startEnd?: EndKind;
   finishEnd?: EndKind;
   /** The shared post is in the landing's straight run, drawn end on. */
+  /** Vetro has no top rail: this is the top of the glass. The posts stand past it with a machined cap on each. */
+  openTopMm?: number;
+  /** Vetro: top of the VRE side rail above the floor, level with the top of the glass (Unex VD.35.08S). */
+  sideRailTopMm?: number;
   startOnRun?: boolean;
   finishOnRun?: boolean;
   /** The landing run's own heights above its floor. */

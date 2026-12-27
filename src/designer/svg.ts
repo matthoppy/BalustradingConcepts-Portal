@@ -49,7 +49,7 @@ const BOTTOM_RAIL_MM = 28;
 
 /** Panorama with nothing on top of the glass: no cap line to draw, and the height is to the glass. */
 function bareGlass(model: DrawingModel): boolean {
-  return !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
+  return model.openTopMm != null || !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
 }
 
 /** The Opus S25 comes satin stainless, not in the job's powder coat. */
@@ -268,6 +268,17 @@ export function renderElevation(model: DrawingModel): string {
         // The side rail sits on the inside face of the glass. Its height is for the picture only.
         if (model.glassChannel.sideRail) capLayer.push(railBand(ctx, x0, y0, x1, y1, SIDE_RAIL_DRAWN_MM, SIDE_RAIL_DRAWN_MM + 45, `cap${raked}`));
       }
+      if (model.sideRailTopMm != null) {
+        // Seen from the inside: the rail passes in front of the posts and the top of the glass, on a bracket at each post.
+        const railTop = model.sideRailTopMm;
+        const deep = capSize("VRE").heightMm;
+        let d = 0;
+        for (const stop of [0, ...section.bays.map((bay) => (d += bay.widthMm))]) {
+          const p = pointAlong(x0, y0, x1, y1, slope, stop);
+          capLayer.push(`<rect class="cap side-bracket" x="${n(p.x - 9)}" y="${n(yOf(p.rise, railTop - deep))}" width="18" height="${n(80 - deep)}" rx="9" />`);
+        }
+        capLayer.push(railBand(ctx, x0, y0, x1, y1, railTop - deep, railTop, `cap${raked}`));
+      }
       if (!top && !bareTop) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
       if (model.bottomRail !== false) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
       if (model.midRailDownMm) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next, model.midRailDownMm);
@@ -304,7 +315,7 @@ export function renderElevation(model: DrawingModel): string {
   });
 
   if (!model.bare) {
-    const dimTop = model.heightDatum === "cap" ? capTop : postTop;
+    const dimTop = model.openTopMm ?? (model.heightDatum === "cap" ? capTop : postTop);
     const dimX = padLeft - font * 2.2;
     const first = model.sections[0];
     const firstLift = first?.topLiftPerMm && first.topKinkAtEnd ? first.topLiftPerMm * first.horizontalMm : 0;
@@ -317,7 +328,7 @@ export function renderElevation(model: DrawingModel): string {
     dims.push(tick(dimX, yHi, font, true));
     dims.push(line(dimX - font * 0.3, yHi, padLeft - font * 0.4, yHi, "leader"));
     const midY = (yHi + yLo) / 2;
-    const datumWord = model.glassChannel ? (bareGlass(model) ? "glass" : "rail") : model.heightDatum === "cap" ? "cap" : "post";
+    const datumWord = model.glassChannel || model.openTopMm != null ? (bareGlass(model) ? "glass" : "rail") : model.heightDatum === "cap" ? "cap" : "post";
     const p1 = Math.round(model.heightMm + firstLift - base);
     const heightLabel = firstLift > 0.5
       ? `${p1} at P1 above FFL`
@@ -1012,7 +1023,8 @@ function postShape(ctx: Ctx, x: number, rise: number, index: number, pitch: numb
   ${line(x, bottom, x, top, "post")}
   ${tag}`;
   }
-  return `${plate}<rect class="post-body" x="${n(x - postW / 2)}" y="${n(top)}" width="${n(postW)}" height="${n(bottom - top)}" />
+  const postCap = model.openTopMm != null && Math.abs(pitch) <= 0.5 ? `<rect class="cap" x="${n(x - postW / 2)}" y="${n(yOf(rise, ctx.capTop))}" width="${n(postW)}" height="${n(ctx.capTop - postTop)}" />` : "";
+  return `${plate}${postCap}<rect class="post-body" x="${n(x - postW / 2)}" y="${n(top)}" width="${n(postW)}" height="${n(bottom - top)}" />
   ${line(x, bottom, x, top, "post")}
   ${tag}`;
 }
@@ -1336,7 +1348,7 @@ function titleBlock(ctx: Ctx, y: number, x: number, right: number): string {
   const ends = [model.startLabel, model.finishLabel].filter(Boolean).join(" to ");
   const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
   const title = [model.systemName, finish].filter(Boolean).join(" · ");
-  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate), plate, ends,
+  const parts = [model.glassChannel ? (model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail") : model.capProfile ? `${model.capProfile} cap` : model.sideRailTopMm != null ? "VRE side rail, length on HOLD" : "", model.postProfile && !model.postless ? `${model.postProfile} posts` : "", fixing, model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate), plate, ends,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1649,7 +1661,12 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
         if (channel.sideRail) box(off(q0, nx, ny, 30), off(q1, nx, ny, 30), 45, SIDE_RAIL_DRAWN_MM, SIDE_RAIL_DRAWN_MM + 45, "metal3d", 9e5);
         box(c0, c1, CHANNEL_WIDE_MM, foot - channel.depthMm, foot, "channel3d", facing ? -300 : -1.6e9);
       } else if (bay.glass) {
-        poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
+        // Vetro side rail: inside the posts. How far it stands off them is for the picture only.
+        if (model.sideRailTopMm != null) {
+          const deep = capSize("VRE").heightMm;
+          box(off(p0, nx, ny, postW / 2 + 60), off(p1, nx, ny, postW / 2 + 60), capSize("VRE").widthMm, base + model.sideRailTopMm - deep, base + model.sideRailTopMm, "metal3d", 9e5);
+        }
+        poly([up(g0, base + under), up(g1, base + under), up(g1, base + (model.openTopMm ?? capTop - capH)), up(g0, base + (model.openTopMm ?? capTop - capH))], "glass3d", 1);
       }
       const midTop = model.midRailDownMm ? base + capTop - capH - model.midRailDownMm : undefined;
       if (midTop == null) {
@@ -1696,11 +1713,11 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
       const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
       const p1 = { x: c.x + dirx * postW / 2, y: c.y + diry * postW / 2, z: c.z };
       if (facing || down <= 0) {
-        box(p0, p1, postW, -down, base + Math.min(postTop, capTop - capH), "post3d", 4);
+        box(p0, p1, postW, -down, base + (model.openTopMm != null ? capTop : Math.min(postTop, capTop - capH)), "post3d", 4);
       } else {
         // Seen over the deck: the foot is behind the deck edge, so it shows faintly through it.
         box(p0, p1, postW, -down, 0, "post3d", -1.5e9);
-        box(p0, p1, postW, 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
+        box(p0, p1, postW, 0, base + (model.openTopMm != null ? capTop : Math.min(postTop, capTop - capH)), "post3d", 4);
       }
     }
     capRuns.push({ index: runs.indexOf(r), nx, ny, dirx, diry, shift, start: toPlan(-capExtend(section, model, "start", model.sections.indexOf(section))), end: toPlan(slopeLen + capExtend(section, model, "end", model.sections.indexOf(section))) });

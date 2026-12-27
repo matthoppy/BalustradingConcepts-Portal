@@ -240,7 +240,7 @@ export const UNEX_BUILD: Record<string, SystemBuild> = {
     infill: "Glass in the post recesses. No top rail.",
     fixings: ["Top fix and side fix. Face fix on a double joist uses a base plate; other face fix does not."],
     unknown: [
-      "The VRE side rail (AS.35.08S, LBWN8) and LRR side rail (AS.35.14S, LRWN8) versions are not generated.",
+      "The VRE side rail (AS.35.08S) is in the parts, with its lengths on HOLD. The LRR side rail (AS.35.14S, LRWN8) is not generated: its bracket height and post centres are not on the pages we have.",
     ],
   }),
   panorama: build({

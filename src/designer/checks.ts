@@ -279,6 +279,17 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
     });
   }
 
+  if (system.code === "vetro" && input.sideRail) {
+    warnings.push({
+      severity: "warning",
+      code: "vetro-side-rail",
+      message: "HOLD the side rail lengths. How far the rail runs past the end posts and what it does at a corner are not on the Unex pages. The bracket is fixed 82 down from the top of the post, which puts the top of the rail level with the top of the glass.",
+    });
+    if (input.glassLaminated || ![10, 12, 15].some((t) => Math.abs(t - input.glassThicknessMm) < 0.05)) {
+      warnings.push({ severity: "warning", code: "vetro-side-glass", message: "Vetro with a side rail takes Grade A toughened glass, not laminated: 10 or 12 mm in APS and APR2 posts, 12 or 15 mm in APE posts (Unex SS.35.08S)." });
+    }
+  }
+
   if (system.code === "vetro" && !input.sideRail) {
     const interlayer = (input.glassInterlayer ?? "none").toUpperCase();
     const thick = input.glassThicknessMm;

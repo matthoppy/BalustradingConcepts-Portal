@@ -90,7 +90,7 @@ describe("Panorama to Unex NZBAL-D13.0 (Matt's photos, 27 Dec 2026)", () => {
     // Second way: the cover's inside edge is 67 shorter a mitre, which leaves it 3 past the deck corner, on the back channel's face.
     expect(1870 - 67 - 1800).toBe(3);
     // Packing moves every mitre out by itself.
-    expect(cuts(corner({ substrate: "concrete" }), "ABS150-13R").map(([mm]) => mm)).toEqual([1849, 1797, 1549]);
+    expect(cuts(corner({ substrate: "concrete" }), "ABS150-13R").map(([mm]) => mm)).toEqual([1848, 1795, 1548]);
     // The last clamp stays 200 from the end of the pane that runs past, 34 + 6.76 over the deck corner.
     const back = r.lines.filter((l) => l.code === "ABS150-13R");
     expect(Math.abs(1800 + 40.76 - back[0]!.clampsMm!.at(-1)! - 200)).toBeLessThan(0.1);
@@ -108,8 +108,11 @@ describe("Panorama to Unex NZBAL-D13.0 (Matt's photos, 27 Dec 2026)", () => {
     expect(long({ substrate: "timber" })).toBe(1870);
     expect(long({ substrate: "triple_joist" })).toBe(1872);
     expect(long({ substrate: "timber", channelPackingMm: 13 })).toBe(1883);
-    expect(qty(run({ substrate: "timber" }), "PK050-120BSV")).toBe(0);
-    expect(qty(run({}), "PK050-120BSV")).toBe(10);
+    const packing = ["PK100-120BSY", "FS4-4", "SG120-12", "PK050-120BSV"];
+    expect(packing.map((code) => qty(run({ substrate: "timber" }), code))).toEqual([0, 0, 0, 0]);
+    // One packer and rivet a clamp. Ten 100 wide pieces of gasket come out of one 1200 strip.
+    expect(packing.map((code) => qty(run({}), code))).toEqual([10, 10, 1, 0]);
+    expect(qty(run({}), "FE12-150")).toBe(10);
     expect([qty(wet, "EPDM-WASHER"), qty(wet, "EPDM-STRIP")]).toEqual([0, 3.6]);
     const washers = run({ sections, substrate: "triple_joist", channelEpdm: "washer" });
     expect(qty(washers, "EPDM-WASHER")).toBe(qty(washers, "FCP8-165"));
@@ -120,16 +123,17 @@ describe("Panorama to Unex NZBAL-D13.0 (Matt's photos, 27 Dec 2026)", () => {
     const r = run({ sections: [{ lengthMm: 1500, cornerAfter: true }, { lengthMm: 3600, cornerAfter: true }, { lengthMm: 1500 }] });
     const mid = glass(r).filter((l) => l.qty === 2 || (l.widthMm! > 1700 && l.widthMm! < 1900));
     const total = mid.reduce((sum, l) => sum + l.widthMm! * l.qty, 0);
-    // Short of the first corner, past the second: 46.5 is 34 + 12.5 behind the channel on concrete.
-    expect(Math.abs(total + 20 - (3600 + (46.5 - 6.76 - 20) + (46.5 + 6.76)))).toBeLessThanOrEqual(1);
+    // Short of the first corner, past the second: 45.5 is 34 + 11.5 behind the channel on concrete.
+    expect(Math.abs(total + 20 - (3600 + (45.5 - 6.76 - 20) + (45.5 + 6.76)))).toBeLessThanOrEqual(1);
   });
   it("offers the Opus S25 link rail with its own parts and limits, glass on HOLD", () => {
     const s25 = { capProfile: "S25", glassCode: "012 TGH", glassThicknessMm: 12 };
     const r = run({ ...s25, startEnd: "wall", finishEnd: "post", sections: [{ lengthMm: 6000, cornerAfter: true }, { lengthMm: 1800 }] });
     expect(qty(r, "S25GR")).toBe(8);
     expect([qty(r, "S25J90-SS"), qty(r, "S25J180-SS"), qty(r, "S25WAL-SS"), qty(r, "S25WAR-SS"), qty(r, "S25EC-SS")]).toEqual([1, 1, 1, 0, 1]);
-    // Nothing from the Unex rail comes with it.
-    expect(["PZT", "SBC", "FS4-4", "TASV60C", "VWT", "VEWT", "VRWT"].map((code) => qty(r, code))).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    // Nothing from the Unex rail comes with it. The only rivets are the packers' own.
+    expect(["PZT", "SBC", "TASV60C", "VWT", "VEWT", "VRWT"].map((code) => qty(r, code))).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(qty(r, "FS4-4")).toBe(qty(r, "PK100-120BSY"));
     expect(glass(r).every((l) => /HOLD/.test(l.description) && l.widthMm! <= 1900 && l.heightMm === 1000 + 98 - 8)).toBe(true);
     expect(r.lines.filter((l) => l.code === "S25").every((l) => /HOLD/.test(l.description))).toBe(true);
     // 3850 of deck is two panes at the Unex 2000, three at 1900.

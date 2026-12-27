@@ -119,12 +119,12 @@
   function channelPackingMm(input) {
     if (input.channelPackingMm != null) return input.channelPackingMm;
     if (isWetTimber(input.substrate)) return 2;
-    if (input.substrate === "concrete" || input.substrate === "masonry") return 12.5;
+    if (input.substrate === "concrete" || input.substrate === "masonry") return 11.5;
     return 0;
   }
   function packingNote(input) {
     const mm = channelPackingMm(input);
-    const what = input.channelPackingMm != null ? "" : isWetTimber(input.substrate) ? ` for the EPDM ${input.channelEpdm === "washer" ? "washers" : "strip"}` : mm > 0 ? " for the gasket and spacer" : "";
+    const what = input.channelPackingMm != null ? "" : isWetTimber(input.substrate) ? ` for the EPDM ${input.channelEpdm === "washer" ? "washers" : "strip"}` : mm > 0 ? " for the 10 packer and 1.5 gasket" : "";
     return mm > 0 ? `The back of the channel is ${mm} off the face${what}.` : "The channel is hard against the face, with nothing behind it.";
   }
   function glassCornerAt(input, segments, index, gapMm = PANE_GAP_MM) {
@@ -225,7 +225,6 @@
     if (input.startEnd !== "wall" || input.finishEnd !== "wall") out.push({ severity: "info", code: "panorama-caps", message: "The channel end caps add to the finished length at a free end. Their thickness is not on the Unex pages, so allow for it if the end is tight." });
     const corners = segments.some((_, i) => !!glassCornerAt(input, segments, i, gapMm));
     out.push({ severity: corners ? "warning" : "info", code: "panorama-packing", message: `${packingNote(input)}${corners ? " It moves the corner glass and the channel mitres, so check it before cutting or ordering." : ""}` });
-    if (input.substrate === "concrete" || input.substrate === "masonry") out.push({ severity: "info", code: "panorama-gasket", message: "The SG120-12 gasket behind the channel (Unex p92) is not in the parts list yet. Add it by hand." });
     if (input.substrate === "masonry") warn("panorama-fixing", "There is no Unex Panorama fixing for brick or block. It is counted as concrete.");
     if (input.substrate === "single_joist") warn("panorama-fixing", "Panorama needs an edge joist at least 90 thick in dry timber, or 135 in wet timber.");
     void system;
@@ -2778,7 +2777,7 @@
       ...clamp(15, "glassT >= 14.8 && glassT < 15.8"),
       ...clamp(16, "glassT >= 15.8"),
       each("screw", "FCP8-165", "M8 x 165 S/S coach screw kit, clamps to the edge joist", "2 * sumClamps", PAN_TIMBER, "Unex p90 and p91: 2 a clamp, 60 below the top of the channel. Edge joist 90 minimum dry with 86 of thread in, 135 minimum wet with 100 of thread in and Sika Supergrip 2 hour. M8 rod right through is the other way.", 2),
-      each("stud", "FE12-150", "M12 x 150 S/S stud, clamps to the slab", "sumClamps", PAN_CONCRETE, "Unex p92: 1 a clamp, 110 into the concrete, 60 below the top, slab 130 minimum. Sticks out 24 at most. Longer if there is anything between the channel and the concrete.", 2),
+      each("stud", "FE12-150", "M12 x 150 S/S stud, clamps to the slab", "sumClamps", PAN_CONCRETE, "Unex p92: 1 a clamp, 110 into the concrete, 60 below the top, slab 130 minimum. Sticks out 24 at most. The 11.5 packing leaves room: 150 less 24 less 11.5 is 114 in. Longer if there is anything else between the channel and the concrete.", 2),
       each("stud-nut", "FN12", "M12 nut", "sumClamps", PAN_CONCRETE, void 0, 2),
       each("epoxy", "TEC5", "Chemset: Epcon G5 Xtrem 600 ml epoxy cartridge, M12 studs", "ceil(sumClamps / 27)", PAN_CONCRETE, "Unex p92 names Epcon C6 Plus (TEC2), which is not in the price list. 27 studs a cartridge is the Extreme manual's figure for M12 x 150.", 2),
       each("nozzle", "TEN2", "Chemset mixing nozzle", "2 * ceil(sumClamps / 27)", PAN_CONCRETE, void 0, 2),
@@ -2787,7 +2786,9 @@
       each("tape", "TSS90", "Separation tape 90 mm, channel to steel", "ceil(L / 25000)", 'substrate == "steel"', "Unex p93. A 25 m roll is assumed."),
       each("washer", "FW12-24", "M12 S/S washer", 'sumClamps * (substrate == "steel" ? 2 : 1)', `${PAN_CONCRETE} || substrate == "steel"`, void 0, 2),
       each("washer-p", "FWP12-24G", "M12 polymer washer", "sumClamps", `${PAN_CONCRETE} || substrate == "steel"`, "Unex p92 and p93: under the S/S washer on the clamp.", 2),
-      each("packer", "PK050-120BSV", "Spacer behind the channel", "sumClamps", PAN_CONCRETE, "Unex p92 draws one behind the channel on concrete. None on dry timber (Matt, 27 Dec 2026), where Unex p90 has two and a gasket.", 2),
+      each("packer", "PK100-120BSY", "Packer 100 x 120 x 10 behind the channel, one a clamp", "sumClamps", PAN_CONCRETE, "Unex D13.0 components page: PK100-120BSY is the concrete packer, 1 a clamp (p92 draws a PK050-120BSY, which is not in the price list). None on dry timber (Matt, 27 Dec 2026), where Unex p90 has two PK050-120BSV and a gasket.", 2),
+      each("packer-rivet", "FS4-4", "Rivet, packer to the back channel", "sumClamps", PAN_CONCRETE, "Unex D13.0 components page: 1 a packer through the small hole, from inside the channel, so it can't turn on site.", 2),
+      each("gasket", "SG120-12", "Neoprene gasket strip 120 wide x 1200 x 1.5, packers to the slab", "ceil(sumClamps / 12)", PAN_CONCRETE, "Unex D13.0 components page: self adhesive, no holes, cut to size between the packers and the slab. 100 a packer gives 12 from a strip.", 2),
       each("epdm-washer", "EPDM-WASHER", "EPDM washer behind the channel, one a coach screw (Anzor)", "2 * sumClamps", 'substrate == "triple_joist" && epdmStrip == 0 && channelPacking > 0', "Matt, 27 Dec 2026: the strip is better, washers move and don't sit flat. One a screw is our count. The Anzor code and price are still to come.", 2),
       { id: "pan-epdm-strip", scope: "run", group: "hardware", code: "EPDM-STRIP", description: "EPDM strip behind the channel, full length", qty: "L / 1000", unit: "m", when: 'substrate == "triple_joist" && epdmStrip == 1 && channelPacking > 0', notes: "Matt, 27 Dec 2026: EPDM on wet timber, about 2 thick. Price still to come." },
       roll("SRG40-25", "Retained gasket, 12 mm glass", "glassT < 13"),

@@ -237,7 +237,7 @@ export function panoramaWarnings(system: SystemDef, input: DesignInput, segments
   if (rail === "side") warn("panorama-height", "HOLD the glass height. There is no Unex height page for the side rail, so it is cut as if there was no rail. The top of the side rail must be at least the barrier height.");
   if (rail === "top" && isLinkRail(input)) {
     warn("panorama-height", `HOLD the glass height. Metro does not publish how far the glass goes up into the S25. It is worked out with the glass ${LINK_RAIL_DROP_MM} below the top of the rail. Measure that on an offcut with the rubber in.`);
-    warn("panorama-link-cut", "HOLD the S25 lengths. The rail is listed at the measured length. The Metro wall brackets, corners and end caps take some of it, and their sizes are not on Metro's sheet.");
+    warn("panorama-link-cut", "HOLD the S25 lengths. The rail is listed at the measured deck length. At a corner the glass line runs further out than that, and the Metro wall brackets, corners and end caps take some off. Their sizes are not on Metro's sheet.");
     if (input.heightMm > 1100) warn("panorama-link-glass", "Don't use the S25 at this height. Above 1100 Unex asks for 15 mm glass with a top rail, and the S25 only takes 10 to 12.");
     else if (input.glassThicknessMm > 12 || input.glassThicknessMm < 10) warn("panorama-link-glass", "The S25 only takes 10 to 12 mm glass.");
     out.push({ severity: "info", code: "panorama-link", message: "Clamp centres and glass are off the Unex pages for its own top rails. Unex does not show the Metro S25, so check with them if the job needs their paperwork. The grub screws (301978) and Loctite 243 (300961) for the fittings are not counted." });

@@ -196,7 +196,7 @@
     if (rail === "side") warn("panorama-height", "HOLD the glass height. There is no Unex height page for the side rail, so it is cut as if there was no rail. The top of the side rail must be at least the barrier height.");
     if (rail === "top" && isLinkRail(input)) {
       warn("panorama-height", `HOLD the glass height. Metro does not publish how far the glass goes up into the S25. It is worked out with the glass ${LINK_RAIL_DROP_MM} below the top of the rail. Measure that on an offcut with the rubber in.`);
-      warn("panorama-link-cut", "HOLD the S25 lengths. The rail is listed at the measured length. The Metro wall brackets, corners and end caps take some of it, and their sizes are not on Metro's sheet.");
+      warn("panorama-link-cut", "HOLD the S25 lengths. The rail is listed at the measured deck length. At a corner the glass line runs further out than that, and the Metro wall brackets, corners and end caps take some off. Their sizes are not on Metro's sheet.");
       if (input.heightMm > 1100) warn("panorama-link-glass", "Don't use the S25 at this height. Above 1100 Unex asks for 15 mm glass with a top rail, and the S25 only takes 10 to 12.");
       else if (input.glassThicknessMm > 12 || input.glassThicknessMm < 10) warn("panorama-link-glass", "The S25 only takes 10 to 12 mm glass.");
       out.push({ severity: "info", code: "panorama-link", message: "Clamp centres and glass are off the Unex pages for its own top rails. Unex does not show the Metro S25, so check with them if the job needs their paperwork. The grub screws (301978) and Loctite 243 (300961) for the fittings are not counted." });
@@ -1461,7 +1461,7 @@
     const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
     const title = [model.systemName, finish].filter(Boolean).join(" \xB7 ");
     const parts = [
-      model.glassChannel ? model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail" : model.capProfile ? `${model.capProfile} top rail` : "No rail" : model.capProfile ? `${model.capProfile} cap` : "",
+      model.glassChannel ? model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail" : model.capProfile ? `${model.capProfile} cap` : "",
       model.postProfile && !model.postless ? `${model.postProfile} posts` : "",
       fixing,
       model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : substrateLabel(model.substrate),

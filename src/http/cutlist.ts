@@ -200,6 +200,8 @@ function shapeFor(code: string, name: string): Shape | null {
   const key = code.trim().toUpperCase().replace(/\s+(P|PU)$/, "").replace(/^DIAP$/, "DIA").trim();
   const cap = CAP_SIZES[key];
   if (cap?.shape === "round") return { w: cap.widthMm, h: cap.heightMm, d: "", extra: `<circle cx="${cap.widthMm/2}" cy="${cap.heightMm/2}" r="${cap.widthMm/2-1.5}" fill="none" stroke-width="3"/>` };
+  // Slot size off other sellers of the same 25 x 21 rail, for the picture only.
+  if (key === "S25") return { w: 25, h: 21, d: "M0,0 H25 V21 H19.5 V7 H5.5 V21 H0 Z" };
   if (cap && key !== "ARN") return capShape(cap.widthMm, cap.heightMm, cap.shape !== "rect");
   const inner = INNER_RAIL_SIZES[key];
   if (inner) {

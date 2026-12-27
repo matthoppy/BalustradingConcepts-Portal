@@ -199,7 +199,7 @@ const ENDS: Array<[string, string]> = [
   ["post", "End post"],
   ["edge", "End of stringer or deck, plate stays on"],
   ["building", "Building, post set off"],
-  ["wall", "Wall bracket"],
+  ["wall", "Wall or existing post, rails mounted to it"],
   ["run", "Top rail wall mounted to the landing's straight run"],
   ["flush", "End post, top cap flush with it (beside a stair post)"],
   ["stair", "End post with a stair rail mounted to it"],

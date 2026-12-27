@@ -15,6 +15,7 @@ export const WORKSHOP_CSS = `.ws-stop{color:#b3261e!important}.ws-page,.ws-setup
 .ws-page td strong{font-size:1.2em}
 .ws-section{display:block;max-width:60px;max-height:32px;margin:auto}
 .ws-elev svg{display:block;width:100%;max-height:490px;pointer-events:none}
+.ws-switched{display:block;width:100%;max-width:420px;max-height:300px;margin:6px 0}
 .ws-detail{display:flex;gap:12px;align-items:center}
 .ws-detail svg{width:108px;max-height:65px;pointer-events:none}
 .ws-parts{display:grid;grid-template-columns:1fr 1fr;gap:3px 10px}
@@ -35,6 +36,8 @@ export const WORKSHOP_CSS = `.ws-stop{color:#b3261e!important}.ws-page,.ws-setup
  .ws-page table td,.ws-page table th{padding:3px}
  .ws-page header,.ws-setup header{margin:0 0 6px}
  .ws-page .ws-elev svg{max-height:487px}
+ .ws-columns:has(.ws-switched) .ws-elev svg{max-height:290px}
+ .ws-switched{max-height:190px}
  .ws-page .ws-section{max-height:29px;max-width:48px}
  .ws-strip,.ws-setup aside,.ws-hold{padding:6px 10px;margin:5px 0}
  .ws-strip svg{max-height:105px}

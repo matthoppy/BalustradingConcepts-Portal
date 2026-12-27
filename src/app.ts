@@ -10,7 +10,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { optimiseCuts } from "./cutting";
 import { applyBarrier } from "./designer/checks";
 import { applyStyleDefaults } from "./designer/form";
-import { render3d, renderElevation, renderFinCorners, renderPlan } from "./designer/svg";
+import { render3d, renderElevation, renderFinCorners, renderPlan, renderSwitchedCorner } from "./designer/svg";
 import orbitJs from "./http/orbit-draw.txt";
 import { dashboardHtml, aucklandToday } from "./http/dashboard";
 import { assignedToJob, createSnag, finishVisit, resolveSnag, saveFieldFile, scheduleReturn, snagList, todayHtml, SNAG_CATEGORIES } from "./http/field";
@@ -1331,7 +1331,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId/drawings", async (c) => {
       const title = `${index + 1}. ${item.description || "Run"}`;
       if (!item.result_json) return `<section class="sheet">${titleBlock(title)}<p class="muted">Open this run and press Calculate and save to draw it.</p></section>`;
       const result = JSON.parse(item.result_json) as DesignResult;
-      const plan = renderPlan(result.drawing) + renderFinCorners(result.drawing) + render3d(result.drawing);
+      const plan = renderSwitchedCorner(result.drawing) + renderPlan(result.drawing) + renderFinCorners(result.drawing) + render3d(result.drawing);
       return `<section class="sheet">${titleBlock(title)}<div class="sheet-body"><div class="sheet-drawing">${renderElevation(result.drawing)}</div>${plan ? `<div class="sheet-plan">${plan}</div>` : ""}</div></section>`;
     })
     .join("");

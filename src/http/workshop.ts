@@ -1,6 +1,6 @@
 import type { DesignResult, BomLine } from "../designer/types";
 import { workshopView } from "./jig-sheet";
-import { renderElevation } from "../designer/svg";
+import { renderElevation, renderSwitchedCorner } from "../designer/svg";
 
 function drillStrip(label:string,length:number,centres:number[],end:string) {
   if (!Number.isFinite(length) || length<=0 || !centres.length || centres.some((x,i)=>!(x>0 && x<length && x>(centres[i-1]??0)))) return "<b>HOLD · Verify hole centres.</b>";
@@ -100,7 +100,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
     <b>${checks.length||angled||ref.includes("DRAFT")?"REVIEW ONLY · DO NOT CUT":"Workshop review"}<br>${sides===2?"Both sides · totals shown":"All lengths in mm"}</b></header>
     <div class="ws-columns"><div><h3>Elevation</h3><div class="ws-elev">${svg}</div>
       ${detail}
-      <p>${d.freeRailOverhangMm!=null?`VRE + DRI2 · ${d.freeRailOverhangMm} mm past free post faces along rail. `:""}${angled?"Verify treads and plate footprints.":""}</p>
+      <p>${d.freeRailOverhangMm!=null?`VRE + DRI2 · ${d.freeRailOverhangMm} mm past free post faces along rail. `:""}${angled?"Verify treads and plate footprints.":""}</p>${renderSwitchedCorner(d).replace("<svg ",'<svg class="ws-switched" ').replace('class="plan switched" ',"")}
     </div><div><h3>Cut list</h3>
       <table><thead><tr><th>Section</th><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Right</th><th>L °</th><th>R °</th></tr></thead><tbody>${table}</tbody></table>
       <p>VRL3 + AIR · Cut together per pair. First cut to hole centre from the top long point on VRL3 and ${plumbTop?"the end shown on DRI2, long point where it is cut plumb":"square end on DRI2"}. Right offset from opposite end. ${pitch?"* Continuous punching assumed at "+pitch+" mm centres. A * hole is the first one punched from that end and can sit empty over or past a post.":""}</p>

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { getSystem } from "../src/designer/catalogue";
 import { design } from "../src/designer/engine";
-import { numberedPosts } from "../src/designer/posts";
-import { renderElevation } from "../src/designer/svg";
+import { numberedPosts, switchedFixing } from "../src/designer/posts";
+import { renderElevation, renderSwitchedCorner } from "../src/designer/svg";
 import type { DesignInput } from "../src/designer/types";
 import { parseDesignForm } from "../src/http/calc";
 import { workshopSheet } from "../src/http/workshop";
@@ -66,5 +66,29 @@ describe("switched fixing direction", () => {
     expect(turned(gone)).toEqual([]);
     expect(gone.warnings.find((w) => w.code === "turned-posts")!.message).toContain("P4");
     expect(parseDesignForm({ system: "ascot", turned_posts: "P3, 1", s0_length: "2400" } as never).input.turnedPosts).toEqual([1, 3]);
+  });
+
+  it("sends the screws of both posts at the top of a stairwell into the deck edge there", () => {
+    // Deck rail along one side of the well, a short link, then the stair down the stringer (Matt's picture, confirmed 28 Dec 2026).
+    const well = { sections: [{ lengthMm: 2000, bays: 2, cornerAfter: true }, { lengthMm: 220, bays: 1, cornerAfter: true }, { ...stair, descends: true }] };
+    const r = run({ ...well, turnedPosts: [3, 4] });
+    const [a, b] = numberedPosts(r.drawing).filter((p) => p.number === 3 || p.number === 4).map((p) => switchedFixing(r.drawing, p));
+    // On past the end of the deck rail, and back past the top of the stair rail: the same edge.
+    expect([a, b]).toEqual([{ section: 0, dir: 1, corner: true }, { section: 2, dir: -1, corner: true }]);
+    const notes = posts(r).map((l) => l.cutNote).filter(Boolean);
+    expect(notes).toEqual([
+      "P3: switch the fixing direction, drill the face-fix holes in line with the P2 to P3 rail, not square to it",
+      "P4: switch the fixing direction, drill the face-fix holes in line with the P4 to P5 rail, not square to it",
+    ]);
+    const lengths = (x: Result) => posts(x).flatMap((l) => Array(l.qty).fill(`${l.lengthMm} ${l.endAngle2Deg ?? 0}`)).sort();
+    expect(lengths(r)).toEqual(lengths(run(well)));
+    // The caps at those corners aren't mitred yet, so they are held.
+    expect(r.lines.filter((l) => l.role === "cap").every((l) => l.description.includes("HOLD, DON'T CUT"))).toBe(true);
+    const plan = renderSwitchedCorner(r.drawing);
+    expect(plan.match(/class="post on"/g)).toHaveLength(2);
+    expect(renderElevation(r.drawing)).toContain("Drawn flat: it turns a corner at P3 and P4.");
+    expect(workshopSheet(r, "Test")).toContain("Switched posts, from above");
+    // No corner, no plan: the elevation shows it.
+    expect(renderSwitchedCorner(run({ turnedPosts: [1] }).drawing)).toBe("");
   });
 });

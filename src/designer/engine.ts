@@ -2,7 +2,7 @@ import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
 import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
 import { OWN_WALL_PLATE_CODE, OWN_WALL_PLATE_MM, plumbLongPointMm, END_CAP_MM, LOWER_RAIL_CAP_MM, LOWER_RAIL_PLATE_MM, landingRunHeights, onRun, shortCapPastPostMm, stairHere, wallOpeningMm, wallPieceAt, capFlush, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, spanLimitMm, wallPlateMm, workshopTopRail } from "./ends";
-import { numberedPosts, turnedPosts } from "./posts";
+import { numberedPosts, turnedPosts, switchedNote } from "./posts";
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, fasciaPlate, isExtreme, plateDropMm, prepareExtreme } from "./extreme";
@@ -1046,6 +1046,17 @@ function capEndDeduct(kind: DesignInput["startEnd"], input: DesignInput, system:
  */
 function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, sections: BuiltSection[], input: DesignInput, system: SystemDef): BomLine[] {
   const corner = (i: number) => sections[i]?.source.measure === "deck_edge" && !!sections[i]?.cornerAfter && !!sections[i + 1];
+  // Measured to post centres the caps stop on the corner post's centre with square ends, which isn't how they meet.
+  const loose = (i: number) => !corner(i) && !!sections[i]?.cornerAfter && !!sections[i + 1];
+  if (!system.postless && sections.some((_, i) => loose(i))) {
+    lines = lines.map((line) => {
+      const i = tags.get(line)?.section;
+      if (i == null || line.role !== "cap" || !line.lengthMm || !(loose(i) || loose(i - 1))) return line;
+      const held = { ...line, description: withNote(line.description, "HOLD, DON'T CUT: listed square to the corner post's centre, the mitre is not worked out") };
+      tags.set(held, tags.get(line)!);
+      return held;
+    });
+  }
   if (!sections.some((_, i) => corner(i))) return lines;
   const cap = capSize(input.capProfile);
   // Face fix: the post stands on the fascia, so the balustrade line is half a post outside the deck edge.
@@ -1321,19 +1332,24 @@ function turnPostHoles(lines: BomLine[], drawing: DrawingModel): BomLine[] {
   const out = lines.map((line) => ({ ...line }));
   const plain = out.filter((line) => line.role === "post");
   const shortest = Math.min(...plain.map((line) => line.lengthMm ?? 0));
-  const turned = new Map<BomLine, number[]>();
-  for (const post of numberedPosts(drawing).filter((p) => asked.includes(p.number))) {
+  const turned = new Map<string, { from: BomLine; note: string; numbers: number[] }>();
+  const posts = numberedPosts(drawing);
+  for (const post of posts.filter((p) => asked.includes(p.number))) {
     // The line this post was counted on: same top cut, then the nearest length where a landing's posts rise with the rake.
     const off = (line: BomLine) => (post.liftMm > 0.5 ? 0 : Math.abs(Number(line.endAngle2Deg ?? 0) - post.topCutDeg) * 1000)
       + (post.liftMm > 0.5 ? Math.abs((line.lengthMm ?? 0) - shortest - post.liftMm) : /to the long point/.test(line.description) === post.oneRake ? 0 : 10);
     const from = plain.filter((line) => line.qty >= 1).sort((a, b) => off(a) - off(b))[0];
     if (!from) continue;
     from.qty -= 1;
-    turned.set(from, [...(turned.get(from) ?? []), post.number]);
+    const note = switchedNote(drawing, post, posts);
+    const key = `${plain.indexOf(from)} ${note}`;
+    const group = turned.get(key) ?? { from, note, numbers: [] };
+    group.numbers.push(post.number);
+    turned.set(key, group);
   }
-  for (const [from, numbers] of turned) {
+  for (const { from, note, numbers } of [...turned.values()].reverse()) {
     const names = numbers.map((p) => `P${p}`).join(" and ");
-    out.splice(out.indexOf(from) + 1, 0, { ...from, qty: numbers.length, cutNote: `${names}: switch the fixing direction, drill the face-fix holes side to side, in line with the rail, not front to back` });
+    out.splice(out.indexOf(from) + 1, 0, { ...from, qty: numbers.length, cutNote: `${names}: switch the fixing direction, ${note}` });
   }
   return out.filter((line) => !(line.role === "post" && line.qty <= 0));
 }

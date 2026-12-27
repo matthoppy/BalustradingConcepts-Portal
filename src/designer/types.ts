@@ -178,6 +178,12 @@ export interface DesignInput {
    */
   startStairHere?: boolean;
   finishStairHere?: boolean;
+  /**
+   * With a "post" end: the top cap finishes flush with the end post's outside face, end cap on. For a landing post
+   * standing beside the stair's own last post, as on the job Matt sent photos of on 27 Dec 2026.
+   */
+  startCapFlush?: boolean;
+  finishCapFlush?: boolean;
   /** Height of the landing's own balustrade above its floor, measured the same way as heightMm. Omitted means 1000. */
   landingRunHeightMm?: number;
   /**
@@ -335,6 +341,17 @@ export interface BomLine {
   ruleId?: string;
 }
 
+export interface WallPiece {
+  /** Post face to the wall. */
+  openingMm: number;
+  /** Baluster centres from the post face. */
+  centresMm: number[];
+  /** Clear gap either side of each baluster. */
+  gapMm: number;
+  /** How far the cap stops off the wall. */
+  capClearMm: number;
+}
+
 export interface InfillMark {
   xMm: number;
   widthMm: number;
@@ -466,8 +483,10 @@ export interface DrawingModel {
   sideRailTopMm?: number;
   startOnRun?: boolean;
   finishOnRun?: boolean;
-  /** On the landing's run: how far the cap goes past the end post where a stair rail mounts. */
-  stairHere?: { start?: number; finish?: number };
+  /** How far the finished cap, end cap on, goes past an end post that doesn't take the usual overhang. */
+  shortCap?: { start?: number; finish?: number };
+  /** The little piece between the last post and the wall, where the opening there is over the limit. Baluster centres are from the post face. */
+  wallPiece?: { start?: WallPiece; finish?: WallPiece };
   /** The landing run's own heights above its floor. */
   landingRun?: { heightMm: number; postTopMm: number; capTopMm: number };
 }

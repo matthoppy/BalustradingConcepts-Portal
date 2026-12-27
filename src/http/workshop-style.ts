@@ -1,4 +1,4 @@
-export const WORKSHOP_CSS = `.ws-page,.ws-setup{font:13px/1.32 Arial,sans-serif;color:#182c40;background:white;box-sizing:border-box;padding:12px;margin:12px auto;max-width:1180px;font-variant-numeric:tabular-nums}
+export const WORKSHOP_CSS = `.ws-stop{color:#b3261e!important}.ws-page,.ws-setup{font:13px/1.32 Arial,sans-serif;color:#182c40;background:white;box-sizing:border-box;padding:12px;margin:12px auto;max-width:1180px;font-variant-numeric:tabular-nums}
 .ws-page header,.ws-setup header{display:flex;align-items:center;gap:24px;border-bottom:2px solid #076cb1;padding-bottom:9px;margin-bottom:10px}
 .ws-page header img,.ws-setup header img{width:155px;max-height:48px;object-fit:contain}
 .ws-page header strong,.ws-setup header strong{font-size:21px}

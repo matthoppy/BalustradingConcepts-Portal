@@ -18,7 +18,7 @@ function drillStrip(label:string,length:number,centres:number[],end:string) {
     </g></svg><div>Centres from P1 end &nbsp; <b>${centres.join(" &nbsp; / &nbsp; ")} mm</b> &nbsp; · &nbsp; End gaps and pitches &nbsp; ${gaps.join(" / ")} mm</div></div>`;
 }
 function landingStrips(lines:BomLine[]) {
-  const bottom=lines.find(l=>l.code==="VRL3" && l.lengthMm);
+  const bottom=lines.find(l=>l.code==="VRL3" && l.lengthMm && !/to the wall/.test(l.description));
   const top=lines.find(l=>l.bendMm);
   if (!bottom?.lengthMm) return "";
   const centres=bottom.landingCentres ?? (bottom.firstCutMm!=null && bottom.holeSpacingMm && bottom.balusterQty ?
@@ -73,8 +73,8 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
     const same=rows[i-1]?.code===l.code;
     const drill=l.landingCentres ? `<td colspan="2">${l.bendMm?"Redrill":"Drill"} ${l.landingCentres.join(", ")}</td>` :
       punched ? `<td class="ws-offset">${wsOffset(l.firstCutMm,l.holeSpacingMm)}</td><td>${wsOffset(l.firstCutEndMm,l.holeSpacingMm)}</td>` : '<td>–</td><td>–</td>';
-    return `<tr><td>${same?"":profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l)?" + AIR":""}</b>${l.code==="VRL3"?"<br>Unpunched":""}${l.code==="DTS3"&&l.endAngle2Deg?(l.endAngleDeg?"<br>Along either edge":"<br>To long point"):""}</td>
-      <td>${l.qty}</td><td><strong>${l.lengthMm}${l.bendMm?"†":""}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
+    return `<tr><td>${same?"":profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l)?" + AIR":""}</b>${l.code==="VRL3"?"<br>Unpunched":""}${l.code==="DTS3"&&l.endAngle2Deg?(l.endAngleDeg?"<br>Along either edge":"<br>To long point"):""}${l.cutNote?"<br>"+wsText(l.cutNote):""}${/HOLD/.test(l.description)?`<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)![0])}${/to the wall/.test(l.description)?" ("+l.lengthMm+")":""}</b>`:""}</td>
+      <td>${l.qty}</td><td><strong>${/to the wall/.test(l.description)&&/HOLD/.test(l.description)?"HOLD":l.lengthMm+(l.bendMm?"†":"")}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
   }).join("");
   const hardware=lines.filter(l=>l.category==="hardware" && l.code!==d.plateCode);
   const plates=lines.filter(l=>l.code===d.plateCode).reduce((n,l)=>n+l.qty,0);
@@ -102,7 +102,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
       <p>${d.freeRailOverhangMm!=null?`VRE + DRI2 · ${d.freeRailOverhangMm} mm past free post faces along rail. `:""}${angled?"Verify treads and plate footprints.":""}</p>
     </div><div><h3>Cut list</h3>
       <table><thead><tr><th>Section</th><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Right</th><th>L °</th><th>R °</th></tr></thead><tbody>${table}</tbody></table>
-      <p>VRL3 + AIR · Cut together per pair. First cut to hole centre from the top long point on VRL3 and square end on DRI2. Right offset from opposite end. ${pitch?"* Continuous punching assumed at "+pitch+" mm centres.":""}</p>
+      <p>VRL3 + AIR · Cut together per pair. First cut to hole centre from the top long point on VRL3 and square end on DRI2. Right offset from opposite end. ${pitch?"* Continuous punching assumed at "+pitch+" mm centres. A * hole is the first one punched from that end and can sit empty over or past a post.":""}</p>
       <h3>Components</h3><div class="ws-parts">
       ${plates?`<span>${plates} × ${wsText(d.plateCode)} plates${stair && plates===(n+1)*sides?` · ${sides} standard P1, ${n*sides} angled holes P2–P${n+1}`:""}</span>`:""}
       ${hardware.map(l=>`<span>${l.qty} × ${wsText(l.code)} · ${wsText(l.description)}</span>`).join("")}

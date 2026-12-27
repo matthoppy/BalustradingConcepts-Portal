@@ -45,6 +45,14 @@
     return model.capProfile === "S25";
   }
   var SIDE_RAIL_DRAWN_MM = 900;
+  function pieceRoom(model, side) {
+    const piece = model.wallPiece?.[side];
+    return piece ? piece.openingMm + (model.postWidthMm ?? 50) / 2 : 0;
+  }
+  function pieceCap(model, side) {
+    const piece = model.wallPiece?.[side];
+    return piece ? piece.openingMm - piece.capClearMm : void 0;
+  }
   function cosOf(section) {
     return Math.max(0.2, Math.cos(section.pitchDeg * Math.PI / 180));
   }
@@ -59,13 +67,13 @@
       if (model.startOnRun) return -postW / 2 / cosOf(section);
       if (model.startEnd === "wall" || model.startEnd === "existing" || model.startEnd === "corner") return 0;
       if (model.startPost === false) return 0;
-      return postW / 2 / (free ? cosOf(section) : 1) + (model.stairHere?.start ?? overhang);
+      return postW / 2 / (free ? cosOf(section) : 1) + (model.shortCap?.start ?? pieceCap(model, "start") ?? overhang);
     }
     if (!last) return 0;
     if (model.finishOnRun) return -postW / 2 / cosOf(section);
     if (model.finishEnd === "wall" || model.finishEnd === "existing" || model.finishEnd === "corner") return 0;
     if (model.finishPost === false) return 0;
-    return postW / 2 / (free ? cosOf(section) : 1) + (model.stairHere?.finish ?? overhang);
+    return postW / 2 / (free ? cosOf(section) : 1) + (model.shortCap?.finish ?? pieceCap(model, "finish") ?? overhang);
   }
   function n(value) {
     if (!Number.isFinite(value)) return "0";
@@ -172,8 +180,11 @@
       }
       const outward = rot({ x: -nx, y: -ny, z: 0 });
       const facing = outward.x + outward.y > 0;
-      if (facing || down > 0) poly([a, b, up(b, -fascia), up(a, -fascia)], "fascia", -2e9);
-      if (!flat || runs.length < 2) poly([a, b, off(b, nx, ny, 900), off(a, nx, ny, 900)], "deck", -400);
+      const index = model.sections.indexOf(section);
+      const fa = lerp(a, b, index === 0 ? -pieceRoom(model, "start") / len : 0);
+      const fb = lerp(a, b, 1 + (index === model.sections.length - 1 ? pieceRoom(model, "finish") / len : 0));
+      if (facing || down > 0) poly([fa, fb, up(fb, -fascia), up(fa, -fascia)], "fascia", -2e9);
+      if (!flat || runs.length < 2) poly([fa, fb, off(fb, nx, ny, 900), off(fa, nx, ny, 900)], "deck", -400);
       if (model.bare) continue;
       let along = 0;
       const slopeLen = section.lengthMm || len;
@@ -249,10 +260,18 @@
         void p0;
         void p1;
       });
+      for (const side2 of ["start", "finish"]) {
+        const piece = model.wallPiece?.[side2];
+        const here = model.sections.indexOf(section);
+        if (!piece || here !== (side2 === "start" ? 0 : model.sections.length - 1)) continue;
+        const out = (d2) => toPlan(side2 === "start" ? -postW / 2 - d2 : slopeLen + postW / 2 + d2);
+        box(out(0), out(piece.openingMm), 36, base + under, base + under + railH, "metal3d", 2);
+        for (const at2 of piece.centresMm) box(out(at2 - 8), out(at2 + 8), 19, base + under + railH, base + capTop - capH, "metal3d", 3);
+      }
       let d = 0;
       const posts = [];
-      section.bays.forEach((bay, index) => {
-        if (index === 0 && bay.postAtStart !== false) posts.push(0);
+      section.bays.forEach((bay, index2) => {
+        if (index2 === 0 && bay.postAtStart !== false) posts.push(0);
         d += bay.widthMm;
         if (bay.postAtEnd !== false) posts.push(d);
       });

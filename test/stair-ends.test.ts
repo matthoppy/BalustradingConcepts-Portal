@@ -1,3 +1,4 @@
+import { workshopSheet } from "../src/http/workshop";
 import { describe, expect, it } from "vitest";
 import { getSystem } from "../src/designer/catalogue";
 import { design } from "../src/designer/engine";
@@ -85,9 +86,50 @@ describe("the landing's own run where a stair rail mounts", () => {
     const avon = getSystem("avon")!;
     const a = design(avon, { ...(avon.defaults as DesignInput), sections: [{ lengthMm: 2400 }], finishEnd: "post", finishStairHere: true });
     expect(a.lines.filter((l) => /HOLD, DON'T CUT: too long/.test(l.description)).map((l) => [l.code, l.qty])).toEqual([["PZT", 1]]);
+    // A separate stair post beside it: flush with the landing post, 25 - 4 past its centre.
+    const flush = run({ ...landing, finishCapFlush: true });
+    expect(cap(flush)).toBe(2400 + 50 + 21);
+    expect(inner(plain) - inner(flush)).toBe(29);
+    expect(flush.drawing.shortCap).toEqual({ finish: 0 });
+    expect(flush.lines.some((l) => /HOLD/.test(l.description))).toBe(false);
+    expect([qty(flush, "VPH2"), qty(flush, "VRCT")]).toEqual([qty(plain, "VPH2"), qty(plain, "VRCT")]);
+    expect(parseDesignForm({ system: "ascot", finish_end: "flush", s0_length: "2400" } as never).input).toMatchObject({ finishEnd: "post", finishCapFlush: true });
+    const sloped = run({ ...landing, sections: [{ lengthMm: 2400, pitchDeg: 35 }], finishCapFlush: true });
+    expect(sloped.lines.filter((l) => /short cap on a slope/.test(l.description)).map((l) => l.code)).toContain("VRR");
     expect([qty(r, "VPH2"), qty(r, "VRCT")]).toEqual([qty(plain, "VPH2"), qty(plain, "VRCT")]);
     const form = parseDesignForm({ system: "ascot", start_end: "stair", s0_length: "2400" } as never);
     expect(form.input).toMatchObject({ startEnd: "post", startStairHere: true });
+  });
+});
+
+describe("the little piece to the wall", () => {
+  it("fills an opening over 100 between the last post and the wall", () => {
+    const at = (wallSetoffMm: number, more: Partial<DesignInput> = {}) => run({ sections: [{ lengthMm: 2400 }], startEnd: "post", finishEnd: "building", wallSetoffMm, ...more });
+    const none = at(100);
+    const r = at(180);
+    expect(none.drawing.wallPiece).toBeUndefined();
+    expect(none.lines.some((l) => l.code === "AWL")).toBe(false);
+    // 180 post to wall: gap 82, baluster 16, gap 82.
+    expect(r.drawing.wallPiece!.finish).toMatchObject({ openingMm: 180, gapMm: 82, centresMm: [90] });
+    expect(["DTS3", "SCREW-6G-CSK", "AWL", "ANGG", "VPH2"].map((code) => qty(r, code) - qty(none, code))).toEqual([1, 2, 1, 1, 0]);
+    // The bottom rail's own cut waits for the wall mount's thickness.
+    const piece = r.lines.find((l) => l.code === "VRL3")!;
+    expect(piece).toMatchObject({ lengthMm: 180, qty: 1, cutNote: "Drill baluster centres 90 from the post end" });
+    expect(piece.description).toContain("HOLD, DON'T CUT");
+    // Top rail: 2400 bay end + 25 half post + 180 - 19 off the wall, so the hole is 90 - 19 from that end.
+    const top = r.lines.find((l) => l.code === "DRI2 P" && l.cutNote)!;
+    expect(top.cutNote).toContain("centres 71 from the RIGHT (wall) end");
+    expect(top.lengthMm! - none.lines.find((l) => l.code === "DRI2 P" && l.lengthMm! > 1250)!.lengthMm!).toBe(80);
+    const sheet = workshopSheet(r, "Test");
+    expect(sheet).toContain("HOLD, DON&#39;T CUT: length is post face to wall".replace("&#39;", "'"));
+    expect(sheet).toContain("centres 71 from the RIGHT (wall) end");
+    // Two balusters once one can't keep the gaps to 100: 3 x 89.3 + 2 x 16 = 300.
+    expect(at(300).drawing.wallPiece!.finish).toMatchObject({ gapMm: 89.3, centresMm: [97.3, 202.7] });
+    expect(renderElevation(r.drawing).match(/wall-piece/g)).toHaveLength(1);
+    expect(at(180, { startEnd: "building" }).drawing.wallPiece!.start!.centresMm).toEqual([90]);
+    const avon = getSystem("avon")!;
+    const a = design(avon, { ...(avon.defaults as DesignInput), sections: [{ lengthMm: 2400 }], finishEnd: "building", wallSetoffMm: 180 });
+    expect(a.warnings.map((w) => w.code)).toContain("wall-gap");
   });
 });
 

@@ -115,7 +115,8 @@ export function renderElevation(model: DrawingModel): string {
     maxRise = Math.max(maxRise, cursor);
   }
   // Split posts at a deck-edge corner: the elevation opens a gap for the corner between them.
-  const firstInset = model.sections[0]?.insetStartMm ?? 0;
+  const firstInset = (model.sections[0]?.insetStartMm ?? 0) + pieceRoom(model, "start");
+  horizontal += pieceRoom(model, "finish");
   model.sections.forEach((section, index) => {
     horizontal += cornerGap(model, index);
   });
@@ -300,6 +301,8 @@ export function renderElevation(model: DrawingModel): string {
           ? chip(ctx, postX + (highAtStart ? font * 1.1 : -font * 1.1), chipY, "Top follows stair", attrs, highAtStart ? "start" : "end", 0, true)
           : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, "Level top", attrs, "middle", 0, true));
       }
+      if (sectionIndex === 0) wallPiece(ctx, metal, dims, "start", x0, y0);
+      if (sectionIndex === model.sections.length - 1) wallPiece(ctx, metal, dims, "finish", x1, y1);
       if (model.startOnRun && sectionIndex === 0) capLayer.push(landingRun(ctx, section, x0, y0, -1));
       if (model.finishOnRun && sectionIndex === model.sections.length - 1) capLayer.push(landingRun(ctx, section, x1, y1, 1));
       const row = raked || levelRows % 2 === 0 ? 0 : font * 1.9;
@@ -538,8 +541,8 @@ function structure(ctx: Ctx, pitched: boolean, origin: number): string {
     const plateHalf = model.postless || !pitched ? 0 : model.fixing === "top" ? (model.plateAlongMm ?? 0) / 2 : ctx.postW / 2;
     const hold = plateHalf > 0 ? plateHalf * cosOf(section) + 15 : 0;
     const free = (kind: string | undefined) => (kind ?? "post") === "post";
-    const before = index === 0 && free(model.startEnd) ? hold : 0;
-    const after = index === model.sections.length - 1 && free(model.finishEnd) ? hold : 0;
+    const before = index !== 0 ? 0 : pieceRoom(model, "start") || (free(model.startEnd) ? hold : 0);
+    const after = index !== model.sections.length - 1 ? 0 : pieceRoom(model, "finish") || (free(model.finishEnd) ? hold : 0);
     const k = kOf(section);
     const xStart = x0 - before;
     const yStart = y0 - before * k;
@@ -560,8 +563,8 @@ function structure(ctx: Ctx, pitched: boolean, origin: number): string {
       const board = model.deckingMm ?? 32;
       out.push(band(xStart, yStart, xEnd, yEnd, base, base - board, yOf, "timber"));
     }
-    if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(ctx, d0 - font * 1.1, y0));
-    if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(ctx, d1, y1));
+    if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(ctx, d0 - pieceRoom(model, "start") - font * 1.1, y0));
+    if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(ctx, d1 + pieceRoom(model, "finish"), y1));
     x = x1;
     rise = y1;
   });
@@ -848,7 +851,44 @@ function stringerDepth(section: SectionDrawing, base: number): number {
 function wallMark(ctx: Ctx, x: number, rise: number): string {
   const { model, yOf, font } = ctx;
   const top = (model.capTopMm ?? model.heightMm) + font;
-  return `<rect class="hatch" x="${n(x)}" y="${n(yOf(rise, top))}" width="${n(font * 1.1)}" height="${n(font * 8)}" />`;
+  // With a piece to the wall the whole wall shows, down to the floor the bottom rail mounts beside.
+  const height = model.wallPiece ? yOf(rise, 0) - yOf(rise, top) : font * 8;
+  return `<rect class="hatch" x="${n(x)}" y="${n(yOf(rise, top))}" width="${n(font * 1.1)}" height="${n(height)}" />`;
+}
+
+/** Room past the end post's centre for a piece to the wall. */
+function pieceRoom(model: DrawingModel, side: "start" | "finish"): number {
+  const piece = model.wallPiece?.[side];
+  return piece ? piece.openingMm + (model.postWidthMm ?? 50) / 2 : 0;
+}
+
+/** The cap runs on over a piece to the wall, to its clearance. */
+function pieceCap(model: DrawingModel, side: "start" | "finish"): number | undefined {
+  const piece = model.wallPiece?.[side];
+  return piece ? piece.openingMm - piece.capClearMm : undefined;
+}
+
+/** The little piece from the end post to the wall: a bottom rail on a wall mount and its balusters, with the opening written under it. */
+function wallPiece(ctx: Ctx, metal: string[], dims: string[], side: "start" | "finish", centre: number, rise: number): void {
+  const { model, yOf, font, postW, base, underGap, postTop, infillW } = ctx;
+  const piece = model.wallPiece?.[side];
+  if (!piece || model.bare) return;
+  const dir = side === "start" ? -1 : 1;
+  const face = centre + (dir * postW) / 2;
+  const wall = face + dir * piece.openingMm;
+  const up = base + underGap;
+  const [a, b] = face < wall ? [face, wall] : [wall, face];
+  metal.push(railBand(ctx, a, rise, b, rise, up, up + ctx.bottomRailH, "rail-bottom wall-piece"));
+  // The wall mount, a plate a little taller than the rail. Its thickness is for the picture only.
+  const mount = wall - dir * 6;
+  metal.push(railBand(ctx, Math.min(mount, wall), rise, Math.max(mount, wall), rise, up - 12, up + ctx.bottomRailH + 12, "run-mount"));
+  for (const at of piece.centresMm) {
+    const x = face + dir * at;
+    metal.push(`<rect class="infill" x="${n(x - infillW / 2)}" y="${n(yOf(rise, postTop))}" width="${n(infillW)}" height="${n(yOf(rise, up + ctx.bottomRailH) - yOf(rise, postTop))}" />`);
+  }
+  const y = yOf(rise, -ctx.structureDrop) + font * 1.6;
+  dims.push(line(a, y, b, y, "dimline"), tick(a, y, font, false), tick(b, y, font, false));
+  dims.push(`<text class="dim" x="${n((a + b) / 2)}" y="${n(y + font * 1.4)}" text-anchor="middle">${Math.round(piece.openingMm)} to wall</text>`);
 }
 
 /** The landing's straight run seen end on: one of its posts and its cap, at its own height, and the mount for the stair's top rail. */
@@ -1218,13 +1258,13 @@ function capExtend(section: SectionDrawing, model: DrawingModel, side: "start" |
     if (model.startOnRun) return -postW / 2 / cosOf(section);
     if (model.startEnd === "wall" || model.startEnd === "existing" || model.startEnd === "corner") return 0;
     if (model.startPost === false) return 0;
-    return postW / 2 / (free ? cosOf(section) : 1) + (model.stairHere?.start ?? overhang);
+    return postW / 2 / (free ? cosOf(section) : 1) + (model.shortCap?.start ?? pieceCap(model, "start") ?? overhang);
   }
   if (!last) return 0;
   if (model.finishOnRun) return -postW / 2 / cosOf(section);
   if (model.finishEnd === "wall" || model.finishEnd === "existing" || model.finishEnd === "corner") return 0;
   if (model.finishPost === false) return 0;
-  return postW / 2 / (free ? cosOf(section) : 1) + (model.stairHere?.finish ?? overhang);
+  return postW / 2 / (free ? cosOf(section) : 1) + (model.shortCap?.finish ?? pieceCap(model, "finish") ?? overhang);
 }
 
 /** The section length: its wording, and the edit it makes when tapped. */
@@ -1613,8 +1653,12 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     const outward = rot({ x: -nx, y: -ny, z: 0 });
     const facing = outward.x + outward.y > 0;
     // Face-fixed posts go down the fascia on every face; seen over the deck the fascia is drawn too, so they read as fixed.
-    if (facing || down > 0) poly([a, b, up(b, -fascia), up(a, -fascia)], "fascia", -2e9);
-    if (!flat || runs.length < 2) poly([a, b, off(b, nx, ny, 900), off(a, nx, ny, 900)], "deck", -400);
+    // The floor runs on under a piece to the wall.
+    const index = model.sections.indexOf(section);
+    const fa = lerp(a, b, index === 0 ? -pieceRoom(model, "start") / len : 0);
+    const fb = lerp(a, b, 1 + (index === model.sections.length - 1 ? pieceRoom(model, "finish") / len : 0));
+    if (facing || down > 0) poly([fa, fb, up(fb, -fascia), up(fa, -fascia)], "fascia", -2e9);
+    if (!flat || runs.length < 2) poly([fa, fb, off(fb, nx, ny, 900), off(fa, nx, ny, 900)], "deck", -400);
     if (model.bare) continue;
     let along = 0;
     const slopeLen = section.lengthMm || len;
@@ -1697,6 +1741,15 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
       void p0;
       void p1;
     });
+    // The little piece from the end post to the wall.
+    for (const side of ["start", "finish"] as const) {
+      const piece = model.wallPiece?.[side];
+      const here = model.sections.indexOf(section);
+      if (!piece || here !== (side === "start" ? 0 : model.sections.length - 1)) continue;
+      const out = (d: number) => toPlan(side === "start" ? -postW / 2 - d : slopeLen + postW / 2 + d);
+      box(out(0), out(piece.openingMm), 36, base + under, base + under + railH, "metal3d", 2);
+      for (const at of piece.centresMm) box(out(at - 8), out(at + 8), 19, base + under + railH, base + capTop - capH, "metal3d", 3);
+    }
     // Posts at every bay end.
     let d = 0;
     const posts: number[] = [];

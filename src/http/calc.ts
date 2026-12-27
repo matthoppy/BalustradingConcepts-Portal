@@ -342,6 +342,9 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
     startEnd: endOf(body.start_end),
     finishEnd: endOf(body.finish_end),
   };
+  if (body.start_end === "run") input.startOnRun = true;
+  if (body.finish_end === "run") input.finishOnRun = true;
+  if ((input.startOnRun || input.finishOnRun) && num(body.landing_run_height) > 0) input.landingRunHeightMm = num(body.landing_run_height);
   if ((body.wall_setoff ?? "").trim()) input.wallSetoffMm = num(body.wall_setoff);
   if ((body.building_clearance ?? "").trim()) input.buildingEndClearanceMm = num(body.building_clearance);
   if ((body.decking ?? "").trim()) input.deckingMm = num(body.decking);
@@ -387,6 +390,7 @@ function measureOf(value: string | undefined): DesignInput["sections"][number]["
 }
 
 function endOf(value: string | undefined): DesignInput["startEnd"] {
+  if (value === "run") return "corner";
   if (value === "post" || value === "wall" || value === "building" || value === "corner" || value === "existing" || value === "open" || value === "edge") return value;
   return undefined;
 }

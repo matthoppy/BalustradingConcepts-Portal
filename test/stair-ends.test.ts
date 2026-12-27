@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { getSystem } from "../src/designer/catalogue";
+import { design } from "../src/designer/engine";
+import { renderElevation } from "../src/designer/svg";
+import type { DesignInput } from "../src/designer/types";
+import { parseDesignForm } from "../src/http/calc";
+
+const ascot = getSystem("ascot")!;
+const stair: DesignInput = {
+  ...(ascot.defaults as DesignInput),
+  heightMm: 1000,
+  fixing: "face",
+  substrate: "timber",
+  sections: [{ lengthMm: 0, pitchEntry: "steps", stepCount: 12, riserMm: 180, treadMm: 250 }],
+};
+const run = (extra: Partial<DesignInput> = {}) => design(ascot, { ...stair, ...extra });
+const mounted = { finishEnd: "corner" as const, finishOnRun: true };
+const qty = (r: ReturnType<typeof run>, code: string) => r.lines.filter((l) => l.code === code).reduce((n, l) => n + l.qty, 0);
+
+describe("a stair wall mounted into the landing's straight run", () => {
+  it("drops the stair's top post and holds every rail that ends there", () => {
+    const plain = run();
+    const r = run(mounted);
+    // 3697 on the slope is three panels: four posts, less the one that belongs to the landing.
+    expect(qty(plain, "VPH2")).toBe(4);
+    expect(qty(r, "VPH2")).toBe(3);
+    // Only the top rail is wall mounted. The bottom rail goes into the post on an angled spigot.
+    expect([qty(r, "VRCT"), qty(r, "VRWT"), qty(r, "AWL"), qty(r, "ANGG")]).toEqual([1, 1, 0, 6]);
+    const held = r.lines.filter((l) => /HOLD, DON'T CUT: wall mounted to the landing/.test(l.description)).map((l) => l.code).sort();
+    expect(held).toEqual(["DRI2 P", "VRR"]);
+    // Bottom rail: post face to post face along the slope, 3 bays of 1232.2 less 50 / cos 35.75 = 61.6 each.
+    const bottoms = r.lines.filter((l) => l.code === "VRL3 PU");
+    expect(bottoms.map((l) => [l.qty, Math.round(l.lengthMm!)])).toEqual([[3, 1171]]);
+    expect((1171 + 50 / Math.cos(Math.atan(180 / 250))) * 3).toBeCloseTo(Math.hypot(3000, 2160), -1);
+    // The balusters are the same as with a post there.
+    expect(qty(r, "DTS3")).toBe(qty(plain, "DTS3"));
+    expect(r.warnings.map((w) => w.code)).toContain("landing-run");
+    expect(r.warnings.map((w) => w.code)).not.toContain("f4-end-gap");
+  });
+
+  it("gives the landing its own height and warns when the stair rail would miss the post face", () => {
+    const codes = (heightMm: number, landingRunHeightMm?: number) => run({ ...mounted, heightMm, landingRunHeightMm }).warnings.map((w) => w.code);
+    expect(run(mounted).drawing.landingRun?.heightMm).toBe(1000);
+    expect(codes(950, 1000)).not.toContain("landing-run-height");
+    expect(codes(1000, 1100)).not.toContain("landing-run-height");
+    expect(codes(1000)).toContain("landing-run-height");
+    expect(codes(1100, 1000)).toContain("landing-run-height");
+    expect(codes(950, 1000)).toContain("landing-run-post");
+    // The landing's height does not touch the stair's own cuts.
+    const cuts = (h: number) => run({ ...mounted, landingRunHeightMm: h }).lines.map((l) => [l.code, l.lengthMm, l.qty]);
+    expect(cuts(1200)).toEqual(cuts(1000));
+  });
+
+  it("leaves a shared corner end alone and asks about a level end", () => {
+    expect(run({ finishEnd: "corner" }).lines.some((l) => /HOLD/.test(l.description))).toBe(false);
+    expect(run({ ...mounted, sections: [{ lengthMm: 2400 }] }).warnings.map((w) => w.code)).toContain("landing-run-level");
+  });
+
+  it("draws the landing run and reads the choice off the form", () => {
+    expect(renderElevation(run(mounted).drawing)).toContain("Landing's straight run");
+    expect(renderElevation(run().drawing)).not.toContain("Landing's straight run");
+    const form = parseDesignForm({ system: "ascot", finish_end: "run", landing_run_height: "1100", s0_length: "2400" } as never);
+    expect(form.input).toMatchObject({ finishEnd: "corner", finishOnRun: true, landingRunHeightMm: 1100 });
+  });
+});
+
+describe("stair dimensions", () => {
+  it("draws slope lengths along the slope, over the posts", () => {
+    const svg = renderElevation(run().drawing);
+    const chips = [...svg.matchAll(/<g class="chip[^>]*transform="rotate\((-?[\d.]+)[^>]*>.*?<text[^>]*>([^<]*)</g)].map((m) => [m[2], Math.round(Number(m[1]) * 10) / 10]);
+    expect(chips.find(([t]) => t === "3697 to post centres")?.[1]).toBeCloseTo(-35.75, 0);
+    expect(chips.filter(([t, a]) => t === "1232" && Math.abs(Number(a) + 35.75) < 0.2)).toHaveLength(3);
+    // The going stays level.
+    expect(chips.some(([t]) => t === "3000 going")).toBe(false);
+    expect(svg).toContain("3000 going");
+  });
+});

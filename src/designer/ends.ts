@@ -69,12 +69,26 @@ export function keepsEndPost(kind: EndKind | undefined): boolean {
   return end === "post" || end === "building" || end === "edge";
 }
 
+/** The rails end on a post in the landing's straight run, so the stair has no post of its own there. */
+export function onRun(input: Pick<DesignInput, "startEnd" | "finishEnd" | "startOnRun" | "finishOnRun">, end: "start" | "finish"): boolean {
+  return end === "start" ? input.startEnd === "corner" && !!input.startOnRun : input.finishEnd === "corner" && !!input.finishOnRun;
+}
+
+/**
+ * The landing run's own height, and how far up its post the top of the stair rail lands.
+ * Matt, 27 Dec 2026: "they are usually different heights as handrails are 900-1000mm and balustrades up there are 1000+".
+ */
+export function landingRunHeights(input: DesignInput, system: SystemDef): { heightMm: number; postTopMm: number; capTopMm: number } {
+  const landing = { ...input, heightMm: input.landingRunHeightMm && input.landingRunHeightMm > 0 ? input.landingRunHeightMm : 1000 };
+  return { heightMm: landing.heightMm, postTopMm: postTopAbovePitchMm(landing, system), capTopMm: capTopAbovePitchMm(landing, system) };
+}
+
 export function endCapCount(input: DesignInput): number {
   const want = (kind: EndKind | undefined) => {
     const end = kind ?? "post";
     return end === "wall" || end === "existing" ? 0 : 1;
   };
-  return want(input.startEnd) + want(input.finishEnd);
+  return (onRun(input, "start") ? 0 : want(input.startEnd)) + (onRun(input, "finish") ? 0 : want(input.finishEnd));
 }
 
 export function endLabel(kind: EndKind | undefined): string {

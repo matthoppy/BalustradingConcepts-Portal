@@ -164,6 +164,16 @@ export interface DesignInput {
   /** What the finish of the run terminates into. Omitted means an end post. */
   finishEnd?: EndKind;
   /**
+   * With a "corner" end: the top rail is wall mounted to a post in the straight run of the landing balustrade, and
+   * the bottom rail goes into it on an angled spigot (Matt, 27 Dec 2026: "you can have the stair wall mounted into
+   * the straight run", "bottom rail doesnt need to be wallmount there but it will have an angled spigot").
+   * That post is on the end centre.
+   */
+  startOnRun?: boolean;
+  finishOnRun?: boolean;
+  /** Height of the landing's own balustrade above its floor, measured the same way as heightMm. Omitted means 1000. */
+  landingRunHeightMm?: number;
+  /**
    * Building face to the outside face of a post that is set off the wall.
    * Omitted uses the style default, 55 mm.
    */
@@ -442,6 +452,11 @@ export interface DrawingModel {
   finishGroup?: string;
   startEnd?: EndKind;
   finishEnd?: EndKind;
+  /** The shared post is in the landing's straight run, drawn end on. */
+  startOnRun?: boolean;
+  finishOnRun?: boolean;
+  /** The landing run's own heights above its floor. */
+  landingRun?: { heightMm: number; postTopMm: number; capTopMm: number };
 }
 
 export interface GlassPane {

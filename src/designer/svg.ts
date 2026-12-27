@@ -167,6 +167,7 @@ export function renderElevation(model: DrawingModel): string {
   let x = padLeft + firstInset;
   let yRise = 0;
   let postIndex = 0;
+  let levelRows = 0;
   // Clear of the post tags, which sit just above the cap.
   const dimRowTop = yOf(maxRise, capTop) - font * 2.4;
   model.sections.forEach((section, sectionIndex) => {
@@ -194,15 +195,18 @@ export function renderElevation(model: DrawingModel): string {
       let along = 0;
       section.bays.forEach((bay, bayIndex) => {
         const at = (distance: number) => pointAlong(x0, y0, x1, y1, slope, distance);
-        if (!model.postless && bay.postAtStart) {
+        if (!model.postless && bay.postAtStart && !(model.startOnRun && sectionIndex === 0 && bayIndex === 0)) {
           postIndex += 1;
           const p = at(along);
-          postLayer.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg, top));
+          // On the edge of a level landing the plate lies flat, on the landing.
+          const before = bayIndex === 0 ? model.sections[sectionIndex - 1] : undefined;
+          const onLanding = !!before && !top && !before.topLiftPerMm && Math.abs(before.pitchDeg) <= 0.5;
+          postLayer.push(postShape(ctx, p.x, p.rise, postIndex, onLanding ? 0 : section.pitchDeg, top));
         }
         drawBay(ctx, metal, glass, section, bay, along, slope, x0, x1, y0, y1, top);
         along += bay.widthMm;
         const endOfRun = sectionIndex === model.sections.length - 1 && bayIndex === section.bays.length - 1;
-        if (!model.postless && bay.postAtEnd && endOfRun) {
+        if (!model.postless && bay.postAtEnd && endOfRun && !model.finishOnRun) {
           postIndex += 1;
           const p = at(along);
           postLayer.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg, top));
@@ -271,7 +275,8 @@ export function renderElevation(model: DrawingModel): string {
         // Tap the top over a landing to switch it between level and following the stair.
         const on = !!top;
         const attrs = { "data-edit": "top_rake", "data-section": String(sectionIndex), "data-value": on ? "1" : "0" };
-        const mid = (x0 + x1) / 2;
+        // Over the first panel, so it clears a post tag in the middle of the landing.
+        const mid = x0 + (section.bays.length > 1 ? section.bays[0]!.widthMm / 2 : (x1 - x0) / 2);
         const riseMid = y0 + (top ? top.lift(mid) : 0);
         const hitTop = Math.max(y0 + (top ? top.lift(x0) : 0), y1 + (top ? top.lift(x1) : 0));
         const extra = Object.entries(attrs).map(([key, value]) => ` ${key}="${xml(value)}"`).join("");
@@ -284,8 +289,12 @@ export function renderElevation(model: DrawingModel): string {
           ? chip(ctx, postX + (highAtStart ? font * 1.1 : -font * 1.1), chipY, "Top follows stair", attrs, highAtStart ? "start" : "end", 0, true)
           : chip(ctx, mid, yOf(riseMid, capTop) - font * 2.2, "Level top", attrs, "middle", 0, true));
       }
-      const row = sectionIndex % 2 === 0 ? 0 : font * 1.9;
-      dims.push(sectionDim(ctx, section, sectionIndex, x0 - (model.sections[sectionIndex - 1]?.finCorner ? 0 : section.insetStartMm ?? 0), x1 + (section.finCorner ? 0 : section.insetEndMm ?? 0), dimRowTop - font * 1.9 + row));
+      if (model.startOnRun && sectionIndex === 0) capLayer.push(landingRun(ctx, section, x0, y0, -1));
+      if (model.finishOnRun && sectionIndex === model.sections.length - 1) capLayer.push(landingRun(ctx, section, x1, y1, 1));
+      const row = raked || levelRows % 2 === 0 ? 0 : font * 1.9;
+      if (!raked) levelRows += 1;
+      if (raked) dims.push(slopeDim(ctx, section, sectionIndex, x0, x1, y0, y1));
+      else dims.push(sectionDim(ctx, section, sectionIndex, x0 - (model.sections[sectionIndex - 1]?.finCorner ? 0 : section.insetStartMm ?? 0), x1 + (section.finCorner ? 0 : section.insetEndMm ?? 0), dimRowTop - font * 1.9 + row));
       if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1, structureDrop));
       dims.push(stairDims(ctx, section, sectionIndex, x0, y0));
       if (section.bays.length > 1) bayDims(ctx, dims, section, sectionIndex, x0, x1, y0, y1, structureDrop);
@@ -335,6 +344,8 @@ export function renderElevation(model: DrawingModel): string {
     .rail { stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1.5, font / 18))}; fill: none; }
     .screw { stroke: #c9cdd1; stroke-width: ${n(Math.max(1, font / 34))}; stroke-dasharray: ${n(font * 0.18)} ${n(font * 0.12)}; }
     .post { stroke: ${ctx.edge}; stroke-opacity: .55; stroke-width: ${n(Math.max(1, font / 40))}; stroke-dasharray: ${n(font * 0.6)} ${n(font * 0.2)} ${n(font * 0.1)} ${n(font * 0.2)}; }
+    .run-mount { fill: #d08a2e; stroke: #7a4b0d; stroke-width: ${n(Math.max(1, font / 30))}; }
+    .run-end { fill: ${mixWhite(coat, 0.55)}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; }
     .glass-channel { fill: ${mixWhite(coat, 0.45)}; stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1, font / 30))}; }
     .in-channel { fill: none; stroke: #ffffff; stroke-width: ${n(Math.max(1.2, font / 20))}; stroke-dasharray: ${n(font * 0.35)} ${n(font * 0.2)}; }
     .clamp { stroke: ${ctx.edge}; stroke-width: ${n(Math.max(1.5, font / 14))}; stroke-dasharray: ${n(font * 0.3)} ${n(font * 0.18)}; }
@@ -347,6 +358,7 @@ export function renderElevation(model: DrawingModel): string {
     .timber, .structure[data-kind="stringer"] { fill: url(#${id}-grain); stroke: #a08a6c; stroke-width: ${n(Math.max(1, font / 24))}; }
     .structure-line { fill: none; stroke: #a69a88; stroke-width: ${n(Math.max(1, font / 26))}; }
     .step { fill: #efe8dd; stroke: #8f8370; stroke-width: ${n(Math.max(1.2, font / 20))}; stroke-linejoin: round; }
+    .step.behind { fill: none; stroke-opacity: .7; stroke-dasharray: ${n(font * 0.3)} ${n(font * 0.2)}; }
     .hatch { fill: url(#${id}-hatch); stroke: #a69a88; stroke-width: 1; }
     .dimline, .leader { stroke: #8d949b; stroke-width: ${n(Math.max(1, font / 34))}; fill: none; }
     .leader { stroke-dasharray: ${n(font * 0.2)} ${n(font * 0.15)}; }
@@ -505,26 +517,37 @@ function structure(ctx: Ctx, pitched: boolean, origin: number): string {
     const y0 = rise;
     const y1 = rise + section.riseMm;
     const raked = Math.abs(section.pitchDeg) > 0.5;
+    // The stringer or nib carries the plates or the side fixed posts, so it is drawn in front with the steps behind it.
+    const stepCls = "step behind";
     const extend = endExtension(model, section, index);
     // A deck-edge length: the deck runs on past the posts to the corner or the house.
     const d0 = x0 - Math.max(0, section.insetStartMm ?? 0);
     const d1 = x1 + Math.max(0, section.insetEndMm ?? 0);
-    const xEnd = x1 + extend.dx;
-    const yEnd = y1 + extend.dy;
+    // A free end post measured to its centre: carry the stringer or slab on far enough to hold the whole plate, or the side fixed post.
+    const plateHalf = model.postless || !pitched ? 0 : model.fixing === "top" ? (model.plateAlongMm ?? 0) / 2 : ctx.postW / 2;
+    const hold = plateHalf > 0 ? plateHalf * cosOf(section) + 15 : 0;
+    const free = (kind: string | undefined) => (kind ?? "post") === "post";
+    const before = index === 0 && free(model.startEnd) ? hold : 0;
+    const after = index === model.sections.length - 1 && free(model.finishEnd) ? hold : 0;
+    const k = kOf(section);
+    const xStart = x0 - before;
+    const yStart = y0 - before * k;
+    const xEnd = x1 + (extend.dx || after);
+    const yEnd = y1 + (extend.dx ? extend.dy : after * k);
     if (raked && slab) {
-      out.push(band(x0, y0, xEnd, yEnd, base, base - depth, yOf, "hatch"));
-      out.push(stepsShape(section, x0, y0, yOf, "step"));
+      out.push(band(xStart, yStart, xEnd, yEnd, base, base - depth, yOf, "hatch"));
+      out.push(stepsShape(section, x0, y0, yOf, stepCls));
     } else if (raked) {
       const housed = stringerDepth(section, base);
-      out.push(band(x0, y0, xEnd, yEnd, base, base - housed, yOf, "structure").replace(" />", ' data-kind="stringer" />'));
-      out.push(stepsShape(section, x0, y0, yOf, "step"));
+      out.push(band(xStart, yStart, xEnd, yEnd, base, base - housed, yOf, "structure").replace(" />", ' data-kind="stringer" />'));
+      out.push(stepsShape(section, x0, y0, yOf, stepCls));
     } else if (slab) {
-      out.push(band(x0, y0, x1, y1, base, base - 160, yOf, "hatch"));
-    } else if ((model.faceDownMm ?? 0) > 0 && !pitched) {
-      out.push(deck(ctx, d0, d1, y0));
+      out.push(band(xStart, yStart, xEnd, yEnd, base, base - 160, yOf, "hatch"));
+    } else if ((model.faceDownMm ?? 0) > 0) {
+      out.push(deck(ctx, d0 - before, d1 + after, y0));
     } else {
       const board = model.deckingMm ?? 32;
-      out.push(band(x0, y0, x1, y1, base, base - board, yOf, "timber"));
+      out.push(band(xStart, yStart, xEnd, yEnd, base, base - board, yOf, "timber"));
     }
     if (index === 0 && (model.startEnd === "building" || model.startEnd === "wall")) out.push(wallMark(ctx, d0 - font * 1.1, y0));
     if (index === model.sections.length - 1 && (model.finishEnd === "building" || model.finishEnd === "wall")) out.push(wallMark(ctx, d1, y1));
@@ -815,6 +838,29 @@ function wallMark(ctx: Ctx, x: number, rise: number): string {
   const { model, yOf, font } = ctx;
   const top = (model.capTopMm ?? model.heightMm) + font;
   return `<rect class="hatch" x="${n(x)}" y="${n(yOf(rise, top))}" width="${n(font * 1.1)}" height="${n(font * 8)}" />`;
+}
+
+/** The landing's straight run seen end on: one of its posts and its cap, at its own height, and the mount for the stair's top rail. */
+function landingRun(ctx: Ctx, section: SectionDrawing, mid: number, rise: number, side: 1 | -1): string {
+  const { model, yOf, font, postW } = ctx;
+  const run = model.landingRun ?? { heightMm: model.heightMm, postTopMm: ctx.postTop, capTopMm: ctx.capTop };
+  const cap = capSize(model.capProfile);
+  const deckTo = mid + side * font * 2.7;
+  const x = Math.min(mid, deckTo);
+  const face = mid - (side * postW) / 2;
+  // The mount stands on the near face of the post, behind the end of the top rail.
+  const railTop = ctx.capTop - ((postW / 2) * side * section.riseMm) / Math.max(section.horizontalMm, 1);
+  const mountTop = railTop + 6;
+  const mountLow = railTop - ctx.capH / cosOf(section) - 16;
+  const dimX = mid + side * font * 1.35;
+  const mountW = Math.max(6, font * 0.28);
+  return `<rect class="structure" x="${n(x)}" y="${n(yOf(rise, 0))}" width="${n(Math.abs(deckTo - mid))}" height="${n(ctx.structureDrop * 0.5)}" />
+  <rect class="run-end" x="${n(mid - postW / 2)}" y="${n(yOf(rise, run.postTopMm))}" width="${n(postW)}" height="${n(run.postTopMm)}" />
+  <rect class="run-end" x="${n(mid - cap.widthMm / 2)}" y="${n(yOf(rise, run.capTopMm))}" width="${n(cap.widthMm)}" height="${n(Math.max(run.capTopMm - run.postTopMm, cap.heightMm))}" />
+  <rect class="run-mount" x="${n(side > 0 ? face - mountW : face)}" y="${n(yOf(rise, mountTop))}" width="${n(mountW)}" height="${n(mountTop - mountLow)}" />
+  ${line(dimX, yOf(rise, 0), dimX, yOf(rise, model.heightDatum === "cap" ? run.capTopMm : run.postTopMm), "dimline")}
+  ${tick(dimX, yOf(rise, 0), font * 0.7, true)}${tick(dimX, yOf(rise, model.heightDatum === "cap" ? run.capTopMm : run.postTopMm), font * 0.7, true)}
+  <text class="datum" transform="rotate(-90 ${n(dimX + side * font * 0.8)} ${n(yOf(rise, run.postTopMm / 2))})" x="${n(dimX + side * font * 0.8)}" y="${n(yOf(rise, run.postTopMm / 2) + font * 0.3)}" text-anchor="middle">Landing's straight run, ${Math.round(run.heightMm)} high</text>`;
 }
 
 /** Corner points of the step profile, nosing to nosing, in walking order. */
@@ -1157,26 +1203,47 @@ function capExtend(section: SectionDrawing, model: DrawingModel, side: "start" |
   const first = index === 0;
   if (side === "start") {
     if (!first) return 0;
+    if (model.startOnRun) return -postW / 2 / cosOf(section);
     if (model.startEnd === "wall" || model.startEnd === "existing" || model.startEnd === "corner") return 0;
     if (model.startPost === false) return 0;
     return postW / 2 / (free ? cosOf(section) : 1) + overhang;
   }
   if (!last) return 0;
+  if (model.finishOnRun) return -postW / 2 / cosOf(section);
   if (model.finishEnd === "wall" || model.finishEnd === "existing" || model.finishEnd === "corner") return 0;
   if (model.finishPost === false) return 0;
   return postW / 2 / (free ? cosOf(section) : 1) + overhang;
 }
 
-function sectionDim(ctx: Ctx, section: SectionDrawing, index: number, x0: number, x1: number, dimY: number): string {
-  const { model, font } = ctx;
+/** The section length: its wording, and the edit it makes when tapped. */
+function lengthChip(model: DrawingModel, section: SectionDrawing, index: number): { label: string; attrs: Record<string, string> } {
   const typed = Math.round(section.typedLengthMm ?? section.lengthMm);
   const edgeHere = (index === model.sections.length - 1 && model.finishEnd === "edge") || (index === 0 && model.startEnd === "edge" && model.sections.length === 1);
   const edgeNote = edgeHere ? "to stringer end" : (section.measureNote ?? "");
   const label = `${typed} ${edgeNote}`.trim();
-  const mid = (x0 + x1) / 2;
   const fromSurface = section.surfaceMode === "steps" || section.surfaceMode === "each_step" || section.surfaceMode === "rise_going";
   const attrs: Record<string, string> = fromSurface ? {} : { "data-edit": "length", "data-section": String(index), "data-value": String(typed) };
-  return `${line(x0, dimY, x1, dimY, "dimline")}${tick(x0, dimY, font, false)}${tick(x1, dimY, font, false)}${chip(ctx, mid, dimY, label, attrs, "middle")}`;
+  return { label, attrs };
+}
+
+function sectionDim(ctx: Ctx, section: SectionDrawing, index: number, x0: number, x1: number, dimY: number): string {
+  const { model, font } = ctx;
+  const { label, attrs } = lengthChip(model, section, index);
+  return `${line(x0, dimY, x1, dimY, "dimline")}${tick(x0, dimY, font, false)}${tick(x1, dimY, font, false)}${chip(ctx, (x0 + x1) / 2, dimY, label, attrs, "middle")}`;
+}
+
+/**
+ * A length measured along the slope is drawn along the slope, above the post tags. The line is moved straight
+ * up, so its ends stay over the post centres. The level figure is the going, under the stair.
+ */
+function slopeDim(ctx: Ctx, section: SectionDrawing, index: number, x0: number, x1: number, y0: number, y1: number): string {
+  const { yOf, font, postW, capTop } = ctx;
+  const { label, attrs } = lengthChip(ctx.model, section, index);
+  const climb = Math.abs(kOf(section)) * (postW / 2 + font * 0.62);
+  const up = capTop + climb + font * 3.5;
+  const a = yOf(y0, up);
+  const b = yOf(y1, up);
+  return `${line(x0, a, x1, b, "dimline")}${tick(x0, a, font, false)}${tick(x1, b, font, false)}${chip(ctx, (x0 + x1) / 2, (a + b) / 2, label, attrs, "middle", -section.pitchDeg)}`;
 }
 
 function pitchChip(ctx: Ctx, section: SectionDrawing, index: number, x0: number, y0: number, x1: number, y1: number, structureDrop: number): string {
@@ -1187,7 +1254,7 @@ function pitchChip(ctx: Ctx, section: SectionDrawing, index: number, x0: number,
   // Off the balustrade: under the stringer, on the open side, clear of the bay dimensions.
   const t = section.pitchDeg < 0 ? 0.35 : 0.65;
   const mx = x0 + (x1 - x0) * t;
-  const under = yOf(y0 + (y1 - y0) * t, -structureDrop) + font * 3.4;
+  const under = yOf(y0 + (y1 - y0) * t, -structureDrop) + font * 5.4;
   const bayRow = yOf(Math.min(y0, y1), -structureDrop) + font * 1.2;
   const my = Math.min(under, bayRow - font * 1.8);
   const attrs: Record<string, string> = editable ? { "data-edit": "pitch", "data-section": String(index), "data-value": String(deg) } : {};
@@ -1198,23 +1265,26 @@ function bayDims(ctx: Ctx, dims: string[], section: SectionDrawing, sectionIndex
   const { yOf, font } = ctx;
   const widths = section.bays.map((bay) => bay.widthMm);
   const stair = Math.abs(section.pitchDeg) > 0.5;
-  const y = yOf(Math.min(y0, y1), -structureDrop) + font * (stair ? 1.2 : 1.6);
+  const y = yOf(Math.min(y0, y1), -structureDrop) + font * 1.6;
   let along = 0;
   const slope = section.lengthMm || 1;
   section.bays.forEach((bay, bayIndex) => {
     const a = pointAlong(x0, y0, x1, y1, slope, along);
     const b = pointAlong(x0, y0, x1, y1, slope, along + bay.widthMm);
     const mid = (a.x + b.x) / 2;
+    // Stair panels are measured along the slope, so they are drawn along it, straight under their posts.
+    const ya = stair ? yOf(a.rise, -structureDrop) + font * 1.4 : y;
+    const yb = stair ? yOf(b.rise, -structureDrop) + font * 1.4 : y;
     const value = Math.round(bay.widthMm * 100) / 100;
     dims.push(
-      `${line(a.x, y, b.x, y, "dimline")}${tick(a.x, y, font, false)}${tick(b.x, y, font, false)}${chip(ctx, mid, y, ctx.model.glassChannel ? `Panel ${Math.round(value)}` : String(Math.round(value)), {
+      `${line(a.x, ya, b.x, yb, "dimline")}${tick(a.x, ya, font, false)}${tick(b.x, yb, font, false)}${chip(ctx, mid, (ya + yb) / 2, ctx.model.glassChannel ? `Panel ${Math.round(value)}` : String(Math.round(value)), {
         "data-edit": "bay",
         "data-section": String(sectionIndex),
         "data-bay": String(bayIndex),
         "data-value": String(value),
         "data-widths": widths.join(","),
         "data-auto": bay.auto ? "1" : "0",
-      }, "middle", 0, true)}`,
+      }, "middle", stair ? -section.pitchDeg : 0, true)}`,
     );
     along += bay.widthMm;
   });
@@ -1248,7 +1318,10 @@ function balusterGaps(model: DrawingModel): string {
       const last = marks[marks.length - 1];
       if (!first || !last) continue;
       const half = (model.postWidthMm ?? 50) / 2;
-      post = Math.max(post, first.xMm * cos - first.widthMm / 2 - half, (bay.widthMm - last.xMm) * cos - last.widthMm / 2 - half);
+      // At a wall there is no post to take half of off the gap.
+      const atStart = section === model.sections[0] && bay === section.bays[0] && model.startEnd === "wall" ? 0 : half;
+      const atEnd = section === model.sections[model.sections.length - 1] && bay === section.bays[section.bays.length - 1] && model.finishEnd === "wall" ? 0 : half;
+      post = Math.max(post, first.xMm * cos - first.widthMm / 2 - atStart, (bay.widthMm - last.xMm) * cos - last.widthMm / 2 - atEnd);
       marks.slice(1).forEach((mark, i) => { between = Math.max(between, (mark.xMm - marks[i]!.xMm) * cos - mark.widthMm); });
     }
   }

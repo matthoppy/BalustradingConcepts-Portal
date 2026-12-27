@@ -346,6 +346,8 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
   if ((body.building_clearance ?? "").trim()) input.buildingEndClearanceMm = num(body.building_clearance);
   if ((body.decking ?? "").trim()) input.deckingMm = num(body.decking);
   if ((body.joist ?? "").trim()) input.joistMm = num(body.joist);
+  if ((body.channel_packing ?? "").trim()) input.channelPackingMm = Math.max(0, num(body.channel_packing));
+  if (body.channel_epdm === "washer") input.channelEpdm = "washer";
   if ((body.plate_clearance ?? "").trim()) input.plateClearanceMm = num(body.plate_clearance);
   if ((body.underspace ?? "").trim()) input.underspaceMm = num(body.underspace);
   if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num(body.bottom_deduct);

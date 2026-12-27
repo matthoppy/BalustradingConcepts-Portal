@@ -4,11 +4,12 @@ import type { BomLine, DesignInput, DesignResult, SectionInput, SystemDef } from
 import { design } from "../designer/engine";
 import { spanLimitMm } from "../designer/ends";
 import { isExtreme } from "../designer/extreme";
-import { FINISHES, postsFor, SUBSTRATES, styleShape, type StyleShape } from "../designer/form";
+import { FINISHES, postsFor, SUBSTRATES, PANORAMA_SUBSTRATES, styleShape, type StyleShape } from "../designer/form";
 import { capsForSystem } from "../designer/unex";
 import { render3d, renderElevation, renderFinCorners, renderPlan } from "../designer/svg";
 import { colourHex, POWDER_COATS } from "../designer/profiles";
 import { stepsText } from "../designer/stairs";
+import { channelPackingMm, isWetTimber } from "../designer/panorama";
 import { FIXING_SPECS, fixingSpecsFor } from "../designer/fixings";
 import liveJs from "./live-draw.txt";
 import type { PricedLine, PricedQuote } from "../pricing";
@@ -92,7 +93,8 @@ export function designerView(opts: {
           ${shape.overallHeight ? hidden("height_to", system.code === "topline" ? "post" : "cap") : box("Height is measured to", `<select name="height_to" ${lock}>${option("post", "Top of the post", (input.heightDatum ?? "post") === "post")}${option("cap", "Top of the cap", input.heightDatum === "cap")}</select>`, "The deck default is the top of the post. Choose the top of the cap when the height is to the top of the handrail.")}
           ${box(system.code === "panorama" ? "FFL to the top of the channel (mm)" : "Base above pitch line or FFL (mm)", `<input name="base_above" value="${input.baseAbovePitchMm ?? 0}" inputmode="decimal" ${lock}>`, system.code === "panorama" ? "0 when the channel is flush with the floor. Type a minus if it sits below. The glass is what is in the channel (98) plus what is above it." : "Vertical distance from the pitch line, or from FFL, up to the surface the posts fix to. A deck is 0. The Suntory stringer is 70.")}
           ${fixingField(shape, input, lock)}
-          ${shape.substrates ? box("What it fixes to", `<select name="substrate" ${lock}>${choices(SUBSTRATES, input.substrate)}</select>`) : hidden("substrate", input.substrate)}
+          ${shape.substrates ? box("What it fixes to", `<select name="substrate" ${lock}>${choices(system.code === "panorama" ? PANORAMA_SUBSTRATES : SUBSTRATES, input.substrate)}</select>`) : hidden("substrate", input.substrate)}
+          ${system.code === "panorama" ? channelPackingFields(input, lock) : ""}
           ${shape.posts && !system.sMaxMm && !limit ? box("Posts", `<input name="posts" value="${input.posts}" inputmode="numeric" ${lock}>`, "How many posts, including the ends.") : hidden("posts", String(input.posts))}
           ${shape.wallEnds ? box("Ends on a wall", `<input name="wall_ends" value="${input.wallEnds}" inputmode="numeric" ${lock}>`, "Those ends do not get an extrusion post.") : hidden("wall_ends", String(input.wallEnds))}
           ${gapField(shape, input, lock)}
@@ -217,6 +219,13 @@ function measureSelect(index: number | string, current: string | undefined, lock
 
 function endSelect(name: string, label: string, current: string | undefined, lock: string): string {
   return box(label, `<select name="${name}" ${lock}>${ENDS.map(([value, text]) => option(value, text, (current ?? "post") === value)).join("")}</select>`, "This changes the post, the end cap and the wall plate.");
+}
+
+/** What goes behind the Panorama channel. Blank follows the substrate. */
+function channelPackingFields(input: DesignInput, lock: string): string {
+  const usual = channelPackingMm({ substrate: input.substrate });
+  return box("Behind the channel (mm)", `<input name="channel_packing" value="${input.channelPackingMm ?? ""}" placeholder="${usual}" inputmode="decimal" ${lock}>`, "Face to the back of the channel. Blank uses 0 on dry timber and steel, 2 on wet timber (EPDM) and 12.5 on concrete (gasket and spacer). It moves the corner glass and the mitres.")
+    + (isWetTimber(input.substrate) ? box("EPDM behind the channel", `<select name="channel_epdm" ${lock}>${option("strip", "Full length strip", input.channelEpdm !== "washer")}${option("washer", "Washer on each coach screw", input.channelEpdm === "washer")}</select>`, "Washers can move and don't sit flat.") : input.channelEpdm === "washer" ? hidden("channel_epdm", "washer") : "");
 }
 
 /** Panorama has no posts, so a run just stops free or at a wall. */

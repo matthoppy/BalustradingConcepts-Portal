@@ -37,6 +37,8 @@ These are the business's rules for how the designer measures, sets out, cuts and
 ## Panorama glass (Matt, 27 Dec 2026)
 - 20 clear gap between panes and at the corner. At a corner one pane runs past the other.
 - Glass height: FFL to the top of the channel, then what is in the channel (98) plus what is above it. The channel is flush unless a size is typed.
+- The back channel and front cover are mitred at a corner ("mitre panorama"), cut to the long point on the outside. Rails at a corner are still on HOLD.
+- Behind the channel: dry timber "probably nothing" (0), wet timber EPDM, "2mm i think", a full length strip by default. Anzor EPDM washers can be picked, but he doesn't like them: "they have movement, dont sit flat". Concrete 12.5 is ours from Unex p92, not confirmed. The size can be typed on each job.
 
 ## Topline and Finline corners (Matt, 27 Dec 2026)
 - The last fin of one section and the first fin of the next sit the same distance from the corner, as close as they can both go, so the corner is even (Matt, 27 Dec 2026). Both legs get the same spacing, inside the maximum centres, and the slack goes to the far ends (55 or more from rail end to fin centre). A leg with a corner at both ends sets the spacing. Very short legs, or runs with several such legs, can end up with slightly different gaps.

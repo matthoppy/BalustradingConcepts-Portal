@@ -77,9 +77,44 @@ describe("Panorama to Unex NZBAL-D13.0 (Matt's photos, 27 Dec 2026)", () => {
       expect(Math.abs(long - outer)).toBeLessThanOrEqual(0.5);
       expect(Math.abs(inner - short - 20)).toBeLessThanOrEqual(0.5);
       expect(r.panes.every((p) => !p.hold)).toBe(true);
-      expect(r.lines.filter((l) => l.code === "ABS150-13R").every((l) => /HOLD/.test(l.description))).toBe(true);
+      expect(r.lines.some((l) => /HOLD/.test(l.description))).toBe(false);
       expect(r.warnings.some((w) => /silicone filled/.test(w.message))).toBe(true);
     }
+  });
+  it("mitres the channel and cover at a corner, to the long point", () => {
+    const corner = (o: Partial<DesignInput>) => run({ substrate: "steel", startEnd: "wall", finishEnd: "wall", sections: [{ lengthMm: 1800, cornerAfter: true }, { lengthMm: 1700, cornerAfter: true }, { lengthMm: 1500 }], ...o });
+    const cuts = (r: ReturnType<typeof run>, code: string) => r.lines.filter((l) => l.code === code).map((l) => [l.lengthMm, l.endAngleDeg ?? 0, l.endAngle2Deg ?? 0]);
+    const r = corner({});
+    expect(cuts(r, "ABS150-13R")).toEqual([[1836, 0, 45], [1772, 45, 45], [1536, 45, 0]]);
+    expect(cuts(r, "AVS150-13")).toEqual([[1870, 0, 45], [1840, 45, 45], [1570, 45, 0]]);
+    // Second way: the cover's inside edge is 67 shorter a mitre, which leaves it 3 past the deck corner, on the back channel's face.
+    expect(1870 - 67 - 1800).toBe(3);
+    // Packing moves every mitre out by itself.
+    expect(cuts(corner({ substrate: "concrete" }), "ABS150-13R").map(([mm]) => mm)).toEqual([1849, 1797, 1549]);
+    // The last clamp stays 200 from the end of the pane that runs past, 34 + 6.76 over the deck corner.
+    const back = r.lines.filter((l) => l.code === "ABS150-13R");
+    expect(Math.abs(1800 + 40.76 - back[0]!.clampsMm!.at(-1)! - 200)).toBeLessThan(0.1);
+    // On the next piece the pane stops short of the corner: 34 - 6.76 - 20 = 7.24 past, and LEFT is a long point 36 out.
+    expect(Math.abs(back[1]!.clampsMm![0]! - (36 - 7.24 + 200))).toBeLessThan(0.1);
+    // Rails at a corner are still not worked out.
+    expect(corner({ capProfile: "VRE" }).lines.filter((l) => l.code === "VRE" || l.code === "PZT").every((l) => /HOLD/.test(l.description))).toBe(true);
+    const skew = run({ sections: [{ lengthMm: 1800, cornerAfter: true, cornerDeg: 45 }, { lengthMm: 1800 }] });
+    expect(skew.lines.filter((l) => l.code === "ABS150-13R").every((l) => /HOLD/.test(l.description))).toBe(true);
+  });
+  it("packs the channel to what Matt uses: nothing on dry timber, EPDM on wet", () => {
+    const sections = [{ lengthMm: 1800, cornerAfter: true }, { lengthMm: 1800 }];
+    const long = (o: Partial<DesignInput>) => run({ sections, ...o }).lines.find((l) => l.code === "AVS150-13")!.lengthMm;
+    const wet = run({ sections, substrate: "triple_joist" });
+    expect(long({ substrate: "timber" })).toBe(1870);
+    expect(long({ substrate: "triple_joist" })).toBe(1872);
+    expect(long({ substrate: "timber", channelPackingMm: 13 })).toBe(1883);
+    expect(qty(run({ substrate: "timber" }), "PK050-120BSV")).toBe(0);
+    expect(qty(run({}), "PK050-120BSV")).toBe(10);
+    expect([qty(wet, "EPDM-WASHER"), qty(wet, "EPDM-STRIP")]).toEqual([0, 3.6]);
+    const washers = run({ sections, substrate: "triple_joist", channelEpdm: "washer" });
+    expect(qty(washers, "EPDM-WASHER")).toBe(qty(washers, "FCP8-165"));
+    expect(qty(washers, "EPDM-STRIP")).toBe(0);
+    expect(wet.panes.every((p) => /2 off the face/.test(p.note ?? ""))).toBe(true);
   });
   it("shares out equal panes between two corners", () => {
     const r = run({ sections: [{ lengthMm: 1500, cornerAfter: true }, { lengthMm: 3600, cornerAfter: true }, { lengthMm: 1500 }] });

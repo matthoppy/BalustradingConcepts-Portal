@@ -5,7 +5,7 @@ import { balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, c
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, isExtreme, prepareExtreme } from "./extreme";
-import { assumesFlush, clampCentres, clampLimit, PANORAMA_CHANNEL_MM, glassCornerAt, glassEnds, isLinkRail, LINK_RAIL_DROP_MM, panoramaPanes, panoramaRail, panoramaWarnings, paneSpans, type PaneSpan } from "./panorama";
+import { assumesFlush, channelCornerMm, channelPackingMm, clampCentres, clampLimit, PANORAMA_CHANNEL_MM, glassCornerAt, glassEnds, isLinkRail, LINK_RAIL_DROP_MM, panoramaPanes, panoramaRail, panoramaWarnings, packingNote, paneSpans, type PaneSpan } from "./panorama";
 import { capSize, colourHex, infillWidthMm } from "./profiles";
 import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
 import { applySurface, paneOutline, postTopSchedule, resolveSegments, roundAngle, surfaceSteps, type ResolvedSegment } from "./stairs";
@@ -456,6 +456,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       isLast: section.isLast,
       isEnd: section.isFirst || section.isLast,
       cornerEnds: (previous?.cornerAfter ? 1 : 0) + (section.cornerAfter && !section.isLast ? 1 : 0),
+      // Panorama channel ends at a corner that is not worked out.
+      cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
       capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg),
     };
   });
@@ -527,8 +529,18 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       if (index == null || !/^A[BV]S150-13/.test(line.code) || /HOLD/.test(line.description)) continue;
       const caps = (index === 0 && input.startEnd !== "wall" ? 1 : 0) + (index === sections.length - 1 && input.finishEnd !== "wall" ? 1 : 0);
       if (caps) line.cutNote = caps === 2 ? "End caps go on past this length at both ends" : "The end cap goes on past this length at the free end";
+      // Mitred in plan at a square corner, to the long point on the outside (Matt, 27 Dec 2026: "mitre panorama").
+      const past = channelCornerMm(input, line.code);
+      const start = index > 0 && !!glassCornerAt(input, sections, index - 1);
+      const end = !!glassCornerAt(input, sections, index);
+      if (start || end) {
+        line.lengthMm = Math.round(sections[index]!.slopeMm + (start ? past : 0) + (end ? past : 0));
+        if (start) line.endAngleDeg = 45;
+        if (end) line.endAngle2Deg = 45;
+        line.description = withNote(line.description, `Section ${index + 1} seen from the deck, mitred in plan at ${start && end ? "both ends" : start ? "the LEFT end" : "the RIGHT end"}, length to the long point on the outside`);
+      }
       if (line.code !== "ABS150-13R") continue;
-      line.clampsMm = channelClamps(spans.filter((_, i) => bays[i]!.sectionIndex === index), clamps.maxMm);
+      line.clampsMm = channelClamps(spans.filter((_, i) => bays[i]!.sectionIndex === index), clamps.maxMm).map((x) => Math.round((x + (start ? past : 0)) * 10) / 10);
     }
   }
 
@@ -1589,6 +1601,8 @@ function panoramaContext(input: DesignInput): FormulaContext {
     wallStart: input.startEnd === "wall" ? 1 : 0,
     wallFinish: input.finishEnd === "wall" ? 1 : 0,
     railSide: rail === "side" ? 1 : 0,
+    channelPacking: channelPackingMm(input),
+    epdmStrip: input.channelEpdm === "washer" ? 0 : 1,
     // Unex VD.61.08T: the glass stops 12 below the top of a VRE. Another rail moves that by its height over the same inner rail.
     railTopDrop: rail === "top" && isLinkRail(input) ? LINK_RAIL_DROP_MM : rail === "top" ? 12 + capSize(input.capProfile).heightMm - capSize("VRE").heightMm : 0,
     glassUpMm: -98,
@@ -1639,6 +1653,11 @@ function endFittings(input: DesignInput, system: SystemDef): BomLine[] {
 function buildPanes(lines: BomLine[], input: DesignInput, system: SystemDef): GlassPane[] {
   const panes: GlassPane[] = [];
   let n = 1;
+  const panorama = system.code === "panorama";
+  const paneNote = [
+    panorama && assumesFlush(input) ? "BCL to check before sending: cut for the channel top flush with the deck (FFL)." : "",
+    panorama && input.sections.some((section, i) => section.cornerAfter && i < input.sections.length - 1) ? `BCL to check before sending, corner glass: ${packingNote(input)}` : "",
+  ].filter(Boolean).join(" ");
   for (const line of lines) {
     if (line.group !== "glass" || !line.widthMm || !line.heightMm) continue;
     const count = Math.max(1, Math.round(line.qty));
@@ -1666,7 +1685,7 @@ function buildPanes(lines: BomLine[], input: DesignInput, system: SystemDef): Gl
         shape: Math.abs(pitchDeg) > 0.05 ? "parallelogram" : "rectangle",
         pitchDeg,
         outline,
-        ...(system.code === "panorama" && assumesFlush(input) ? { note: "BCL to check before sending: cut for the channel top flush with the deck (FFL)." } : {}),
+        ...(paneNote ? { note: paneNote } : {}),
         ...(/HOLD/.test(line.description) ? { hold: true } : {}),
       });
     }

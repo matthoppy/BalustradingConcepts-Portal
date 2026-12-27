@@ -1,7 +1,7 @@
 import { capSize } from "./profiles";
 import { cornerTan, finDeckLineMm, isFinStyle } from "./finCorners";
 import { extremeSpanLimitMm, isExtreme } from "./extreme";
-import type { DesignInput, EndKind, MeasureRef, SectionInput, SystemDef } from "./types";
+import type { DesignInput, EndKind, MeasureRef, SectionInput, SystemDef, WallPiece } from "./types";
 import { evenSlatCount, evenSlatGap, punchedCount } from "./formula";
 import { plateFootprintMm, resolvePlates } from "./plates";
 import { pitchFromRiseGoing, resolveSegments } from "./stairs";
@@ -81,6 +81,57 @@ export function onRun(input: Pick<DesignInput, "startEnd" | "finishEnd" | "start
 export function landingRunHeights(input: DesignInput, system: SystemDef): { heightMm: number; postTopMm: number; capTopMm: number } {
   const landing = { ...input, heightMm: input.landingRunHeightMm && input.landingRunHeightMm > 0 ? input.landingRunHeightMm : 1000 };
   return { heightMm: landing.heightMm, postTopMm: postTopAbovePitchMm(landing, system), capTopMm: capTopAbovePitchMm(landing, system) };
+}
+
+/** The end post of a landing run that a stair rail is wall mounted to. */
+export function stairHere(input: Pick<DesignInput, "startEnd" | "finishEnd" | "startStairHere" | "finishStairHere">, end: "start" | "finish"): boolean {
+  return end === "start" ? (input.startEnd ?? "post") === "post" && !!input.startStairHere : (input.finishEnd ?? "post") === "post" && !!input.finishStairHere;
+}
+
+/** The top rail end cap plate (Unex A12.0: 4 thick on the cast caps). */
+export const END_CAP_MM = 4;
+
+/** The top cap finishes flush with the outside face of this end post. */
+export function capFlush(input: Pick<DesignInput, "startEnd" | "finishEnd" | "startCapFlush" | "finishCapFlush">, end: "start" | "finish"): boolean {
+  return end === "start" ? (input.startEnd ?? "post") === "post" && !!input.startCapFlush : (input.finishEnd ?? "post") === "post" && !!input.finishCapFlush;
+}
+
+/**
+ * How far the cap is cut past an end post that doesn't take the usual overhang, or undefined where it does.
+ * The end cap finishes in line with the side of a stair rail mounted to the post (both rails are the same section and
+ * share the post's centre line), or flush with the post itself, so the cut stops the end cap's thickness short of that.
+ */
+export function shortCapPastPostMm(input: DesignInput, system: SystemDef, end: "start" | "finish"): number | undefined {
+  if (capFlush(input, end)) return -END_CAP_MM;
+  if (!stairHere(input, end)) return undefined;
+  return Math.max(0, capSize(input.capProfile).widthMm / 2 - postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2) - END_CAP_MM;
+}
+
+/** Post face to the wall at a building end, or 0 where the end isn't one. */
+export function wallOpeningMm(input: DesignInput, system: SystemDef, end: "start" | "finish"): number {
+  if ((end === "start" ? input.startEnd : input.finishEnd) !== "building") return 0;
+  const section = end === "start" ? input.sections[0] : input.sections[input.sections.length - 1];
+  return section?.measure === "deck_edge" ? system.parameters.cornerSetbackMm ?? 50 : input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+}
+
+/**
+ * The little piece from the last post to the wall. Matt, 27 Dec 2026: "against the wall we had to put a little piece in
+ * that's where the fixing was where the post is but a gap more than 100 to the wall, we use a wall mount for the bottom
+ * rail there". Fewest balusters that keep every gap within the limit, evenly spaced.
+ */
+export function wallPieceAt(input: DesignInput, system: SystemDef, end: "start" | "finish"): WallPiece | undefined {
+  const openingMm = wallOpeningMm(input, system, end);
+  const maxGap = system.parameters.maxClearGap ?? 100;
+  const width = system.parameters.balusterWidth;
+  if (system.code !== "ascot" || !width || openingMm <= maxGap) return undefined;
+  const count = evenSlatCount(openingMm, width, maxGap);
+  const gapMm = (openingMm - count * width) / (count + 1);
+  return {
+    openingMm,
+    gapMm: Math.round(gapMm * 10) / 10,
+    centresMm: Array.from({ length: count }, (_, i) => Math.round((gapMm + width / 2 + i * (gapMm + width)) * 10) / 10),
+    capClearMm: buildingClearanceMm(input, system),
+  };
 }
 
 export function endCapCount(input: DesignInput): number {
@@ -388,6 +439,9 @@ export function workshopTopRail(opts: {
   finishEnd?: EndKind;
   postAlongMm: number;
   overhangMm: number;
+  /** An end post with a short cap: how far past it the rails are cut instead. */
+  startOverhangMm?: number;
+  finishOverhangMm?: number;
   jointGapMm: number;
   innerDeductMm: number;
   /** Building face to the outside face of a post set off the wall. */
@@ -401,16 +455,16 @@ export function workshopTopRail(opts: {
     return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
   }
   const half = opts.postAlongMm / 2;
-  const extension = (atRunEnd: boolean, mitre: boolean, kind: EndKind | undefined) => {
+  const extension = (atRunEnd: boolean, mitre: boolean, kind: EndKind | undefined, own?: number) => {
     if (mitre) return 0;
     if (!atRunEnd) return -opts.jointGapMm;
     const end = kind ?? "post";
     if (end === "corner" || end === "existing") return -opts.jointGapMm;
     if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
-    return half + opts.overhangMm;
+    return half + (own ?? opts.overhangMm);
   };
-  const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd);
-  const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd);
+  const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startOverhangMm);
+  const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishOverhangMm);
   return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
 }
 

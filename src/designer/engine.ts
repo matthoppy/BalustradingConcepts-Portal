@@ -7,7 +7,7 @@ import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, fasciaPlate, isExtreme, plateDropMm, prepareExtreme } from "./extreme";
 import { assumesFlush, channelCornerMm, channelPackingMm, clampCentres, clampLimit, PANORAMA_CHANNEL_MM, glassCornerAt, glassEnds, isLinkRail, LINK_RAIL_DROP_MM, panoramaPanes, panoramaRail, panoramaWarnings, packingNote, paneSpans, type PaneSpan } from "./panorama";
-import { capSize, colourHex, infillWidthMm } from "./profiles";
+import { capSize, colourHex, INNER_RAIL_SIZES, infillWidthMm } from "./profiles";
 import { studsPerPlate, endCapFor, plateFootprintMm, resolvePlates } from "./plates";
 import { applySurface, paneOutline, postTopSchedule, resolveSegments, roundAngle, surfaceSteps, type ResolvedSegment } from "./stairs";
 import type {
@@ -725,8 +725,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   if (system.code === "ascot") {
     for (const rail of lines) {
       if (rail.code !== "DRI2 P") continue;
-      if (!rail.plumbEnds?.start) rail.endAngleDeg = 0;
-      if (!rail.plumbEnds?.finish) rail.endAngle2Deg = 0;
+      if (!rail.plumbEnds?.start && !rail.cornerEnds?.start) rail.endAngleDeg = 0;
+      if (!rail.plumbEnds?.finish && !rail.cornerEnds?.finish) rail.endAngle2Deg = 0;
     }
   }
   const warnings = complianceWarnings(system, input, [...bayDraw.values()], sections);
@@ -1052,8 +1052,39 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
     const half = (k: number) => (sections[k]!.source.cornerDeg ?? 90) / 2;
     // The long point is past the centre by half the cap's width x tan of half the turn: 32 on a 64 cap at 90 degrees.
     const reach = (k: number) => (capSize(input.capProfile).widthMm / 2) * Math.tan((half(k) * Math.PI) / 180);
+    // The inner rail under it is mitred the same way (Matt, 28 Dec 2026: "mitre that if it's one post like what top fix would be").
+    // Its joints stop a little short of the post's centre, so a corner end makes that up as well.
+    const inner = (line: BomLine, tag: LineTag): BomLine => {
+      const i = tag.bay!.sectionIndex;
+      const before = loose(i - 1) && tag.bay!.isFirstInSection;
+      const after = loose(i) && tag.bay!.isLastInSection;
+      if (!before && !after) return line;
+      const wide = INNER_RAIL_SIZES[line.code.split(" ")[0]!]?.widthMm;
+      const hold = (before && !level(i - 1)) || (after && !level(i)) ? compound : !wide || line.wallEndCut ? "HOLD, DON'T CUT: the mitre at this corner is not worked out" : "";
+      if (hold) return { ...line, description: withNote(line.description, hold) };
+      const gap = String(tag.rule.length).includes("railLength") ? (system.parameters.railJointGapMm ?? 3) : (input.innerDeductMm ?? system.parameters.innerDeduct ?? 0) / 2;
+      const more = (k: number, post: boolean) => (post ? gap : 0) + (wide! / 2) * Math.tan((half(k) * Math.PI) / 180);
+      const start = before ? more(i - 1, tag.bay!.postAtStart) : 0;
+      const end = after ? more(i, tag.bay!.postAtEnd) : 0;
+      return {
+        ...line,
+        lengthMm: Math.round(line.lengthMm! + start + end),
+        ...(line.firstCutMm != null ? { firstCutMm: Math.round(line.firstCutMm + start) } : {}),
+        ...(line.firstCutEndMm != null ? { firstCutEndMm: Math.round(line.firstCutEndMm + end) } : {}),
+        ...(before ? { endAngleDeg: roundAngle(half(i - 1)) } : {}),
+        ...(after ? { endAngle2Deg: roundAngle(half(i)) } : {}),
+        cornerEnds: { start: before, finish: after },
+        cutNote: [line.cutNote, `${before && after ? "Both ends" : before ? "LEFT end" : "RIGHT end"} mitred for the corner, length to the long point`].filter(Boolean).join(". "),
+      };
+    };
     lines = lines.map((line) => {
-      const i = tags.get(line)?.section;
+      const tag = tags.get(line);
+      if (tag?.bay && line.lengthMm && (line.role === "topInner" || tag.rule.id === "wind-drh")) {
+        const next = inner(line, tag);
+        tags.set(next, tag);
+        return next;
+      }
+      const i = tag?.section;
       if (i == null || line.role !== "cap" || !line.lengthMm) return line;
       const before = loose(i - 1);
       const after = loose(i);
@@ -1067,6 +1098,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
             ...(before ? { endAngleDeg: roundAngle(half(i - 1)) } : {}),
             ...(after ? { endAngle2Deg: roundAngle(half(i)) } : {}),
             notes: [line.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
+            cutNote: [line.cutNote, `${before && after ? "Both ends" : before ? "LEFT end" : "RIGHT end"} mitred for the corner, length to the long point`].filter(Boolean).join(". "),
           };
       tags.set(next, tags.get(line)!);
       return next;

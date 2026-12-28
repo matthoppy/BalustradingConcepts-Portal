@@ -261,7 +261,7 @@ describe("deck edge, face fix", () => {
     expect(tips(at("left"))).toEqual(["finish bottom", "start bottom", "finish bottom", "start bottom"]);
     expect(tips(at())).toEqual(["finish bottom, finish top", "start bottom, start top", "finish bottom, finish top", "start bottom, start top"]);
     const site = siteSheet(at("left"), "Sample", "Deck", 1);
-    for (const text of [">2082<", ">1082<", "P1 to P3", "P3 to P4", "P2 to P3", "First baluster hole is 125 from the long point. Ignore the empty one at 10.", "First baluster hole is 124 from the long point. Ignore the empty one at 9.", "1 × 6000 VRR"]) expect(site).toContain(text);
+    for (const text of [">2082<", ">1082<", "P1 to P3", "P3 to P4", "P2 to P3", "First baluster hole is 125 from the long point.<", "First baluster hole is 124 from the long point.<", "1 × 6000 VRR"]) expect(site).toContain(text);
     // A revision frozen before the turn was kept still sends its corner capping out whole.
     const old = { ...at(), lines: at().lines.map(({ mitre, ...l }: any) => l) } as any;
     expect(workshopSheet(old, "Sample")).toMatch(/Send with the job/);

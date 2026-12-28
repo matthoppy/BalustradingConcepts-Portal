@@ -935,16 +935,16 @@
     const out = [];
     if (model.postless) return out;
     const pitch = (section) => section == null ? void 0 : model.sections[section].pitchDeg;
-    const add = (from, to, liftMm = 0) => {
+    const add = (from, to, section, alongMm, liftMm = 0) => {
       const before2 = pitch(from);
       const after = pitch(to);
       const topCutDeg = Math.max(Math.abs(before2 ?? 0), Math.abs(after ?? 0));
-      out.push({ number: out.length + 1, topCutDeg, oneRake: topCutDeg > 0.05 && (before2 == null || after == null || Math.abs(before2 - after) < 0.05), before: from, after: to, liftMm });
+      out.push({ number: out.length + 1, topCutDeg, oneRake: topCutDeg > 0.05 && (before2 == null || after == null || Math.abs(before2 - after) < 0.05), before: from, after: to, liftMm, section, alongMm });
     };
     let before;
     model.sections.forEach((section, i) => {
       if (cornerGap(model, i) > 0) {
-        add(before, void 0);
+        add(before, void 0, before ?? i - 1, model.sections[before ?? i - 1].lengthMm);
         before = void 0;
       }
       const slope = section.lengthMm || 1;
@@ -954,12 +954,12 @@
       };
       let along = 0;
       section.bays.forEach((bay, b) => {
-        if (bay.postAtStart && !(model.startOnRun && i === 0 && b === 0)) add(before, i, lift(along));
+        if (bay.postAtStart && !(model.startOnRun && i === 0 && b === 0)) add(before, i, i, along, lift(along));
         before = i;
         along += bay.widthMm;
-        if (bay.postAtEnd && i === model.sections.length - 1 && b === section.bays.length - 1 && !model.finishOnRun) add(i, void 0, lift(along));
+        if (bay.postAtEnd && i === model.sections.length - 1 && b === section.bays.length - 1 && !model.finishOnRun) add(i, void 0, i, along, lift(along));
       });
-      if (section.bays.length === 0 && i === 0 && model.startPost !== false) add(void 0, i);
+      if (section.bays.length === 0 && i === 0 && model.startPost !== false) add(void 0, i, i, 0);
     });
     return out;
   }
@@ -4735,19 +4735,21 @@
     };
     const insetStartMm = isFirst ? atEnd(start) : cornerBefore ? finInset?.start ?? cornerSetback + half : 0;
     const insetEndMm = isLast ? atEnd(finish) : section.cornerAfter ? finInset?.end ?? cornerSetback + half : 0;
-    return { ...section, typedLengthMm: typed, lengthMm: Math.max(1, section.lengthMm - insetStartMm - insetEndMm), insetStartMm, insetEndMm };
+    return { ...section, typedLengthMm: typed, lengthMm: Math.max(1, section.lengthMm - insetStartMm - insetEndMm), insetStartMm, insetEndMm, ...isFirst ? { measuredStartMm: insetStartMm } : {}, ...isLast ? { measuredEndMm: insetEndMm } : {} };
   }
   function adjustSection(section, isFirst, isLast, start, finish, postAlong, plate, wall, wallSetoff, edgeAlong, clearance) {
     const measure = section.measure ?? "centres";
     const typed = typedLengthOf(section);
-    let loss = 0;
     const edgeSetback = edgeAlong / 2 + clearance;
-    if (isFirst) {
-      loss += start === "edge" ? alongLoss(section, edgeSetback) : measure === "centres" ? 0 : centreInset(start, measure, postAlong, plate, wall, wallSetoff);
-    }
-    if (isLast) {
-      loss += finish === "edge" ? alongLoss(section, edgeSetback) : measure === "centres" ? 0 : centreInset(finish, measure, postAlong, plate, wall, wallSetoff);
-    }
+    const lossAt = (kind) => kind === "edge" ? alongLoss(section, edgeSetback) : centreInset(kind, measure, postAlong, plate, wall, wallSetoff);
+    const loss = (isFirst ? lossAt(start) : 0) + (isLast ? lossAt(finish) : 0);
+    const level = section.lengthKind === "horizontal" ? Math.cos(Math.abs(section.pitchDeg ?? 0) * Math.PI / 180) : 1;
+    const from = (kind) => {
+      if (kind === "building" && measure === "centres") return wallSetoff + postAlong / 2;
+      if (kind === "building" && measure !== "wall_to_wall") return void 0;
+      return lossAt(kind) / level;
+    };
+    section = { ...section, ...isFirst ? { measuredStartMm: from(start) } : {}, ...isLast ? { measuredEndMm: from(finish) } : {} };
     if (loss <= 0) return { ...section, typedLengthMm: typed > 0 ? typed : section.lengthMm };
     if (section.pitchEntry === "steps") {
       const sign = section.descends || (section.pitchDeg ?? 0) < 0 ? -1 : 1;
@@ -7574,6 +7576,8 @@
       measureNote: lengthNote(section, index),
       insetStartMm: section.source.insetStartMm,
       insetEndMm: section.source.insetEndMm,
+      measuredStartMm: section.source.measuredStartMm,
+      measuredEndMm: section.source.measuredEndMm,
       underspaceMm: input.underspaceMm ?? system.parameters.underspace ?? 68,
       typedLengthMm: section.source.typedLengthMm ?? section.slopeMm,
       riserMm: section.riserMm,
@@ -7647,6 +7651,7 @@
       plateAcrossMm: footprint?.across,
       plateThickMm: input.fixing === "top" ? topPlateMm(input, system) : 0,
       plateClearanceMm: input.plateClearanceMm ?? 0,
+      ...input.fixing === "top" && input.setBackMm ? { setBackMm: input.setBackMm } : {},
       colourName: input.colourName,
       colourHex: colourHex(input.colourName, input.finishGroup),
       capProfile: input.capProfile,
@@ -7893,6 +7898,7 @@
     if ((body.channel_packing ?? "").trim()) input.channelPackingMm = Math.max(0, num2(body.channel_packing));
     if (body.channel_epdm === "washer") input.channelEpdm = "washer";
     if ((body.plate_clearance ?? "").trim()) input.plateClearanceMm = num2(body.plate_clearance);
+    if (num2(body.set_back) > 0) input.setBackMm = num2(body.set_back);
     if ((body.underspace ?? "").trim()) input.underspaceMm = num2(body.underspace);
     if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num2(body.bottom_deduct);
     if ((body.inner_deduct ?? "").trim()) input.innerDeductMm = num2(body.inner_deduct);

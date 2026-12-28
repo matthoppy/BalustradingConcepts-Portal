@@ -20,6 +20,9 @@ export interface NumberedPost {
   after?: number;
   /** Extra height where a landing's top follows the rake. */
   liftMm: number;
+  /** Where its centre is: this far along this section's rail. */
+  section: number;
+  alongMm: number;
 }
 
 /** Has to count the same posts as renderElevation. test/fixing-direction.test.ts holds the two together. */
@@ -27,16 +30,16 @@ export function numberedPosts(model: DrawingModel): NumberedPost[] {
   const out: NumberedPost[] = [];
   if (model.postless) return out;
   const pitch = (section: number | undefined) => (section == null ? undefined : model.sections[section]!.pitchDeg);
-  const add = (from: number | undefined, to: number | undefined, liftMm = 0) => {
+  const add = (from: number | undefined, to: number | undefined, section: number, alongMm: number, liftMm = 0) => {
     const before = pitch(from);
     const after = pitch(to);
     const topCutDeg = Math.max(Math.abs(before ?? 0), Math.abs(after ?? 0));
-    out.push({ number: out.length + 1, topCutDeg, oneRake: topCutDeg > 0.05 && (before == null || after == null || Math.abs(before - after) < 0.05), before: from, after: to, liftMm });
+    out.push({ number: out.length + 1, topCutDeg, oneRake: topCutDeg > 0.05 && (before == null || after == null || Math.abs(before - after) < 0.05), before: from, after: to, liftMm, section, alongMm });
   };
   let before: number | undefined;
   model.sections.forEach((section, i) => {
     if (cornerGap(model, i) > 0) {
-      add(before, undefined);
+      add(before, undefined, before ?? i - 1, model.sections[before ?? i - 1]!.lengthMm);
       before = undefined;
     }
     const slope = section.lengthMm || 1;
@@ -46,12 +49,12 @@ export function numberedPosts(model: DrawingModel): NumberedPost[] {
     };
     let along = 0;
     section.bays.forEach((bay, b) => {
-      if (bay.postAtStart && !(model.startOnRun && i === 0 && b === 0)) add(before, i, lift(along));
+      if (bay.postAtStart && !(model.startOnRun && i === 0 && b === 0)) add(before, i, i, along, lift(along));
       before = i;
       along += bay.widthMm;
-      if (bay.postAtEnd && i === model.sections.length - 1 && b === section.bays.length - 1 && !model.finishOnRun) add(i, undefined, lift(along));
+      if (bay.postAtEnd && i === model.sections.length - 1 && b === section.bays.length - 1 && !model.finishOnRun) add(i, undefined, i, along, lift(along));
     });
-    if (section.bays.length === 0 && i === 0 && model.startPost !== false) add(undefined, i);
+    if (section.bays.length === 0 && i === 0 && model.startPost !== false) add(undefined, i, i, 0);
   });
   return out;
 }

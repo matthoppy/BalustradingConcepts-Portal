@@ -37,6 +37,9 @@ These are the business's rules for how the designer measures, sets out, cuts and
 - The site install sheet (`/app/jobs/:id/site`, installers can open it) gives each corner piece's length to the long point, the posts it runs between, its section and a picture from above of which way the angle goes.
 - A corner can say whether it turns left or right, walking from P1. It is optional ("it doesn't really matter if it turns left or right like that for those corners", Matt, same day). Not picked, the site sheet draws both ways. The long point is on the outside of the turn.
 
+- Where to start is on the site install sheet ("pinging a chalk line from a certain point back to get the centre of the posts or the deck", then "it will be based on how it's measured as well", Matt, 28 Dec 2026). Each side is taped from what it was measured from: the house, the deck corner, the end of the stringer, or where two chalk lines cross at a corner post. Every post centre is a running number from there. How far in from the deck edge a top fix line goes is typed on the run, or it prints HOLD.
+- The install steps are for the job's own style, fixing and what it fixes to, from the Unex pages. Styles and joints with no steps yet print HOLD. The order (corner and end posts first, string line, then the rest) is our reading, not Matt's words.
+
 ## Sheets
 - "I don't want any check before cutting stuff" (Matt, 28 Dec 2026): no notes telling the workshop to check, verify or confirm a size. Print the answer. If it isn't worked out, that line says HOLD and why.
 

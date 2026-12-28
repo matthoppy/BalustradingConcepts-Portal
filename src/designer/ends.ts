@@ -308,7 +308,7 @@ function deckEdgeSection(
   };
   const insetStartMm = isFirst ? atEnd(start) : cornerBefore ? finInset?.start ?? cornerSetback + half : 0;
   const insetEndMm = isLast ? atEnd(finish) : section.cornerAfter ? finInset?.end ?? cornerSetback + half : 0;
-  return { ...section, typedLengthMm: typed, lengthMm: Math.max(1, section.lengthMm - insetStartMm - insetEndMm), insetStartMm, insetEndMm };
+  return { ...section, typedLengthMm: typed, lengthMm: Math.max(1, section.lengthMm - insetStartMm - insetEndMm), insetStartMm, insetEndMm, ...(isFirst ? { measuredStartMm: insetStartMm } : {}), ...(isLast ? { measuredEndMm: insetEndMm } : {}) };
 }
 
 function adjustSection(
@@ -326,14 +326,18 @@ function adjustSection(
 ): SectionInput {
   const measure = section.measure ?? "centres";
   const typed = typedLengthOf(section);
-  let loss = 0;
   const edgeSetback = edgeAlong / 2 + clearance;
-  if (isFirst) {
-    loss += start === "edge" ? alongLoss(section, edgeSetback) : measure === "centres" ? 0 : centreInset(start, measure, postAlong, plate, wall, wallSetoff);
-  }
-  if (isLast) {
-    loss += finish === "edge" ? alongLoss(section, edgeSetback) : measure === "centres" ? 0 : centreInset(finish, measure, postAlong, plate, wall, wallSetoff);
-  }
+  const lossAt = (kind: EndKind) => (kind === "edge" ? alongLoss(section, edgeSetback) : centreInset(kind, measure, postAlong, plate, wall, wallSetoff));
+  const loss = (isFirst ? lossAt(start) : 0) + (isLast ? lossAt(finish) : 0);
+  // The same thing for the site set-out, along the rail. A post set off the wall stands off it even when the length is to post centres.
+  const level = section.lengthKind === "horizontal" ? Math.cos((Math.abs(section.pitchDeg ?? 0) * Math.PI) / 180) : 1;
+  const from = (kind: EndKind) => {
+    if (kind === "building" && measure === "centres") return wallSetoff + postAlong / 2;
+    // Measured to the wall face, a post set off that wall has nothing taken off for it, so where it stands isn't worked out.
+    if (kind === "building" && measure !== "wall_to_wall") return undefined;
+    return lossAt(kind) / level;
+  };
+  section = { ...section, ...(isFirst ? { measuredStartMm: from(start) } : {}), ...(isLast ? { measuredEndMm: from(finish) } : {}) };
   if (loss <= 0) return { ...section, typedLengthMm: typed > 0 ? typed : section.lengthMm };
   if (section.pitchEntry === "steps") {
     const sign = section.descends || (section.pitchDeg ?? 0) < 0 ? -1 : 1;

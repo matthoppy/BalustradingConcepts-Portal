@@ -83,6 +83,7 @@ import {
   type JobTypeOption,
 } from "./http/jobs";
 import { can, parsePermissions, permissionsFromForm, permissionsJson, PERMISSIONS, type PermissionKey } from "./http/permissions";
+import { customerDesignHtml, MAX_DESIGN_BYTES, readDesignIntake, saveDesign, storeDesignFiles } from "./http/designs";
 import { createLead, leadAuthorised, leadRateLimited, leadTooLarge, readLead } from "./http/leads";
 import { cutGroups, cutListHtml, CUTLIST_CSS } from "./http/cutlist";
 import { setupSheet } from "./http/jig-sheet";
@@ -149,6 +150,31 @@ app.post("/api/leads", async (c) => {
   if (!lead) return c.json({ error: "A name and an email or phone are required." }, 400);
   const id = await createLead(c.env.DB, lead);
   return c.json({ id }, 201);
+});
+
+/** A design a customer sent from SetOut or the website, server to server: a "payload" of JSON, with "drawing" and "photo" files beside it. */
+app.post("/api/designs", async (c) => {
+  if (!c.env.DESIGN_INTAKE_TOKEN?.trim()) {
+    console.error("DESIGN_INTAKE_TOKEN is not set");
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+  // Only wrong tokens are counted, so a busy day never turns a real design away.
+  if (!leadAuthorised(c.req.header("x-design-token"), c.env.DESIGN_INTAKE_TOKEN)) {
+    const limited = await leadRateLimited(c.env.DB, clientIp(c), "design");
+    return limited ? c.json({ error: "Too many requests" }, 429) : c.json({ error: "Unauthorized" }, 401);
+  }
+  if (Number(c.req.header("content-length") ?? 0) > MAX_DESIGN_BYTES) return c.json({ error: "Too large" }, 413);
+  const form = await c.req.formData().catch(() => null);
+  const payload = form?.get("payload");
+  const intake = typeof payload === "string" ? readDesignIntake(payload) : null;
+  if (!form || !intake) return c.json({ error: "A design, an id, a name and an email or phone are required." }, 400);
+  const saved = await saveDesign(c.env.DB, intake);
+  if (saved.state === "busy") return c.json({ error: "This design is being saved. Try again in a few minutes." }, 409);
+  if (saved.state === "made" && saved.versionId) await recalcVersion(c.env.DB, saved.versionId);
+  const files = (name: string) => form.getAll(name).filter((part): part is File => typeof part !== "string");
+  // A design sent again brings its pictures only if they didn't make it the first time.
+  if (!saved.filesKept) await storeDesignFiles(c.env, saved, files("drawing"), files("photo"));
+  return c.json({ id: saved.jobId, number: saved.number }, saved.state === "made" ? 201 : 200);
 });
 
 app.use("/app/*", async (c, next) => {
@@ -985,12 +1011,13 @@ app.get("/app/jobs/:id", async (c) => {
       ${modelPreview}<section id="overview">${schedule}${snagHtml}${snagForm}</section><section id="design">${design}</section><section id="files">${fileList}</section><section id="activity">${activity}</section>`);
   }
   const form = await jobEditor(c, job, []);
+  const customerDesign = await customerDesignHtml(c.env.DB, job.id);
   return html(
     c,
     job.number,
     `${header}
     <nav class="tabs"><a href="#overview">Overview</a><a href="#design">Design</a><a href="#pricing">Pricing</a><a href="#files">Files</a><a href="#activity">Activity</a><a href="#orders">Orders</a></nav>
-    ${modelPreview}<section id="overview">${schedule}${form}${contactsHtml(job.customer_id, contacts)}</section>
+    ${modelPreview}${customerDesign}<section id="overview">${schedule}${form}${contactsHtml(job.customer_id, contacts)}</section>
     <section id="design">${design}</section>
     <section id="pricing">${pricing}</section>
     <section id="files">${fileList}</section>

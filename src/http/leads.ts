@@ -16,6 +16,8 @@ export interface LeadInput {
   product: string;
   source: string;
   pageUrl: string;
+  /** Left out, it is worked out from the product. */
+  jobType?: string;
 }
 
 function clip(value: unknown, max: number): string {
@@ -58,8 +60,8 @@ export function leadAuthorised(header: string | undefined, secret: string | unde
   return timingSafeEqualString(given, expected);
 }
 
-export async function leadRateLimited(db: D1Database, ip: string): Promise<boolean> {
-  const bucket = `lead:${ip.slice(0, 80)}`;
+export async function leadRateLimited(db: D1Database, ip: string, kind: "lead" | "design" = "lead"): Promise<boolean> {
+  const bucket = `${kind}:${ip.slice(0, 80)}`;
   const row = await one<{ n: number }>(
     db,
     `SELECT COUNT(*) AS n FROM login_attempts WHERE bucket = ? AND attempted_at > datetime('now', ?)`,
@@ -119,7 +121,7 @@ export async function createLead(db: D1Database, lead: LeadInput): Promise<numbe
     number,
     customerId,
     title,
-    lead.product.toLowerCase().includes("heat") ? "heat_pump" : "residential",
+    lead.jobType ?? (lead.product.toLowerCase().includes("heat") ? "heat_pump" : "residential"),
     note || null,
     regionFromAddress(siteAddress) || null,
     aucklandToday(),

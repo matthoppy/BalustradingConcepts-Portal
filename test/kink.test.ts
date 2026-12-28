@@ -201,6 +201,35 @@ describe("deck edge, face fix", () => {
     expect(new Set(posts(make("top", [stair])).map((p) => p[1])).size).toBe(1);
     expect(posts(make("top", [stair]))[0]![1]).toBe(posts(make("top", [{ lengthMm: 2400 }]))[0]![1]);
   });
+  it("mitres the inner top rail at a corner on one post, and moves its first hole with the long point", () => {
+    const rails = (code: string, corner: any, rule = "topInner") => {
+      const system = getSystem(code)!;
+      const r = design(system, { ...system.defaults, heightMm: 1000, fixing: "top", substrate: "timber", sections: [{ lengthMm: 2000, bays: 2, ...corner }, { lengthMm: 1000, bays: 1 }] } as any);
+      return r.lines.filter((l) => l.role === rule || l.ruleId === rule);
+    };
+    const straight = rails("ascot", {});
+    const turned = rails("ascot", { cornerAfter: true });
+    // P1 end 25 post + 25 overhang, 3 back at the middle post. Then 27, half the 54 rail, past the corner post's centre.
+    expect(turned.map((l) => [l.lengthMm, l.endAngleDeg ?? 0, l.endAngle2Deg ?? 0])).toEqual([[1047, 0, 0], [1000 - 3 + 27, 0, 45], [27 + 1000 + 50, 45, 0]]);
+    expect(turned.map((l) => l.cutNote ?? "")).toEqual(["", "RIGHT end mitred for the corner, length to the long point", "LEFT end mitred for the corner, length to the long point"]);
+    // First hole, the holes between and the last one still add up to each piece.
+    for (const l of turned) expect(l.firstCutMm! + (l.balusterQty! - 1) * 115 + l.firstCutEndMm!).toBe(l.lengthMm);
+    // Moving the corner end 30 out, from 3 short of the centre to 27 past it, moves the hole nearest it by 30 and no other.
+    expect(straight.map((l) => [l.firstCutMm, l.firstCutEndMm])).toEqual([[147, 95], [94, 95], [94, 148]]);
+    expect(turned.map((l) => [l.firstCutMm, l.firstCutEndMm])).toEqual([[147, 95], [94, 125], [124, 148]]);
+    // The sheet gives 125 and 124 at the mitres. The punched holes 10 and 9 from the long point are cut away there.
+    const s = getSystem("ascot")!;
+    const sheet = workshopSheet(design(s, { ...s.defaults, heightMm: 1000, fixing: "top", substrate: "timber", sections: [{ lengthMm: 2000, bays: 2, cornerAfter: true }, { lengthMm: 1000, bays: 1 }] } as any), "Sample");
+    expect(sheet).toContain('<td class="ws-offset">94</td><td>125</td>');
+    expect(sheet).toContain('<td class="ws-offset">124</td><td>33*</td>');
+    // The others stop their inner rails 21 or 1.5 short of the post's centre, and still meet 27 past it.
+    const turnedLengths = (code: string, rule?: string) => rails(code, { cornerAfter: true }, rule).map((l) => [l.lengthMm, l.endAngleDeg ?? 0, l.endAngle2Deg ?? 0]);
+    expect(turnedLengths("avon")).toEqual([[1018, 0, 0], [1000 - 21 + 27, 0, 45], [27 + 1000 + 39, 45, 0]]);
+    expect(turnedLengths("windsor", "wind-drh").slice(1)).toEqual([[1026, 0, 45], [1066, 45, 0]]);
+    // The link and the stair meet on a slope: held, not mitred.
+    const stair = design(getSystem("ascot")!, { ...getSystem("ascot")!.defaults, heightMm: 1000, sections: [{ lengthMm: 1000, bays: 1, cornerAfter: true }, { lengthMm: 0, pitchEntry: "steps", stepCount: 9, riserMm: 175, treadMm: 280, descends: true }] } as any);
+    expect(stair.lines.filter((l) => l.role === "topInner" && l.description.includes("HOLD, DON'T CUT")).reduce((n, l) => n + l.qty, 0)).toBe(2);
+  });
   it("mitres the caps at a corner measured to post centres", () => {
     const ascot = getSystem("ascot")!;
     const caps = (second: any, first: any = {}) => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "face", substrate: "timber", capProfile: "VRR", sections: [{ lengthMm: 2000, bays: 2, cornerAfter: true, ...first }, second] } as any)

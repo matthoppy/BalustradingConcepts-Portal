@@ -340,6 +340,8 @@ export interface BomLine {
   cutNote?: string;
   /** Ends of a sloped top rail cut plumb for a wall mount. */
   plumbEnds?: { start: boolean; finish: boolean };
+  /** An inner top rail's ends mitred in plan at a corner on one post. */
+  cornerEnds?: { start: boolean; finish: boolean };
   /** Top-rail length still uses the wall-bracket deduction. */
   wallEndCut?: boolean;
   category: LineCategory;

@@ -501,7 +501,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       cornerEnds: (previous?.cornerAfter ? 1 : 0) + (section.cornerAfter && !section.isLast ? 1 : 0),
       // Panorama channel ends at a corner that is not worked out.
       cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
-      capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg, onRun(input, "start") ? "start" : undefined, shortCap.start) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg, onRun(input, "finish") ? "finish" : undefined, shortCap.finish),
+      // Caps butt up tight where they are mitred at a corner. "Tight, so important mitres for the top cap are good" (Matt, 28 Dec 2026).
+      capLength: section.slopeMm + capExt(section.isFirst, startMitre || !!previous?.cornerAfter, input.startEnd, section.pitchDeg, onRun(input, "start") ? "start" : undefined, shortCap.start) + capExt(section.isLast, endMitre || (section.cornerAfter && !section.isLast), input.finishEnd, section.pitchDeg, onRun(input, "finish") ? "finish" : undefined, shortCap.finish),
     };
   });
 
@@ -1108,7 +1109,8 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
   const cap = capSize(input.capProfile);
   // Face fix: the post stands on the fascia, so the balustrade line is half a post outside the deck edge.
   const offset = input.fixing === "face" ? postAcrossMm(input.postProfile) / 2 : 0;
-  const past = (inset: number | undefined) => (inset ?? 0) + offset + cap.widthMm / 2;
+  // Both the line's offset and the cap's half width reach past the deck corner by the tan of half the turn, 1 at 90 degrees.
+  const past = (inset: number | undefined, k: number) => (inset ?? 0) + (offset + cap.widthMm / 2) * Math.tan(((sections[k]?.source.cornerDeg ?? 90) * Math.PI) / 360);
   const out: BomLine[] = [];
   let innerCode = "";
   let innerDescription = "";
@@ -1134,7 +1136,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
     out.push({
       ...line,
       ...(held ? { description: withNote(line.description, compound) } : {}),
-      lengthMm: Math.round(line.lengthMm + (before ? past(sections[i]!.source.insetStartMm) : 0) + (after ? past(sections[i]!.source.insetEndMm) : 0)),
+      lengthMm: Math.round(line.lengthMm + (before ? past(sections[i]!.source.insetStartMm, i - 1) : 0) + (after ? past(sections[i]!.source.insetEndMm, i) : 0)),
       ...(before ? { endAngleDeg: half(i - 1) } : {}),
       ...(after ? { endAngle2Deg: half(i) } : {}),
       notes: [line.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
@@ -1142,7 +1144,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
   }
   const corners = sections.filter((_, i) => corner(i)).length;
   if (innerCode && corners > 0) {
-    const legs = sections.flatMap((section, i) => (corner(i) ? [past(section.source.insetEndMm) + past(sections[i + 1]!.source.insetStartMm)] : []));
+    const legs = sections.flatMap((section, i) => (corner(i) ? [past(section.source.insetEndMm, i) + past(sections[i + 1]!.source.insetStartMm, i)] : []));
     out.push({
       group: "cut",
       code: innerCode,

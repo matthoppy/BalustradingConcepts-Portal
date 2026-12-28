@@ -105,9 +105,17 @@ export interface HandrailInput {
  * Items sold at a set price each rather than cost times the hardware markup.
  * The China wall bracket costs about $5 and sells at $30 to $35, priced against
  * retail brackets because the customer also gets the whole design (Matt, 22 Dec 2026).
- * Elbows and angle joints for stainless tube sell at $25 each (Matt agreed, 24 Dec 2026).
+ * Parts for stainless tube are priced under Handrail Fittings Ltd (Matt, 28 Dec 2026: "compete with
+ * them on price"). Their list, excl. GST: elbow $23.95, adjustable $38.85, caps $8.80 and $9.80, joiner $13.95.
  */
-export const HANDRAIL_FIXED_SELL: Record<string, number> = { "HR-BRKT-WALL": 32, "HR-ELBOW-90": 25, "HR-ELBOW-ANG": 25 };
+export const HANDRAIL_FIXED_SELL: Record<string, number> = {
+  "HR-BRKT-WALL": 32,
+  "HR-ELBOW-90": 21.5,
+  "HR-ELBOW-ANG": 25,
+  "HR-CAP-SS38": 7.9,
+  "HR-CAP-SS51": 8.8,
+  "HR-JOIN-SS": 12.5,
+};
 
 /**
  * What Tube Bending Ltd charge for each bend in our own 44.5 mm aluminium tube, excl. GST,
@@ -168,9 +176,13 @@ export interface HandrailParams {
   /** Connector where a rail runs into a wall (Unex). */
   wallEndCode: string;
   endCapRoundCode: string;
+  /** Knock-in caps for stainless tube, by tube size. The Unex cap is made for Unex rail. */
+  endCapStainlessCodes: { "38": string; "51": string };
   endCapVreCode: string;
   returnBendCode: string;
   joinerCode: string;
+  /** Straight joiner for stainless tube. */
+  joinerStainlessCode: string;
   postCode: string;
   vreWallPlateCode: string;
   baseplateCode: string;
@@ -216,9 +228,11 @@ export const HANDRAIL_DEFAULTS: HandrailParams = {
   vreWallBracketCode: "LBWC.P1",
   wallEndCode: "LRWC.P1",
   endCapRoundCode: "LCS",
+  endCapStainlessCodes: { "38": "HR-CAP-SS38", "51": "HR-CAP-SS51" },
   endCapVreCode: "VECT",
   returnBendCode: "LRR-B090",
   joinerCode: "LJS-015",
+  joinerStainlessCode: "HR-JOIN-SS",
   postCode: "APS2",
   vreWallPlateCode: "VEWC",
   baseplateCode: "BSHR",
@@ -469,7 +483,11 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     }
   }
 
-  const capCode = vre ? params.endCapVreCode : params.endCapRoundCode;
+  const capCode = vre
+    ? params.endCapVreCode
+    : stainless
+      ? params.endCapStainlessCodes[input.tube === "51" ? "51" : "38"]
+      : params.endCapRoundCode;
   add({ group: "hardware", code: capCode, description: "Rail end cap", qty: ends.cap + ends.return, unit: "each", category: "hardware" });
   for (const [code, qty] of bends) {
     add({ group: "hardware", code, description: "Bend in the rail for a level extension", qty, unit: "each", category: "hardware" });
@@ -483,7 +501,7 @@ export function designHandrail(input: HandrailInput, params: HandrailParams = HA
     add({ group: "hardware", code: params.vreWallPlateCode, description: "VRE wallplate at a wall end", qty: ends.wall, unit: "each", category: "hardware" });
     if (ends.return > 0) warnings.push({ code: "vre-return", message: "VRE has no return bend. Returns are priced as end caps." });
   }
-  add({ group: "hardware", code: params.joinerCode, description: "Rail joiner", qty: vre ? 0 : joiners, unit: "each", category: "hardware" });
+  add({ group: "hardware", code: stainless ? params.joinerStainlessCode : params.joinerCode, description: "Rail joiner", qty: vre ? 0 : joiners, unit: "each", category: "hardware" });
 
   add({
     group: "labour",

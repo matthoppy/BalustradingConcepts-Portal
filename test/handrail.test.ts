@@ -230,7 +230,7 @@ describe("tube bends", () => {
 
 describe("elbows and angle joints", () => {
   const markups = { aluminium: 1.5, hardware: 2, glass: 1, labour: 1, gst: 0.15, maxDiscount: 0.2, edgePolishPerM: 0 };
-  const lookup = { extrusionPerM: () => 12, componentEach: (code: string) => (code === "HR-ELBOW-90" ? 7.7 : code === "HR-ELBOW-ANG" ? null : 1), glassPerM2: () => null, labourPerHour: () => 60 };
+  const lookup = { extrusionPerM: () => 12, componentEach: (code: string) => (({ "HR-ELBOW-90": 10.67, "HR-ELBOW-ANG": 13.04, "HR-CAP-SS38": 3.56, "HR-CAP-SS51": 3.56, "HR-JOIN-SS": 5.22 }) as Record<string, number>)[code] ?? 1, glassPerM2: () => null, labourPerHour: () => 60 };
   const stainless = (runs: HandrailInput["runs"], tube: "38" | "51" = "38") => designHandrail({ ...job("wall", runs), tube });
   it("turns corners in stainless tube, and never in aluminium", () => {
     for (const tube of ["38", "51"] as const) {
@@ -251,12 +251,27 @@ describe("elbows and angle joints", () => {
     const r = stainless([{ ...flat, startEnd: "return", endEnd: "return" }]);
     const priced = applyFixedSell(priceBom(r.lines, withTubeBendCost(lookup, r.lines), markups, 0, "PC1"), HANDRAIL_FIXED_SELL, markups.gst);
     const elbows = priced.lines.find((l) => l.line.code === "HR-ELBOW-90");
-    expect(elbows?.cost).toBeCloseTo(2 * 7.7, 2);
-    expect(elbows?.sell).toBe(2 * 25);
+    expect(elbows?.cost).toBeCloseTo(2 * 10.67, 2);
+    expect(elbows?.sell).toBe(43); // 2 x $21.50
   });
-  it("flags the angle joint as having no supplier price yet", () => {
-    const priced = priceBom(stainless([stair]).lines, lookup, markups, 0, "PC1");
-    expect(priced.lines.find((l) => l.line.code === "HR-ELBOW-ANG")?.missingPrice).toBe(true);
+  it("uses caps and joiners made for stainless tube, at the set price, and the Unex ones on aluminium", () => {
+    const long = { ...flat, lengthMm: 7000, startEnd: "cap", endEnd: "cap" } as const; // over one 6 m length: 2 caps, 1 joiner
+    for (const [tube, cap, each] of [["38", "HR-CAP-SS38", 7.9], ["51", "HR-CAP-SS51", 8.8]] as const) {
+      const r = stainless([long], tube);
+      expect([qty(r, cap), qty(r, "HR-JOIN-SS"), qty(r, "LCS"), qty(r, "LJS-015")]).toEqual([2, 1, 0, 0]);
+      const priced = applyFixedSell(priceBom(r.lines, lookup, markups, 0, "PC1"), HANDRAIL_FIXED_SELL, markups.gst);
+      expect(priced.lines.find((l) => l.line.code === cap)?.sell).toBeCloseTo(2 * each, 2);
+      expect(priced.lines.find((l) => l.line.code === "HR-JOIN-SS")?.sell).toBe(12.5);
+    }
+    const aluminium = designHandrail({ ...job("wall", [long]), tube: "44" });
+    expect([qty(aluminium, "LCS"), qty(aluminium, "LJS-015"), qty(aluminium, "HR-JOIN-SS")]).toEqual([2, 1, 0]);
+  });
+  it("sells every stainless part under Handrail Fittings' list price and above its cost", () => {
+    const theirs: Record<string, number> = { "HR-ELBOW-90": 23.95, "HR-ELBOW-ANG": 38.85, "HR-CAP-SS38": 8.8, "HR-CAP-SS51": 9.8, "HR-JOIN-SS": 13.95 };
+    for (const [code, price] of Object.entries(theirs)) {
+      expect(HANDRAIL_FIXED_SELL[code]).toBeLessThan(price);
+      expect(HANDRAIL_FIXED_SELL[code]).toBeGreaterThan(lookup.componentEach(code) * 1.5);
+    }
   });
   it("leaves the Unex rail on posts and the VRE rail alone", () => {
     expect(qty(designHandrail(job("post-round", [stair, flat])), "HR-ELBOW-90")).toBe(0);

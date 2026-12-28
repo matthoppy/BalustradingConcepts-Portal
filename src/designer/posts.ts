@@ -20,6 +20,9 @@ export interface NumberedPost {
   after?: number;
   /** Extra height where a landing's top follows the rake. */
   liftMm: number;
+  /** Where its centre is: this far along this section's rail. */
+  section: number;
+  alongMm: number;
 }
 
 /** Has to count the same posts as renderElevation. test/fixing-direction.test.ts holds the two together. */
@@ -27,16 +30,16 @@ export function numberedPosts(model: DrawingModel): NumberedPost[] {
   const out: NumberedPost[] = [];
   if (model.postless) return out;
   const pitch = (section: number | undefined) => (section == null ? undefined : model.sections[section]!.pitchDeg);
-  const add = (from: number | undefined, to: number | undefined, liftMm = 0) => {
+  const add = (from: number | undefined, to: number | undefined, section: number, alongMm: number, liftMm = 0) => {
     const before = pitch(from);
     const after = pitch(to);
     const topCutDeg = Math.max(Math.abs(before ?? 0), Math.abs(after ?? 0));
-    out.push({ number: out.length + 1, topCutDeg, oneRake: topCutDeg > 0.05 && (before == null || after == null || Math.abs(before - after) < 0.05), before: from, after: to, liftMm });
+    out.push({ number: out.length + 1, topCutDeg, oneRake: topCutDeg > 0.05 && (before == null || after == null || Math.abs(before - after) < 0.05), before: from, after: to, liftMm, section, alongMm });
   };
   let before: number | undefined;
   model.sections.forEach((section, i) => {
     if (cornerGap(model, i) > 0) {
-      add(before, undefined);
+      add(before, undefined, before ?? i - 1, model.sections[before ?? i - 1]!.lengthMm);
       before = undefined;
     }
     const slope = section.lengthMm || 1;
@@ -46,12 +49,12 @@ export function numberedPosts(model: DrawingModel): NumberedPost[] {
     };
     let along = 0;
     section.bays.forEach((bay, b) => {
-      if (bay.postAtStart && !(model.startOnRun && i === 0 && b === 0)) add(before, i, lift(along));
+      if (bay.postAtStart && !(model.startOnRun && i === 0 && b === 0)) add(before, i, i, along, lift(along));
       before = i;
       along += bay.widthMm;
-      if (bay.postAtEnd && i === model.sections.length - 1 && b === section.bays.length - 1 && !model.finishOnRun) add(i, undefined, lift(along));
+      if (bay.postAtEnd && i === model.sections.length - 1 && b === section.bays.length - 1 && !model.finishOnRun) add(i, undefined, i, along, lift(along));
     });
-    if (section.bays.length === 0 && i === 0 && model.startPost !== false) add(undefined, i);
+    if (section.bays.length === 0 && i === 0 && model.startPost !== false) add(undefined, i, i, 0);
   });
   return out;
 }
@@ -92,4 +95,32 @@ export function switchedNote(model: DrawingModel, post: NumberedPost, posts: Num
   const joined = other && (fixing.dir > 0 ? other.after : other.before) === fixing.section;
   const rail = joined ? `the P${Math.min(post.number, other.number)} to P${Math.max(post.number, other.number)} rail` : `the rail ${fixing.dir > 0 ? "before" : "after"} P${post.number}`;
   return `drill the face-fix holes in line with ${rail}, not square to it`;
+}
+
+/**
+ * Which way a corner turns, walking from P1. Every drawing is seen from outside with the house behind and P1 on the left
+ * (Matt, 28 Dec 2026: "we usually view the drawing from the outside so if you're looking at a house it goes from left to
+ * right"). So a corner goes back towards the house, which is left. A stair comes out from the house, which is right.
+ */
+export function cornerWay(picked: "left" | "right" | undefined, pitchDeg: number, nextPitchDeg: number): "left" | "right" {
+  return picked ?? (Math.abs(pitchDeg) > 0.5 || Math.abs(nextPitchDeg) > 0.5 ? "right" : "left");
+}
+
+/**
+ * How far left of straight across the first side sets off, in radians, on a plan with the house at the top. The front is
+ * the level side that faces out most squarely. Where two are as good, a run that starts at the house has its front second.
+ */
+export function planStart(model: DrawingModel): number {
+  let at = 0;
+  const sides = model.sections.map((section) => {
+    const here = { at, level: Math.abs(section.pitchDeg) <= 0.5 };
+    if (section.cornerAfter) at += ((section.cornerTurn === "right" ? -1 : 1) * (section.cornerDeg ?? 90) * Math.PI) / 180;
+    return here;
+  });
+  const level = sides.filter((side) => side.level);
+  const all = level.length ? level : sides;
+  const middle = (all[0]!.at + all[all.length - 1]!.at) / 2;
+  const later = model.startEnd === "building" && model.finishEnd !== "building";
+  const front = (later ? [...all].reverse() : all).reduce((best, side) => (Math.abs(side.at - middle) < Math.abs(best.at - middle) - 0.001 ? side : best));
+  return -front.at;
 }

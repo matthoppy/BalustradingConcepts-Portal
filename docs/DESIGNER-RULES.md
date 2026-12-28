@@ -34,8 +34,11 @@ These are the business's rules for how the designer measures, sets out, cuts and
 - At deck corners the cap is mitred 45°, with its length to the long point. The two caps butt up tight, with nothing taken off for a gap ("tight, so important mitres for the top cap are good", Matt, 28 Dec 2026). Measured to post centres, the long point is half the cap's width past the corner post's centre (32 on VRR). With one post at the corner the inner top rail is mitred too, its long point 27 past the post's centre ("mitre that if it's one post like what top fix would be", Matt, 28 Dec 2026). Where a stair starts at the corner both are on HOLD. Measured on the deck edge, where the corner has two posts, the inner top rail turns it on corner pieces made up and cut to size on site.
 
 - Corner mitres are cut on site, not in the factory ("the guys do that on site, more in the site installation instructions", Matt, 28 Dec 2026). Corner capping leaves the factory in full lengths, so the factory sheets give how many to send and no sizes. The inner top rail is still cut in the factory, square at the full length to the long point (our reading, he was asked about the capping only).
-- The site install sheet (`/app/jobs/:id/site`, installers can open it) gives each corner piece's length to the long point, the posts it runs between, its section and a picture from above of which way the angle goes.
-- A corner can say whether it turns left or right, walking from P1. It is optional ("it doesn't really matter if it turns left or right like that for those corners", Matt, same day). Not picked, the site sheet draws both ways. The long point is on the outside of the turn.
+- The site install sheet (`/app/jobs/:id/site`, installers can open it) gives each corner piece's length to the long point, the posts it runs between, its section and a picture from above, deck side at the top, of which way the angle goes.
+- Every drawing is seen from outside, looking at the house: P1 on the left, the deck behind the balustrade, and the house at the top of a plan ("there's an inside where the deck is, we usually view the drawing from the outside, so if you're looking at a house it goes from left to right", Matt, 28 Dec 2026). A corner goes back towards the house, so nobody is asked or told which way it turns. Only an inside corner gets picked. Our assumption, not Matt's: a stair comes out from the deck, away from the house. The long point is on the outside at a normal corner and on the deck side at an inside one. On a deck edge an inside corner is on HOLD.
+
+- Where to start is on the site install sheet ("pinging a chalk line from a certain point back to get the centre of the posts or the deck", then "it will be based on how it's measured as well", Matt, 28 Dec 2026). Each side is taped from what it was measured from: the house, the deck corner, the end of the stringer, or where two chalk lines cross at a corner post. Every post centre is a running number from there. How far in from the deck edge a top fix line goes is typed on the run, or it prints HOLD.
+- The install steps are for the job's own style, fixing and what it fixes to, from the Unex pages. Styles and joints with no steps yet print HOLD. The order (corner and end posts first, string line, then the rest) is our reading, not Matt's words.
 
 ## Sheets
 - "I don't want any check before cutting stuff" (Matt, 28 Dec 2026): no notes telling the workshop to check, verify or confirm a size. Print the answer. If it isn't worked out, that line says HOLD and why.
@@ -59,6 +62,7 @@ These are the business's rules for how the designer measures, sets out, cuts and
 
 ## Drawings
 - Show renders to Matt and get his OK before anything goes live. Drawings show the powder coat colour.
+- A run that isn't straight shows a plan from above and says its angles ("there should be a plan view and/or the current preview should say what the angle is if the balustrade isn't a straight run", Matt, 28 Dec 2026), in the designer and on the site install sheet. The angle is how far it turns off straight, so a 45 degree corner has 135 between the rails.
 - A run with corners gets a 3D view: the cap is mitred and sits over the posts, and face-fix posts run down the fascia on every face.
 
 ## Vetro

@@ -360,6 +360,7 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
   if ((body.channel_packing ?? "").trim()) input.channelPackingMm = Math.max(0, num(body.channel_packing));
   if (body.channel_epdm === "washer") input.channelEpdm = "washer";
   if ((body.plate_clearance ?? "").trim()) input.plateClearanceMm = num(body.plate_clearance);
+  if (num(body.set_back) > 0) input.setBackMm = num(body.set_back);
   if ((body.underspace ?? "").trim()) input.underspaceMm = num(body.underspace);
   if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num(body.bottom_deduct);
   if ((body.inner_deduct ?? "").trim()) input.innerDeductMm = num(body.inner_deduct);

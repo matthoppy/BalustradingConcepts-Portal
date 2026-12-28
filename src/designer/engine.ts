@@ -2,7 +2,7 @@ import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
 import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
 import { OWN_WALL_PLATE_CODE, OWN_WALL_PLATE_MM, plumbLongPointMm, END_CAP_MM, WALL_MOUNTED, LOWER_RAIL_CAP_MM, LOWER_RAIL_PLATE_MM, landingRunHeights, onRun, shortCapPastPostMm, stairHere, wallOpeningMm, wallPieceAt, capFlush, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, spanLimitMm, wallPlateMm, workshopTopRail } from "./ends";
-import { numberedPosts, turnedPosts, switchedNote } from "./posts";
+import { cornerWay, numberedPosts, turnedPosts, switchedNote } from "./posts";
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
 import { extremeSystem, fasciaPlate, isExtreme, plateDropMm, prepareExtreme } from "./extreme";
@@ -404,7 +404,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       finishOverhangMm: shortCap.finish,
       jointGapMm: system.parameters.railJointGapMm ?? 3,
       innerDeductMm: Number(base.innerDeduct ?? 0),
-      wallSetoffMm: input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55,
+      startSetoffMm: wallOpeningMm(input, system, "start"),
+      finishSetoffMm: wallOpeningMm(input, system, "finish"),
       railClearanceMm: railBuildingClearanceMm(input, system),
       wallPlateMm: onWall ? wallPlateMm(system) : undefined,
     });
@@ -472,17 +473,16 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   }
   const along = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
   const capClear = buildingClearanceMm(input, system);
-  const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
   const joint = system.parameters.railJointGapMm ?? 3;
   const overhang = freeOverhang;
-  const capExt = (atRunEnd: boolean, mitre: boolean, kind: DesignInput["startEnd"], pitch: number, mounted?: "start" | "finish", short?: number) => {
+  const capExt = (atRunEnd: boolean, mitre: boolean, kind: DesignInput["startEnd"], side: "start" | "finish", pitch: number, mounted?: "start" | "finish", short?: number) => {
     if (mitre) return 0;
     if (!atRunEnd) return -joint;
     if (mounted) return mountedPast(pitch, mounted, capSize(input.capProfile).heightMm);
     if (short != null) return along / 2 + short;
     const end = kind ?? "post";
     const half = along / 2;
-    if (end === "building") return setoffMm + half - capClear;
+    if (end === "building") return wallOpeningMm(input, system, side) + half - capClear;
     if (end === "wall") return -wallPlateMm(system);
     if (end === "corner" || end === "existing") return -joint;
     return half * projection(pitch) + overhang;
@@ -504,7 +504,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       // Panorama channel ends at a corner that is not worked out.
       cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
       // Caps butt up tight where they are mitred at a corner. "Tight, so important mitres for the top cap are good" (Matt, 28 Dec 2026).
-      capLength: section.slopeMm + capExt(section.isFirst, startMitre || !!previous?.cornerAfter, input.startEnd, section.pitchDeg, onRun(input, "start") ? "start" : undefined, shortCap.start) + capExt(section.isLast, endMitre || (section.cornerAfter && !section.isLast), input.finishEnd, section.pitchDeg, onRun(input, "finish") ? "finish" : undefined, shortCap.finish),
+      capLength: section.slopeMm + capExt(section.isFirst, startMitre || !!previous?.cornerAfter, input.startEnd, "start", section.pitchDeg, onRun(input, "start") ? "start" : undefined, shortCap.start) + capExt(section.isLast, endMitre || (section.cornerAfter && !section.isLast), input.finishEnd, "finish", section.pitchDeg, onRun(input, "finish") ? "finish" : undefined, shortCap.finish),
     };
   });
 
@@ -1115,8 +1115,8 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
   const offset = input.fixing === "face" ? postAcrossMm(input.postProfile) / 2 : 0;
   // Both the line's offset and the cap's half width reach past the deck corner by the tan of half the turn, 1 at 90 degrees.
   const past = (inset: number | undefined, k: number) => (inset ?? 0) + (offset + cap.widthMm / 2) * Math.tan(((sections[k]?.source.cornerDeg ?? 90) * Math.PI) / 360);
-  // The line stands outside the deck at an outside corner. Turning both ways makes one of them an inside corner.
-  const bothWays = new Set(sections.flatMap((section, i) => (corner(i) ? [section.source.cornerTurn ?? "right"] : []))).size > 1;
+  // The line stands outside the deck at an outside corner. At an inside one it runs into itself instead.
+  const isInside = (k: number) => corner(k) && turnAfter(sections, k) === "right";
   const inside = "HOLD, DON'T CUT: an inside deck corner is not worked out, measure this run to post centres";
   const out: BomLine[] = [];
   let innerCode = "";
@@ -1139,7 +1139,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
       continue;
     }
     const half = (k: number) => roundAngle((sections[k]?.source.cornerDeg ?? 90) / 2);
-    const held = bothWays ? inside : (before && !level(i - 1)) || (after && !level(i)) ? compound : "";
+    const held = (before && !level(i - 1)) || (after && !level(i)) ? compound : (before && isInside(i - 1)) || (after && isInside(i)) ? inside : "";
     out.push({
       ...line,
       ...(held ? { description: withNote(line.description, held) } : {}),
@@ -1156,7 +1156,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
     out.push({
       group: "cut",
       code: innerCode,
-      description: `${innerDescription}, corner made up on site`,
+      description: sections.some((_, i) => isInside(i) && level(i)) ? withNote(`${innerDescription}, corner made up on site`, inside) : `${innerDescription}, corner made up on site`,
       qty: corners,
       unit: "mm",
       lengthMm: Math.round(Math.max(...legs)),
@@ -1169,9 +1169,13 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
   return out;
 }
 
+function turnAfter(sections: BuiltSection[], k: number): "left" | "right" {
+  return cornerWay(sections[k]!.source.cornerTurn, sections[k]!.pitchDeg, sections[k + 1]?.pitchDeg ?? 0);
+}
+
 /** Which end is mitred and which way the run turns there. The long point is always on the outside of the turn. */
 function mitreTurns(sections: BuiltSection[], start: number | undefined, end: number | undefined, at: { section: number; bay?: number }): Pick<BomLine, "mitre"> {
-  const turn = (k: number) => sections[k]!.source.cornerTurn ?? "either";
+  const turn = (k: number) => turnAfter(sections, k);
   return { mitre: { ...(start != null ? { start: turn(start) } : {}), ...(end != null ? { finish: turn(end) } : {}), at: [at] } };
 }
 
@@ -1193,20 +1197,16 @@ function nameMitrePosts(lines: BomLine[], drawing: DrawingModel): BomLine[] {
 }
 
 function mitreNote(sections: BuiltSection[], start: number | undefined, end: number | undefined, lengthMm: number, widthMm: number): string {
-  const turn = (k: number) => sections[k]!.source.cornerTurn;
   const at = [start, end].filter((k) => k != null) as number[];
   const which = at.length === 2 ? "Both ends" : start != null ? "LEFT end" : "RIGHT end";
-  const ways = at.map(turn);
-  // Matt, 28 Dec 2026: "it doesn't really matter if it turns left or right". Said only when it has been picked.
-  if (ways.some((w) => !w)) return `${which} mitred at the corner. Length to the long point`;
-  const way = `where the run turns ${ways.length === 2 && ways[0] !== ways[1] ? `${ways[0]} then ${ways[1]}` : ways[0]}`;
-  if (ways.length === 2 && ways[0] && ways[1] && ways[0] !== ways[1]) {
-    // Turning one way then the other puts the long points on opposite edges, so give what the tape reads along one edge.
+  const ways = at.map((k) => turnAfter(sections, k));
+  if (ways.length === 2 && ways[0] !== ways[1]) {
+    // An outside corner then an inside one puts the long points on opposite edges, so give what the tape reads along one edge.
     const half = at.map((k) => ((sections[k]!.source.cornerDeg ?? 90) / 2) * (Math.PI / 180));
     const edge = Math.abs(half[0]! - half[1]!) < 0.001 ? `, ${Math.round(lengthMm - widthMm * Math.tan(half[0]!))} along either edge with the ends cut parallel` : "";
-    return `${which} mitred ${way}. Length is tip to tip${edge}`;
+    return `${which} mitred, ${ways[0] === "right" ? "inside corner on the left and outside corner on the right" : "outside corner on the left and inside corner on the right"}. Length is tip to tip${edge}`;
   }
-  return `${which} mitred ${way}. Length to the long point, on the outside of the turn`;
+  return ways[0] === "right" ? `${which} mitred at an inside corner. Length to the long point, on the deck side` : `${which} mitred at the corner. Length to the long point, on the outside`;
 }
 
 /** Fin centres never go past the style's limit for the height. Above the table the tightest row holds. */
@@ -1886,6 +1886,8 @@ function toDrawing(
     measureNote: lengthNote(section, index),
     insetStartMm: section.source.insetStartMm,
     insetEndMm: section.source.insetEndMm,
+    measuredStartMm: section.source.measuredStartMm,
+    measuredEndMm: section.source.measuredEndMm,
     underspaceMm: input.underspaceMm ?? system.parameters.underspace ?? 68,
     typedLengthMm: section.source.typedLengthMm ?? section.slopeMm,
     riserMm: section.riserMm,
@@ -1894,7 +1896,7 @@ function toDrawing(
     steps: surfaceSteps(section.source),
     surfaceMode: section.source.surface?.mode ?? (section.source.pitchEntry === "steps" ? "steps" : "angle"),
     cornerDeg: section.cornerAfter ? (section.source.cornerDeg ?? 90) : undefined,
-    cornerTurn: section.cornerAfter ? section.source.cornerTurn : undefined,
+    cornerTurn: section.cornerAfter && sections[index + 1] ? cornerWay(section.source.cornerTurn, section.pitchDeg, sections[index + 1]!.pitchDeg) : undefined,
     bays: [...bayDraw.values()].filter((bay) => bay.sectionIndex === section.index),
   }));
   const deck = input.deckingMm ?? 20;
@@ -1960,6 +1962,7 @@ function toDrawing(
     plateAcrossMm: footprint?.across,
     plateThickMm: input.fixing === "top" ? topPlateMm(input, system) : 0,
     plateClearanceMm: input.plateClearanceMm ?? 0,
+    ...(input.fixing === "top" && input.setBackMm ? { setBackMm: input.setBackMm } : {}),
     colourName: input.colourName,
     colourHex: colourHex(input.colourName, input.finishGroup),
     capProfile: input.capProfile,

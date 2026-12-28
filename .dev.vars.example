@@ -8,3 +8,6 @@ SETUP_TOKEN=
 XERO_CLIENT_ID=
 XERO_CLIENT_SECRET=
 XERO_REDIRECT_URI=http://localhost:8787/app/settings/xero/callback
+
+# Designs sent on from the website or SetOut (optional). The same value as PORTAL_TOKEN in SetOut. Blank turns them away.
+DESIGN_INTAKE_TOKEN=

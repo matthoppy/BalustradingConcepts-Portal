@@ -404,11 +404,11 @@
   };
 
   // src/http/mitre-picture.ts
-  var NOTE = /(?:^|\. )((?:LEFT end|RIGHT end|Both ends) mitred (?:at the corner|where the run)[\s\S]*)$/;
+  var NOTE = /(?:^|\. )((?:LEFT end|RIGHT end|Both ends) mitred(?:,| at| where)[\s\S]*)$/;
   function siteMitre(line2) {
     if (!line2.lengthMm || /HOLD/.test(line2.description)) return void 0;
     const old = line2.role === "cap" ? /Mitred at the deck corner/.test(line2.notes ?? "") : !!line2.cornerEnds;
-    const mitre = line2.mitre ?? (old ? { start: "either", finish: "either" } : void 0);
+    const mitre = line2.mitre ?? (old ? { start: "left", finish: "left" } : void 0);
     if (!mitre) return void 0;
     const start = line2.endAngleDeg ? mitre.start : void 0;
     const finish = line2.endAngle2Deg ? mitre.finish : void 0;
@@ -935,16 +935,16 @@
     const out = [];
     if (model.postless) return out;
     const pitch = (section) => section == null ? void 0 : model.sections[section].pitchDeg;
-    const add = (from, to, liftMm = 0) => {
+    const add = (from, to, section, alongMm, liftMm = 0) => {
       const before2 = pitch(from);
       const after = pitch(to);
       const topCutDeg = Math.max(Math.abs(before2 ?? 0), Math.abs(after ?? 0));
-      out.push({ number: out.length + 1, topCutDeg, oneRake: topCutDeg > 0.05 && (before2 == null || after == null || Math.abs(before2 - after) < 0.05), before: from, after: to, liftMm });
+      out.push({ number: out.length + 1, topCutDeg, oneRake: topCutDeg > 0.05 && (before2 == null || after == null || Math.abs(before2 - after) < 0.05), before: from, after: to, liftMm, section, alongMm });
     };
     let before;
     model.sections.forEach((section, i) => {
       if (cornerGap(model, i) > 0) {
-        add(before, void 0);
+        add(before, void 0, before ?? i - 1, model.sections[before ?? i - 1].lengthMm);
         before = void 0;
       }
       const slope = section.lengthMm || 1;
@@ -954,12 +954,12 @@
       };
       let along = 0;
       section.bays.forEach((bay, b) => {
-        if (bay.postAtStart && !(model.startOnRun && i === 0 && b === 0)) add(before, i, lift(along));
+        if (bay.postAtStart && !(model.startOnRun && i === 0 && b === 0)) add(before, i, i, along, lift(along));
         before = i;
         along += bay.widthMm;
-        if (bay.postAtEnd && i === model.sections.length - 1 && b === section.bays.length - 1 && !model.finishOnRun) add(i, void 0, lift(along));
+        if (bay.postAtEnd && i === model.sections.length - 1 && b === section.bays.length - 1 && !model.finishOnRun) add(i, void 0, i, along, lift(along));
       });
-      if (section.bays.length === 0 && i === 0 && model.startPost !== false) add(void 0, i);
+      if (section.bays.length === 0 && i === 0 && model.startPost !== false) add(void 0, i, i, 0);
     });
     return out;
   }
@@ -981,6 +981,23 @@
     const joined = other && (fixing.dir > 0 ? other.after : other.before) === fixing.section;
     const rail = joined ? `the P${Math.min(post.number, other.number)} to P${Math.max(post.number, other.number)} rail` : `the rail ${fixing.dir > 0 ? "before" : "after"} P${post.number}`;
     return `drill the face-fix holes in line with ${rail}, not square to it`;
+  }
+  function cornerWay(picked, pitchDeg, nextPitchDeg) {
+    return picked ?? (Math.abs(pitchDeg) > 0.5 || Math.abs(nextPitchDeg) > 0.5 ? "right" : "left");
+  }
+  function planStart(model) {
+    let at = 0;
+    const sides = model.sections.map((section) => {
+      const here = { at, level: Math.abs(section.pitchDeg) <= 0.5 };
+      if (section.cornerAfter) at += (section.cornerTurn === "right" ? -1 : 1) * (section.cornerDeg ?? 90) * Math.PI / 180;
+      return here;
+    });
+    const level = sides.filter((side) => side.level);
+    const all = level.length ? level : sides;
+    const middle = (all[0].at + all[all.length - 1].at) / 2;
+    const later = model.startEnd === "building" && model.finishEnd !== "building";
+    const front = (later ? [...all].reverse() : all).reduce((best, side) => Math.abs(side.at - middle) < Math.abs(best.at - middle) - 1e-3 ? side : best);
+    return -front.at;
   }
 
   // src/designer/svg.ts
@@ -1090,6 +1107,7 @@
     const capLayer = [];
     const glass = [];
     const dims = [];
+    const cornerChips = [];
     const topChips = [];
     ground.push(structure(ctx, pitched, padLeft + firstInset));
     let x = padLeft + firstInset;
@@ -1223,10 +1241,12 @@
         if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1, structureDrop));
         dims.push(stairDims(ctx, section, sectionIndex, x0, y0));
         if (section.bays.length > 1) bayDims(ctx, dims, section, sectionIndex, x0, x1, y0, y1, structureDrop);
+        if (section.cornerAfter && next) cornerChip(ctx, cornerChips, section, next, sectionIndex, x1, y1);
       }
       x = x1;
       yRise = y1;
     });
+    dims.push(...cornerChips);
     if (!model.bare) {
       const dimTop = model.openTopMm ?? (model.heightDatum === "cap" ? capTop : postTop);
       const dimX = padLeft - font * 2.2;
@@ -1323,7 +1343,7 @@
 </svg>`;
   }
   function turnSign(section) {
-    return section?.cornerTurn === "left" ? -1 : 1;
+    return section?.cornerTurn === "right" ? 1 : -1;
   }
   function paperElevation(model) {
     return renderElevation(model).replace(/data-edit=/g, "data-reference=").replace(/ ?Blue figures change the run\./, "").replace(/ ?Colour on screen is a guide only\./, "");
@@ -1331,7 +1351,7 @@
   function renderPlan(model) {
     if (model.bare || !model.sections.some((section) => section.cornerAfter)) return "";
     const pts = [{ x: 0, y: 0 }];
-    let heading = 0;
+    let heading = planStart(model);
     model.sections.forEach((section) => {
       const last = pts[pts.length - 1];
       const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
@@ -1352,76 +1372,144 @@
     const X = (p) => p.x - minX;
     const Y = (p) => h - (p.y - minY);
     const coat = model.colourHex ?? "#2f3a42";
-    const ctxFont = font;
     const out = [];
     const thick = Math.max(font * 0.55, 40);
     const numbered = numberedPosts(model);
     let left = 0;
     let right = w;
-    const reach = (x, half) => {
+    let top = 0;
+    let bottom = h;
+    const reach = (x, y, half) => {
       left = Math.min(left, x - half - font);
       right = Math.max(right, x + half + font);
+      top = Math.min(top, y - font * 2.6);
+      bottom = Math.max(bottom, y + font * 1.6);
     };
+    const deep = Math.min(font * 2.2, ...model.sections.map((s2) => s2.horizontalMm * 0.45));
+    const level = (i) => model.sections[i] != null && Math.abs(model.sections[i].pitchDeg) <= 0.5;
+    const back = (i) => {
+      const [a, b] = [pts[i], pts[i + 1]];
+      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      return { x: -(b.y - a.y) / len * deep, y: (b.x - a.x) / len * deep };
+    };
+    const strip = (corners, cls = "deck") => out.push(`<polygon class="${cls}" points="${corners.map((p) => `${n(X(p))},${n(Y(p))}`).join(" ")}" />`);
+    model.sections.forEach((section, i) => {
+      const [a, b, o] = [pts[i], pts[i + 1], back(i)];
+      if (!level(i)) {
+        const steps = Math.max(2, section.stepCount ?? Math.round(section.horizontalMm / 280));
+        const lines = Array.from({ length: steps + 1 }, (_, k) => {
+          const p = { x: a.x + (b.x - a.x) * k / steps, y: a.y + (b.y - a.y) * k / steps };
+          return `M${n(X(p))} ${n(Y(p))}L${n(X({ x: p.x + o.x }))} ${n(Y({ y: p.y + o.y }))}`;
+        });
+        out.push(`<path class="tread" d="${lines.join("")}" />`);
+        return;
+      }
+      const past = (corner, other) => corner?.cornerAfter && corner.cornerTurn === "right" && model.sections[other] && !level(other) ? 1 : 0;
+      const [before, after] = [past(model.sections[i - 1], i - 1), past(section, i + 1)];
+      const [from, to] = [{ x: a.x - o.y * before, y: a.y + o.x * before }, { x: b.x + o.y * after, y: b.y - o.x * after }];
+      strip([from, to, { x: to.x + o.x, y: to.y + o.y }, { x: from.x + o.x, y: from.y + o.y }]);
+      if (!section.cornerAfter || section.cornerTurn !== "right" || !level(i + 1)) return;
+      const q = back(i + 1);
+      const meet = 1 + (o.x * q.x + o.y * q.y) / (deep * deep);
+      strip([b, { x: b.x + o.x, y: b.y + o.y }, { x: b.x + (o.x + q.x) / meet, y: b.y + (o.y + q.y) / meet }, { x: b.x + q.x, y: b.y + q.y }]);
+    });
+    for (const [end, at, next] of [[model.startEnd, pts[0], pts[1]], [model.finishEnd, pts[pts.length - 1], pts[pts.length - 2]]]) {
+      if (end !== "building") continue;
+      const len = Math.hypot(at.x - next.x, at.y - next.y) || 1;
+      const [ux, uy] = [(at.x - next.x) / len, (at.y - next.y) / len];
+      const [wide2, thickness] = [deep, font * 0.45];
+      strip([[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([k, t]) => ({ x: at.x - uy * wide2 * k + ux * thickness * t, y: at.y + ux * wide2 * k + uy * thickness * t })), "house");
+    }
     out.push(`<polyline points="${pts.map((p) => `${n(X(p))},${n(Y(p))}`).join(" ")}" fill="none" stroke="${coat}" stroke-width="${n(thick)}" stroke-linejoin="round" stroke-linecap="butt" />`);
-    heading = 0;
+    const wide = (text) => (textWidth(text, font) + font * 0.9) / 2;
+    const placed = [];
+    const legs = [];
+    for (let i = 1; i < pts.length; i += 1) {
+      const [a, b] = [pts[i - 1], pts[i]];
+      const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (font * 0.3)) || 1;
+      for (let k = 0; k <= steps; k += 1) legs.push({ x: X(a) + (X(b) - X(a)) * k / steps, y: Y(a) + (Y(b) - Y(a)) * k / steps });
+    }
+    const put = (text, attrs, spots) => {
+      const half = wide(text);
+      const high = font * 0.73;
+      const free = (at2) => legs.every((p) => Math.abs(p.x - at2.x) > half + thick * 0.4 || Math.abs(p.y - at2.y) > high + thick * 0.4) && placed.every((p) => Math.abs(p.x - at2.x) > half + p.half + font * 0.2 || Math.abs(p.y - at2.y) > high + p.high + font * 0.2);
+      const at = spots.find(free) ?? spots[0];
+      placed.push({ ...at, half, high });
+      reach(at.x, at.y, half);
+      out.push(planChip(font, at.x, at.y, text, attrs));
+    };
+    const name = (at, from, words) => {
+      const len = Math.hypot(X(at) - X(from), Y(at) - Y(from)) || 1;
+      const off = font * ((words.length > 3 ? 1.7 : 1.3) + ((at === pts[0] ? model.startEnd : model.finishEnd) === "building" ? 0.45 : 0));
+      const spot = { x: X(at) + (X(at) - X(from)) / len * off, y: Y(at) + (Y(at) - Y(from)) / len * off };
+      placed.push({ ...spot, half: words.length * font * 0.3, high: font * 0.5 });
+      out.push(`<text class="end" x="${n(spot.x)}" y="${n(spot.y + font * 0.35)}" text-anchor="middle">${words}</text>`);
+    };
+    const some = numbered.length > 1;
+    name(pts[0], pts[1], some ? "P1" : "Start");
+    name(pts[pts.length - 1], pts[pts.length - 2], some ? `P${numbered[numbered.length - 1].number}` : "End");
+    const run = (index) => {
+      const [a, b] = [pts[index], pts[index + 1]];
+      const len = Math.hypot(X(b) - X(a), Y(b) - Y(a)) || 1;
+      return { a, b, len, ux: (X(b) - X(a)) / len, uy: (Y(b) - Y(a)) / len };
+    };
     model.sections.forEach((section, index) => {
-      const a = pts[index];
-      const b = pts[index + 1];
-      const mx = (X(a) + X(b)) / 2;
-      const my = (Y(a) + Y(b)) / 2;
-      const dx = X(b) - X(a);
-      const dy = Y(b) - Y(a);
-      const len = Math.hypot(dx, dy) || 1;
-      const out1 = turnSign(section.cornerAfter ? section : model.sections[index - 1]);
-      const nx = out1 * dy / len;
-      const ny = -out1 * dx / len;
-      const wide = (text) => (text.length * font * 0.62 + font) / 2;
-      const clear = (text, x, y) => Math.abs(x) * wide(text) + Math.abs(y) * font * 0.7 + font * 0.7;
+      if (!section.cornerAfter || index === model.sections.length - 1) return;
+      const { b, ux, uy } = run(index);
+      const deg = section.cornerDeg ?? 90;
+      const reachOn = Math.min(font * 2.2, Math.max(font * 1.1, run(index + 1).len * 0.6));
+      const swing = turnSign(section) * deg * Math.PI / 180;
+      const r2 = reachOn * 0.8;
+      const vx = ux * Math.cos(swing) - uy * Math.sin(swing);
+      const vy = ux * Math.sin(swing) + uy * Math.cos(swing);
+      out.push(`<path class="angle" d="M${n(X(b))} ${n(Y(b))}l${n(ux * reachOn)} ${n(uy * reachOn)}" stroke-dasharray="${n(font * 0.35)} ${n(font * 0.25)}" /><path class="angle" d="M${n(X(b) + ux * r2)} ${n(Y(b) + uy * r2)}A${n(r2)} ${n(r2)} 0 0 ${swing > 0 ? 1 : 0} ${n(X(b) + vx * r2)} ${n(Y(b) + vy * r2)}" />`);
+      for (let k = 0; k <= 4; k += 1) {
+        const turn = swing * k / 4;
+        placed.push({ x: X(b) + (ux * Math.cos(turn) - uy * Math.sin(turn)) * r2, y: Y(b) + (ux * Math.sin(turn) + uy * Math.cos(turn)) * r2, half: 0, high: 0 });
+      }
+      const posts = numbered.filter((p) => p.before === index ? p.after !== index : p.after === index + 1 && p.before == null).map((p) => p.number).join("/P");
+      const which = Math.abs(deg - 90) > 0.05 ? "off straight" : "corner";
+      const inside = section.cornerTurn === "right" && [section, model.sections[index + 1]].every((s2) => Math.abs(s2.pitchDeg) <= 0.5);
+      const words = `${posts ? `P${posts} \xB7 ` : ""}${round12(deg)}\xB0 ${inside ? which === "corner" ? "inside corner" : `${which}, inside corner` : which}`;
+      const beside = (v) => Math.abs(v) < 0.2 ? 0 : Math.sign(v);
+      const spots = [0, 1.2, 2.4, 3.6].map((more) => ({
+        x: X(b) + ux * (reachOn + font * (0.3 + more)) + beside(ux) * wide(words),
+        y: Y(b) + uy * (reachOn + font * (0.3 + more)) + beside(uy) * font * 0.73
+      }));
+      put(words, { "data-edit": "corner", "data-section": String(index), "data-value": String(deg) }, spots);
+    });
+    model.sections.map((section, index) => ({ section, index })).sort((p, q) => run(p.index).len - run(q.index).len).forEach(({ section, index }) => {
+      const { a, b, len, ux, uy } = run(index);
+      const inside = -turnSign(section.cornerAfter ? section : model.sections[index - 1]);
       const editable = section.surfaceMode === "angle" && Math.abs(section.pitchDeg) < 0.05;
       const attrs = editable ? { "data-edit": "length", "data-section": String(index), "data-value": String(Math.round(section.typedLengthMm ?? section.lengthMm)) } : {};
       const shown = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
-      const length = `${Math.round(shown)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`;
-      const off = clear(length, nx, ny);
-      out.push(planChip(ctxFont, mx + nx * off, my + ny * off, length, attrs));
-      reach(mx + nx * off, wide(length));
-      if (section.cornerAfter) {
-        const deg = section.cornerDeg ?? 90;
-        const posts = numbered.filter((p) => p.before === index ? p.after !== index : p.after === index + 1 && p.before == null).map((p) => p.number).join("/P");
-        const words = `${posts ? `P${posts} \xB7 ` : ""}${round12(deg)}\xB0 ${section.cornerTurn ?? "turn"}`;
-        const back = clear(words, dx / len, dy / len);
-        const inside = clear(words, nx, ny);
-        reach(X(b) - dx / len * back - nx * inside, wide(words));
-        out.push(
-          planChip(ctxFont, X(b) - dx / len * back - nx * inside, Y(b) - dy / len * back - ny * inside, words, {
-            "data-edit": "corner",
-            "data-section": String(index),
-            "data-value": String(deg)
-          })
-        );
-      }
+      const length = `${Math.round(shown)}${Math.abs(section.pitchDeg) > 0.5 ? ` going, ${section.pitchDeg < 0 ? "down" : "up"}` : ""}`;
+      const spots = [0, 1.2, 2.4, 3.6].flatMap((more) => [inside, -inside].flatMap((side) => [0.5, 0.35, 0.65, 0.2, 0.8].map((part) => {
+        const [nx, ny] = [side * uy, -side * ux];
+        const off = Math.abs(nx) * wide(length) + Math.abs(ny) * font * 0.7 + font * (0.7 + more);
+        return { x: X(a) + ux * len * part + nx * off, y: Y(a) + uy * len * part + ny * off };
+      })));
+      put(length, attrs, spots);
     });
-    const name = (at, from, words) => {
-      const len = Math.hypot(X(at) - X(from), Y(at) - Y(from)) || 1;
-      out.push(`<text class="end" x="${n(X(at) + (X(at) - X(from)) / len * font * 1.3)}" y="${n(Y(at) + (Y(at) - Y(from)) / len * font * 1.3 + font * 0.35)}" text-anchor="middle">${words}</text>`);
-    };
-    if (numbered.length > 1) {
-      name(pts[0], pts[1], "P1");
-      name(pts[pts.length - 1], pts[pts.length - 2], `P${numbered[numbered.length - 1].number}`);
-    }
     drawingCount += 1;
     const id = `plan${drawingCount}`;
-    return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan" viewBox="${Math.floor(left)} 0 ${Math.ceil(right - left)} ${Math.ceil(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Plan of the run">
+    return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan" viewBox="${Math.floor(left)} ${Math.floor(top)} ${Math.ceil(right - left)} ${Math.ceil(bottom - top)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Plan of the run">
   <style>${scoped(id, `
     .chip rect { fill: #e8f1fd; stroke: #2f6fd6; stroke-width: ${n(font / 28)}; }
     .chip text { fill: #1452b8; font: 600 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
     .chip.quiet rect { fill: #ffffff; stroke: #b9c2cc; }
     .chip.quiet text { fill: #4b535b; font-weight: 500; }
     .edit { cursor: pointer; }
+    .deck { fill: #eadfce; }
+    .house { fill: #9aa5af; }
+    .tread { fill: none; stroke: #c9b797; stroke-width: ${n(font / 12)}; }
+    .angle { fill: none; stroke: #1452b8; stroke-width: ${n(font / 12)}; }
     .end { fill: #1f2933; font: 700 ${n(font * 0.9)}px system-ui, -apple-system, "Segoe UI", sans-serif; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
   </style>
-  <rect x="${Math.floor(left)}" width="100%" height="100%" fill="#fbfaf7" />
-  <text class="label" x="${n(left + font * 0.6)}" y="${n(font * 1.2)}">Plan, from above</text>
+  <rect x="${Math.floor(left)}" y="${Math.floor(top)}" width="100%" height="100%" fill="#fbfaf7" />
+  <text class="label" x="${n(left + font * 0.6)}" y="${n(top + font * 1.2)}">Plan, from above. House at the top.</text>
   ${out.join("\n  ")}
 </svg>`;
   }
@@ -1436,7 +1524,7 @@
     const marks = [];
     const pts = [];
     const placed = /* @__PURE__ */ new Set();
-    let heading = 0;
+    let heading = -planStart(model);
     let at = { x: 0, y: 0 };
     model.sections.forEach((section, i) => {
       const u = { x: Math.cos(heading), y: Math.sin(heading) };
@@ -1524,7 +1612,7 @@
   ${rails.join("\n  ")}
   ${marks.join("\n  ")}
   <text class="foot" x="${n(x0 + 20)}" y="${n(y0 + h - 44)}">Arrow = way the screws go, into the timber edge.</text>
-  <text class="foot" x="${n(x0 + 20)}" y="${n(y0 + h - 18)}">Not to scale. Always drawn turning right.</text>
+  <text class="foot" x="${n(x0 + 20)}" y="${n(y0 + h - 18)}">Not to scale.</text>
 </svg>`;
   }
   function planChip(font, x, y, text, attrs) {
@@ -1607,6 +1695,9 @@
       return section.finCorner?.settled ? finCornerDetail(model, section.finCorner, i) : "";
     }).join("");
   }
+  function turnedOver(parts) {
+    return `<g transform="scale(1 -1)">${parts.join("\n  ")}</g>`;
+  }
   function glassCornerDetail(model, corner, index) {
     const S = 2;
     const LEG = 170;
@@ -1618,7 +1709,8 @@
       { p: (along, out2) => ({ x: out2 * S, y: along * S }), past: afterMm }
     ];
     const rect = (l, a, b, o0, o1, cls) => `<polygon class="${cls}" points="${[l.p(a, o0), l.p(b, o0), l.p(b, o1), l.p(a, o1)].map((q) => `${n(q.x)},${n(q.y)}`).join(" ")}" />`;
-    const text = (x, y, s2, cls = "t", anchor = "middle") => `<text class="${cls}" x="${n(x)}" y="${n(y + font * 0.35)}" text-anchor="${anchor}">${xml(s2)}</text>`;
+    const text = (x, y, s2, cls = "t", anchor = "middle") => `<text class="${cls}" transform="translate(${n(x)} ${n(y)}) scale(1 -1)" y="${n(font * 0.35)}" text-anchor="${anchor}">${xml(s2)}</text>`;
+    const plain = (x, y, s2, cls) => `<text class="${cls}" x="${n(x)}" y="${n(y + font * 0.35)}" text-anchor="middle">${xml(s2)}</text>`;
     const seg = (x1, y1, x2, y2, cls = "dim") => `<line class="${cls}" x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" />`;
     const out = [];
     out.push(`<polygon class="deck" points="${n(-LEG * S)},0 0,0 0,${n(LEG * S)} ${n(-LEG * S)},${n(LEG * S)}" />`);
@@ -1650,21 +1742,22 @@
     const col = (packing + CHANNEL_WIDE_MM) * S + 34;
     const endY = -afterMm * S;
     out.push(seg(0, 0, col + 6, 0, "lead"), seg(outer, endY, col + 6, endY, "lead"), seg(col, Math.min(0, endY), col, Math.max(0, endY)), seg(col - 6, 0, col + 6, 0), seg(col - 6, endY, col + 6, endY));
-    out.push(text(col + 14, Math.max(0, endY) + 22, `${label(Math.abs(afterMm))} ${afterMm < 0 ? "short of" : "past"}`, "t big", "start"), text(col + 14, Math.max(0, endY) + 48, "the deck corner", "t big", "start"));
+    out.push(text(col + 14, Math.max(0, endY) + 48, `${label(Math.abs(afterMm))} ${afterMm < 0 ? "short of" : "past"}`, "t big", "start"), text(col + 14, Math.max(0, endY) + 22, "the deck corner", "t big", "start"));
     out.push(`<circle class="dot" cx="0" cy="0" r="5" />`, text(-14, 26, "Measured deck corner", "t", "end"));
     const at = LEG * S - 50;
     out.push(seg(0, at, lineMm * S, at), seg(0, at - 6, 0, at + 6), seg(lineMm * S, at - 6, lineMm * S, at + 6), text(-10, at, `${label(lineMm)} to glass centre${packing > 0 ? `, ${label(packing)} packing` : ""}`, "t", "end"));
     out.push(text(-LEG * S + 14, -(packing + CHANNEL_WIDE_MM) * S + 24, `Section ${index + 1}`, "t", "start"), text(col + 14, LEG * S - 20, `Section ${index + 2}`, "t name", "start"));
     const minX = -LEG * S - 20;
     const maxX = col + 190;
-    const minY = row2 - 70;
-    const foot = LEG * S;
+    const minY = -LEG * S - 50;
+    const foot = -row2 + 12;
     const long = first ? index + 1 : index + 2;
     const words = `Section ${long} glass runs past, section ${first ? index + 2 : index + 1} stops short`;
     const wide = textWidth(words, font) + 28;
     const mid = (minX + maxX) / 2;
-    out.push(text(mid, foot + 34, `Channel mitred 45\xB0. Long points past the deck corner: back ${label(backOut)}, cover ${label(coverOut)}`, "t"));
-    out.push(`<g class="chip edit" data-edit="corner_through" data-section="${index}" data-value="${corner.through}"><rect x="${n(mid - wide / 2)}" y="${n(foot + 60)}" width="${n(wide)}" height="30" rx="15" />${text(mid, foot + 75, words, "chiptext")}</g>`);
+    const under = [];
+    under.push(plain(mid, foot + 34, `Channel mitred 45\xB0. Long points past the deck corner: back ${label(backOut)}, cover ${label(coverOut)}`, "t"));
+    under.push(`<g class="chip edit" data-edit="corner_through" data-section="${index}" data-value="${corner.through}"><rect x="${n(mid - wide / 2)}" y="${n(foot + 60)}" width="${n(wide)}" height="30" rx="15" />${plain(mid, foot + 75, words, "chiptext")}</g>`);
     drawingCount += 1;
     const id = `glasscorner${drawingCount}`;
     const h = foot + 106 - minY;
@@ -1687,8 +1780,9 @@
     .edit { cursor: pointer; }`)}
   </style>
   <rect x="${n(minX)}" y="${n(minY)}" width="${n(maxX - minX)}" height="${n(h)}" fill="#fbfaf7" />
-  ${out.join("\n  ")}
-  <text class="label" x="${n(minX + 10)}" y="${n(minY + 24)}">Glass corner ${index + 1} from above, in mm.</text>
+  ${turnedOver(out)}
+  ${under.join("\n  ")}
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 24)}">Glass corner ${index + 1} from above, in mm. House at the top.</text>
 </svg>`;
   }
   function finCornerDetail(model, corner, index) {
@@ -1706,7 +1800,8 @@
     const shape = (pts, cls) => `<polygon class="${cls}" points="${pts.map((p) => `${n(p.x)},${n(p.y)}`).join(" ")}" />`;
     const mitred = (l, w, cls) => shape([P(l, -w / 2 * t, w / 2), P(l, LEG, w / 2), P(l, LEG, -w / 2), P(l, w / 2 * t, -w / 2)], cls);
     const out = [];
-    const text = (p, s2, cls = "t", anchor = "middle") => `<text class="${cls}" x="${n(p.x)}" y="${n(p.y + font * 0.35)}" text-anchor="${anchor}">${xml(s2)}</text>`;
+    const text = (p, s2, cls = "t", anchor = "middle") => `<text class="${cls}" transform="translate(${n(p.x)} ${n(p.y)}) scale(1 -1)" y="${n(font * 0.35)}" text-anchor="${anchor}">${xml(s2)}</text>`;
+    const plain = (p, s2, cls) => `<text class="${cls}" x="${n(p.x)}" y="${n(p.y + font * 0.35)}" text-anchor="middle">${xml(s2)}</text>`;
     const deckLine = finline2 ? -(model.finLineOutMm ?? FIN_LINE_OFF_BACK_MM) : 75;
     const deckAt = (l, along) => P(l, along, deckLine);
     const meet = P(legs[0], -deckLine * t, deckLine);
@@ -1756,10 +1851,12 @@
       out.push(`<line class="call" x1="${n(at.x)}" y1="${n(at.y)}" x2="${n(cap.x)}" y2="${n(cap.y)}" />`, `<circle class="dot" cx="${n(cap.x)}" cy="${n(cap.y)}" r="2.6" />`);
       out.push(text({ x: at.x - 6, y: at.y + 4 }, `End cap ${CHANNEL_CAP_MM}, flush`, "t big", "end"));
     }
-    const foot = Math.max(...legs.flatMap((l) => [P(l, LEG, 80).y, P(l, LEG, -80).y, 0]));
+    const far = Math.max(...legs.flatMap((l) => [P(l, LEG, 80).y, P(l, LEG, -80).y, 0]));
+    const foot = 110;
+    const under = [];
     const minX = -LEG - 20;
     const maxX = Math.max(P(legs[1], LEG, 110).x + 90, 210);
-    const minY = -160;
+    const minY = -far - 70;
     const words = finline2 ? `Section ${corner.through === "this" ? index + 1 : index + 2} channel through, section ${corner.through === "this" ? index + 2 : index + 1} butts` : "Mounting rail and top rails mitred";
     const stop = finline2 ? `Channel stops ${FIN_CHANNEL_DEEP_MM - CHANNEL_CAP_MM} past the back of the other one` : "";
     const gaps = spacing.filter((mm) => mm > 0).map((mm) => Math.round((mm - FIN_WIDTH_MM) * 10) / 10);
@@ -1767,11 +1864,11 @@
     const gapWords = gaps.length === 0 ? "" : even ? `Clear gap ${gaps[0]} along both sides` : `Clear gaps ${gaps.join(" and ")}`;
     const extra = [gapWords, stop].filter(Boolean);
     const wordsY = foot + 48 + extra.length * 28;
-    extra.forEach((line2, i) => out.push(text({ x: (minX + maxX) / 2, y: foot + 42 + i * 28 }, line2, i === 0 && gapWords ? "t big" : "t")));
+    extra.forEach((line2, i) => under.push(plain({ x: (minX + maxX) / 2, y: foot + 42 + i * 28 }, line2, i === 0 && gapWords ? "t big" : "t")));
     const wide = textWidth(words, font) + 28;
     const mid = (minX + maxX) / 2;
     const chipAttrs = finline2 ? ` data-edit="corner_through" data-section="${index}" data-value="${corner.through}"` : "";
-    out.push(finline2 ? `<g class="chip edit"${chipAttrs}><rect x="${n(mid - wide / 2)}" y="${n(wordsY - 15)}" width="${n(wide)}" height="30" rx="15" />${text({ x: mid, y: wordsY }, words, "chiptext")}</g>` : text({ x: mid, y: wordsY }, words, "t name"));
+    under.push(finline2 ? `<g class="chip edit"${chipAttrs}><rect x="${n(mid - wide / 2)}" y="${n(wordsY - 15)}" width="${n(wide)}" height="30" rx="15" />${plain({ x: mid, y: wordsY }, words, "chiptext")}</g>` : plain({ x: mid, y: wordsY }, words, "t name"));
     drawingCount += 1;
     const id = `fincorner${drawingCount}`;
     const h = wordsY + 30 - minY;
@@ -1796,8 +1893,9 @@
     .edit { cursor: pointer; }`)}
   </style>
   <rect x="${n(minX)}" y="${n(minY)}" width="${n(maxX - minX)}" height="${n(h)}" fill="#fbfaf7" />
-  ${out.join("\n  ")}
-  <text class="label" x="${n(minX + 10)}" y="${n(minY + 20)}">Corner ${index + 1} from above. Top rail dashed.</text>
+  ${turnedOver(out)}
+  ${under.join("\n  ")}
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 20)}">Corner ${index + 1} from above, house at the top. Top rail dashed.</text>
   <text class="label" x="${n(minX + 10)}" y="${n(minY + 44)}">mm, rail centreline corner to fin centres.</text>
 </svg>`;
   }
@@ -2282,6 +2380,23 @@
       along += bay.widthMm;
     });
   }
+  function cornerChip(ctx, dims, section, next, index, x, rise) {
+    const { font } = ctx;
+    const deg = String(round12(section.cornerDeg ?? 90));
+    const gap = section.finCorner ? 0 : (section.insetEndMm ?? 0) + (next.insetStartMm ?? 0);
+    const slopes = [section, next].map((s2) => Math.abs(s2.pitchDeg) > 0.5);
+    const anchor = slopes[0] === slopes[1] ? "middle" : slopes[1] ? "end" : "start";
+    const room = (s2, bay) => s2.bays.length > 1 && bay ? bay.widthMm / 2 - font * 1.6 : s2.horizontalMm;
+    const fits = (words) => {
+      const wide = textWidth(words, font * 0.78) + font * 0.7;
+      const need = anchor === "middle" ? wide / 2 - gap / 2 : wide + font * 1.3;
+      return (anchor === "start" || room(section, section.bays.at(-1)) >= need) && (anchor === "end" || room(next, next.bays[0]) >= need);
+    };
+    const beside = [`${deg}\xB0 corner`, `${deg}\xB0`].find(fits);
+    const text = beside ?? `${deg}\xB0`;
+    const at = anchor === "middle" ? x + gap / 2 : anchor === "end" ? x - font * 1.3 : x + gap + font * 1.3;
+    dims.push(chip(ctx, at, ctx.yOf(rise, -ctx.structureDrop) + font * (beside ? 1.6 : 2.9), text, { "data-edit": "corner", "data-section": String(index), "data-value": deg }, anchor, 0, true));
+  }
   function clampSpacings(model) {
     const found = /* @__PURE__ */ new Set();
     model.sections.forEach((section, index) => {
@@ -2382,10 +2497,11 @@
     const turns = model.sections.flatMap((section, i) => {
       if (!section.cornerAfter || i === model.sections.length - 1) return [];
       const last = posts.find((p) => p.before === i && p.after !== i);
-      if (!last) return [];
-      return [last.after === i + 1 ? `P${last.number}` : `P${last.number}/P${last.number + 1}`];
+      const inside = section.cornerTurn === "right" && [section, model.sections[i + 1]].every((s2) => Math.abs(s2.pitchDeg) <= 0.5) ? " (inside corner)" : "";
+      if (!last) return [`${round12(section.cornerDeg ?? 90)}\xB0${inside}`];
+      return [`${round12(section.cornerDeg ?? 90)}\xB0 at ${last.after === i + 1 ? `P${last.number}` : `P${last.number}/P${last.number + 1}`}${inside}`];
     });
-    return turns.length ? `<tspan font-weight="700">Drawn flat: it turns a corner at ${turns.join(" and ")}.</tspan> ` : "";
+    return turns.length ? `<tspan font-weight="700">Drawn flat: it turns ${turns.join(" and ")}.</tspan> ` : "";
   }
   function finishLabel(group) {
     if (!group) return "";
@@ -2477,7 +2593,7 @@
     const down = model.faceDownMm ? Math.min(model.faceDownMm, model.fasciaPlate ? 340 : 260) : 0;
     const fascia = Math.max(down, 180);
     const runs = [];
-    let heading = 0;
+    let heading = -planStart(model);
     let at = { x: 0, y: 0, z: 0 };
     for (const section of model.sections) {
       const ux = Math.cos(heading);
@@ -2488,18 +2604,10 @@
       at = b;
       if (section.cornerAfter) heading += turnSign(section) * (section.cornerDeg ?? 90) * Math.PI / 180;
     }
-    let sumNx = 0;
-    let sumNy = 0;
-    for (const r2 of runs) {
-      sumNx += -r2.uy * r2.section.horizontalMm;
-      sumNy += r2.ux * r2.section.horizontalMm;
-    }
-    const corners = runs.filter((r2, i) => r2.section.cornerAfter && runs[i + 1]);
-    const side = corners.length && corners.reduce((sum, r2) => sum + turnSign(r2.section), 0) >= 0 ? 0 : Math.PI;
-    let view = Math.atan2(sumNy, sumNx) + side;
-    const nearer = (p) => p.x * (Math.cos(-view - Math.PI / 4) + Math.sin(-view - Math.PI / 4)) + p.y * (Math.cos(-view - Math.PI / 4) - Math.sin(-view - Math.PI / 4));
-    if (corners.length && runs.reduce((sum, r2) => sum + (nearer(r2.b) - nearer(r2.a)) * (r2.b.z - r2.a.z), 0) > 0) view += Math.PI;
-    const turn = -view - Math.PI / 4 + (view3d.turn ?? 0);
+    const plan = runs.flatMap((r2) => [r2.a, r2.b]);
+    const middleX = (Math.min(...plan.map((p) => p.x)) + Math.max(...plan.map((p) => p.x))) / 2;
+    const lean = runs.reduce((sum, r2) => sum + ((r2.a.x + r2.b.x) / 2 - middleX) * Math.abs(r2.b.y - r2.a.y), 0);
+    const turn = -Math.PI / 4 + (lean < -1 ? -1 : 1) * (Math.PI / 7) + (view3d.turn ?? 0);
     const ct = Math.cos(turn);
     const st = Math.sin(turn);
     const rot = (p) => ({ x: p.x * ct - p.y * st, y: p.x * st + p.y * ct, z: p.z });
@@ -2512,8 +2620,10 @@
       return { sx: (q.x - q.y) * c30, sy: (q.x + q.y) * kDepth - q.z * kUp, depth: q.x + q.y };
     };
     const faces = [];
+    const floor = [];
     const poly = (pts, cls, bias = 0) => {
       const ps = pts.map(proj);
+      if (cls === "deck") floor.push(...ps);
       const depth = ps.reduce((sum, p) => sum + p.depth, 0) / ps.length + bias;
       faces.push({ depth, svg: `<polygon class="${cls}" points="${ps.map((p) => `${n(p.sx)},${n(p.sy)}`).join(" ")}" />` });
     };
@@ -2536,31 +2646,26 @@
         [lo[3], lo[0], hi[0], hi[3]]
       ];
       for (const face of sides) {
-        const mid2 = lerp(face[0], face[1], 0.5);
-        const centre = lerp(lerp(lo[0], lo[2], 0.5), mid2, 0);
-        const outward = rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
+        const mid = lerp(face[0], face[1], 0.5);
+        const centre = lerp(lerp(lo[0], lo[2], 0.5), mid, 0);
+        const outward = rot({ x: mid.x - centre.x, y: mid.y - centre.y, z: 0 });
         if (outward.x + outward.y > 1e-3) poly(face, `${cls} face-side`, bias);
       }
       poly(hi, `${cls} face-top`, bias + 0.5);
     };
-    const ends2 = runs.flatMap((r2) => [r2.a, r2.b]);
-    const mid = { x: ends2.reduce((s2, p) => s2 + p.x, 0) / ends2.length, y: ends2.reduce((s2, p) => s2 + p.y, 0) / ends2.length };
     const flat = runs.every((r2) => Math.abs(r2.section.riseMm) < 1);
     if (flat && runs.length > 1) {
       const ring = [runs[0].a, ...runs.map((r2) => r2.b)];
+      const house = Math.min(...ring.map((p) => p.y));
+      ring.push({ ...ring[ring.length - 1], y: house }, { ...ring[0], y: house });
       poly(ring, "deck", -1e9);
     }
     const capRuns = [];
     for (const r2 of runs) {
       const { a, b, section } = r2;
       const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      let nx = -r2.uy;
-      let ny = r2.ux;
-      const m = lerp(a, b, 0.5);
-      if ((mid.x - m.x) * nx + (mid.y - m.y) * ny < 0) {
-        nx = -nx;
-        ny = -ny;
-      }
+      const nx = r2.uy;
+      const ny = -r2.ux;
       const outward = rot({ x: -nx, y: -ny, z: 0 });
       const facing = outward.x + outward.y > 0;
       const index = model.sections.indexOf(section);
@@ -2629,7 +2734,7 @@
         if (midTop == null) {
           if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
         } else {
-          const marks = bay.infill.map((m2) => m2.xMm);
+          const marks = bay.infill.map((m) => m.xMm);
           const cuts = [postW / 2, ...marks.slice(1).map((x, i) => (x + marks[i]) / 2), bay.widthMm - postW / 2];
           cuts.slice(1).forEach((to, i) => {
             const s0 = toPlan(along + cuts[i]);
@@ -2639,12 +2744,12 @@
           });
         }
         for (const mark of bay.infill) {
-          const m2 = toPlan(along + mark.xMm);
+          const m = toPlan(along + mark.xMm);
           const w2 = mark.widthMm || 16;
           const dirx2 = (b.x - a.x) / len;
           const diry2 = (b.y - a.y) / len;
-          const m0 = { x: m2.x - dirx2 * w2 / 2, y: m2.y - diry2 * w2 / 2, z: m2.z };
-          const m1 = { x: m2.x + dirx2 * w2 / 2, y: m2.y + diry2 * w2 / 2, z: m2.z };
+          const m0 = { x: m.x - dirx2 * w2 / 2, y: m.y - diry2 * w2 / 2, z: m.z };
+          const m1 = { x: m.x + dirx2 * w2 / 2, y: m.y + diry2 * w2 / 2, z: m.z };
           const top3d = midTop != null ? midTop - railH : base + capTop - capH;
           if (finned && mark.lengthMm) box(m0, m1, FIN_ACROSS_MM, top3d - mark.lengthMm, top3d, "metal3d", 3);
           else box(m0, m1, 19, base + under + railH, top3d, "metal3d", 3);
@@ -2653,11 +2758,11 @@
         void p0;
         void p1;
       });
-      for (const side2 of ["start", "finish"]) {
-        const piece = model.wallPiece?.[side2];
+      for (const side of ["start", "finish"]) {
+        const piece = model.wallPiece?.[side];
         const here = model.sections.indexOf(section);
-        if (!piece || here !== (side2 === "start" ? 0 : model.sections.length - 1)) continue;
-        const out = (d2) => toPlan(side2 === "start" ? -postW / 2 - d2 : slopeLen + postW / 2 + d2);
+        if (!piece || here !== (side === "start" ? 0 : model.sections.length - 1)) continue;
+        const out = (d2) => toPlan(side === "start" ? -postW / 2 - d2 : slopeLen + postW / 2 + d2);
         box(out(0), out(piece.openingMm - piece.capClearMm), 36, base + under, base + under + railH, "metal3d", 2);
         for (const at2 of piece.centresMm) box(out(at2 - 8), out(at2 + 8), 19, base + under + railH, base + capTop - capH, "metal3d", 3);
       }
@@ -2676,7 +2781,7 @@
         const fp = model.fasciaPlate;
         if (fp) {
           const back = off(edgeAt(at2), nx, ny, -3);
-          const end = (side2) => ({ x: back.x + side2 * dirx * fp.wideMm / 2, y: back.y + side2 * diry * fp.wideMm / 2, z: back.z });
+          const end = (side) => ({ x: back.x + side * dirx * fp.wideMm / 2, y: back.y + side * diry * fp.wideMm / 2, z: back.z });
           box(end(-1), end(1), 6, -fp.topDownMm - fp.deepMm, -fp.topDownMm, "plate3d", facing ? -200 : -16e8);
         }
         const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
@@ -2701,8 +2806,8 @@
       const run = runs[c.index];
       const prev = i > 0 && runs[c.index - 1].section.cornerAfter ? capRuns[i - 1] : void 0;
       const next = run.section.cornerAfter ? capRuns[i + 1] : void 0;
-      const edge = (side2) => {
-        const o = side2 * capW / 2;
+      const edge = (side) => {
+        const o = side * capW / 2;
         const p0 = off(c.start, c.nx, c.ny, o);
         const p1 = off(c.end, c.nx, c.ny, o);
         const dir = { x: c.dirx, y: c.diry };
@@ -2726,9 +2831,9 @@
         const sides = [[lo[0], lo[1], hi[1], hi[0]], [lo[2], lo[3], hi[3], hi[2]]];
         if (k === 0 && !prev) sides.push([lo[3], lo[0], hi[0], hi[3]]);
         if (k === slices - 1 && !next) sides.push([lo[1], lo[2], hi[2], hi[1]]);
-        sides.forEach((face, side2) => {
-          const mid2 = lerp(face[0], face[1], 0.5);
-          const outward = side2 < 2 ? rot({ x: side2 === 0 ? -c.nx : c.nx, y: side2 === 0 ? -c.ny : c.ny, z: 0 }) : rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
+        sides.forEach((face, side) => {
+          const mid = lerp(face[0], face[1], 0.5);
+          const outward = side < 2 ? rot({ x: side === 0 ? -c.nx : c.nx, y: side === 0 ? -c.ny : c.ny, z: 0 }) : rot({ x: mid.x - centre.x, y: mid.y - centre.y, z: 0 });
           if (outward.x + outward.y > 1e-3) poly(face, "cap3d face-side slice", 1e9);
         });
         poly(hi, "cap3d face-top slice", 1e9 + 0.5);
@@ -2756,7 +2861,7 @@
       }
     });
     faces.sort((p, q) => p.depth - q.depth);
-    const all = runs.flatMap((r2) => [r2.a, r2.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]);
+    const all = runs.flatMap((r2) => [r2.a, r2.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]).concat(floor.map((p) => ({ ...p, depth: 0 })));
     const xs = all.map((p) => p.sx);
     const ys = all.map((p) => p.sy);
     const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1e3);
@@ -4735,19 +4840,21 @@
     };
     const insetStartMm = isFirst ? atEnd(start) : cornerBefore ? finInset?.start ?? cornerSetback + half : 0;
     const insetEndMm = isLast ? atEnd(finish) : section.cornerAfter ? finInset?.end ?? cornerSetback + half : 0;
-    return { ...section, typedLengthMm: typed, lengthMm: Math.max(1, section.lengthMm - insetStartMm - insetEndMm), insetStartMm, insetEndMm };
+    return { ...section, typedLengthMm: typed, lengthMm: Math.max(1, section.lengthMm - insetStartMm - insetEndMm), insetStartMm, insetEndMm, ...isFirst ? { measuredStartMm: insetStartMm } : {}, ...isLast ? { measuredEndMm: insetEndMm } : {} };
   }
   function adjustSection(section, isFirst, isLast, start, finish, postAlong, plate, wall, wallSetoff, edgeAlong, clearance) {
     const measure = section.measure ?? "centres";
     const typed = typedLengthOf(section);
-    let loss = 0;
     const edgeSetback = edgeAlong / 2 + clearance;
-    if (isFirst) {
-      loss += start === "edge" ? alongLoss(section, edgeSetback) : measure === "centres" ? 0 : centreInset(start, measure, postAlong, plate, wall, wallSetoff);
-    }
-    if (isLast) {
-      loss += finish === "edge" ? alongLoss(section, edgeSetback) : measure === "centres" ? 0 : centreInset(finish, measure, postAlong, plate, wall, wallSetoff);
-    }
+    const lossAt = (kind) => kind === "edge" ? alongLoss(section, edgeSetback) : centreInset(kind, measure, postAlong, plate, wall, wallSetoff);
+    const loss = (isFirst ? lossAt(start) : 0) + (isLast ? lossAt(finish) : 0);
+    const level = section.lengthKind === "horizontal" ? Math.cos(Math.abs(section.pitchDeg ?? 0) * Math.PI / 180) : 1;
+    const from = (kind) => {
+      if (kind === "building" && measure === "centres") return wallSetoff + postAlong / 2;
+      if (kind === "building" && measure !== "wall_to_wall") return void 0;
+      return lossAt(kind) / level;
+    };
+    section = { ...section, ...isFirst ? { measuredStartMm: from(start) } : {}, ...isLast ? { measuredEndMm: from(finish) } : {} };
     if (loss <= 0) return { ...section, typedLengthMm: typed > 0 ? typed : section.lengthMm };
     if (section.pitchEntry === "steps") {
       const sign = section.descends || (section.pitchDeg ?? 0) < 0 ? -1 : 1;
@@ -4849,18 +4956,18 @@
       return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
     }
     const half = opts.postAlongMm / 2;
-    const extension = (atRunEnd, mitre, kind, own, mount) => {
+    const extension = (atRunEnd, mitre, kind, setoff, own, mount) => {
       if (mitre) return 0;
       if (!atRunEnd) return -opts.jointGapMm;
       if (mount != null) return mount;
       const end = kind ?? "post";
       if (end === "corner" || end === "existing") return -opts.jointGapMm;
       if (end === "wall") return -(opts.wallPlateMm ?? 0);
-      if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
+      if (end === "building") return (setoff ?? 55) + half - (opts.railClearanceMm ?? 19);
       return half + (own ?? opts.overhangMm);
     };
-    const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startOverhangMm, opts.startMountMm);
-    const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishOverhangMm, opts.finishMountMm);
+    const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startSetoffMm, opts.startOverhangMm, opts.startMountMm);
+    const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishSetoffMm, opts.finishOverhangMm, opts.finishMountMm);
     return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
   }
   function balusterHoles(openingMm, pitchMm, widthMm, maxClearMm, cos = 1, extra = 0) {
@@ -6259,7 +6366,8 @@
         finishOverhangMm: shortCap.finish,
         jointGapMm: system.parameters.railJointGapMm ?? 3,
         innerDeductMm: Number(base.innerDeduct ?? 0),
-        wallSetoffMm: input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55,
+        startSetoffMm: wallOpeningMm(input, system, "start"),
+        finishSetoffMm: wallOpeningMm(input, system, "finish"),
         railClearanceMm: railBuildingClearanceMm(input, system),
         wallPlateMm: onWall ? wallPlateMm(system) : void 0
       });
@@ -6323,17 +6431,16 @@
     }
     const along = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
     const capClear = buildingClearanceMm(input, system);
-    const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
     const joint = system.parameters.railJointGapMm ?? 3;
     const overhang = freeOverhang;
-    const capExt = (atRunEnd, mitre, kind, pitch, mounted, short) => {
+    const capExt = (atRunEnd, mitre, kind, side, pitch, mounted, short) => {
       if (mitre) return 0;
       if (!atRunEnd) return -joint;
       if (mounted) return mountedPast(pitch, mounted, capSize(input.capProfile).heightMm);
       if (short != null) return along / 2 + short;
       const end = kind ?? "post";
       const half = along / 2;
-      if (end === "building") return setoffMm + half - capClear;
+      if (end === "building") return wallOpeningMm(input, system, side) + half - capClear;
       if (end === "wall") return -wallPlateMm(system);
       if (end === "corner" || end === "existing") return -joint;
       return half * projection(pitch) + overhang;
@@ -6355,7 +6462,7 @@
         // Panorama channel ends at a corner that is not worked out.
         cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
         // Caps butt up tight where they are mitred at a corner. "Tight, so important mitres for the top cap are good" (Matt, 28 Dec 2026).
-        capLength: section.slopeMm + capExt(section.isFirst, startMitre || !!previous?.cornerAfter, input.startEnd, section.pitchDeg, onRun(input, "start") ? "start" : void 0, shortCap.start) + capExt(section.isLast, endMitre || section.cornerAfter && !section.isLast, input.finishEnd, section.pitchDeg, onRun(input, "finish") ? "finish" : void 0, shortCap.finish)
+        capLength: section.slopeMm + capExt(section.isFirst, startMitre || !!previous?.cornerAfter, input.startEnd, "start", section.pitchDeg, onRun(input, "start") ? "start" : void 0, shortCap.start) + capExt(section.isLast, endMitre || section.cornerAfter && !section.isLast, input.finishEnd, "finish", section.pitchDeg, onRun(input, "finish") ? "finish" : void 0, shortCap.finish)
       };
     });
     const syncAggregates = () => {
@@ -6888,7 +6995,7 @@
     const cap = capSize(input.capProfile);
     const offset = input.fixing === "face" ? postAcrossMm(input.postProfile) / 2 : 0;
     const past = (inset, k) => (inset ?? 0) + (offset + cap.widthMm / 2) * Math.tan((sections[k]?.source.cornerDeg ?? 90) * Math.PI / 360);
-    const bothWays = new Set(sections.flatMap((section, i) => corner(i) ? [section.source.cornerTurn ?? "right"] : [])).size > 1;
+    const isInside = (k) => corner(k) && turnAfter(sections, k) === "right";
     const inside = "HOLD, DON'T CUT: an inside deck corner is not worked out, measure this run to post centres";
     const out = [];
     let innerCode = "";
@@ -6911,7 +7018,7 @@
         continue;
       }
       const half = (k) => roundAngle((sections[k]?.source.cornerDeg ?? 90) / 2);
-      const held = bothWays ? inside : before && !level(i - 1) || after && !level(i) ? compound : "";
+      const held = before && !level(i - 1) || after && !level(i) ? compound : before && isInside(i - 1) || after && isInside(i) ? inside : "";
       out.push({
         ...line2,
         ...held ? { description: withNote(line2.description, held) } : {},
@@ -6928,7 +7035,7 @@
       out.push({
         group: "cut",
         code: innerCode,
-        description: `${innerDescription}, corner made up on site`,
+        description: sections.some((_, i) => isInside(i) && level(i)) ? withNote(`${innerDescription}, corner made up on site`, inside) : `${innerDescription}, corner made up on site`,
         qty: corners,
         unit: "mm",
         lengthMm: Math.round(Math.max(...legs)),
@@ -6940,8 +7047,11 @@
     void system;
     return out;
   }
+  function turnAfter(sections, k) {
+    return cornerWay(sections[k].source.cornerTurn, sections[k].pitchDeg, sections[k + 1]?.pitchDeg ?? 0);
+  }
   function mitreTurns(sections, start, end, at) {
-    const turn = (k) => sections[k].source.cornerTurn ?? "either";
+    const turn = (k) => turnAfter(sections, k);
     return { mitre: { ...start != null ? { start: turn(start) } : {}, ...end != null ? { finish: turn(end) } : {}, at: [at] } };
   }
   function nameMitrePosts(lines, drawing) {
@@ -6960,18 +7070,15 @@
     });
   }
   function mitreNote(sections, start, end, lengthMm, widthMm) {
-    const turn = (k) => sections[k].source.cornerTurn;
     const at = [start, end].filter((k) => k != null);
     const which = at.length === 2 ? "Both ends" : start != null ? "LEFT end" : "RIGHT end";
-    const ways = at.map(turn);
-    if (ways.some((w) => !w)) return `${which} mitred at the corner. Length to the long point`;
-    const way = `where the run turns ${ways.length === 2 && ways[0] !== ways[1] ? `${ways[0]} then ${ways[1]}` : ways[0]}`;
-    if (ways.length === 2 && ways[0] && ways[1] && ways[0] !== ways[1]) {
+    const ways = at.map((k) => turnAfter(sections, k));
+    if (ways.length === 2 && ways[0] !== ways[1]) {
       const half = at.map((k) => (sections[k].source.cornerDeg ?? 90) / 2 * (Math.PI / 180));
       const edge = Math.abs(half[0] - half[1]) < 1e-3 ? `, ${Math.round(lengthMm - widthMm * Math.tan(half[0]))} along either edge with the ends cut parallel` : "";
-      return `${which} mitred ${way}. Length is tip to tip${edge}`;
+      return `${which} mitred, ${ways[0] === "right" ? "inside corner on the left and outside corner on the right" : "outside corner on the left and inside corner on the right"}. Length is tip to tip${edge}`;
     }
-    return `${which} mitred ${way}. Length to the long point, on the outside of the turn`;
+    return ways[0] === "right" ? `${which} mitred at an inside corner. Length to the long point, on the deck side` : `${which} mitred at the corner. Length to the long point, on the outside`;
   }
   function finCentresLimit(system, heightMm) {
     const table = system.finCentresMax ?? [];
@@ -7574,6 +7681,8 @@
       measureNote: lengthNote(section, index),
       insetStartMm: section.source.insetStartMm,
       insetEndMm: section.source.insetEndMm,
+      measuredStartMm: section.source.measuredStartMm,
+      measuredEndMm: section.source.measuredEndMm,
       underspaceMm: input.underspaceMm ?? system.parameters.underspace ?? 68,
       typedLengthMm: section.source.typedLengthMm ?? section.slopeMm,
       riserMm: section.riserMm,
@@ -7582,7 +7691,7 @@
       steps: surfaceSteps(section.source),
       surfaceMode: section.source.surface?.mode ?? (section.source.pitchEntry === "steps" ? "steps" : "angle"),
       cornerDeg: section.cornerAfter ? section.source.cornerDeg ?? 90 : void 0,
-      cornerTurn: section.cornerAfter ? section.source.cornerTurn : void 0,
+      cornerTurn: section.cornerAfter && sections[index + 1] ? cornerWay(section.source.cornerTurn, section.pitchDeg, sections[index + 1].pitchDeg) : void 0,
       bays: [...bayDraw.values()].filter((bay) => bay.sectionIndex === section.index)
     }));
     const deck2 = input.deckingMm ?? 20;
@@ -7647,6 +7756,7 @@
       plateAcrossMm: footprint?.across,
       plateThickMm: input.fixing === "top" ? topPlateMm(input, system) : 0,
       plateClearanceMm: input.plateClearanceMm ?? 0,
+      ...input.fixing === "top" && input.setBackMm ? { setBackMm: input.setBackMm } : {},
       colourName: input.colourName,
       colourHex: colourHex(input.colourName, input.finishGroup),
       capProfile: input.capProfile,
@@ -7893,6 +8003,7 @@
     if ((body.channel_packing ?? "").trim()) input.channelPackingMm = Math.max(0, num2(body.channel_packing));
     if (body.channel_epdm === "washer") input.channelEpdm = "washer";
     if ((body.plate_clearance ?? "").trim()) input.plateClearanceMm = num2(body.plate_clearance);
+    if (num2(body.set_back) > 0) input.setBackMm = num2(body.set_back);
     if ((body.underspace ?? "").trim()) input.underspaceMm = num2(body.underspace);
     if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num2(body.bottom_deduct);
     if ((body.inner_deduct ?? "").trim()) input.innerDeductMm = num2(body.inner_deduct);

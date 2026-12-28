@@ -74,7 +74,7 @@ export interface SectionInput {
   surface?: SurfaceInput;
   /** Plan turn at a corner after this section, degrees. Omitted is 90. */
   cornerDeg?: number;
-  /** Which way it turns, walking from P1. Omitted has not been picked, and is drawn turning right. */
+  /** Which way it turns, walking from P1. Set only when it isn't the usual way, see `cornerWay`. */
   cornerTurn?: "left" | "right";
   /** Finline: whose bottom channel runs through at the corner after this section. The other butts up to it. Omitted is this one. */
   cornerThrough?: "this" | "next";
@@ -87,6 +87,9 @@ export interface SectionInput {
   /** Set on the calculated copy for a deck-edge length: deck edge to the first post centre, and last post centre to the edge. */
   insetStartMm?: number;
   insetEndMm?: number;
+  /** Set on the calculated copy, along the rail: from what the run was measured from to its first post centre, and the same at its end. */
+  measuredStartMm?: number;
+  measuredEndMm?: number;
 }
 
 export interface HoleSpec {
@@ -209,6 +212,8 @@ export interface DesignInput {
    * Omitted is 0: the plate edge is flush with the end and does not oversail.
    */
   plateClearanceMm?: number;
+  /** Top fix: deck edge in to the line the post centres stand on, for the site set-out. No length uses it. */
+  setBackMm?: number;
   /** Bottom rail above the fixing surface. Omitted uses the style default, 68 mm. */
   underspaceMm?: number;
 }
@@ -345,7 +350,7 @@ export interface BomLine {
   /** An inner top rail's ends mitred in plan at a corner on one post. */
   cornerEnds?: { start: boolean; finish: boolean };
   /** Ends mitred in plan at a corner, and the way the run turns there walking from P1. "either" when nobody picked. */
-  mitre?: { start?: "left" | "right" | "either"; finish?: "left" | "right" | "either";
+  mitre?: { start?: "left" | "right"; finish?: "left" | "right";
     /** The posts it runs between: "P1 to P3". */
     posts?: string;
     /** Only while the lines are being worked out. */
@@ -398,6 +403,9 @@ export interface SectionDrawing {
   /** Deck edge (corner or house) to the first post centre, and the last post centre to the edge. */
   insetStartMm?: number;
   insetEndMm?: number;
+  /** Along the rail from what an outer end was measured from (house, deck corner, post face) to its post centre. */
+  measuredStartMm?: number;
+  measuredEndMm?: number;
   horizontalMm: number;
   riseMm: number;
   pitchDeg: number;
@@ -421,7 +429,7 @@ export interface SectionDrawing {
   surfaceMode?: "steps" | "each_step" | "rise_going" | "angle";
   /** Plan turn after this section, degrees. */
   cornerDeg?: number;
-  /** Which way it turns, walking from P1. Omitted has not been picked, and is drawn turning right. */
+  /** Which way it turns, walking from P1. Right between two level sides is an inside corner. */
   cornerTurn?: "left" | "right";
   /** Topline and Finline: how the fins, rails and channels meet at the corner after this section. */
   finCorner?: FinCorner;
@@ -486,6 +494,8 @@ export interface DrawingModel {
   plateAcrossMm?: number;
   plateThickMm?: number;
   plateClearanceMm?: number;
+  /** Top fix: deck edge in to the line of the post centres. */
+  setBackMm?: number;
   colourName?: string;
   /** Screen colour for the powder coat, #rrggbb. */
   colourHex?: string;

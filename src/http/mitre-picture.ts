@@ -11,13 +11,13 @@ import { capStockMm } from "../designer/unex";
 type Turn = "left" | "right";
 type Mitre = NonNullable<BomLine["mitre"]>;
 
-const NOTE = /(?:^|\. )((?:LEFT end|RIGHT end|Both ends) mitred (?:at the corner|where the run)[\s\S]*)$/;
+const NOTE = /(?:^|\. )((?:LEFT end|RIGHT end|Both ends) mitred(?:,| at| where)[\s\S]*)$/;
 
 /** The mitred ends of a piece. Revisions frozen before the turn was kept only have the angles, so there it isn't known. */
 export function siteMitre(line: BomLine): Mitre | undefined {
   if (!line.lengthMm || /HOLD/.test(line.description)) return undefined;
   const old = line.role === "cap" ? /Mitred at the deck corner/.test(line.notes ?? "") : !!line.cornerEnds;
-  const mitre: Mitre | undefined = line.mitre ?? (old ? { start: "either", finish: "either" } : undefined);
+  const mitre: Mitre | undefined = line.mitre ?? (old ? { start: "left", finish: "left" } : undefined);
   if (!mitre) return undefined;
   const start = line.endAngleDeg ? mitre.start : undefined;
   const finish = line.endAngle2Deg ? mitre.finish : undefined;
@@ -25,7 +25,7 @@ export function siteMitre(line: BomLine): Mitre | undefined {
 }
 
 export function mitreText(line: BomLine): string {
-  return (NOTE.exec(line.cutNote ?? "")?.[1] ?? "").replace(", left or right turn not picked in the designer", "");
+  return (NOTE.exec(line.cutNote ?? "")?.[1] ?? "");
 }
 
 /** The piece as the factory cuts it: square where the corner gets mitred on site. */
@@ -42,8 +42,8 @@ export function factoryCut(line: BomLine): BomLine {
   };
 }
 
-/** One piece from above, the P1 end on the left. The long point is on the outside of the turn: the top edge turning right. */
-function piece(lengthMm: number, start: { deg: number; turn: Turn } | undefined, finish: { deg: number; turn: Turn } | undefined, caption: string): string {
+/** One piece from above, the P1 end on the left. The deck side is the top edge, so at a normal corner the long point is on the bottom one. */
+function piece(lengthMm: number, start: { deg: number; turn: Turn } | undefined, finish: { deg: number; turn: Turn } | undefined): string {
   const [x0, x1, y0, y1] = [8, 252, 34, 70];
   const cut = (deg: number) => Math.min(90, (y1 - y0) * Math.tan((deg * Math.PI) / 180));
   const back = (end: { deg: number; turn: Turn } | undefined, edge: Turn) => (end && end.turn !== edge ? cut(end.deg) : 0);
@@ -58,21 +58,18 @@ function piece(lengthMm: number, start: { deg: number; turn: Turn } | undefined,
     end ? `<circle data-tip="${name} ${end.turn === "right" ? "top" : "bottom"}" cx="${x}" cy="${end.turn === "right" ? y0 : y1}" r="4.5" fill="#c2410c"/>` : "";
   const angle = (end: { deg: number } | undefined, x: number, anchor: string) =>
     end ? `<text x="${x}" y="57" font-size="14" font-weight="bold" text-anchor="${anchor}">${Number(end.deg.toFixed(2))}°</text>` : "";
-  return `<svg class="mitre" viewBox="0 0 260 76" role="img" aria-label="${lengthMm} mm to the long point, seen from above. ${caption}" font-family="Arial" fill="#182c40">
+  return `<svg class="mitre" viewBox="0 0 260 76" role="img" aria-label="${lengthMm} mm to the long point, seen from above" font-family="Arial" fill="#182c40">
     <path d="M${x0} 18H${x1}M${x0} 11v14M${x1} 11v14" stroke="#61758b" fill="none"/><rect x="101" y="4" width="58" height="22" fill="#fff"/><text x="130" y="24" font-size="20" font-weight="bold" text-anchor="middle">${lengthMm}</text>
     <polygon points="${points}" fill="#dfe6ec" stroke="#182c40" stroke-width="1.8"/>${angle(start, x0 + 44, "start")}${angle(finish, x1 - 44, "end")}${tip(x0, start, "start")}${tip(x1, finish, "finish")}
-    ${caption ? `<text x="130" y="57" font-size="14" text-anchor="middle">${caption}</text>` : ""}</svg>`;
+    <g font-size="11" text-anchor="middle" fill="#61758b"><text x="130" y="46">deck side</text><text x="130" y="66">outside</text></g></svg>`;
 }
 
-/** Which way the mitres go on a piece cut for a corner. With no turn picked in the designer it shows both. */
+/** Which way the mitres go on a piece cut for a corner. */
 export function mitrePicture(line: BomLine): string {
   const mitre = siteMitre(line);
   if (!mitre) return "";
-  const draw = (other: Turn, caption: string) => {
-    const end = (turn: Turn | "either" | undefined, deg: number | undefined) => (turn && deg ? { deg, turn: turn === "either" ? other : turn } : undefined);
-    return piece(line.lengthMm!, end(mitre.start, line.endAngleDeg), end(mitre.finish, line.endAngle2Deg), caption);
-  };
-  return mitre.start === "either" || mitre.finish === "either" ? draw("left", "If it turns left") + draw("right", "If it turns right") : draw("right", "");
+  const end = (turn: Turn | undefined, deg: number | undefined) => (turn && deg ? { deg, turn } : undefined);
+  return piece(line.lengthMm!, end(mitre.start, line.endAngleDeg), end(mitre.finish, line.endAngle2Deg));
 }
 
 /** Capping at a corner is sent out in full lengths and cut on site (Matt, 28 Dec 2026), so no size of it goes on a factory sheet. */

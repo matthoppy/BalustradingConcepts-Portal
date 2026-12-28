@@ -207,3 +207,9 @@ A problem logged from site. Added by `0009_field.sql`. Resolving it needs a reso
 ## job_files extras
 
 `0009_field.sql` adds `kind` text (`completion` or `snag`), `snag_id` integer, and `booking_id` integer. Older file rows leave those null.
+
+## job_designs
+
+A design a customer sent from the balustrade and fence designer, on the website or in SetOut. Added by `0022_customer_designs.sql`. One row for each design and revision, so the same one sent twice is still one job. A changed design is a new row on the same job, with its own draft quote. Do not import into it.
+
+`id` integer primary key. `external_job_id` text and `external_id` text are the sender's ids for the job or enquiry and the design. `revision` integer, unique with `external_id`. `reference` text is its number there. `url` text opens it there. `job_id` integer. `version_id` integer is the draft quote made from it, empty for fences and styles the Portal can't set out. `picture_file_id` integer points at `job_files`. `files_kept` integer. `payload_json` text is what was sent. `plan_json` text is what became of it, empty until the job is finished. `received_at` text.

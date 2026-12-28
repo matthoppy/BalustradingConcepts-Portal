@@ -26,7 +26,9 @@ const FIXINGS: Array<[PostFixing, string]> = [
   ["ground", "In the ground"],
   ["plate", "Base plated"],
 ];
+/** Rows to type in. More show when a customer's design fills them: eight sides, each with a gate in it, is sixteen. */
 const RUN_ROWS = 4;
+const MAX_RUNS = 16;
 
 function num(value: string | undefined, fallback: number): number {
   const n = Number(value);
@@ -39,7 +41,7 @@ function pick<T extends string>(value: string | undefined, allowed: Array<[T, st
 
 export function parseFenceQuery(q: Record<string, string>): FenceInput & { company: string } {
   const runs = [];
-  for (let i = 0; i < RUN_ROWS; i++) {
+  for (let i = 0; i < MAX_RUNS; i++) {
     const lengthMm = num(q[`len${i}`], 0);
     if (lengthMm > 0) runs.push({ lengthMm: Math.min(lengthMm, 200000) });
   }
@@ -185,14 +187,16 @@ export function fencePage(
   const range = findRange(input.rangeId);
   const heights = range?.heights ?? [];
   const runRows = Array.from(
-    { length: RUN_ROWS },
+    { length: Math.max(RUN_ROWS, input.runs.length) },
     (_, i) =>
       `<tr><td>Run ${i + 1}</td><td><input name="len${i}" inputmode="numeric" size="8" value="${esc(q[`len${i}`] ?? (i === 0 ? "20000" : ""))}"></td></tr>`,
   ).join("");
   // Only ask what matters for the use that is picked.
   const only = (uses: FenceUse[]) => `data-uses="${uses.join(" ")}"${uses.includes(input.use) ? "" : " hidden"}`;
   const toggle = "this.form.querySelectorAll('[data-uses]').forEach(e=>{e.hidden=!e.dataset.uses.includes(this.value)})";
-  const form = `<form method="get" class="card">
+  // Set when it was opened from a job.
+  const job = /^\d{1,9}$/.test(q.job ?? "") ? q.job! : "";
+  const form = `<form method="get" class="card">${job ? `<input type="hidden" name="job" value="${job}">` : ""}
     <div class="grid">
       <div><label>Company</label><select name="company" onchange="this.form.range.value='';this.form.submit()">${options(
         FENCE_COMPANIES.map((c) => [c, c]),
@@ -214,7 +218,7 @@ export function fencePage(
     <p><button type="submit">Price it</button></p>
   </form>`;
   const table = rangeTable(input.company, input.rangeId);
-  const intro = `<h1>Fence calculator</h1>
+  const intro = `<h1>Fence calculator</h1>${job ? `<p><a href="/app/jobs/${job}">Back to the job</a></p>` : ""}
     <p class="muted">${esc(INTRO[input.company] ?? "")}${table ? ` <a href="#range">See the whole range</a>.` : ""}</p>`;
   const about = (range ? styleCard(range, result?.warnings ?? []) : "") + table;
   if (!result) return intro + form + about;

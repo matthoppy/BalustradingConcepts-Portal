@@ -142,7 +142,7 @@ describe("3D view", () => {
   it("turns corners the same way as the plan", async () => {
     const { render3d, renderPlan } = await import("../src/designer/svg");
     const siena = getSystem("siena")!;
-    // Down the page is positive, so a right turn is a positive cross product.
+    // Down the page is positive, so a turn back to the house, which is left, is a negative cross product.
     const turns = (points: string) => {
       const p = points.split(" ").map((pair) => pair.split(",").map(Number));
       return p.slice(2).map((c, i) => Math.sign((p[i + 1]![0]! - p[i]![0]!) * (c[1]! - p[i + 1]![1]!) - (p[i + 1]![1]! - p[i]![1]!) * (c[0]! - p[i + 1]![0]!)));
@@ -151,8 +151,8 @@ describe("3D view", () => {
       const sections = lengths.map((lengthMm, i) => ({ lengthMm, ...(i < lengths.length - 1 ? { cornerAfter: true } : {}) }));
       const drawing = design(siena, { ...siena.defaults, sections } as any).drawing;
       const plan = turns(/<polyline points="([^"]+)"/.exec(renderPlan(drawing))![1]!);
-      expect(plan).toEqual(lengths.slice(1).map(() => 1));
-      for (const turn of [0, 1, 3]) expect(turns(/<polygon class="deck" points="([^"]+)"/.exec(render3d(drawing, { turn }))![1]!)).toEqual(plan);
+      expect(plan).toEqual(lengths.slice(1).map(() => -1));
+      for (const turn of [0, 1, 3]) expect(turns(/<polygon class="deck" points="([^"]+)"/.exec(render3d(drawing, { turn }))![1]!.split(" ").slice(0, lengths.length + 1).join(" "))).toEqual(plan);
     }
   });
 });
@@ -172,6 +172,27 @@ describe("deck edge, face fix", () => {
     expect(c!.horizontalMm).toBeCloseTo(2350, 0);
     const svg = renderElevation(result.drawing);
     expect((svg.match(/class="post-tag/g) ?? []).length).toBe(11);
+  });
+  it("stops the capping 20 and the inner rail 19 off the house, wherever the house is on a deck edge", () => {
+    const ascot = getSystem("ascot")!;
+    const deck = (ends: object) => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "face", substrate: "timber", sections: [{ lengthMm: 3000, measure: "deck_edge" }], ...ends } as any);
+    const cap = (r: ReturnType<typeof deck>) => r.lines.find((l) => l.role === "cap")!.lengthMm;
+    const rails = (r: ReturnType<typeof deck>) => r.lines.filter((l) => l.role === "topInner").map((l) => [l.lengthMm, l.firstCutMm, l.firstCutEndMm]);
+    // Posts are 75 in from each end. A free end runs 50 past its post, so it is 25 short of the end of the deck: 3000 - 25 - 25.
+    const free = deck({});
+    expect(cap(free)).toBe(2950);
+    // 3000 less 20 at the house and 25 at the free end.
+    expect(cap(deck({ startEnd: "building" }))).toBe(2955);
+    expect(cap(deck({ finishEnd: "building" }))).toBe(2955);
+    expect(cap(deck({ startEnd: "building", finishEnd: "building" }))).toBe(2960);
+    // The inner rail runs 75 - 19 = 56 past the house post, 6 more than the free end, and its first hole moves by the same 6.
+    const [first] = rails(free);
+    const [house] = rails(deck({ startEnd: "building" }));
+    expect(house![0]).toBe(950 + 56 - 3);
+    expect(house![0]! - first![0]!).toBe(6);
+    expect(house![1]! - first![1]!).toBeCloseTo(6, 1);
+    // Off the deck edge the post keeps its typed set-off: 4200 wall to wall less 20 each end.
+    expect(cap(deck({ startEnd: "building", finishEnd: "building", sections: [{ lengthMm: 4200, measure: "wall_to_wall" }] }))).toBe(4160);
   });
   it("counts both posts at a deck corner on the cutting list, with their blanks and fixings", () => {
     const ascot = getSystem("ascot")!;
@@ -215,7 +236,7 @@ describe("deck edge, face fix", () => {
     const turned = rails("ascot", { cornerAfter: true });
     // P1 end 25 post + 25 overhang, 3 back at the middle post. Then 27, half the 54 rail, past the corner post's centre.
     expect(turned.map((l) => [l.lengthMm, l.endAngleDeg ?? 0, l.endAngle2Deg ?? 0])).toEqual([[1047, 0, 0], [1000 - 3 + 27, 0, 45], [27 + 1000 + 50, 45, 0]]);
-    expect(turned.map((l) => l.cutNote ?? "")).toEqual(["", "RIGHT end mitred at the corner. Length to the long point", "LEFT end mitred at the corner. Length to the long point"]);
+    expect(turned.map((l) => l.cutNote ?? "")).toEqual(["", "RIGHT end mitred at the corner. Length to the long point, on the outside", "LEFT end mitred at the corner. Length to the long point, on the outside"]);
     // First hole, the holes between and the last one still add up to each piece.
     for (const l of turned) expect(l.firstCutMm! + (l.balusterQty! - 1) * 115 + l.firstCutEndMm!).toBe(l.lengthMm);
     // Moving the corner end 30 out, from 3 short of the centre to 27 past it, moves the hole nearest it by 30 and no other.
@@ -239,9 +260,10 @@ describe("deck edge, face fix", () => {
     const at = (cornerTurn?: "left" | "right", measure = "centres") => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "face", substrate: "timber", sections: [{ lengthMm: 2000, bays: 2, cornerAfter: true, cornerTurn, measure }, { lengthMm: 1000, bays: 1, measure }] } as any);
     const notes = (r: any) => r.lines.filter((l: any) => l.cutNote && (l.role === "cap" || l.cornerEnds)).map((l: any) => l.cutNote);
     expect(notes(at("left"))).toHaveLength(4);
-    for (const note of notes(at("left"))) expect(note).toContain("where the run turns left. Length to the long point, on the outside of the turn");
-    for (const note of notes(at("right", "deck_edge"))) expect(note).toContain("where the run turns right");
-    // Left or right is optional: without it the sheet says nothing about the turn, and leaves the plan off.
+    // Seen from outside with the house behind, a corner goes back towards the house. Nobody has to pick that.
+    expect(notes(at())).toEqual(notes(at("left")));
+    for (const note of notes(at())) expect(note).toContain("mitred at the corner. Length to the long point, on the outside");
+    for (const note of notes(at("right"))) expect(note).toContain("mitred at an inside corner. Length to the long point, on the deck side");
     expect(workshopSheet(at(), "Sample")).not.toMatch(/ws-plan|picked|run turns (left|right)/);
     // Corners are cut on site. The factory gets full lengths of capping and inner rails cut square, whichever way it turns.
     for (const turn of [undefined, "left", "right"] as const) {
@@ -254,14 +276,15 @@ describe("deck edge, face fix", () => {
       expect(groups.flatMap((g) => g.rows).every((row) => !row.leftDeg && !row.rightDeg)).toBe(true);
       expect(groups.find((g) => g.code === "DRI2 P")!.rows.map((row) => row.lengthMm).sort()).toEqual(at(turn).lines.filter((l) => l.role === "topInner").map((l) => l.lengthMm).sort());
     }
-    // The site sheet has the sizes. From above with P1 on the left, turning right puts the long point on the top edge and
-    // turning left on the bottom one. With no turn picked it draws both, so it never shows one way as if it were known.
+    // The site sheet has the sizes. With the deck side at the top and P1 on the left, the long point is the bottom edge at a
+    // normal corner and the top edge at an inside one.
     const tips = (r: any) => siteSheet(r, "Sample", "Deck", 1).split('<td class="site-part">').slice(1).map((row) => [...row.matchAll(/data-tip="([^"]+)"/g)].map((m) => m[1]).join(", "));
     expect(tips(at("right"))).toEqual(["finish top", "start top", "finish top", "start top"]);
     expect(tips(at("left"))).toEqual(["finish bottom", "start bottom", "finish bottom", "start bottom"]);
-    expect(tips(at())).toEqual(["finish bottom, finish top", "start bottom, start top", "finish bottom, finish top", "start bottom, start top"]);
+    expect(tips(at())).toEqual(tips(at("left")));
+    expect(siteSheet(at(), "Sample", "Deck", 1)).not.toMatch(/either way|turns (left|right)|matches the way/);
     const site = siteSheet(at("left"), "Sample", "Deck", 1);
-    for (const text of [">2082<", ">1082<", "P1 to P3", "P3 to P4", "P2 to P3", "First baluster hole is 125 from the long point. Ignore the empty one at 10.", "First baluster hole is 124 from the long point. Ignore the empty one at 9.", "1 × 6000 VRR"]) expect(site).toContain(text);
+    for (const text of [">2082<", ">1082<", "P1 to P3", "P3 to P4", "P2 to P3", "First baluster hole is 125 from the long point.<", "First baluster hole is 124 from the long point.<", "1 × 6000 VRR"]) expect(site).toContain(text);
     // A revision frozen before the turn was kept still sends its corner capping out whole.
     const old = { ...at(), lines: at().lines.map(({ mitre, ...l }: any) => l) } as any;
     expect(workshopSheet(old, "Sample")).toMatch(/Send with the job/);
@@ -281,21 +304,52 @@ describe("deck edge, face fix", () => {
     const [, r1, r2] = legs(at("right"));
     expect(l1! - l2!).toBeCloseTo(1000, 0);
     expect(r2! - r1!).toBeCloseTo(1000, 0);
-    expect(renderPlan(at("left").drawing)).toContain("P3 · 90° left");
+    expect(renderPlan(at("left").drawing)).toContain("P3 · 90° corner");
+    expect(renderPlan(at("right").drawing)).toContain("P3 · 90° inside corner");
     // Two posts at the corner: the short inner rail piece is made up on site, so it has no holes to give.
     expect(workshopSheet(at("left", "deck_edge"), "Sample")).toMatch(/Corner piece, made up on site<\/td>\s*<td>1<\/td><td><strong>\d+<\/strong><\/td><td>–<\/td><td>–<\/td>/);
     // Left then right: 1000 centres + 32 each end is 1064 tip to tip, and 64 less along either edge of the 64 cap.
     const zed = (measure: string) => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "face", substrate: "timber", capProfile: "VRR", sections: [{ lengthMm: 1000, bays: 1, cornerAfter: true, cornerTurn: "left", measure }, { lengthMm: 1000, bays: 1, cornerAfter: true, cornerTurn: "right", measure }, { lengthMm: 1000, bays: 1, measure }] } as any);
     const middle = zed("centres").lines.find((l) => l.role === "cap" && l.endAngleDeg && l.endAngle2Deg)!;
     expect(middle.lengthMm).toBe(1064);
-    expect(middle.cutNote).toBe("Both ends mitred where the run turns left then right. Length is tip to tip, 1000 along either edge with the ends cut parallel");
+    expect(middle.cutNote).toBe("Both ends mitred, outside corner on the left and inside corner on the right. Length is tip to tip, 1000 along either edge with the ends cut parallel");
     // The turns go opposite ways, so its long points are on opposite edges.
     expect(middle.mitre).toEqual({ start: "left", finish: "right", posts: "P2 to P3" });
-    // On a deck edge that makes one an inside corner, which is not worked out.
-    for (const l of zed("deck_edge").lines.filter((x) => x.role === "cap")) expect(l.description).toContain("HOLD, DON'T CUT: an inside deck corner");
+    // On a deck edge an inside corner is not worked out, so what meets it is held. The first side only meets the outside one.
+    const held = zed("deck_edge").lines.filter((l) => l.role === "cap" || /made up on site/.test(l.description)).map((l) => [l.role, l.description.includes("HOLD, DON'T CUT: an inside deck corner")]);
+    expect(held).toEqual([["cap", false], ["cap", true], ["cap", true], ["topInner", true]]);
+    expect(siteSheet(zed("deck_edge"), "Sample", "Deck", 1)).toContain("HOLD · where the posts go at an inside deck corner isn't worked out.");
+    // Every plan has the front along the bottom. A run that starts at the house comes out from it first, and a stair comes out from the deck.
+    const plan = (extra: object) => /polyline points="([^"]+)"/.exec(renderPlan(design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "top", substrate: "timber", ...extra } as any).drawing))![1]!.split(" ").map((q) => q.split(",").map(Number)).map((p, i, all) => (i ? [Math.round(p[0]! - all[i - 1]![0]!), Math.round(p[1]! - all[i - 1]![1]!)] : [0, 0])).slice(1);
+    const corner = { cornerAfter: true };
+    const level = (lengthMm: number, more = {}) => ({ lengthMm, measure: "centres", ...more });
+    expect(plan({ sections: [level(3000, corner), level(2000)] })).toEqual([[3000, 0], [0, -2000]]);
+    expect(plan({ startEnd: "building", sections: [level(2000, corner), level(3000)] }).map(([x, y]) => [Math.sign(x!), Math.sign(y!)])).toEqual([[0, 1], [1, 0]]);
+    expect(plan({ sections: [level(2000, corner), level(4000, corner), level(2000)] })).toEqual([[0, 2000], [4000, 0], [0, -2000]]);
+    expect(plan({ sections: [level(1800, corner), { lengthMm: 0, pitchEntry: "steps", stepCount: 9, riserMm: 175, treadMm: 280, descends: true }] })).toEqual([[1800, 0], [0, 2520]]);
+    expect(plan({ sections: [{ lengthMm: 0, pitchEntry: "steps", stepCount: 9, riserMm: 175, treadMm: 280, ...corner }, level(1800)] })).toEqual([[0, -2520], [1800, 0]]);
     // Nothing on a plain sheet tells the workshop to check, verify or confirm.
     expect(workshopSheet(at("left"), "Sample")).not.toMatch(/\b(check|verify|confirm)|review only/i);
     expect(parseDesignForm({ system: "ascot", s0_length: "2000", s0_corner: "left", s1_length: "1000" } as never).input.sections[0]).toMatchObject({ cornerAfter: true, cornerTurn: "left" });
+  });
+  it("says the angle on the drawing and on a plan that clears its own labels, on the screen and the site sheet", () => {
+    const ascot = getSystem("ascot")!;
+    const run = (sections: object[]) => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "top", substrate: "timber", sections } as any);
+    const bay = run([{ lengthMm: 2000, cornerAfter: true, cornerDeg: 45 }, { lengthMm: 1500, cornerAfter: true, cornerDeg: 45 }, { lengthMm: 2000 }]);
+    expect(renderElevation(bay.drawing)).toContain("it turns 45° at P3 and 45° at P5.");
+    expect(renderElevation(bay.drawing).match(/data-edit="corner"/g)).toHaveLength(2);
+    // 45 between the rails would be 135, so it says which one it is.
+    for (const text of ["P3 · 45° off straight", "P5 · 45° off straight"]) expect(siteSheet(bay, "Sample", "Deck", 1)).toContain(text);
+    const shapes = [[2000, 1500, 2000], [1000, 900, 5000], [4000, 1200, 4000]].flatMap((lengths) => (["left", "right"] as const).map((second) => run(lengths.map((lengthMm, i) => ({ lengthMm, ...(i < 2 ? { cornerAfter: true, cornerTurn: i ? second : "right" } : {}) })))));
+    for (const r of [bay, ...shapes]) {
+      const boxes = [...renderPlan(r.drawing).matchAll(/<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)" rx/g)].map((m) => m.slice(1).map(Number) as [number, number, number, number]);
+      expect(boxes).toHaveLength(5);
+      boxes.forEach(([x, y, w, h], i) => boxes.slice(i + 1).forEach(([x2, y2, w2, h2]) => expect(x < x2 + w2 && x2 < x + w && y < y2 + h2 && y2 < y + h).toBe(false)));
+    }
+    // A straight run has no plan and no note.
+    const straight = run([{ lengthMm: 3000 }]);
+    expect(renderPlan(straight.drawing)).toBe("");
+    expect(renderElevation(straight.drawing)).not.toContain("Drawn flat");
   });
   it("mitres the caps at a corner measured to post centres", () => {
     const ascot = getSystem("ascot")!;

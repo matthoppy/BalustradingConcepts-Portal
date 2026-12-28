@@ -9,6 +9,8 @@ declare global {
     XERO_REDIRECT_URI?: string;
     /** Shared with the website Pages function. Never printed or logged. */
     LEAD_INTAKE_TOKEN?: string;
+    /** Shared with the website and SetOut, which send in the designs customers draw. Never printed or logged. */
+    DESIGN_INTAKE_TOKEN?: string;
   }
 }
 

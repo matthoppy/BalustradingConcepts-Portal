@@ -72,8 +72,10 @@ export interface SectionInput {
   autoSpan?: boolean;
   /** Measured surface. When set, pitch and horizontal length come from it. */
   surface?: SurfaceInput;
-  /** Plan turn at a corner after this section, degrees. Omitted is 90. Positive turns left. */
+  /** Plan turn at a corner after this section, degrees. Omitted is 90. */
   cornerDeg?: number;
+  /** Which way it turns, walking from P1. Omitted has not been picked, and is drawn turning right. */
+  cornerTurn?: "left" | "right";
   /** Finline: whose bottom channel runs through at the corner after this section. The other butts up to it. Omitted is this one. */
   cornerThrough?: "this" | "next";
   /**
@@ -413,6 +415,8 @@ export interface SectionDrawing {
   surfaceMode?: "steps" | "each_step" | "rise_going" | "angle";
   /** Plan turn after this section, degrees. */
   cornerDeg?: number;
+  /** Which way it turns, walking from P1. Omitted has not been picked, and is drawn turning right. */
+  cornerTurn?: "left" | "right";
   /** Topline and Finline: how the fins, rails and channels meet at the corner after this section. */
   finCorner?: FinCorner;
   /** Finline: rail corner back to the deck corner, for a length measured to the rail line. */

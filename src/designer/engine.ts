@@ -1,7 +1,7 @@
 import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
 import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
-import { OWN_WALL_PLATE_CODE, OWN_WALL_PLATE_MM, plumbLongPointMm, END_CAP_MM, LOWER_RAIL_CAP_MM, LOWER_RAIL_PLATE_MM, landingRunHeights, onRun, shortCapPastPostMm, stairHere, wallOpeningMm, wallPieceAt, capFlush, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, spanLimitMm, wallPlateMm, workshopTopRail } from "./ends";
+import { OWN_WALL_PLATE_CODE, OWN_WALL_PLATE_MM, plumbLongPointMm, END_CAP_MM, WALL_MOUNTED, LOWER_RAIL_CAP_MM, LOWER_RAIL_PLATE_MM, landingRunHeights, onRun, shortCapPastPostMm, stairHere, wallOpeningMm, wallPieceAt, capFlush, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, spanLimitMm, wallPlateMm, workshopTopRail } from "./ends";
 import { numberedPosts, turnedPosts, switchedNote } from "./posts";
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
@@ -244,8 +244,6 @@ function prepareInput(system: SystemDef, input: DesignInput): DesignInput {
   return next;
 }
 
-/** Styles worked out to a wall bracket, level: top rail on a flat wallplate, lower rails on AWL. */
-const WALL_MOUNTED = new Set(["ascot", "windsor", "avon"]);
 /** The flat inner rail (DRI2) stands this high on the post top. */
 const INNER_RAIL_MM = 7;
 
@@ -431,6 +429,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       plateStart,
       plateEnd,
       wallPlates: plateStart + plateEnd,
+      // The top rail sits on its own end cap there, thinner than the lower rail's plate.
+      topPlates: ((plateStart ? 1 : 0) + (plateEnd ? 1 : 0)) * wallPlateMm(system),
       // Avon glass drops 7 into the 28 lower rail.
       ...(system.code === "avon" ? { glassUpMm: Number(base.lowerRailHeight) - Number(base.glassBite) } : {}),
       ...(system.code === "avon" && plateStart + plateEnd > 0 ? { paneInset: halfStart + Number(base.glassSideGap) + Number(base.glassClearance) / 2 } : {}),
@@ -1077,7 +1077,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
         ...(before ? { endAngleDeg: roundAngle(half(i - 1)) } : {}),
         ...(after ? { endAngle2Deg: roundAngle(half(i)) } : {}),
         cornerEnds: { start: before, finish: after },
-        cutNote: [line.cutNote, `${before && after ? "Both ends" : before ? "LEFT end" : "RIGHT end"} mitred for the corner, length to the long point`].filter(Boolean).join(". "),
+        cutNote: [line.cutNote, mitreNote(sections, before ? i - 1 : undefined, after ? i : undefined, line.lengthMm! + start + end, wide!)].filter(Boolean).join(". "),
       };
     };
     lines = lines.map((line) => {
@@ -1101,7 +1101,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
             ...(before ? { endAngleDeg: roundAngle(half(i - 1)) } : {}),
             ...(after ? { endAngle2Deg: roundAngle(half(i)) } : {}),
             notes: [line.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
-            cutNote: [line.cutNote, `${before && after ? "Both ends" : before ? "LEFT end" : "RIGHT end"} mitred for the corner, length to the long point`].filter(Boolean).join(". "),
+            cutNote: [line.cutNote, mitreNote(sections, before ? i - 1 : undefined, after ? i : undefined, line.lengthMm + (before ? reach(i - 1) : 0) + (after ? reach(i) : 0), capSize(input.capProfile).widthMm)].filter(Boolean).join(". "),
           };
       tags.set(next, tags.get(line)!);
       return next;
@@ -1113,6 +1113,9 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
   const offset = input.fixing === "face" ? postAcrossMm(input.postProfile) / 2 : 0;
   // Both the line's offset and the cap's half width reach past the deck corner by the tan of half the turn, 1 at 90 degrees.
   const past = (inset: number | undefined, k: number) => (inset ?? 0) + (offset + cap.widthMm / 2) * Math.tan(((sections[k]?.source.cornerDeg ?? 90) * Math.PI) / 360);
+  // The line stands outside the deck at an outside corner. Turning both ways makes one of them an inside corner.
+  const bothWays = new Set(sections.flatMap((section, i) => (corner(i) ? [section.source.cornerTurn ?? "right"] : []))).size > 1;
+  const inside = "HOLD, DON'T CUT: an inside deck corner is not worked out, measure this run to post centres";
   const out: BomLine[] = [];
   let innerCode = "";
   let innerDescription = "";
@@ -1134,14 +1137,15 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
       continue;
     }
     const half = (k: number) => roundAngle((sections[k]?.source.cornerDeg ?? 90) / 2);
-    const held = (before && !level(i - 1)) || (after && !level(i));
+    const held = bothWays ? inside : (before && !level(i - 1)) || (after && !level(i)) ? compound : "";
     out.push({
       ...line,
-      ...(held ? { description: withNote(line.description, compound) } : {}),
+      ...(held ? { description: withNote(line.description, held) } : {}),
       lengthMm: Math.round(line.lengthMm + (before ? past(sections[i]!.source.insetStartMm, i - 1) : 0) + (after ? past(sections[i]!.source.insetEndMm, i) : 0)),
       ...(before ? { endAngleDeg: half(i - 1) } : {}),
       ...(after ? { endAngle2Deg: half(i) } : {}),
       notes: [line.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
+      ...(held ? {} : { cutNote: [line.cutNote, mitreNote(sections, before ? i - 1 : undefined, after ? i : undefined, line.lengthMm + (before ? past(sections[i]!.source.insetStartMm, i - 1) : 0) + (after ? past(sections[i]!.source.insetEndMm, i) : 0), cap.widthMm)].filter(Boolean).join(". ") }),
     });
   }
   const corners = sections.filter((_, i) => corner(i)).length;
@@ -1161,6 +1165,24 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
   }
   void system;
   return out;
+}
+
+/** Which end is mitred and which way the run turns there. The long point is always on the outside of the turn. */
+function mitreNote(sections: BuiltSection[], start: number | undefined, end: number | undefined, lengthMm: number, widthMm: number): string {
+  const turn = (k: number) => sections[k]!.source.cornerTurn;
+  const at = [start, end].filter((k) => k != null) as number[];
+  const which = at.length === 2 ? "Both ends" : start != null ? "LEFT end" : "RIGHT end";
+  const ways = at.map(turn);
+  const way = ways.some((w) => !w)
+    ? "at the corner, left or right turn not picked in the designer"
+    : `where the run turns ${ways.length === 2 && ways[0] !== ways[1] ? `${ways[0]} then ${ways[1]}` : ways[0]}`;
+  if (ways.length === 2 && ways[0] && ways[1] && ways[0] !== ways[1]) {
+    // Turning one way then the other puts the long points on opposite edges, so give what the tape reads along one edge.
+    const half = at.map((k) => ((sections[k]!.source.cornerDeg ?? 90) / 2) * (Math.PI / 180));
+    const edge = Math.abs(half[0]! - half[1]!) < 0.001 ? `, ${Math.round(lengthMm - widthMm * Math.tan(half[0]!))} along either edge with the ends cut parallel` : "";
+    return `${which} mitred ${way}. Length is tip to tip${edge}`;
+  }
+  return `${which} mitred ${way}. Length to the long point, on the outside of the turn`;
 }
 
 /** Fin centres never go past the style's limit for the height. Above the table the tightest row holds. */
@@ -1844,6 +1866,7 @@ function toDrawing(
     steps: surfaceSteps(section.source),
     surfaceMode: section.source.surface?.mode ?? (section.source.pitchEntry === "steps" ? "steps" : "angle"),
     cornerDeg: section.cornerAfter ? (section.source.cornerDeg ?? 90) : undefined,
+    cornerTurn: section.cornerAfter ? section.source.cornerTurn : undefined,
     bays: [...bayDraw.values()].filter((bay) => bay.sectionIndex === section.index),
   }));
   const deck = input.deckingMm ?? 20;
@@ -1975,8 +1998,8 @@ function endFittings(input: DesignInput, system: SystemDef, pitchAt: { start: nu
   const addWall = (where: string) => {
     lines.push({
       group: "hardware",
-      code: wallPlateCode(input.capProfile),
-      description: `Wall plate, ${where}`,
+      code: WALL_MOUNTED.has(system.code) ? endCapFor(input.capProfile) : wallPlateCode(input.capProfile),
+      description: WALL_MOUNTED.has(system.code) ? `Top rail end cap, made into the wall mount, ${where}` : `Wall plate, ${where}`,
       qty: 1,
       unit: "each",
       category: "hardware",

@@ -423,6 +423,11 @@ export function renderElevation(model: DrawingModel): string {
 </svg>`;
 }
 
+/** 1 for a corner that turns right, walking from P1, and -1 for one that turns left. */
+function turnSign(section: SectionDrawing | undefined): number {
+  return section?.cornerTurn === "left" ? -1 : 1;
+}
+
 /**
  * Plan of the run, drawn when it turns a corner. Lengths are horizontal.
  * Each corner shows how far the run turns, and that angle can be edited.
@@ -435,7 +440,7 @@ export function renderPlan(model: DrawingModel): string {
     const last = pts[pts.length - 1]!;
     const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
     pts.push({ x: last.x + Math.cos(heading) * edge, y: last.y + Math.sin(heading) * edge });
-    if (section.cornerAfter) heading -= ((section.cornerDeg ?? 90) * Math.PI) / 180;
+    if (section.cornerAfter) heading -= (turnSign(section) * (section.cornerDeg ?? 90) * Math.PI) / 180;
   });
   const xs = pts.map((p) => p.x);
   const ys = pts.map((p) => p.y);
@@ -454,6 +459,14 @@ export function renderPlan(model: DrawingModel): string {
   const ctxFont = font;
   const out: string[] = [];
   const thick = Math.max(font * 0.55, 40);
+  const numbered = numberedPosts(model);
+  // A long label beside a short leg can run past the usual margin, so widen the picture to hold it.
+  let left = 0;
+  let right = w;
+  const reach = (x: number, half: number) => {
+    left = Math.min(left, x - half - font);
+    right = Math.max(right, x + half + font);
+  };
   out.push(`<polyline points="${pts.map((p) => `${n(X(p))},${n(Y(p))}`).join(" ")}" fill="none" stroke="${coat}" stroke-width="${n(thick)}" stroke-linejoin="round" stroke-linecap="butt" />`);
   heading = 0;
   model.sections.forEach((section, index) => {
@@ -464,19 +477,33 @@ export function renderPlan(model: DrawingModel): string {
     const dx = X(b) - X(a);
     const dy = Y(b) - Y(a);
     const len = Math.hypot(dx, dy) || 1;
-    const nx = dy / len;
-    const ny = -dx / len;
-    const off = font * 1.6;
+    // Lengths go outside the turn and the angle inside it.
+    const out1 = turnSign(section.cornerAfter ? section : model.sections[index - 1]);
+    const nx = (out1 * dy) / len;
+    const ny = (-out1 * dx) / len;
+    // Chips stay level on the page, so how far one has to stand off a line depends on which way the line runs.
+    const wide = (text: string) => (text.length * font * 0.62 + font) / 2;
+    const clear = (text: string, x: number, y: number) => Math.abs(x) * wide(text) + Math.abs(y) * font * 0.7 + font * 0.7;
     const editable = section.surfaceMode === "angle" && Math.abs(section.pitchDeg) < 0.05;
     const attrs: Record<string, string> = editable
       ? { "data-edit": "length", "data-section": String(index), "data-value": String(Math.round(section.typedLengthMm ?? section.lengthMm)) }
       : {};
     const shown = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
-    out.push(planChip(ctxFont, mx + nx * off, my + ny * off, `${Math.round(shown)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`, attrs));
+    const length = `${Math.round(shown)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`;
+    const off = clear(length, nx, ny);
+    out.push(planChip(ctxFont, mx + nx * off, my + ny * off, length, attrs));
+    reach(mx + nx * off, wide(length));
     if (section.cornerAfter) {
       const deg = section.cornerDeg ?? 90;
+      // One post at the corner, or the split pair either side of it.
+      const posts = numbered.filter((p) => p.before === index ? p.after !== index : p.after === index + 1 && p.before == null).map((p) => p.number).join("/P");
+      const words = `${posts ? `P${posts} · ` : ""}${round1(deg)}° ${section.cornerTurn ?? "turn"}`;
+      // Inside the corner, back along this leg so it is clear of the next one.
+      const back = clear(words, dx / len, dy / len);
+      const inside = clear(words, nx, ny);
+      reach(X(b) - (dx / len) * back - nx * inside, wide(words));
       out.push(
-        planChip(ctxFont, X(b) - nx * font * 1.8, Y(b) - ny * font * 1.8, `${round1(deg)}° turn`, {
+        planChip(ctxFont, X(b) - (dx / len) * back - nx * inside, Y(b) - (dy / len) * back - ny * inside, words, {
           "data-edit": "corner",
           "data-section": String(index),
           "data-value": String(deg),
@@ -484,26 +511,36 @@ export function renderPlan(model: DrawingModel): string {
       );
     }
   });
+  // Name the two ends, so the plan reads the same way round as the elevation.
+  const name = (at: { x: number; y: number }, from: { x: number; y: number }, words: string) => {
+    const len = Math.hypot(X(at) - X(from), Y(at) - Y(from)) || 1;
+    out.push(`<text class="end" x="${n(X(at) + ((X(at) - X(from)) / len) * font * 1.3)}" y="${n(Y(at) + ((Y(at) - Y(from)) / len) * font * 1.3 + font * 0.35)}" text-anchor="middle">${words}</text>`);
+  };
+  if (numbered.length > 1) {
+    name(pts[0]!, pts[1]!, "P1");
+    name(pts[pts.length - 1]!, pts[pts.length - 2]!, `P${numbered[numbered.length - 1]!.number}`);
+  }
   drawingCount += 1;
   const id = `plan${drawingCount}`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan" viewBox="0 0 ${Math.ceil(w)} ${Math.ceil(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Plan of the run">
+  return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan" viewBox="${Math.floor(left)} 0 ${Math.ceil(right - left)} ${Math.ceil(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Plan of the run">
   <style>${scoped(id, `
     .chip rect { fill: #e8f1fd; stroke: #2f6fd6; stroke-width: ${n(font / 28)}; }
     .chip text { fill: #1452b8; font: 600 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
     .chip.quiet rect { fill: #ffffff; stroke: #b9c2cc; }
     .chip.quiet text { fill: #4b535b; font-weight: 500; }
     .edit { cursor: pointer; }
+    .end { fill: #1f2933; font: 700 ${n(font * 0.9)}px system-ui, -apple-system, "Segoe UI", sans-serif; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
   </style>
-  <rect width="100%" height="100%" fill="#fbfaf7" />
-  <text class="label" x="${n(font * 0.6)}" y="${n(font * 1.2)}">Plan</text>
+  <rect x="${Math.floor(left)}" width="100%" height="100%" fill="#fbfaf7" />
+  <text class="label" x="${n(left + font * 0.6)}" y="${n(font * 1.2)}">Plan, from above</text>
   ${out.join("\n  ")}
 </svg>`;
 }
 
 /**
  * A corner seen from above when a post on it has its fixing switched: the elevation lays the run out flat, so it can't
- * show which way the screws go. Not to scale, and always turning right, like the plan and the 3D view.
+ * show which way the screws go. Not to scale.
  */
 export function renderSwitchedCorner(model: DrawingModel): string {
   const posts = numberedPosts(model);
@@ -540,7 +577,7 @@ export function renderSwitchedCorner(model: DrawingModel): string {
       marks.push(`<rect class="post${on ? " on" : ""}" x="${-half}" y="${-half}" width="${half * 2}" height="${half * 2}" transform="translate(${n(c.x)} ${n(c.y)}) rotate(${n((heading * 180) / Math.PI)})" />`);
       if (on) {
         const fixing = switchedFixing(model, post);
-        const turn = fixing.section === i ? 0 : ((section.cornerDeg ?? 90) * Math.PI) / 180;
+        const turn = fixing.section === i ? 0 : (turnSign(section) * (section.cornerDeg ?? 90) * Math.PI) / 180;
         const a = heading + turn + (fixing.dir < 0 ? Math.PI : 0);
         const v = { x: Math.cos(a), y: Math.sin(a) };
         const tail = { x: c.x - v.x * 74, y: c.y - v.y * 74 };
@@ -558,7 +595,8 @@ export function renderSwitchedCorner(model: DrawingModel): string {
       }
       // The number goes inside the turn, clear of the arrows.
       const corner = post.before != null && post.after != null && post.before !== post.after;
-      const inside = { x: -u.y, y: u.x };
+      const way = turnSign(section.cornerAfter ? section : model.sections[i - 1]);
+      const inside = { x: -u.y * way, y: u.x * way };
       const tag = corner ? { x: c.x + (inside.x - u.x) * 44, y: c.y + (inside.y - u.y) * 44 } : { x: c.x + inside.x * 50, y: c.y + inside.y * 50 };
       marks.push(`<text class="num" x="${n(tag.x)}" y="${n(tag.y + 8)}" text-anchor="middle">P${post.number}</text>`);
       pts.push(tag);
@@ -580,7 +618,7 @@ export function renderSwitchedCorner(model: DrawingModel): string {
       pts.push({ x: middle.x + u.y * 50, y: middle.y - u.x * 50 });
     }
     at = go(d + splitNext);
-    if (section.cornerAfter) heading += ((section.cornerDeg ?? 90) * Math.PI) / 180;
+    if (section.cornerAfter) heading += (turnSign(section) * (section.cornerDeg ?? 90) * Math.PI) / 180;
   });
   const x0 = Math.min(...pts.map((p) => p.x)) - 40;
   const y0 = Math.min(...pts.map((p) => p.y)) - 90;
@@ -973,8 +1011,8 @@ function wallMounts(ctx: Ctx, x: number, rise: number, dir: 1 | -1): string {
   const plate = (low: number, high: number) =>
     `<rect class="run-mount" x="${n(dir > 0 ? x : x - wide)}" y="${n(yOf(rise, high))}" width="${n(wide)}" height="${n(high - low)}" />`;
   const foot = ctx.base + (model.sections[dir > 0 ? 0 : model.sections.length - 1]?.underspaceMm ?? ctx.underGap);
-  // VRWT hangs down past the rail to its two wall screws. AWL is 50 high on a 28 rail.
-  const out = [plate(capTop - capH - 30, capTop)];
+  // The top rail screws to its own end cap, the same shape as the rail. AWL is 50 high on a 28 rail.
+  const out = [plate(capTop - capH, capTop)];
   if (model.bottomRail !== false) out.push(plate(foot - 11, foot + bottomRailH + 11));
   if (model.midRailDownMm) {
     const top = ctx.postTop - model.midRailDownMm;
@@ -1767,7 +1805,7 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     runs.push({ a: at, b, ux, uy, section });
     at = b;
     // The projection below has y running down the page, so a right turn on the plan adds to the heading here.
-    if (section.cornerAfter) heading += ((section.cornerDeg ?? 90) * Math.PI) / 180;
+    if (section.cornerAfter) heading += (turnSign(section) * (section.cornerDeg ?? 90) * Math.PI) / 180;
   }
   // View from the side most of the run faces, so the returns are seen from the front.
   let sumNx = 0;
@@ -1776,12 +1814,13 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     sumNx += -r.uy * r.section.horizontalMm;
     sumNy += r.ux * r.section.horizontalMm;
   }
-  // Corners turn right, so the outside of a run with corners is the other normal.
-  const side = runs.some((r, i) => r.section.cornerAfter && runs[i + 1]) ? 0 : Math.PI;
+  // The outside of a run that turns right is one normal, and of one that turns left the other.
+  const corners = runs.filter((r, i) => r.section.cornerAfter && runs[i + 1]);
+  const side = corners.length && corners.reduce((sum, r) => sum + turnSign(r.section), 0) >= 0 ? 0 : Math.PI;
   let view = Math.atan2(sumNy, sumNx) + side;
   // A stair round a corner is seen from its low end, so the landing doesn't hide it.
   const nearer = (p: P3) => p.x * (Math.cos(-view - Math.PI / 4) + Math.sin(-view - Math.PI / 4)) + p.y * (Math.cos(-view - Math.PI / 4) - Math.sin(-view - Math.PI / 4));
-  if (side === 0 && runs.reduce((sum, r) => sum + (nearer(r.b) - nearer(r.a)) * (r.b.z - r.a.z), 0) > 0) view += Math.PI;
+  if (corners.length && runs.reduce((sum, r) => sum + (nearer(r.b) - nearer(r.a)) * (r.b.z - r.a.z), 0) > 0) view += Math.PI;
   const turn = -view - Math.PI / 4 + (view3d.turn ?? 0);
   const ct = Math.cos(turn);
   const st = Math.sin(turn);

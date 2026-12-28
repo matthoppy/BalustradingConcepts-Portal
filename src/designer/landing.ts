@@ -17,7 +17,7 @@ export function landingDetail(model: DrawingModel, lines: BomLine[]): string | u
   };
   const a = select("topInner",true), b = select("topInner",false);
   const lower = select("bottomRail",true), next = select("bottomRail",false);
-  const hold = "Check the landing transition manually. No automatic bend or redrill schedule for this combination.";
+  const hold = "The bend and redrill where the landing meets the stair are not worked out for this combination.";
   if (!a?.lengthMm || !b?.lengthMm || a.code !== "DRI2 P" || b.code !== a.code ||
       !lower?.lengthMm || lower.code !== "VRL3 PU" || !next?.firstCutMm ||
       !landing.infill.length || !flight.infill.length || !model.postWidthMm ||
@@ -48,5 +48,5 @@ export function landingDetail(model: DrawingModel, lines: BomLine[]): string | u
   a.balusterQty = landing.infill.length + flight.infill.length;
   a.description = "Continuous inner rail • partial cut at bend";
   lines.splice(lines.indexOf(b),1);
-  return "Review only. Confirm the bend allowance, relief cut, redrill clearance, angled hole datums, stair plates and baluster allowance against the issued sheet.";
+  return "The bend allowance and relief cut on the landing top rail are not worked out.";
 }

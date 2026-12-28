@@ -256,25 +256,28 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
       sections: [{ lengthMm: 2000, bays: 1 }],
     });
     const wallRail = walled.lines.find((item) => item.code === "DRI2 P");
-    // Off the 6 plate at the wall, past the far post centre by half the post and the 25 overhang: as long as the cap.
+    // Off the 4 end cap at the wall, past the far post centre by half the post and the 25 overhang: as long as the cap.
     expect(wallRail?.wallEndCut).toBeUndefined();
-    expect(wallRail?.lengthMm).toBe(2000 - 6 + 50);
+    expect(wallRail?.lengthMm).toBe(2000 - 4 + 50);
     expect(walled.lines.find((item) => item.role === "cap")?.lengthMm).toBe(wallRail?.lengthMm);
     // "It is a style actually to wall mount the top rail and the bottom rail into existing wooden posts" (Matt, 28 Dec 2026).
     const between = (code: string) => design(getSystem(code)!, { ...getSystem(code)!.defaults, startEnd: "wall", finishEnd: "wall", sections: [{ lengthMm: 1200, bays: 1 }] } as never);
     const ascot = between("ascot");
-    expect(ascot.lines.filter((item) => ["DRI2 P", "VRL3 PU", "VRR", "AIR"].includes(item.code!)).map((item) => item.lengthMm)).toEqual([1188, 1188, 1188, 1188]);
+    expect(ascot.lines.filter((item) => ["DRI2 P", "VRL3 PU", "VRR", "AIR"].includes(item.code!)).map((item) => [item.role === "cap" || item.code === "DRI2 P" ? "top" : "bottom", item.lengthMm]).sort()).toEqual([["bottom", 1188], ["bottom", 1188], ["top", 1192], ["top", 1192]]);
+    // The punched holes line up: the top rail starts 2 nearer the wall than the bottom one.
+    const first = (code: string) => ascot.lines.find((item) => item.code === code)!.firstCutMm!;
+    expect(4 + first("DRI2 P")).toBe(6 + first("VRL3 PU"));
     expect(ascot.lines.some((item) => item.role === "post" || /BCSM|WASHER|VAP|TEC5/.test(item.code!))).toBe(false);
     // Rails go on wall plates at both ends, so no spigot connectors.
     const count = (r: typeof ascot, code: string) => r.lines.filter((item) => item.code === code).reduce((n, item) => n + item.qty, 0);
-    expect([count(ascot, "AWL"), count(ascot, "ANGG"), count(ascot, "VRWT")]).toEqual([2, 0, 2]);
+    expect([count(ascot, "AWL"), count(ascot, "ANGG"), count(ascot, "VRCT"), count(ascot, "VRWT")]).toEqual([2, 0, 2, 0]);
     expect([count(between("windsor"), "AWL"), count(between("windsor"), "ANGG")]).toEqual([4, 0]);
     expect(renderElevation(ascot.drawing)).toContain("between the two faces");
-    // Avon the same: rails off a 6 plate each end, glass 20 off each face less 2 to fit.
+    // Avon the same: top rail off a 4 end cap each end, lower rail off a 6 AWL, glass 20 off each face less 2 to fit.
     const avon = between("avon");
     const lengths = (r: typeof ascot, code: string) => r.lines.filter((item) => item.code === code).map((item) => item.lengthMm);
     expect([count(avon, "VPH2"), avon.meta.posts]).toEqual([0, 0]);
-    expect([lengths(avon, "VRR"), lengths(avon, "PZT"), lengths(avon, "VRL2")]).toEqual([[1188], [1188], [1188]]);
+    expect([lengths(avon, "VRR"), lengths(avon, "PZT"), lengths(avon, "VRL2")]).toEqual([[1192], [1192], [1188]]);
     const pane = avon.lines.find((item) => item.group === "glass")!;
     expect(pane.widthMm).toBe(1200 - 2 * 20 - 2);
     expect([count(avon, "AWL"), count(avon, "ANG"), count(avon, "SCREW-10G-PAN")]).toEqual([2, 0, 0]);
@@ -289,8 +292,8 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
     const wallBottom = walled.lines.find((item) => item.code === "VRL3 PU");
     // Wall to the post face is 1975, less the 6 AWL.
     expect(wallBottom?.lengthMm).toBe(1969);
-    // Both rails start off the same 6 plates, so their first holes line up.
-    expect(wallRail?.firstCutMm).toBe(wallBottom?.firstCutMm);
+    // The top rail starts 4 off the wall and the bottom one 6, so its first hole is 2 further along.
+    expect(wallRail?.firstCutMm).toBe(wallBottom!.firstCutMm! + 2);
     const holes = wallBottom!.balusterQty!;
     expect(6 + wallBottom!.firstCutMm! + (holes - 1) * 115 + wallBottom!.firstCutEndMm! + 25).toBe(2000);
     // Drawn where they are cut, with no gap over 100 at the wall or the post.
@@ -1003,7 +1006,7 @@ describe("flat landing then a raked flight", () => {
     expect(svg).toContain("End post");
     expect(svg).toContain('class="rail raked"');
     const walled = design(getSystem("ascot")!, { ...input, startEnd: "wall", finishEnd: "post" });
-    expect(walled.lines.some((item) => item.code === "PRWT")).toBe(true);
+    expect(walled.lines.some((item) => item.code === "PRCT" && /wall mount/.test(item.description))).toBe(true);
     expect(walled.drawing.startPost).toBe(false);
     expect(walled.lines.find((item) => item.description === "Top rail end cap")?.qty).toBe(1);
   });

@@ -45,6 +45,9 @@
     return model.capProfile === "S25";
   }
   var SIDE_RAIL_DRAWN_MM = 900;
+  function turnSign(section) {
+    return section?.cornerTurn === "left" ? -1 : 1;
+  }
   function pieceRoom(model, side) {
     const piece = model.wallPiece?.[side];
     return piece ? piece.openingMm + (model.postWidthMm ?? 50) / 2 : 0;
@@ -104,7 +107,7 @@
       const b = { x: at.x + ux * edge, y: at.y + uy * edge, z: at.z + section.riseMm };
       runs.push({ a: at, b, ux, uy, section });
       at = b;
-      if (section.cornerAfter) heading += (section.cornerDeg ?? 90) * Math.PI / 180;
+      if (section.cornerAfter) heading += turnSign(section) * (section.cornerDeg ?? 90) * Math.PI / 180;
     }
     let sumNx = 0;
     let sumNy = 0;
@@ -112,10 +115,11 @@
       sumNx += -r.uy * r.section.horizontalMm;
       sumNy += r.ux * r.section.horizontalMm;
     }
-    const side = runs.some((r, i) => r.section.cornerAfter && runs[i + 1]) ? 0 : Math.PI;
+    const corners = runs.filter((r, i) => r.section.cornerAfter && runs[i + 1]);
+    const side = corners.length && corners.reduce((sum, r) => sum + turnSign(r.section), 0) >= 0 ? 0 : Math.PI;
     let view = Math.atan2(sumNy, sumNx) + side;
     const nearer = (p) => p.x * (Math.cos(-view - Math.PI / 4) + Math.sin(-view - Math.PI / 4)) + p.y * (Math.cos(-view - Math.PI / 4) - Math.sin(-view - Math.PI / 4));
-    if (side === 0 && runs.reduce((sum, r) => sum + (nearer(r.b) - nearer(r.a)) * (r.b.z - r.a.z), 0) > 0) view += Math.PI;
+    if (corners.length && runs.reduce((sum, r) => sum + (nearer(r.b) - nearer(r.a)) * (r.b.z - r.a.z), 0) > 0) view += Math.PI;
     const turn = -view - Math.PI / 4 + (view3d.turn ?? 0);
     const ct = Math.cos(turn);
     const st = Math.sin(turn);

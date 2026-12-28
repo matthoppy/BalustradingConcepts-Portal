@@ -810,6 +810,9 @@
   ${dims.join("\n  ")}
 </svg>`;
   }
+  function turnSign(section) {
+    return section?.cornerTurn === "left" ? -1 : 1;
+  }
   function renderPlan(model) {
     if (model.bare || !model.sections.some((section) => section.cornerAfter)) return "";
     const pts = [{ x: 0, y: 0 }];
@@ -818,7 +821,7 @@
       const last = pts[pts.length - 1];
       const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
       pts.push({ x: last.x + Math.cos(heading) * edge, y: last.y + Math.sin(heading) * edge });
-      if (section.cornerAfter) heading -= (section.cornerDeg ?? 90) * Math.PI / 180;
+      if (section.cornerAfter) heading -= turnSign(section) * (section.cornerDeg ?? 90) * Math.PI / 180;
     });
     const xs = pts.map((p) => p.x);
     const ys = pts.map((p) => p.y);
@@ -837,6 +840,13 @@
     const ctxFont = font;
     const out = [];
     const thick = Math.max(font * 0.55, 40);
+    const numbered = numberedPosts(model);
+    let left = 0;
+    let right = w;
+    const reach = (x, half) => {
+      left = Math.min(left, x - half - font);
+      right = Math.max(right, x + half + font);
+    };
     out.push(`<polyline points="${pts.map((p) => `${n(X(p))},${n(Y(p))}`).join(" ")}" fill="none" stroke="${coat}" stroke-width="${n(thick)}" stroke-linejoin="round" stroke-linecap="butt" />`);
     heading = 0;
     model.sections.forEach((section, index) => {
@@ -847,17 +857,27 @@
       const dx = X(b) - X(a);
       const dy = Y(b) - Y(a);
       const len = Math.hypot(dx, dy) || 1;
-      const nx = dy / len;
-      const ny = -dx / len;
-      const off = font * 1.6;
+      const out1 = turnSign(section.cornerAfter ? section : model.sections[index - 1]);
+      const nx = out1 * dy / len;
+      const ny = -out1 * dx / len;
+      const wide = (text) => (text.length * font * 0.62 + font) / 2;
+      const clear = (text, x, y) => Math.abs(x) * wide(text) + Math.abs(y) * font * 0.7 + font * 0.7;
       const editable = section.surfaceMode === "angle" && Math.abs(section.pitchDeg) < 0.05;
       const attrs = editable ? { "data-edit": "length", "data-section": String(index), "data-value": String(Math.round(section.typedLengthMm ?? section.lengthMm)) } : {};
       const shown = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
-      out.push(planChip(ctxFont, mx + nx * off, my + ny * off, `${Math.round(shown)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`, attrs));
+      const length = `${Math.round(shown)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`;
+      const off = clear(length, nx, ny);
+      out.push(planChip(ctxFont, mx + nx * off, my + ny * off, length, attrs));
+      reach(mx + nx * off, wide(length));
       if (section.cornerAfter) {
         const deg = section.cornerDeg ?? 90;
+        const posts = numbered.filter((p) => p.before === index ? p.after !== index : p.after === index + 1 && p.before == null).map((p) => p.number).join("/P");
+        const words = `${posts ? `P${posts} \xB7 ` : ""}${round1(deg)}\xB0 ${section.cornerTurn ?? "turn"}`;
+        const back = clear(words, dx / len, dy / len);
+        const inside = clear(words, nx, ny);
+        reach(X(b) - dx / len * back - nx * inside, wide(words));
         out.push(
-          planChip(ctxFont, X(b) - nx * font * 1.8, Y(b) - ny * font * 1.8, `${round1(deg)}\xB0 turn`, {
+          planChip(ctxFont, X(b) - dx / len * back - nx * inside, Y(b) - dy / len * back - ny * inside, words, {
             "data-edit": "corner",
             "data-section": String(index),
             "data-value": String(deg)
@@ -865,19 +885,28 @@
         );
       }
     });
+    const name = (at, from, words) => {
+      const len = Math.hypot(X(at) - X(from), Y(at) - Y(from)) || 1;
+      out.push(`<text class="end" x="${n(X(at) + (X(at) - X(from)) / len * font * 1.3)}" y="${n(Y(at) + (Y(at) - Y(from)) / len * font * 1.3 + font * 0.35)}" text-anchor="middle">${words}</text>`);
+    };
+    if (numbered.length > 1) {
+      name(pts[0], pts[1], "P1");
+      name(pts[pts.length - 1], pts[pts.length - 2], `P${numbered[numbered.length - 1].number}`);
+    }
     drawingCount += 1;
     const id = `plan${drawingCount}`;
-    return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan" viewBox="0 0 ${Math.ceil(w)} ${Math.ceil(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Plan of the run">
+    return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan" viewBox="${Math.floor(left)} 0 ${Math.ceil(right - left)} ${Math.ceil(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Plan of the run">
   <style>${scoped(id, `
     .chip rect { fill: #e8f1fd; stroke: #2f6fd6; stroke-width: ${n(font / 28)}; }
     .chip text { fill: #1452b8; font: 600 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
     .chip.quiet rect { fill: #ffffff; stroke: #b9c2cc; }
     .chip.quiet text { fill: #4b535b; font-weight: 500; }
     .edit { cursor: pointer; }
+    .end { fill: #1f2933; font: 700 ${n(font * 0.9)}px system-ui, -apple-system, "Segoe UI", sans-serif; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
   </style>
-  <rect width="100%" height="100%" fill="#fbfaf7" />
-  <text class="label" x="${n(font * 0.6)}" y="${n(font * 1.2)}">Plan</text>
+  <rect x="${Math.floor(left)}" width="100%" height="100%" fill="#fbfaf7" />
+  <text class="label" x="${n(left + font * 0.6)}" y="${n(font * 1.2)}">Plan, from above</text>
   ${out.join("\n  ")}
 </svg>`;
   }
@@ -915,7 +944,7 @@
         marks.push(`<rect class="post${on ? " on" : ""}" x="${-half}" y="${-half}" width="${half * 2}" height="${half * 2}" transform="translate(${n(c.x)} ${n(c.y)}) rotate(${n(heading * 180 / Math.PI)})" />`);
         if (on) {
           const fixing = switchedFixing(model, post);
-          const turn = fixing.section === i ? 0 : (section.cornerDeg ?? 90) * Math.PI / 180;
+          const turn = fixing.section === i ? 0 : turnSign(section) * (section.cornerDeg ?? 90) * Math.PI / 180;
           const a = heading + turn + (fixing.dir < 0 ? Math.PI : 0);
           const v = { x: Math.cos(a), y: Math.sin(a) };
           const tail = { x: c.x - v.x * 74, y: c.y - v.y * 74 };
@@ -931,7 +960,8 @@
           pts.push(tip, tail);
         }
         const corner = post.before != null && post.after != null && post.before !== post.after;
-        const inside = { x: -u.y, y: u.x };
+        const way = turnSign(section.cornerAfter ? section : model.sections[i - 1]);
+        const inside = { x: -u.y * way, y: u.x * way };
         const tag = corner ? { x: c.x + (inside.x - u.x) * 44, y: c.y + (inside.y - u.y) * 44 } : { x: c.x + inside.x * 50, y: c.y + inside.y * 50 };
         marks.push(`<text class="num" x="${n(tag.x)}" y="${n(tag.y + 8)}" text-anchor="middle">P${post.number}</text>`);
         pts.push(tag);
@@ -953,7 +983,7 @@
         pts.push({ x: middle.x + u.y * 50, y: middle.y - u.x * 50 });
       }
       at = go(d + splitNext);
-      if (section.cornerAfter) heading += (section.cornerDeg ?? 90) * Math.PI / 180;
+      if (section.cornerAfter) heading += turnSign(section) * (section.cornerDeg ?? 90) * Math.PI / 180;
     });
     const x0 = Math.min(...pts.map((p) => p.x)) - 40;
     const y0 = Math.min(...pts.map((p) => p.y)) - 90;
@@ -1302,7 +1332,7 @@
     const wide = mountWide(ctx);
     const plate = (low, high) => `<rect class="run-mount" x="${n(dir > 0 ? x : x - wide)}" y="${n(yOf(rise, high))}" width="${n(wide)}" height="${n(high - low)}" />`;
     const foot = ctx.base + (model.sections[dir > 0 ? 0 : model.sections.length - 1]?.underspaceMm ?? ctx.underGap);
-    const out = [plate(capTop - capH - 30, capTop)];
+    const out = [plate(capTop - capH, capTop)];
     if (model.bottomRail !== false) out.push(plate(foot - 11, foot + bottomRailH + 11));
     if (model.midRailDownMm) {
       const top = ctx.postTop - model.midRailDownMm;
@@ -1941,7 +1971,7 @@
       const b = { x: at.x + ux * edge, y: at.y + uy * edge, z: at.z + section.riseMm };
       runs.push({ a: at, b, ux, uy, section });
       at = b;
-      if (section.cornerAfter) heading += (section.cornerDeg ?? 90) * Math.PI / 180;
+      if (section.cornerAfter) heading += turnSign(section) * (section.cornerDeg ?? 90) * Math.PI / 180;
     }
     let sumNx = 0;
     let sumNy = 0;
@@ -1949,10 +1979,11 @@
       sumNx += -r2.uy * r2.section.horizontalMm;
       sumNy += r2.ux * r2.section.horizontalMm;
     }
-    const side = runs.some((r2, i) => r2.section.cornerAfter && runs[i + 1]) ? 0 : Math.PI;
+    const corners = runs.filter((r2, i) => r2.section.cornerAfter && runs[i + 1]);
+    const side = corners.length && corners.reduce((sum, r2) => sum + turnSign(r2.section), 0) >= 0 ? 0 : Math.PI;
     let view = Math.atan2(sumNy, sumNx) + side;
     const nearer = (p) => p.x * (Math.cos(-view - Math.PI / 4) + Math.sin(-view - Math.PI / 4)) + p.y * (Math.cos(-view - Math.PI / 4) - Math.sin(-view - Math.PI / 4));
-    if (side === 0 && runs.reduce((sum, r2) => sum + (nearer(r2.b) - nearer(r2.a)) * (r2.b.z - r2.a.z), 0) > 0) view += Math.PI;
+    if (corners.length && runs.reduce((sum, r2) => sum + (nearer(r2.b) - nearer(r2.a)) * (r2.b.z - r2.a.z), 0) > 0) view += Math.PI;
     const turn = -view - Math.PI / 4 + (view3d.turn ?? 0);
     const ct = Math.cos(turn);
     const st = Math.sin(turn);
@@ -2292,7 +2323,7 @@
 
   // src/http/workshop.ts
   function drillStrip(label, length, centres, end) {
-    if (!Number.isFinite(length) || length <= 0 || !centres.length || centres.some((x, i) => !(x > 0 && x < length && x > (centres[i - 1] ?? 0)))) return "<b>HOLD \xB7 Verify hole centres.</b>";
+    if (!Number.isFinite(length) || length <= 0 || !centres.length || centres.some((x, i) => !(x > 0 && x < length && x > (centres[i - 1] ?? 0)))) return "<b>HOLD \xB7 Hole centres not worked out.</b>";
     const at = (x) => 28 + 644 * x / length;
     const stops = [0, ...centres, length];
     const gaps = stops.slice(1).map((x, i) => Math.round((x - stops[i]) * 10) / 10);
@@ -2324,9 +2355,12 @@
     return value ? Number(value.toFixed(2)) + "\xB0" : "Sq";
   }
   function wsOffset(v, p) {
-    if (v == null || v < 0) return "Check";
+    if (v == null || v < 0) return "HOLD";
     if (!p || v < p) return String(v);
-    return v % p === 0 ? "Check" : v % p + "*";
+    return (v % p || p) + "*";
+  }
+  function siteCorner(l) {
+    return /corner made up on site/.test(l.description);
   }
   function pairKey(l) {
     return [l.lengthMm, l.endAngleDeg || 0, l.endAngle2Deg || 0].join("/");
@@ -2353,6 +2387,7 @@
     const bend = lines.find((l) => l.bendMm);
     const plumbTop = lines.some((l) => l.code === "DRI2 P" && l.plumbEnds);
     const mitredTop = lines.some((l) => l.code === "DRI2 P" && l.cornerEnds);
+    const turns = d.sections.some((s2) => s2.cornerAfter) && !renderSwitchedCorner(d);
     const sides = result.meta?.sides || 1;
     const bal = lines.filter((l) => l.code === "DTS3");
     const level = !angled && d.sections.length === 1 && !d.sections[0]?.cornerAfter && !d.sections[0]?.topLiftPerMm && !aluminium.some((l) => l.endAngleDeg || l.endAngle2Deg || /mid[ -]?rail/i.test(l.description + " " + l.role));
@@ -2360,8 +2395,8 @@
     const table = rows.map((l, i) => {
       const punched = l.code === "DRI2 P" || l.code === "VRL3 PU";
       const same = rows[i - 1]?.code === l.code;
-      const drill = l.landingCentres ? `<td colspan="2">${l.bendMm ? "Redrill" : "Drill"} ${l.landingCentres.join(", ")}</td>` : punched ? `<td class="ws-offset">${wsOffset(l.firstCutMm, l.cornerEnds?.start ? void 0 : l.holeSpacingMm)}</td><td>${wsOffset(l.firstCutEndMm, l.cornerEnds?.finish ? void 0 : l.holeSpacingMm)}</td>` : "<td>\u2013</td><td>\u2013</td>";
-      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}${l.role === "post" ? (/to the (?:long point|middle of the top)/.exec(l.description) ?? []).map((t) => `<br>T${t.slice(1)}`).join("") : ""}${l.code === "DTS3" && l.endAngle2Deg ? l.endAngleDeg ? "<br>Along either edge" : "<br>To long point" : ""}${l.cutNote ? "<br>" + wsText(l.cutNote) : ""}${/HOLD/.test(l.description) ? `<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)[0])}</b>` : ""}</td>
+      const drill = l.landingCentres ? `<td colspan="2">${l.bendMm ? "Redrill" : "Drill"} ${l.landingCentres.join(", ")}</td>` : siteCorner(l) ? "<td>\u2013</td><td>\u2013</td>" : punched ? `<td class="ws-offset">${wsOffset(l.firstCutMm, l.cornerEnds?.start ? void 0 : l.holeSpacingMm)}</td><td>${wsOffset(l.firstCutEndMm, l.cornerEnds?.finish ? void 0 : l.holeSpacingMm)}</td>` : "<td>\u2013</td><td>\u2013</td>";
+      return `<tr><td>${same ? "" : profilePicture(l.code)}</td><td><b>${wsText(l.code)}${paired.has(l) ? " + AIR" : ""}</b>${l.code === "VRL3" ? "<br>Unpunched" : ""}${siteCorner(l) ? "<br>Corner piece, made up on site" : ""}${l.role === "post" ? (/to the (?:long point|middle of the top)/.exec(l.description) ?? []).map((t) => `<br>T${t.slice(1)}`).join("") : ""}${l.code === "DTS3" && l.endAngle2Deg ? l.endAngleDeg ? "<br>Along either edge" : "<br>To long point" : ""}${l.cutNote ? "<br>" + wsText(l.cutNote) : ""}${/HOLD/.test(l.description) ? `<br><b class="ws-stop">${wsText(/HOLD[^)]*/.exec(l.description)[0])}</b>` : ""}</td>
       <td>${l.qty}</td><td><strong>${/to the wall/.test(l.description) && /HOLD/.test(l.description) ? "HOLD" : l.lengthMm + (l.bendMm ? "\u2020" : "")}</strong></td>${drill}<td>${wsAngle(l.endAngleDeg)}</td><td>${wsAngle(l.endAngle2Deg)}</td></tr>`;
     }).join("");
     const hardware = lines.filter((l) => l.category === "hardware" && l.code !== d.plateCode);
@@ -2383,35 +2418,34 @@
     const checks = (result.warnings || []).filter((w) => w.severity === "warning").map((w) => wsText(w.message));
     const pitch = lines.find((l) => l.code === "VRL3 PU")?.holeSpacingMm;
     return `<section class="ws-page">
-    <header><img src="/brand/logo.png" alt="Balustrading Concepts"><div><strong>${wsText(d.systemName)} \xB7 ${angled ? "Stair" : "Balustrade"} / Run ${run}</strong><br>${wsText(ref)} \xB7 ${wsText(d.colourName || d.finishGroup || "Confirm finish")}${d.colourName ? "" : " (sample shade)"}</div>
-    <b>${checks.length || angled || ref.includes("DRAFT") ? "REVIEW ONLY \xB7 DO NOT CUT" : "Workshop review"}<br>${sides === 2 ? "Both sides \xB7 totals shown" : "All lengths in mm"}</b></header>
+    <header><img src="/brand/logo.png" alt="Balustrading Concepts"><div><strong>${wsText(d.systemName)} \xB7 ${angled ? "Stair" : "Balustrade"} / Run ${run}</strong><br>${wsText(ref)} \xB7 ${wsText(d.colourName || d.finishGroup || "Finish not set")}${d.colourName ? "" : " (sample shade)"}</div>
+    <b>${checks.length || ref.includes("DRAFT") ? "REVIEW ONLY \xB7 DO NOT CUT" : "Workshop sheet"}<br>${sides === 2 ? "Both sides \xB7 totals shown" : "All lengths in mm"}</b></header>
     <div class="ws-columns"><div><h3>Elevation</h3><div class="ws-elev">${svg}</div>
       ${detail}
-      <p>${d.freeRailOverhangMm != null ? `VRE + DRI2 \xB7 ${d.freeRailOverhangMm} mm past free post faces along rail. ` : ""}${angled ? "Verify treads and plate footprints." : ""}</p>${renderSwitchedCorner(d).replace("<svg ", '<svg class="ws-switched" ').replace('class="plan switched" ', "")}
+      <p>${d.freeRailOverhangMm != null ? `VRE + DRI2 \xB7 ${d.freeRailOverhangMm} mm past free post faces along rail. ` : ""}</p>${turns ? `${renderPlan(d).replace("<svg ", '<svg class="ws-plan" ').replace('class="plan" ', "").replace(/data-edit=/g, "data-reference=")}` : ""}${renderSwitchedCorner(d).replace("<svg ", '<svg class="ws-switched" ').replace('class="plan switched" ', "")}
     </div><div><h3>Cut list</h3>
       <table><thead><tr><th>Section</th><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Right</th><th>L \xB0</th><th>R \xB0</th></tr></thead><tbody>${table}</tbody></table>
-      <p>VRL3 + AIR \xB7 Cut together per pair. First cut to hole centre from the top long point on VRL3 and ${plumbTop || mitredTop ? `the end shown on DRI2, long point where it is ${[plumbTop ? "cut plumb" : "", mitredTop ? "mitred" : ""].filter(Boolean).join(" or ")}` : "square end on DRI2"}. Right offset from opposite end. ${pitch ? "* Continuous punching assumed at " + pitch + " mm centres. A * hole is the first one punched from that end and can sit empty over or past a post." : ""}${mitredTop ? " A mitred end shows its first baluster hole. Check which way the corner turns before cutting the mitres." : ""}</p>
+      <p>VRL3 + AIR \xB7 Cut together per pair. First cut to hole centre from the top long point on VRL3 and ${plumbTop || mitredTop ? `the end shown on DRI2, long point where it is ${[plumbTop ? "cut plumb" : "", mitredTop ? "mitred" : ""].filter(Boolean).join(" or ")}` : "square end on DRI2"}. Right offset from opposite end. ${pitch ? "* Continuous punching assumed at " + pitch + " mm centres. A * hole is the first one punched from that end and can sit empty over or past a post." : ""}${mitredTop ? " A mitred end shows its first baluster hole." : ""}</p>
       <h3>Components</h3><div class="ws-parts">
       ${plates2 ? `<span>${plates2} \xD7 ${wsText(d.plateCode)} plates${stair && plates2 === (n2 + 1) * sides ? ` \xB7 ${sides} standard P1, ${n2 * sides} angled holes P2\u2013P${n2 + 1}` : ""}</span>` : ""}
       ${hardware.map((l) => `<span>${l.qty} \xD7 ${wsText(l.code)} \xB7 ${wsText(l.description)}</span>`).join("")}
       ${endCap ? profilePicture("VECT") : ""}</div>
-      ${stair ? `<p><b>VRL3 spigots</b> \xB7 ${sides} standard P1 \xB7 ${n2 * sides} down \xB7 ${(n2 - 1) * sides} up \xB7 ${sides} welded at ${wsAngle(d.sections[0]?.cutEndDeg)} on the top panel\u2019s bottom rail. Check supplier codes before ordering.</p>` : ""}
+      ${stair ? `<p><b>VRL3 spigots</b> \xB7 ${sides} standard P1 \xB7 ${n2 * sides} down \xB7 ${(n2 - 1) * sides} up \xB7 ${sides} welded at ${wsAngle(d.sections[0]?.cutEndDeg)} on the top panel\u2019s bottom rail.</p>` : ""}
     </div></div>
-    <small>UNEX NZBAL-A13.1 \xB7 Profile references pp. 17\u201321, 32 \xB7 Do not scale. See setup sheet for checks.</small>
+    <small>UNEX NZBAL-A13.1 \xB7 Profile references pp. 17\u201321, 32 \xB7 Do not scale.</small>
   </section><section class="ws-setup">
-    <header><img src="/brand/logo.png" alt="Balustrading Concepts"><div><strong>Drilling &amp; assembly \xB7 Run ${run}</strong><br>${wsText(ref)}</div><b>REVIEW ONLY \xB7 Dimensions in mm</b></header>
+    <header><img src="/brand/logo.png" alt="Balustrading Concepts"><div><strong>Drilling &amp; assembly \xB7 Run ${run}</strong><br>${wsText(ref)}</div><b>Dimensions in mm</b></header>
     ${landingStrips(lines)}
-    ${bend ? `<aside><b>DRI2 P \xB7 P1\u2013P2 \xB7 One piece</b> \xB7 Partial cut at ${bend.bendMm} mm from P1 rail end. Keep continuous. \u2020 Confirm blank and bend allowance. Landing centres from each rail\u2019s P1 end. Match the unpunched VRL3, redrill DRI2 on the landing only and check for overlap. Model first stair centre ${bend.rakeFirstMm} mm along rake from bend.</aside>` : ""}
+    ${bend ? `<aside><b>DRI2 P \xB7 P1\u2013P2 \xB7 One piece</b> \xB7 Partial cut at ${bend.bendMm} mm from P1 rail end. Keep continuous. \u2020 Length before any bend allowance. Landing centres from each rail\u2019s P1 end. Match the unpunched VRL3, redrill DRI2 on the landing only. Model first stair centre ${bend.rakeFirstMm} mm along rake from bend.</aside>` : ""}
     <div class="ws-method">${angled || spacer ? workshopView(wsText(d.postProfile), "DRI2 P", "VRL3", "DTS3", spacer ? spacer + " mm" : "", angled, angled).replace('viewBox="0 0 720 450"', 'viewBox="355 0 365 450" style="width:165px;flex:none;overflow:hidden"') : ""}<div>
     <h3>${angled ? "Spigot setup \xB7 schematic" : "Straight setup"}</h3>
     ${spacer ? `<aside><b>TJN-AL \xB7 ${spacer} mm</b> \xB7 Slide a matching finished baluster into the preset clamp with its fitted offcut. No deduction.</aside>` : ""}
-    ${angled ? `<aside><b>Angled posts</b> \xB7 Match the cut baluster and VRL3 for each bay. Fit the spigot and mark on the post. Verify the hand, top long point, angle and all offsets before drilling. Do not use the straight jig.</aside>` : ""}
-    ${!spacer && !angled ? "<p>HOLD \xB7 No verified spacer for this combination.</p>" : ""}
-    <p>VRL3 \xB7 Measure from the long point on the top face to the first hole centre. DRI2 \xB7 ${["Square ends", plumbTop ? "cut plumb at the wall mount" : "", mitredTop ? "mitred where it turns the corner" : ""].filter(Boolean).join(", ")}. Cut VRL3 and matching AIR together.${bal.some((l) => (l.endAngleDeg || 0) > 0.05 || (l.endAngle2Deg || 0) > 0.05) ? " DTS3 \xB7 Both ends angled: measure along either edge, not tip to tip, ends cut parallel. Square foot: foot to the long point at the top." : ""}</p>
-    ${stair ? "<p>Check the VRL3 mitre against the actual long point before using model offsets. Confirm stair plates against the drawing. The raked illustration uses a 115 mm minimum plate length. Check edge setback and baluster allowance.</p>" : ""}
+    ${angled ? `<aside><b>Angled posts</b> \xB7 Match the cut baluster and VRL3 for each bay. Fit the spigot and mark on the post. Do not use the straight jig.</aside>` : ""}
+    ${!spacer && !angled ? "<p>No preset jig spacer for this combination.</p>" : ""}
+    <p>VRL3 \xB7 Measure from the long point on the top face to the first hole centre. DRI2 \xB7 ${["Square ends", plumbTop ? "cut plumb at the wall mount" : "", mitredTop ? "mitred at the corner end" : ""].filter(Boolean).join(", except ").replace(/, except (.*), except /, ", except $1, and ")}. Cut VRL3 and matching AIR together.${bal.some((l) => (l.endAngleDeg || 0) > 0.05 || (l.endAngle2Deg || 0) > 0.05) ? " DTS3 \xB7 Both ends angled: measure along either edge, not tip to tip, ends cut parallel. Square foot: foot to the long point at the top." : ""}</p>
+    ${stair ? "<p>The raked illustration uses a 115 mm minimum plate length.</p>" : ""}
     </div></div>
     ${checks.length ? `<div class="ws-hold">HOLD \xB7 ${checks.join(" ")}</div>` : ""}
-    <p>Checked by ____________________ &nbsp; Date ____________________</p>
   </section>`;
   }
 
@@ -2828,7 +2862,7 @@
     rules: [
       { id: "avon-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
       { id: "avon-bottom", scope: "bay", group: "cut", code: "VRL2", description: "Lower rail", qty: "1", length: 'bay - (2 - wallSides) * (fixing == "face" ? bottomDeductFace : bottomDeductTop) / 2 - wallPlates', unit: "mm", role: "bottomRail", exportAs: "bottomRail" },
-      { id: "avon-pzt", scope: "bay", group: "cut", code: "PZT", description: "Glazing inner top rail", qty: "1", length: "wallSides > 0 ? bay - wallPlates - (2 - wallSides) * (isFirst && isLast ? 0 - innerEndAdd - innerDeduct / 2 : innerDeduct / 2) : isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", exportAs: "topInner" },
+      { id: "avon-pzt", scope: "bay", group: "cut", code: "PZT", description: "Glazing inner top rail", qty: "1", length: "wallSides > 0 ? bay - topPlates - (2 - wallSides) * (isFirst && isLast ? 0 - innerEndAdd - innerDeduct / 2 : innerDeduct / 2) : isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", exportAs: "topInner" },
       { id: "avon-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane", qty: "1", width: "bay - (2 - wallSides) * postAlong / 2 - 2 * glassSideGap - glassClearance", height: "H - underspace - lowerRailHeight + 2 * glassBite", unit: "pane", draw: "glass", notes: "Post top H above FFL. Glass top 7 above the post top (into the top rail), glass bottom 7 down into the VRL2 at the underspace." },
       { id: "avon-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
       { id: "avon-air", scope: "bay", group: "hardware", code: "AIR", description: "Infill clip", qty: "2", unit: "each" },
@@ -3511,7 +3545,7 @@
     };
     const a = select("topInner", true), b = select("topInner", false);
     const lower = select("bottomRail", true), next = select("bottomRail", false);
-    const hold = "Check the landing transition manually. No automatic bend or redrill schedule for this combination.";
+    const hold = "The bend and redrill where the landing meets the stair are not worked out for this combination.";
     if (!a?.lengthMm || !b?.lengthMm || a.code !== "DRI2 P" || b.code !== a.code || !lower?.lengthMm || lower.code !== "VRL3 PU" || !next?.firstCutMm || !landing.infill.length || !flight.infill.length || !model.postWidthMm || a.wallEndCut || b.wallEndCut || !flight.postAtEnd || !landing.postAtStart) return hold;
     const width = landing.infill[0].widthMm;
     const near = lower.lengthMm + next.firstCutMm * Math.cos(rake.pitchDeg * Math.PI / 180) - width / 2;
@@ -3541,7 +3575,7 @@
     a.balusterQty = landing.infill.length + flight.infill.length;
     a.description = "Continuous inner rail \u2022 partial cut at bend";
     lines.splice(lines.indexOf(b), 1);
-    return "Review only. Confirm the bend allowance, relief cut, redrill clearance, angled hole datums, stair plates and baluster allowance against the issued sheet.";
+    return "The bend allowance and relief cut on the landing top rail are not worked out.";
   }
 
   // src/designer/extreme.ts
@@ -4270,7 +4304,9 @@
     const value = system.parameters.plateAlongMm;
     return value > 0 ? value : PLATE_ALONG_MM;
   }
+  var WALL_MOUNTED = /* @__PURE__ */ new Set(["ascot", "windsor", "avon"]);
   function wallPlateMm(system) {
+    if (WALL_MOUNTED.has(system.code)) return END_CAP_MM;
     const value = system.parameters.wallPlateMm;
     return value > 0 ? value : WALL_PLATE_MM;
   }
@@ -5818,7 +5854,6 @@
     next.posts = bayCount + 1;
     return next;
   }
-  var WALL_MOUNTED = /* @__PURE__ */ new Set(["ascot", "windsor", "avon"]);
   var INNER_RAIL_MM = 7;
   function design(system, input) {
     input = prepareExtreme(system, input);
@@ -5984,6 +6019,8 @@
         plateStart,
         plateEnd,
         wallPlates: plateStart + plateEnd,
+        // The top rail sits on its own end cap there, thinner than the lower rail's plate.
+        topPlates: ((plateStart ? 1 : 0) + (plateEnd ? 1 : 0)) * wallPlateMm(system),
         // Avon glass drops 7 into the 28 lower rail.
         ...system.code === "avon" ? { glassUpMm: Number(base.lowerRailHeight) - Number(base.glassBite) } : {},
         ...system.code === "avon" && plateStart + plateEnd > 0 ? { paneInset: halfStart + Number(base.glassSideGap) + Number(base.glassClearance) / 2 } : {},
@@ -6554,7 +6591,7 @@
           ...before ? { endAngleDeg: roundAngle(half(i - 1)) } : {},
           ...after ? { endAngle2Deg: roundAngle(half(i)) } : {},
           cornerEnds: { start: before, finish: after },
-          cutNote: [line2.cutNote, `${before && after ? "Both ends" : before ? "LEFT end" : "RIGHT end"} mitred for the corner, length to the long point`].filter(Boolean).join(". ")
+          cutNote: [line2.cutNote, mitreNote(sections, before ? i - 1 : void 0, after ? i : void 0, line2.lengthMm + start + end, wide)].filter(Boolean).join(". ")
         };
       };
       lines = lines.map((line2) => {
@@ -6576,7 +6613,7 @@
           ...before ? { endAngleDeg: roundAngle(half(i - 1)) } : {},
           ...after ? { endAngle2Deg: roundAngle(half(i)) } : {},
           notes: [line2.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
-          cutNote: [line2.cutNote, `${before && after ? "Both ends" : before ? "LEFT end" : "RIGHT end"} mitred for the corner, length to the long point`].filter(Boolean).join(". ")
+          cutNote: [line2.cutNote, mitreNote(sections, before ? i - 1 : void 0, after ? i : void 0, line2.lengthMm + (before ? reach(i - 1) : 0) + (after ? reach(i) : 0), capSize(input.capProfile).widthMm)].filter(Boolean).join(". ")
         };
         tags.set(next, tags.get(line2));
         return next;
@@ -6586,6 +6623,8 @@
     const cap = capSize(input.capProfile);
     const offset = input.fixing === "face" ? postAcrossMm(input.postProfile) / 2 : 0;
     const past = (inset, k) => (inset ?? 0) + (offset + cap.widthMm / 2) * Math.tan((sections[k]?.source.cornerDeg ?? 90) * Math.PI / 360);
+    const bothWays = new Set(sections.flatMap((section, i) => corner(i) ? [section.source.cornerTurn ?? "right"] : [])).size > 1;
+    const inside = "HOLD, DON'T CUT: an inside deck corner is not worked out, measure this run to post centres";
     const out = [];
     let innerCode = "";
     let innerDescription = "";
@@ -6607,14 +6646,15 @@
         continue;
       }
       const half = (k) => roundAngle((sections[k]?.source.cornerDeg ?? 90) / 2);
-      const held = before && !level(i - 1) || after && !level(i);
+      const held = bothWays ? inside : before && !level(i - 1) || after && !level(i) ? compound : "";
       out.push({
         ...line2,
-        ...held ? { description: withNote(line2.description, compound) } : {},
+        ...held ? { description: withNote(line2.description, held) } : {},
         lengthMm: Math.round(line2.lengthMm + (before ? past(sections[i].source.insetStartMm, i - 1) : 0) + (after ? past(sections[i].source.insetEndMm, i) : 0)),
         ...before ? { endAngleDeg: half(i - 1) } : {},
         ...after ? { endAngle2Deg: half(i) } : {},
-        notes: [line2.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" ")
+        notes: [line2.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
+        ...held ? {} : { cutNote: [line2.cutNote, mitreNote(sections, before ? i - 1 : void 0, after ? i : void 0, line2.lengthMm + (before ? past(sections[i].source.insetStartMm, i - 1) : 0) + (after ? past(sections[i].source.insetEndMm, i) : 0), cap.widthMm)].filter(Boolean).join(". ") }
       });
     }
     const corners = sections.filter((_, i) => corner(i)).length;
@@ -6634,6 +6674,19 @@
     }
     void system;
     return out;
+  }
+  function mitreNote(sections, start, end, lengthMm, widthMm) {
+    const turn = (k) => sections[k].source.cornerTurn;
+    const at = [start, end].filter((k) => k != null);
+    const which = at.length === 2 ? "Both ends" : start != null ? "LEFT end" : "RIGHT end";
+    const ways = at.map(turn);
+    const way = ways.some((w) => !w) ? "at the corner, left or right turn not picked in the designer" : `where the run turns ${ways.length === 2 && ways[0] !== ways[1] ? `${ways[0]} then ${ways[1]}` : ways[0]}`;
+    if (ways.length === 2 && ways[0] && ways[1] && ways[0] !== ways[1]) {
+      const half = at.map((k) => (sections[k].source.cornerDeg ?? 90) / 2 * (Math.PI / 180));
+      const edge = Math.abs(half[0] - half[1]) < 1e-3 ? `, ${Math.round(lengthMm - widthMm * Math.tan(half[0]))} along either edge with the ends cut parallel` : "";
+      return `${which} mitred ${way}. Length is tip to tip${edge}`;
+    }
+    return `${which} mitred ${way}. Length to the long point, on the outside of the turn`;
   }
   function finCentresLimit(system, heightMm) {
     const table = system.finCentresMax ?? [];
@@ -7240,6 +7293,7 @@
       steps: surfaceSteps(section.source),
       surfaceMode: section.source.surface?.mode ?? (section.source.pitchEntry === "steps" ? "steps" : "angle"),
       cornerDeg: section.cornerAfter ? section.source.cornerDeg ?? 90 : void 0,
+      cornerTurn: section.cornerAfter ? section.source.cornerTurn : void 0,
       bays: [...bayDraw.values()].filter((bay) => bay.sectionIndex === section.index)
     }));
     const deck2 = input.deckingMm ?? 20;
@@ -7362,8 +7416,8 @@
     const addWall = (where) => {
       lines.push({
         group: "hardware",
-        code: wallPlateCode(input.capProfile),
-        description: `Wall plate, ${where}`,
+        code: WALL_MOUNTED.has(system.code) ? endCapFor(input.capProfile) : wallPlateCode(input.capProfile),
+        description: WALL_MOUNTED.has(system.code) ? `Top rail end cap, made into the wall mount, ${where}` : `Wall plate, ${where}`,
         qty: 1,
         unit: "each",
         category: "hardware"
@@ -7465,7 +7519,7 @@
         riserMm: kind === "flat" ? 0 : num2(body[prefix + "riser"]),
         treadMm: kind === "flat" ? 0 : num2(body[prefix + "tread"]),
         transitionAfter: body[prefix + "transition"] === "mitre" ? "mitre" : "post",
-        cornerAfter: body[prefix + "corner"] === "1",
+        cornerAfter: ["1", "left", "right"].includes(body[prefix + "corner"] ?? ""),
         measure: measureOf(body[prefix + "measure"])
       };
       if (entry === "angle" && !surfaceMode) {
@@ -7476,6 +7530,8 @@
       if (kind === "flat" && body[prefix + "top_rake"] === "1") section.topRake = true;
       const cornerDeg = num2(body[prefix + "corner_deg"]);
       if (section.cornerAfter && cornerDeg > 0 && Math.abs(cornerDeg - 90) > 0.01) section.cornerDeg = cornerDeg;
+      const cornerTurn = body[prefix + "corner"];
+      if (cornerTurn === "left" || cornerTurn === "right") section.cornerTurn = cornerTurn;
       if (section.cornerAfter && body[prefix + "corner_through"] === "next") section.cornerThrough = "next";
       if (surfaceMode === "each_step") {
         section.surface = { mode: "each_step", steps: parseSteps(body[prefix + "each"] ?? "") };

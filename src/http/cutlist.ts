@@ -247,7 +247,7 @@ function shapeFor(code: string, name: string): Shape | null {
 /** Recognition only. Unverified wall thicknesses and pocket details are schematic. */
 export function sectionSvg(code: string, name: string): string {
   const shape = shapeFor(code, name);
-  if (!shape) return '<div class="section-na">Check profile<br>against code</div>';
+  if (!shape) return '<div class="section-na">No profile<br>picture</div>';
   const { w, h, d, extra } = shape;
   return `<svg class="section-id" viewBox="-3 -3 ${w+6} ${h+6}" role="img" aria-label="${esc(code)} schematic cross section">
     <g fill="#283e4f" stroke="#112331" stroke-width="0.5" fill-rule="evenodd" stroke-linejoin="round">
@@ -319,18 +319,18 @@ export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference:
     const rows = group.rows.map(r => `<tr>
       <td><b>${r.mark}</b></td><td class="mm">${held(r) ? `<b class="held">HOLD</b>${r.lengthMm}` : r.lengthMm}</td><td class="qty">${r.qty}</td>
       <td>${angleWord(r.leftDeg)}</td><td>${angleWord(r.rightDeg)}</td>
-      <td class="detail">${missing.has(r.mark) ? "<b>HOLD · Check stock length</b><br>" : ""}${endDetail(r)}${esc(r.holes)}${r.holes && r.note ? "<br>" : ""}${esc(r.note) || (r.holes || r.runs ? "" : "—")}${r.runs ? `${r.holes || r.note ? "<br>" : ""}<b>${[...r.runs].map(([run, qty]) => `Run ${run}${r.runs!.size > 1 ? ` × ${qty}` : ""}`).join(" · ")}</b>` : ""}</td>
+      <td class="detail">${missing.has(r.mark) ? "<b>HOLD · Longer than the stock bar</b><br>" : ""}${endDetail(r)}${esc(r.holes)}${r.holes && r.note ? "<br>" : ""}${esc(r.note) || (r.holes || r.runs ? "" : "—")}${r.runs ? `${r.holes || r.note ? "<br>" : ""}<b>${[...r.runs].map(([run, qty]) => `Run ${run}${r.runs!.size > 1 ? ` × ${qty}` : ""}`).join(" · ")}</b>` : ""}</td>
       <td><span class="tick"></span></td></tr>`).join("");
     return `<section class="cut-profile"><table class="work-cuts"><thead><tr><th colspan="7">
       <div class="profile-id">${sectionSvg(group.code,group.name)}
         <div><div class="sheet-ref">${esc(reference)} · Profile ${index+1} of ${groups.length}</div>
         <h2>${esc(group.code)} <span>${esc(group.name)}</span></h2>
-        <div>${esc(group.code === "S25" ? "Satin stainless, not coated" : finish)} · ${pieces} pcs · ${trim ? "Allow for trim · check stock manually" : `${newBars} new bar${newBars===1?"":"s"} · ${offcuts} offcut${offcuts===1?"":"s"}`} · Kerf ${kerf} mm</div>
-        ${plan?.assumed ? `<b>Check stock · ${plan.stock} mm assumed</b>` : ""}
+        <div>${esc(group.code === "S25" ? "Satin stainless, not coated" : finish)} · ${pieces} pcs · ${trim ? "Allow for trim" : `${newBars} new bar${newBars===1?"":"s"} · ${offcuts} offcut${offcuts===1?"":"s"}`} · Kerf ${kerf} mm</div>
+        ${plan?.assumed ? `<b>${plan.stock} mm bars assumed</b>` : ""}
         ${missing.size ? "<b>HOLD · Some cuts do not fit stock</b>" : ""}</div>
       </div></th></tr><tr><th>Mark</th><th>Length mm</th><th>Qty</th><th>Left</th><th>Right</th><th>Holes &amp; notes · mm</th><th>Done</th></tr></thead>
       <tbody>${rows}</tbody></table>
-      ${trim ? `<p><b>Manual layout</b> · Allow for each end cut. On punched stock, locate the first hole and check both end offsets for every piece.</p>` : plan?.plan.bars.length ? `<table class="stock-plan"><thead><tr><th>${esc(group.code)} · Bar plan &nbsp; / &nbsp; ${esc(reference)} · ${esc(finish)}</th></tr></thead>
+      ${trim ? `<p><b>Manual layout</b> · Allow for each end cut. On punched stock, start each piece from its first hole.</p>` : plan?.plan.bars.length ? `<table class="stock-plan"><thead><tr><th>${esc(group.code)} · Bar plan &nbsp; / &nbsp; ${esc(reference)} · ${esc(finish)}</th></tr></thead>
       <tbody>${group.rows.some(held) ? '<tr><td><b class="held">HOLD</b> Some of these lengths are not settled. Use the plan for buying only.</td></tr>' : ""}${barsHtml(plan.plan.bars)}</tbody></table>` : ""}</section>`;
   }).join("");
 }

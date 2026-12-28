@@ -38,7 +38,7 @@ export function siteSheet(result: DesignResult, ref: string, title: string, run:
   const corners = drawing.sections.filter((s) => s.cornerAfter);
   // A height typed to the post has the cap taken off the post when it is cut, so the finished rail is what lands on it.
   const elevation = drawing.postless || !drawing.capAboveMm ? paperElevation(drawing) : paperElevation(drawing).replace(/ mm to top of post/g, " mm to top of rail");
-  const plan = corners.length > 0 && corners.every((s) => s.cornerTurn) ? renderPlan(drawing).replace(/data-edit=/g, "data-reference=") : "";
+  const plan = corners.length > 0 ? renderPlan(drawing).replace(/data-edit=/g, "data-reference=") : "";
   const full = siteCapLengths(result.lines).map((f) => `${f.bars} × ${f.stockMm} ${esc(f.code)}`).join(", ");
   const rows = mitred.map((l) => `<tr><td class="site-part">${sectionSvg(l.code, l.description)}<b>${partName(l)}</b><br>${esc(l.code)}</td>
     <td class="site-posts"><b>${esc(siteMitre(l)!.posts ?? "")}</b><br>Cut ${l.qty}</td>
@@ -64,7 +64,7 @@ export const SITE_CSS = `.site-page{font:15px/1.4 Arial,sans-serif;color:#182c40
 .site-page h3{font:bold 18px Arial;color:#0667a8;margin:14px 0 4px}
 .site-page p{margin:6px 0}
 .site-draw svg{display:block;width:100%;max-height:330px;pointer-events:none}
-.site-draw.two{display:grid;grid-template-columns:2fr 1fr;gap:12px;align-items:center}
+.site-draw.two{display:grid;grid-template-columns:3fr 2fr;gap:12px;align-items:center}
 .site-page table{display:table!important;width:100%;border-collapse:collapse;overflow:visible!important;font-size:inherit}
 .site-page td,.site-page th{font:inherit;text-align:left;vertical-align:middle;padding:8px 6px;border-bottom:1px solid #b8c9d8;white-space:normal}
 .site-page th{background:#006bb0;color:#fff;font-weight:bold}

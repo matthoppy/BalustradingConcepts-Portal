@@ -111,7 +111,7 @@ describe("measuring the surface", () => {
     expect(result.drawing.sections[0]?.cornerDeg).toBe(120);
     const plan = renderPlan(result.drawing);
     expect(plan).toContain('data-edit="corner"');
-    expect(plan).toContain("120° turn");
+    expect(plan).toContain("120° off straight");
     expect(renderPlan(design(getSystem("ascot")!, { ...base, sections: [{ lengthMm: 3000 }] }).drawing)).toBe("");
   });
 });

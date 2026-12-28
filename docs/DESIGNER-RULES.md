@@ -62,6 +62,7 @@ These are the business's rules for how the designer measures, sets out, cuts and
 
 ## Drawings
 - Show renders to Matt and get his OK before anything goes live. Drawings show the powder coat colour.
+- A run that isn't straight shows a plan from above and says its angles ("there should be a plan view and/or the current preview should say what the angle is if the balustrade isn't a straight run", Matt, 28 Dec 2026), in the designer and on the site install sheet. The angle is how far it turns off straight, so a 45 degree corner has 135 between the rails.
 - A run with corners gets a 3D view: the cap is mitred and sits over the posts, and face-fix posts run down the fascia on every face.
 
 ## Vetro

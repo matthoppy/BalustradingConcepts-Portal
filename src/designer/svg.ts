@@ -162,6 +162,7 @@ export function renderElevation(model: DrawingModel): string {
   const glass: string[] = [];
   const dims: string[] = [];
   // Drawn last so no dimension line crosses them.
+  const cornerChips: string[] = [];
   const topChips: string[] = [];
 
   ground.push(structure(ctx, pitched, padLeft + firstInset));
@@ -316,10 +317,13 @@ export function renderElevation(model: DrawingModel): string {
       if (Math.abs(section.pitchDeg) > 0.5) dims.push(pitchChip(ctx, section, sectionIndex, x0, y0, x1, y1, structureDrop));
       dims.push(stairDims(ctx, section, sectionIndex, x0, y0));
       if (section.bays.length > 1) bayDims(ctx, dims, section, sectionIndex, x0, x1, y0, y1, structureDrop);
+      if (section.cornerAfter && next) cornerChip(ctx, cornerChips, section, next, sectionIndex, x1, y1);
     }
     x = x1;
     yRise = y1;
   });
+  // On top of both sections' dimension lines.
+  dims.push(...cornerChips);
 
   if (!model.bare) {
     const dimTop = model.openTopMm ?? (model.heightDatum === "cap" ? capTop : postTop);
@@ -461,84 +465,120 @@ export function renderPlan(model: DrawingModel): string {
   const X = (p: { x: number }) => p.x - minX;
   const Y = (p: { y: number }) => h - (p.y - minY);
   const coat = model.colourHex ?? "#2f3a42";
-  const ctxFont = font;
   const out: string[] = [];
   const thick = Math.max(font * 0.55, 40);
   const numbered = numberedPosts(model);
   // A long label beside a short leg can run past the usual margin, so widen the picture to hold it.
   let left = 0;
   let right = w;
-  const reach = (x: number, half: number) => {
+  let top = 0;
+  let bottom = h;
+  const reach = (x: number, y: number, half: number) => {
     left = Math.min(left, x - half - font);
     right = Math.max(right, x + half + font);
+    // The heading keeps its own line at the top.
+    top = Math.min(top, y - font * 2.6);
+    bottom = Math.max(bottom, y + font * 1.6);
   };
   out.push(`<polyline points="${pts.map((p) => `${n(X(p))},${n(Y(p))}`).join(" ")}" fill="none" stroke="${coat}" stroke-width="${n(thick)}" stroke-linejoin="round" stroke-linecap="butt" />`);
-  heading = 0;
+  // Chips stay level on the page, so how far one has to stand off a line depends on which way the line runs.
+  const wide = (text: string) => (textWidth(text, font) + font * 0.9) / 2;
+  interface Spot { x: number; y: number }
+  const placed: Array<Spot & { half: number; high: number }> = [];
+  const legs: Spot[] = [];
+  for (let i = 1; i < pts.length; i += 1) {
+    const [a, b] = [pts[i - 1]!, pts[i]!];
+    const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (font * 0.3)) || 1;
+    for (let k = 0; k <= steps; k += 1) legs.push({ x: X(a) + ((X(b) - X(a)) * k) / steps, y: Y(a) + ((Y(b) - Y(a)) * k) / steps });
+  }
+  /** The first of these spots that is clear of the run and of every label already down. */
+  const put = (text: string, attrs: Record<string, string>, spots: Spot[]) => {
+    const half = wide(text);
+    const high = font * 0.73;
+    const free = (at: Spot) => legs.every((p) => Math.abs(p.x - at.x) > half + thick * 0.4 || Math.abs(p.y - at.y) > high + thick * 0.4)
+      && placed.every((p) => Math.abs(p.x - at.x) > half + p.half + font * 0.2 || Math.abs(p.y - at.y) > high + p.high + font * 0.2);
+    const at = spots.find(free) ?? spots[0]!;
+    placed.push({ ...at, half, high });
+    reach(at.x, at.y, half);
+    out.push(planChip(font, at.x, at.y, text, attrs));
+  };
+  // Name the two ends, so the plan reads the same way round as the elevation.
+  const name = (at: Spot, from: Spot, words: string) => {
+    const len = Math.hypot(X(at) - X(from), Y(at) - Y(from)) || 1;
+    const off = font * (words.length > 3 ? 1.7 : 1.3);
+    const spot = { x: X(at) + ((X(at) - X(from)) / len) * off, y: Y(at) + ((Y(at) - Y(from)) / len) * off };
+    placed.push({ ...spot, half: words.length * font * 0.3, high: font * 0.5 });
+    out.push(`<text class="end" x="${n(spot.x)}" y="${n(spot.y + font * 0.35)}" text-anchor="middle">${words}</text>`);
+  };
+  const some = numbered.length > 1;
+  name(pts[0]!, pts[1]!, some ? "P1" : "Start");
+  name(pts[pts.length - 1]!, pts[pts.length - 2]!, some ? `P${numbered[numbered.length - 1]!.number}` : "End");
+  const run = (index: number) => {
+    const [a, b] = [pts[index]!, pts[index + 1]!];
+    const len = Math.hypot(X(b) - X(a), Y(b) - Y(a)) || 1;
+    return { a, b, len, ux: (X(b) - X(a)) / len, uy: (Y(b) - Y(a)) / len };
+  };
+  // The angles go first, outside each turn at the end of their own arc. The lengths fit round them, inside the turn if they can.
   model.sections.forEach((section, index) => {
-    const a = pts[index]!;
-    const b = pts[index + 1]!;
-    const mx = (X(a) + X(b)) / 2;
-    const my = (Y(a) + Y(b)) / 2;
-    const dx = X(b) - X(a);
-    const dy = Y(b) - Y(a);
-    const len = Math.hypot(dx, dy) || 1;
-    // Lengths go outside the turn and the angle inside it.
-    const out1 = turnSign(section.cornerAfter ? section : model.sections[index - 1]);
-    const nx = (out1 * dy) / len;
-    const ny = (-out1 * dx) / len;
-    // Chips stay level on the page, so how far one has to stand off a line depends on which way the line runs.
-    const wide = (text: string) => (text.length * font * 0.62 + font) / 2;
-    const clear = (text: string, x: number, y: number) => Math.abs(x) * wide(text) + Math.abs(y) * font * 0.7 + font * 0.7;
+    if (!section.cornerAfter || index === model.sections.length - 1) return;
+    const { b, ux, uy } = run(index);
+    const deg = section.cornerDeg ?? 90;
+    // What the angle is measured from: straight on along this leg, round to the next one.
+    const reachOn = Math.min(font * 2.2, Math.max(font * 1.1, run(index + 1).len * 0.6));
+    const swing = (turnSign(section) * deg * Math.PI) / 180;
+    const r = reachOn * 0.8;
+    const vx = ux * Math.cos(swing) - uy * Math.sin(swing);
+    const vy = ux * Math.sin(swing) + uy * Math.cos(swing);
+    out.push(`<path class="angle" d="M${n(X(b))} ${n(Y(b))}l${n(ux * reachOn)} ${n(uy * reachOn)}" stroke-dasharray="${n(font * 0.35)} ${n(font * 0.25)}" /><path class="angle" d="M${n(X(b) + ux * r)} ${n(Y(b) + uy * r)}A${n(r)} ${n(r)} 0 0 ${swing > 0 ? 1 : 0} ${n(X(b) + vx * r)} ${n(Y(b) + vy * r)}" />`);
+    // Keep the lengths off the arc too.
+    for (let k = 0; k <= 4; k += 1) {
+      const turn = (swing * k) / 4;
+      placed.push({ x: X(b) + (ux * Math.cos(turn) - uy * Math.sin(turn)) * r, y: Y(b) + (ux * Math.sin(turn) + uy * Math.cos(turn)) * r, half: 0, high: 0 });
+    }
+    // One post at the corner, or the split pair either side of it.
+    const posts = numbered.filter((p) => p.before === index ? p.after !== index : p.after === index + 1 && p.before == null).map((p) => p.number).join("/P");
+    // A square corner reads the same either way round. Any other angle has to say it is off straight, not between the rails.
+    const which = Math.abs(deg - 90) > 0.05 ? `off straight${section.cornerTurn ? `, ${section.cornerTurn}` : ""}` : section.cornerTurn ?? "corner";
+    const words = `${posts ? `P${posts} · ` : ""}${round1(deg)}° ${which}`;
+    const beside = (v: number) => (Math.abs(v) < 0.2 ? 0 : Math.sign(v));
+    const spots = [0, 1.2, 2.4, 3.6].map((more) => ({
+      x: X(b) + ux * (reachOn + font * (0.3 + more)) + beside(ux) * wide(words),
+      y: Y(b) + uy * (reachOn + font * (0.3 + more)) + beside(uy) * font * 0.73,
+    }));
+    put(words, { "data-edit": "corner", "data-section": String(index), "data-value": String(deg) }, spots);
+  });
+  // The shortest leg has the fewest places for its length, so it picks first.
+  model.sections.map((section, index) => ({ section, index })).sort((p, q) => run(p.index).len - run(q.index).len).forEach(({ section, index }) => {
+    const { a, b, len, ux, uy } = run(index);
+    const inside = -turnSign(section.cornerAfter ? section : model.sections[index - 1]);
     const editable = section.surfaceMode === "angle" && Math.abs(section.pitchDeg) < 0.05;
     const attrs: Record<string, string> = editable
       ? { "data-edit": "length", "data-section": String(index), "data-value": String(Math.round(section.typedLengthMm ?? section.lengthMm)) }
       : {};
     const shown = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
     const length = `${Math.round(shown)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`;
-    const off = clear(length, nx, ny);
-    out.push(planChip(ctxFont, mx + nx * off, my + ny * off, length, attrs));
-    reach(mx + nx * off, wide(length));
-    if (section.cornerAfter) {
-      const deg = section.cornerDeg ?? 90;
-      // One post at the corner, or the split pair either side of it.
-      const posts = numbered.filter((p) => p.before === index ? p.after !== index : p.after === index + 1 && p.before == null).map((p) => p.number).join("/P");
-      const words = `${posts ? `P${posts} · ` : ""}${round1(deg)}° ${section.cornerTurn ?? "turn"}`;
-      // Inside the corner, back along this leg so it is clear of the next one.
-      const back = clear(words, dx / len, dy / len);
-      const inside = clear(words, nx, ny);
-      reach(X(b) - (dx / len) * back - nx * inside, wide(words));
-      out.push(
-        planChip(ctxFont, X(b) - (dx / len) * back - nx * inside, Y(b) - (dy / len) * back - ny * inside, words, {
-          "data-edit": "corner",
-          "data-section": String(index),
-          "data-value": String(deg),
-        }),
-      );
-    }
+    const spots = [0, 1.2, 2.4, 3.6].flatMap((more) => [inside, -inside].flatMap((side) => [0.5, 0.35, 0.65, 0.2, 0.8].map((part) => {
+      const [nx, ny] = [side * uy, -side * ux];
+      const off = Math.abs(nx) * wide(length) + Math.abs(ny) * font * 0.7 + font * (0.7 + more);
+      return { x: X(a) + ux * len * part + nx * off, y: Y(a) + uy * len * part + ny * off };
+    })));
+    put(length, attrs, spots);
   });
-  // Name the two ends, so the plan reads the same way round as the elevation.
-  const name = (at: { x: number; y: number }, from: { x: number; y: number }, words: string) => {
-    const len = Math.hypot(X(at) - X(from), Y(at) - Y(from)) || 1;
-    out.push(`<text class="end" x="${n(X(at) + ((X(at) - X(from)) / len) * font * 1.3)}" y="${n(Y(at) + ((Y(at) - Y(from)) / len) * font * 1.3 + font * 0.35)}" text-anchor="middle">${words}</text>`);
-  };
-  if (numbered.length > 1) {
-    name(pts[0]!, pts[1]!, "P1");
-    name(pts[pts.length - 1]!, pts[pts.length - 2]!, `P${numbered[numbered.length - 1]!.number}`);
-  }
   drawingCount += 1;
   const id = `plan${drawingCount}`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan" viewBox="${Math.floor(left)} 0 ${Math.ceil(right - left)} ${Math.ceil(h)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Plan of the run">
+  return `<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="plan" viewBox="${Math.floor(left)} ${Math.floor(top)} ${Math.ceil(right - left)} ${Math.ceil(bottom - top)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Plan of the run">
   <style>${scoped(id, `
     .chip rect { fill: #e8f1fd; stroke: #2f6fd6; stroke-width: ${n(font / 28)}; }
     .chip text { fill: #1452b8; font: 600 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif; }
     .chip.quiet rect { fill: #ffffff; stroke: #b9c2cc; }
     .chip.quiet text { fill: #4b535b; font-weight: 500; }
     .edit { cursor: pointer; }
+    .angle { fill: none; stroke: #1452b8; stroke-width: ${n(font / 12)}; }
     .end { fill: #1f2933; font: 700 ${n(font * 0.9)}px system-ui, -apple-system, "Segoe UI", sans-serif; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
   </style>
-  <rect x="${Math.floor(left)}" width="100%" height="100%" fill="#fbfaf7" />
-  <text class="label" x="${n(left + font * 0.6)}" y="${n(font * 1.2)}">Plan, from above</text>
+  <rect x="${Math.floor(left)}" y="${Math.floor(top)}" width="100%" height="100%" fill="#fbfaf7" />
+  <text class="label" x="${n(left + font * 0.6)}" y="${n(top + font * 1.2)}">Plan, from above${model.sections.some((s, i) => s.cornerAfter && !s.cornerTurn && i < model.sections.length - 1) ? " · could turn either way" : ""}</text>
   ${out.join("\n  ")}
 </svg>`;
 }
@@ -1565,6 +1605,27 @@ function bayDims(ctx: Ctx, dims: string[], section: SectionDrawing, sectionIndex
   });
 }
 
+/** Every face is laid out in one line, so the angle it turns through is written at the corner. */
+function cornerChip(ctx: Ctx, dims: string[], section: SectionDrawing, next: SectionDrawing, index: number, x: number, rise: number): void {
+  const { font } = ctx;
+  const deg = String(round1(section.cornerDeg ?? 90));
+  const gap = section.finCorner ? 0 : (section.insetEndMm ?? 0) + (next.insetStartMm ?? 0);
+  const slopes = [section, next].map((s) => Math.abs(s.pitchDeg) > 0.5);
+  // Beside a stair it goes on the level side, clear of the stair's own sizes.
+  const anchor = slopes[0] === slopes[1] ? "middle" : slopes[1] ? "end" : "start";
+  const room = (s: SectionDrawing, bay: BayDrawing | undefined) => (s.bays.length > 1 && bay ? bay.widthMm / 2 - font * 1.6 : s.horizontalMm);
+  const fits = (words: string) => {
+    const wide = textWidth(words, font * 0.78) + font * 0.7;
+    const need = anchor === "middle" ? wide / 2 - gap / 2 : wide + font * 1.3;
+    return (anchor === "start" || room(section, section.bays.at(-1)) >= need) && (anchor === "end" || room(next, next.bays[0]) >= need);
+  };
+  // Short bays only leave room for the figure, or push it onto a row of its own under them.
+  const beside = [`${deg}° corner`, `${deg}°`].find(fits);
+  const text = beside ?? `${deg}°`;
+  const at = anchor === "middle" ? x + gap / 2 : anchor === "end" ? x - font * 1.3 : x + gap + font * 1.3;
+  dims.push(chip(ctx, at, ctx.yOf(rise, -ctx.structureDrop) + font * (beside ? 1.6 : 2.9), text, { "data-edit": "corner", "data-section": String(index), "data-value": deg }, anchor, 0, true));
+}
+
 /** Clamp centres on each size of pane, from the drawn clamps. */
 function clampSpacings(model: DrawingModel): string {
   const found = new Set<number>();
@@ -1669,10 +1730,10 @@ function flatNote(model: DrawingModel): string {
   const turns = model.sections.flatMap((section, i) => {
     if (!section.cornerAfter || i === model.sections.length - 1) return [];
     const last = posts.find((p) => p.before === i && p.after !== i);
-    if (!last) return [];
-    return [last.after === i + 1 ? `P${last.number}` : `P${last.number}/P${last.number + 1}`];
+    if (!last) return [`${round1(section.cornerDeg ?? 90)}°`];
+    return [`${round1(section.cornerDeg ?? 90)}° at ${last.after === i + 1 ? `P${last.number}` : `P${last.number}/P${last.number + 1}`}`];
   });
-  return turns.length ? `<tspan font-weight="700">Drawn flat: it turns a corner at ${turns.join(" and ")}.</tspan> ` : "";
+  return turns.length ? `<tspan font-weight="700">Drawn flat: it turns ${turns.join(" and ")}.</tspan> ` : "";
 }
 
 function finishLabel(group: string | undefined): string {

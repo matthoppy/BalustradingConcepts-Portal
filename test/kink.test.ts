@@ -297,6 +297,25 @@ describe("deck edge, face fix", () => {
     expect(workshopSheet(at("left"), "Sample")).not.toMatch(/\b(check|verify|confirm)|review only/i);
     expect(parseDesignForm({ system: "ascot", s0_length: "2000", s0_corner: "left", s1_length: "1000" } as never).input.sections[0]).toMatchObject({ cornerAfter: true, cornerTurn: "left" });
   });
+  it("says the angle on the drawing and on a plan that clears its own labels, on the screen and the site sheet", () => {
+    const ascot = getSystem("ascot")!;
+    const run = (sections: object[]) => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "top", substrate: "timber", sections } as any);
+    const bay = run([{ lengthMm: 2000, cornerAfter: true, cornerDeg: 45 }, { lengthMm: 1500, cornerAfter: true, cornerDeg: 45 }, { lengthMm: 2000 }]);
+    expect(renderElevation(bay.drawing)).toContain("it turns 45° at P3 and 45° at P5.");
+    expect(renderElevation(bay.drawing).match(/data-edit="corner"/g)).toHaveLength(2);
+    // 45 between the rails would be 135, so it says which one it is.
+    for (const text of ["P3 · 45° off straight", "P5 · 45° off straight"]) expect(siteSheet(bay, "Sample", "Deck", 1)).toContain(text);
+    const shapes = [[2000, 1500, 2000], [1000, 900, 5000], [4000, 1200, 4000]].flatMap((lengths) => (["left", "right"] as const).map((second) => run(lengths.map((lengthMm, i) => ({ lengthMm, ...(i < 2 ? { cornerAfter: true, cornerTurn: i ? second : "right" } : {}) })))));
+    for (const r of [bay, ...shapes]) {
+      const boxes = [...renderPlan(r.drawing).matchAll(/<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)" rx/g)].map((m) => m.slice(1).map(Number) as [number, number, number, number]);
+      expect(boxes).toHaveLength(5);
+      boxes.forEach(([x, y, w, h], i) => boxes.slice(i + 1).forEach(([x2, y2, w2, h2]) => expect(x < x2 + w2 && x2 < x + w && y < y2 + h2 && y2 < y + h).toBe(false)));
+    }
+    // A straight run has no plan and no note.
+    const straight = run([{ lengthMm: 3000 }]);
+    expect(renderPlan(straight.drawing)).toBe("");
+    expect(renderElevation(straight.drawing)).not.toContain("Drawn flat");
+  });
   it("mitres the caps at a corner measured to post centres", () => {
     const ascot = getSystem("ascot")!;
     const caps = (second: any, first: any = {}) => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "face", substrate: "timber", capProfile: "VRR", sections: [{ lengthMm: 2000, bays: 2, cornerAfter: true, ...first }, second] } as any)

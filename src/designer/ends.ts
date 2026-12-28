@@ -38,7 +38,15 @@ export function plateAlongMm(system: SystemDef): number {
   return value > 0 ? value : PLATE_ALONG_MM;
 }
 
+/** Styles worked out to a wall bracket, level: top rail on its end cap, lower rails on AWL. */
+export const WALL_MOUNTED = new Set(["ascot", "windsor", "avon"]);
+
+/**
+ * What a level top rail loses to its wall mount. Matt, 28 Dec 2026, on the plates between posts: "they are unex end caps
+ * that you make wall mounted ones".
+ */
 export function wallPlateMm(system: SystemDef): number {
+  if (WALL_MOUNTED.has(system.code)) return END_CAP_MM;
   const value = system.parameters.wallPlateMm;
   return value > 0 ? value : WALL_PLATE_MM;
 }

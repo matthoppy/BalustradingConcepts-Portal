@@ -1,7 +1,7 @@
 import { landingDetail } from "./landing";
 import { complianceWarnings } from "./checks";
 import { balusterCount, evalBool, evalNumber, punchedCount, type FormulaContext } from "./formula";
-import { OWN_WALL_PLATE_CODE, OWN_WALL_PLATE_MM, plumbLongPointMm, END_CAP_MM, LOWER_RAIL_CAP_MM, LOWER_RAIL_PLATE_MM, landingRunHeights, onRun, shortCapPastPostMm, stairHere, wallOpeningMm, wallPieceAt, capFlush, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, spanLimitMm, wallPlateMm, workshopTopRail } from "./ends";
+import { OWN_WALL_PLATE_CODE, OWN_WALL_PLATE_MM, plumbLongPointMm, END_CAP_MM, WALL_MOUNTED, LOWER_RAIL_CAP_MM, LOWER_RAIL_PLATE_MM, landingRunHeights, onRun, shortCapPastPostMm, stairHere, wallOpeningMm, wallPieceAt, capFlush, balusterHoles, baseAbovePitchMm, buildingClearanceMm, capAllowanceMm, capTopAbovePitchMm, endCapCount, endLabel, faceDropMm, keepsEndPost, measureLabel, postAcrossMm, postAlongMm, postCutMm, postTopAboveBaseMm, postTopAbovePitchMm, prepareMeasuredInput, railBuildingClearanceMm, railEndDeduct, ruleHeightMm, topPlateMm, wallPlateCode, spanLimitMm, wallPlateMm, workshopTopRail } from "./ends";
 import { numberedPosts, turnedPosts, switchedNote } from "./posts";
 import { capStockMm } from "./unex";
 import { CHANNEL_CAP_MM, FIN_CHANNEL_DEEP_MM, CRH_WIDE_MM, CRT_WIDE_MM, FIN_WIDTH_MM, cornerTan, finCornerAt, finRunCentres, finDeckLineMm, isFinStyle, type FinCorner } from "./finCorners";
@@ -244,8 +244,6 @@ function prepareInput(system: SystemDef, input: DesignInput): DesignInput {
   return next;
 }
 
-/** Styles worked out to a wall bracket, level: top rail on a flat wallplate, lower rails on AWL. */
-const WALL_MOUNTED = new Set(["ascot", "windsor", "avon"]);
 /** The flat inner rail (DRI2) stands this high on the post top. */
 const INNER_RAIL_MM = 7;
 
@@ -429,6 +427,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       plateStart,
       plateEnd,
       wallPlates: plateStart + plateEnd,
+      // The top rail sits on its own end cap there, thinner than the lower rail's plate.
+      topPlates: ((plateStart ? 1 : 0) + (plateEnd ? 1 : 0)) * wallPlateMm(system),
       // Avon glass drops 7 into the 28 lower rail.
       ...(system.code === "avon" ? { glassUpMm: Number(base.lowerRailHeight) - Number(base.glassBite) } : {}),
       ...(system.code === "avon" && plateStart + plateEnd > 0 ? { paneInset: halfStart + Number(base.glassSideGap) + Number(base.glassClearance) / 2 } : {}),
@@ -1962,8 +1962,8 @@ function endFittings(input: DesignInput, system: SystemDef, pitchAt: { start: nu
   const addWall = (where: string) => {
     lines.push({
       group: "hardware",
-      code: wallPlateCode(input.capProfile),
-      description: `Wall plate, ${where}`,
+      code: WALL_MOUNTED.has(system.code) ? endCapFor(input.capProfile) : wallPlateCode(input.capProfile),
+      description: WALL_MOUNTED.has(system.code) ? `Top rail end cap, made into the wall mount, ${where}` : `Wall plate, ${where}`,
       qty: 1,
       unit: "each",
       category: "hardware",

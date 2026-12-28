@@ -1292,7 +1292,7 @@
     const wide = mountWide(ctx);
     const plate = (low, high) => `<rect class="run-mount" x="${n(dir > 0 ? x : x - wide)}" y="${n(yOf(rise, high))}" width="${n(wide)}" height="${n(high - low)}" />`;
     const foot = ctx.base + (model.sections[dir > 0 ? 0 : model.sections.length - 1]?.underspaceMm ?? ctx.underGap);
-    const out = [plate(capTop - capH - 30, capTop)];
+    const out = [plate(capTop - capH, capTop)];
     if (model.bottomRail !== false) out.push(plate(foot - 11, foot + bottomRailH + 11));
     if (model.midRailDownMm) {
       const top = ctx.postTop - model.midRailDownMm;
@@ -2801,7 +2801,7 @@
     rules: [
       { id: "avon-cap", scope: "section", group: "cut", productFrom: "capProfile", description: "Top rail", qty: "1", length: CAP_LEN, unit: "mm", role: "cap" },
       { id: "avon-bottom", scope: "bay", group: "cut", code: "VRL2", description: "Lower rail", qty: "1", length: 'bay - (2 - wallSides) * (fixing == "face" ? bottomDeductFace : bottomDeductTop) / 2 - wallPlates', unit: "mm", role: "bottomRail", exportAs: "bottomRail" },
-      { id: "avon-pzt", scope: "bay", group: "cut", code: "PZT", description: "Glazing inner top rail", qty: "1", length: "wallSides > 0 ? bay - wallPlates - (2 - wallSides) * (isFirst && isLast ? 0 - innerEndAdd - innerDeduct / 2 : innerDeduct / 2) : isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", exportAs: "topInner" },
+      { id: "avon-pzt", scope: "bay", group: "cut", code: "PZT", description: "Glazing inner top rail", qty: "1", length: "wallSides > 0 ? bay - topPlates - (2 - wallSides) * (isFirst && isLast ? 0 - innerEndAdd - innerDeduct / 2 : innerDeduct / 2) : isEnd ? bay + innerEndAdd : bay - innerDeduct", unit: "mm", role: "topInner", exportAs: "topInner" },
       { id: "avon-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane", qty: "1", width: "bay - (2 - wallSides) * postAlong / 2 - 2 * glassSideGap - glassClearance", height: "H - underspace - lowerRailHeight + 2 * glassBite", unit: "pane", draw: "glass", notes: "Post top H above FFL. Glass top 7 above the post top (into the top rail), glass bottom 7 down into the VRL2 at the underspace." },
       { id: "avon-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Post", qty: "posts", length: POST_LEN, unit: "mm", role: "post" },
       { id: "avon-air", scope: "bay", group: "hardware", code: "AIR", description: "Infill clip", qty: "2", unit: "each" },
@@ -4236,7 +4236,9 @@
     const value = system.parameters.plateAlongMm;
     return value > 0 ? value : PLATE_ALONG_MM;
   }
+  var WALL_MOUNTED = /* @__PURE__ */ new Set(["ascot", "windsor", "avon"]);
   function wallPlateMm(system) {
+    if (WALL_MOUNTED.has(system.code)) return END_CAP_MM;
     const value = system.parameters.wallPlateMm;
     return value > 0 ? value : WALL_PLATE_MM;
   }
@@ -5755,7 +5757,6 @@
     next.posts = bayCount + 1;
     return next;
   }
-  var WALL_MOUNTED = /* @__PURE__ */ new Set(["ascot", "windsor", "avon"]);
   var INNER_RAIL_MM = 7;
   function design(system, input) {
     input = prepareExtreme(system, input);
@@ -5919,6 +5920,8 @@
         plateStart,
         plateEnd,
         wallPlates: plateStart + plateEnd,
+        // The top rail sits on its own end cap there, thinner than the lower rail's plate.
+        topPlates: ((plateStart ? 1 : 0) + (plateEnd ? 1 : 0)) * wallPlateMm(system),
         // Avon glass drops 7 into the 28 lower rail.
         ...system.code === "avon" ? { glassUpMm: Number(base.lowerRailHeight) - Number(base.glassBite) } : {},
         ...system.code === "avon" && plateStart + plateEnd > 0 ? { paneInset: halfStart + Number(base.glassSideGap) + Number(base.glassClearance) / 2 } : {},
@@ -7287,8 +7290,8 @@
     const addWall = (where) => {
       lines.push({
         group: "hardware",
-        code: wallPlateCode(input.capProfile),
-        description: `Wall plate, ${where}`,
+        code: WALL_MOUNTED.has(system.code) ? endCapFor(input.capProfile) : wallPlateCode(input.capProfile),
+        description: WALL_MOUNTED.has(system.code) ? `Top rail end cap, made into the wall mount, ${where}` : `Wall plate, ${where}`,
         qty: 1,
         unit: "each",
         category: "hardware"

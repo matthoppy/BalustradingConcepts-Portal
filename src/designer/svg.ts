@@ -962,8 +962,8 @@ function wallMounts(ctx: Ctx, x: number, rise: number, dir: 1 | -1): string {
   const plate = (low: number, high: number) =>
     `<rect class="run-mount" x="${n(dir > 0 ? x : x - wide)}" y="${n(yOf(rise, high))}" width="${n(wide)}" height="${n(high - low)}" />`;
   const foot = ctx.base + (model.sections[dir > 0 ? 0 : model.sections.length - 1]?.underspaceMm ?? ctx.underGap);
-  // VRWT hangs down past the rail to its two wall screws. AWL is 50 high on a 28 rail.
-  const out = [plate(capTop - capH - 30, capTop)];
+  // The top rail screws to its own end cap, the same shape as the rail. AWL is 50 high on a 28 rail.
+  const out = [plate(capTop - capH, capTop)];
   if (model.bottomRail !== false) out.push(plate(foot - 11, foot + bottomRailH + 11));
   if (model.midRailDownMm) {
     const top = ctx.postTop - model.midRailDownMm;

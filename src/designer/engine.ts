@@ -404,7 +404,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       finishOverhangMm: shortCap.finish,
       jointGapMm: system.parameters.railJointGapMm ?? 3,
       innerDeductMm: Number(base.innerDeduct ?? 0),
-      wallSetoffMm: input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55,
+      startSetoffMm: wallOpeningMm(input, system, "start"),
+      finishSetoffMm: wallOpeningMm(input, system, "finish"),
       railClearanceMm: railBuildingClearanceMm(input, system),
       wallPlateMm: onWall ? wallPlateMm(system) : undefined,
     });
@@ -472,17 +473,16 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   }
   const along = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
   const capClear = buildingClearanceMm(input, system);
-  const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
   const joint = system.parameters.railJointGapMm ?? 3;
   const overhang = freeOverhang;
-  const capExt = (atRunEnd: boolean, mitre: boolean, kind: DesignInput["startEnd"], pitch: number, mounted?: "start" | "finish", short?: number) => {
+  const capExt = (atRunEnd: boolean, mitre: boolean, kind: DesignInput["startEnd"], side: "start" | "finish", pitch: number, mounted?: "start" | "finish", short?: number) => {
     if (mitre) return 0;
     if (!atRunEnd) return -joint;
     if (mounted) return mountedPast(pitch, mounted, capSize(input.capProfile).heightMm);
     if (short != null) return along / 2 + short;
     const end = kind ?? "post";
     const half = along / 2;
-    if (end === "building") return setoffMm + half - capClear;
+    if (end === "building") return wallOpeningMm(input, system, side) + half - capClear;
     if (end === "wall") return -wallPlateMm(system);
     if (end === "corner" || end === "existing") return -joint;
     return half * projection(pitch) + overhang;
@@ -504,7 +504,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
       // Panorama channel ends at a corner that is not worked out.
       cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
       // Caps butt up tight where they are mitred at a corner. "Tight, so important mitres for the top cap are good" (Matt, 28 Dec 2026).
-      capLength: section.slopeMm + capExt(section.isFirst, startMitre || !!previous?.cornerAfter, input.startEnd, section.pitchDeg, onRun(input, "start") ? "start" : undefined, shortCap.start) + capExt(section.isLast, endMitre || (section.cornerAfter && !section.isLast), input.finishEnd, section.pitchDeg, onRun(input, "finish") ? "finish" : undefined, shortCap.finish),
+      capLength: section.slopeMm + capExt(section.isFirst, startMitre || !!previous?.cornerAfter, input.startEnd, "start", section.pitchDeg, onRun(input, "start") ? "start" : undefined, shortCap.start) + capExt(section.isLast, endMitre || (section.cornerAfter && !section.isLast), input.finishEnd, "finish", section.pitchDeg, onRun(input, "finish") ? "finish" : undefined, shortCap.finish),
     };
   });
 

@@ -173,6 +173,27 @@ describe("deck edge, face fix", () => {
     const svg = renderElevation(result.drawing);
     expect((svg.match(/class="post-tag/g) ?? []).length).toBe(11);
   });
+  it("stops the capping 20 and the inner rail 19 off the house, wherever the house is on a deck edge", () => {
+    const ascot = getSystem("ascot")!;
+    const deck = (ends: object) => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "face", substrate: "timber", sections: [{ lengthMm: 3000, measure: "deck_edge" }], ...ends } as any);
+    const cap = (r: ReturnType<typeof deck>) => r.lines.find((l) => l.role === "cap")!.lengthMm;
+    const rails = (r: ReturnType<typeof deck>) => r.lines.filter((l) => l.role === "topInner").map((l) => [l.lengthMm, l.firstCutMm, l.firstCutEndMm]);
+    // Posts are 75 in from each end. A free end runs 50 past its post, so it is 25 short of the end of the deck: 3000 - 25 - 25.
+    const free = deck({});
+    expect(cap(free)).toBe(2950);
+    // 3000 less 20 at the house and 25 at the free end.
+    expect(cap(deck({ startEnd: "building" }))).toBe(2955);
+    expect(cap(deck({ finishEnd: "building" }))).toBe(2955);
+    expect(cap(deck({ startEnd: "building", finishEnd: "building" }))).toBe(2960);
+    // The inner rail runs 75 - 19 = 56 past the house post, 6 more than the free end, and its first hole moves by the same 6.
+    const [first] = rails(free);
+    const [house] = rails(deck({ startEnd: "building" }));
+    expect(house![0]).toBe(950 + 56 - 3);
+    expect(house![0]! - first![0]!).toBe(6);
+    expect(house![1]! - first![1]!).toBeCloseTo(6, 1);
+    // Off the deck edge the post keeps its typed set-off: 4200 wall to wall less 20 each end.
+    expect(cap(deck({ startEnd: "building", finishEnd: "building", sections: [{ lengthMm: 4200, measure: "wall_to_wall" }] }))).toBe(4160);
+  });
   it("counts both posts at a deck corner on the cutting list, with their blanks and fixings", () => {
     const ascot = getSystem("ascot")!;
     const deck = (measure: "deck_edge" | "centres") => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "face", substrate: "timber",

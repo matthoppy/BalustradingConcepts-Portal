@@ -72,8 +72,9 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
   // Turning a corner on one post, the inner rail is mitred in plan. The mitre can cut away the punched hole
   // nearest the long point, so a mitred end shows its first baluster hole instead.
   const mitredTop=lines.some(l=>l.code==="DRI2 P" && l.cornerEnds);
-  // The switched corner drawing already shows the turn from above.
-  const turns=d.sections.some(s=>s.cornerAfter) && !renderSwitchedCorner(d);
+  // The switched corner drawing already shows the turn from above. A turn nobody picked is drawn right, so it isn't printed.
+  const corners=d.sections.filter(s=>s.cornerAfter);
+  const turns=corners.length>0 && corners.every(s=>s.cornerTurn) && !renderSwitchedCorner(d);
   const sides=result.meta?.sides||1;
   const bal=lines.filter(l=>l.code==="DTS3");
   const level=!angled && d.sections.length===1 && !d.sections[0]?.cornerAfter && !d.sections[0]?.topLiftPerMm &&

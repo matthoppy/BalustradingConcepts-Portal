@@ -212,7 +212,7 @@ describe("deck edge, face fix", () => {
     const turned = rails("ascot", { cornerAfter: true });
     // P1 end 25 post + 25 overhang, 3 back at the middle post. Then 27, half the 54 rail, past the corner post's centre.
     expect(turned.map((l) => [l.lengthMm, l.endAngleDeg ?? 0, l.endAngle2Deg ?? 0])).toEqual([[1047, 0, 0], [1000 - 3 + 27, 0, 45], [27 + 1000 + 50, 45, 0]]);
-    expect(turned.map((l) => l.cutNote ?? "")).toEqual(["", "RIGHT end mitred at the corner, left or right turn not picked in the designer. Length to the long point, on the outside of the turn", "LEFT end mitred at the corner, left or right turn not picked in the designer. Length to the long point, on the outside of the turn"]);
+    expect(turned.map((l) => l.cutNote ?? "")).toEqual(["", "RIGHT end mitred at the corner. Length to the long point", "LEFT end mitred at the corner. Length to the long point"]);
     // First hole, the holes between and the last one still add up to each piece.
     for (const l of turned) expect(l.firstCutMm! + (l.balusterQty! - 1) * 115 + l.firstCutEndMm!).toBe(l.lengthMm);
     // Moving the corner end 30 out, from 3 short of the centre to 27 past it, moves the hole nearest it by 30 and no other.
@@ -238,6 +238,8 @@ describe("deck edge, face fix", () => {
     expect(notes(at("left"))).toHaveLength(4);
     for (const note of notes(at("left"))) expect(note).toContain("where the run turns left. Length to the long point, on the outside of the turn");
     for (const note of notes(at("right", "deck_edge"))) expect(note).toContain("where the run turns right");
+    // Left or right is optional: without it the sheet says nothing about the turn, and leaves the plan off.
+    expect(workshopSheet(at(), "Sample")).not.toMatch(/ws-plan|picked|turns (left|right)/);
     // The way it turns never moves a size.
     const sizes = (r: any) => r.lines.map((l: any) => [l.code, l.qty, l.lengthMm, l.endAngleDeg, l.endAngle2Deg, l.firstCutMm]);
     expect(sizes(at("left"))).toEqual(sizes(at("right")));

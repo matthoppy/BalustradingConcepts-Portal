@@ -2387,7 +2387,8 @@
     const bend = lines.find((l) => l.bendMm);
     const plumbTop = lines.some((l) => l.code === "DRI2 P" && l.plumbEnds);
     const mitredTop = lines.some((l) => l.code === "DRI2 P" && l.cornerEnds);
-    const turns = d.sections.some((s2) => s2.cornerAfter) && !renderSwitchedCorner(d);
+    const corners = d.sections.filter((s2) => s2.cornerAfter);
+    const turns = corners.length > 0 && corners.every((s2) => s2.cornerTurn) && !renderSwitchedCorner(d);
     const sides = result.meta?.sides || 1;
     const bal = lines.filter((l) => l.code === "DTS3");
     const level = !angled && d.sections.length === 1 && !d.sections[0]?.cornerAfter && !d.sections[0]?.topLiftPerMm && !aluminium.some((l) => l.endAngleDeg || l.endAngle2Deg || /mid[ -]?rail/i.test(l.description + " " + l.role));
@@ -6680,7 +6681,8 @@
     const at = [start, end].filter((k) => k != null);
     const which = at.length === 2 ? "Both ends" : start != null ? "LEFT end" : "RIGHT end";
     const ways = at.map(turn);
-    const way = ways.some((w) => !w) ? "at the corner, left or right turn not picked in the designer" : `where the run turns ${ways.length === 2 && ways[0] !== ways[1] ? `${ways[0]} then ${ways[1]}` : ways[0]}`;
+    if (ways.some((w) => !w)) return `${which} mitred at the corner. Length to the long point`;
+    const way = `where the run turns ${ways.length === 2 && ways[0] !== ways[1] ? `${ways[0]} then ${ways[1]}` : ways[0]}`;
     if (ways.length === 2 && ways[0] && ways[1] && ways[0] !== ways[1]) {
       const half = at.map((k) => (sections[k].source.cornerDeg ?? 90) / 2 * (Math.PI / 180));
       const edge = Math.abs(half[0] - half[1]) < 1e-3 ? `, ${Math.round(lengthMm - widthMm * Math.tan(half[0]))} along either edge with the ends cut parallel` : "";

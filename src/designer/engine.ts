@@ -1173,9 +1173,9 @@ function mitreNote(sections: BuiltSection[], start: number | undefined, end: num
   const at = [start, end].filter((k) => k != null) as number[];
   const which = at.length === 2 ? "Both ends" : start != null ? "LEFT end" : "RIGHT end";
   const ways = at.map(turn);
-  const way = ways.some((w) => !w)
-    ? "at the corner, left or right turn not picked in the designer"
-    : `where the run turns ${ways.length === 2 && ways[0] !== ways[1] ? `${ways[0]} then ${ways[1]}` : ways[0]}`;
+  // Matt, 28 Dec 2026: "it doesn't really matter if it turns left or right". Said only when it has been picked.
+  if (ways.some((w) => !w)) return `${which} mitred at the corner. Length to the long point`;
+  const way = `where the run turns ${ways.length === 2 && ways[0] !== ways[1] ? `${ways[0]} then ${ways[1]}` : ways[0]}`;
   if (ways.length === 2 && ways[0] && ways[1] && ways[0] !== ways[1]) {
     // Turning one way then the other puts the long points on opposite edges, so give what the tape reads along one edge.
     const half = at.map((k) => ((sections[k]!.source.cornerDeg ?? 90) / 2) * (Math.PI / 180));

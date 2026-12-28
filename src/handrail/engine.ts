@@ -103,13 +103,13 @@ export interface HandrailInput {
 
 /**
  * Items sold at a set price each rather than cost times the hardware markup.
- * The China wall bracket costs about $5 and sells at $30 to $35, priced against
- * retail brackets because the customer also gets the whole design (Matt, 22 Dec 2026).
+ * The China wall bracket costs about $7.40 landed and sells at $19, the middle of what Matt gave
+ * ("maybe between 14 and 24", 28 Dec 2026). Handrail Fittings list theirs at $15.95 loose.
  * Parts for stainless tube are priced under Handrail Fittings Ltd (Matt, 28 Dec 2026: "compete with
  * them on price"). Their list, excl. GST: elbow $23.95, adjustable $38.85, caps $8.80 and $9.80, joiner $13.95.
  */
 export const HANDRAIL_FIXED_SELL: Record<string, number> = {
-  "HR-BRKT-WALL": 32,
+  "HR-BRKT-WALL": 19,
   "HR-ELBOW-90": 21.5,
   "HR-ELBOW-ANG": 25,
   "HR-CAP-SS38": 7.9,

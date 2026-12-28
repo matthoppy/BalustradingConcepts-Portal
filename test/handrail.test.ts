@@ -193,8 +193,8 @@ describe("wall bracket sell price", () => {
     const priced = applyFixedSell(base, HANDRAIL_FIXED_SELL, markups.gst);
     const bracket = priced.lines.find((l) => l.line.code === "HR-BRKT-WALL")!;
     expect(bracket.cost).toBe(4 * 5);
-    expect(bracket.sell).toBe(4 * 32);
-    expect(priced.gross).toBeCloseTo(base.gross - 4 * 5 * 2 + 4 * 32, 2);
+    expect(bracket.sell).toBe(4 * 19);
+    expect(priced.gross).toBeCloseTo(base.gross - 4 * 5 * 2 + 4 * 19, 2);
     expect(priced.total).toBeCloseTo(priced.nett * 1.15, 2);
   });
 });

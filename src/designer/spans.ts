@@ -66,10 +66,25 @@ const VETRO: Row[] = [
   r(1.2, "APE", "1.37 1.28 1.20 1.12 1.06 0.99 0.93 0.88", 2.0, "2.02 1.90 1.78 1.66 1.56 1.46 1.37 1.28 1.20 1.12", 15),
 ];
 
+/** Vetro with the VRE side rail, NZBAL-C12.0 SS.35.08S (photo 96). Grade A toughened glass. */
+const VETRO_SIDE: Row[] = [
+  ...["APR2", "APS"].flatMap((post) => [10, 12].flatMap((glass) => [
+    r(1.0, post, "1.13 1.13 1.13 1.13 1.13 1.13 1.13 1.06", 1.33, "1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33", glass),
+    r(1.1, post, "1.13 1.13 1.13 1.13 1.06 0.99 0.93 0.87", 1.33, "1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.30 1.22 1.14", glass),
+    r(1.2, post, "1.03 0.96 0.89 0.83 0.78 0.73 0.68 0.64", 1.33, "1.33 1.33 1.33 1.30 1.20 1.11 1.03 0.96 0.89 0.83", glass),
+  ])),
+  ...[12, 15].flatMap((glass) => [
+    r(1.0, "APE", "1.13 1.13 1.13 1.13 1.13 1.13 1.13 1.13", 1.33, "1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33", glass),
+    r(1.1, "APE", "1.13 1.13 1.13 1.13 1.13 1.13 1.13 1.11", 1.33, "1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33", glass),
+    r(1.2, "APE", "1.13 1.13 1.13 1.12 1.06 0.99 0.93 0.88", 1.33, "1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.28 1.20 1.12", glass),
+  ]),
+];
+
 export const SPAN_TABLES: Record<string, { spec: string; rows: Row[]; usesGlass: boolean }> = {
   avon: { spec: "SS.25.06T", rows: AVON, usesGlass: false },
   spectra: { spec: "SS.40.06T", rows: SPECTRA, usesGlass: true },
   vetro: { spec: "SS.35.00", rows: VETRO, usesGlass: true },
+  "vetro-side": { spec: "SS.35.08S", rows: VETRO_SIDE, usesGlass: true },
 };
 
 export type SpanResult =
@@ -92,7 +107,7 @@ function valueAt(row: Row, cls: LoadingClass, speed: number): number | null {
 
 /** S max for a system, post and glass at this height, loading class and wind speed. */
 export function spanMax(code: string, input: DesignInput): SpanResult {
-  const table = SPAN_TABLES[code];
+  const table = SPAN_TABLES[code === "vetro" && input.sideRail ? "vetro-side" : code];
   const cls = input.loadingClass;
   if (!table || !cls) return { ok: false, reason: "no table" };
   const speed = input.windSpeedMs ?? 0;

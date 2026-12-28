@@ -9,6 +9,26 @@
   var FIN_LINE_OFF_BACK_MM = FIN_CHANNEL_DEEP_MM + FIN_ACROSS_MM / 2;
   var CRT_WIDE_MM = 50;
 
+  // src/designer/profiles.ts
+  var CAP_SIZES = {
+    ART: { widthMm: 84, heightMm: 26, shape: "rect" },
+    PRR: { widthMm: 68, heightMm: 24, shape: "rect" },
+    VRE: { widthMm: 68, heightMm: 26, shape: "ellipse" },
+    VRR: { widthMm: 64, heightMm: 30, shape: "rect" },
+    VRT: { widthMm: 64, heightMm: 38, shape: "rect" },
+    CRT: { widthMm: 50, heightMm: 16, shape: "rect" },
+    CRR: { widthMm: 58, heightMm: 22, shape: "rect" },
+    DRO: { widthMm: 87, heightMm: 40, shape: "rect" },
+    ARN: { widthMm: 39, heightMm: 30, shape: "rect" },
+    ERT: { widthMm: 100, heightMm: 50, shape: "rect" },
+    HRT: { widthMm: 80, heightMm: 44, shape: "rect" },
+    S25: { widthMm: 25, heightMm: 21, shape: "rect" },
+    LRR: { widthMm: 44.5, heightMm: 44.5, shape: "round" }
+  };
+  function capSize(code) {
+    return code && CAP_SIZES[code] || { widthMm: 68, heightMm: 26, shape: "rect" };
+  }
+
   // src/designer/svg.ts
   var drawingCount = 0;
   function scoped(id, css) {
@@ -18,7 +38,7 @@
     });
   }
   function bareGlass(model) {
-    return !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
+    return model.openTopMm != null || !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
   }
   var SATIN = "#a9b0b5";
   function stainlessRail(model) {
@@ -210,7 +230,21 @@
           if (channel.sideRail) box(off(q0, nx, ny, 30), off(q1, nx, ny, 30), 45, SIDE_RAIL_DRAWN_MM, SIDE_RAIL_DRAWN_MM + 45, "metal3d", 9e5);
           box(c0, c1, CHANNEL_WIDE_MM, foot - channel.depthMm, foot, "channel3d", facing ? -300 : -16e8);
         } else if (bay.glass) {
-          poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
+          if (model.sideRailTopMm != null) {
+            const deep = capSize("VRE").heightMm;
+            const wide = capSize("VRE").widthMm;
+            const away = postW / 2 + 60;
+            const which = model.sections.indexOf(section);
+            const from = along === 0 && model.sections[which - 1]?.cornerAfter ? away - wide / 2 : 0;
+            const to = bay === section.bays[section.bays.length - 1] && section.cornerAfter && model.sections[which + 1] ? away - wide / 2 : 0;
+            for (const post of [from ? null : 0, bay.widthMm]) {
+              if (post == null || post && to) continue;
+              const c = toPlan(along + post);
+              box(off(c, nx, ny, postW / 2), off(c, nx, ny, away), 18, base + model.sideRailTopMm - 82, base + model.sideRailTopMm - deep, "metal3d", 8e5);
+            }
+            box(off(toPlan(along + from), nx, ny, away), off(toPlan(along + bay.widthMm - to), nx, ny, away), wide, base + model.sideRailTopMm - deep, base + model.sideRailTopMm, "metal3d", 9e5);
+          }
+          poly([up(g0, base + under), up(g1, base + under), up(g1, base + (model.openTopMm ?? capTop - capH)), up(g0, base + (model.openTopMm ?? capTop - capH))], "glass3d", 1);
         }
         const midTop = model.midRailDownMm ? base + capTop - capH - model.midRailDownMm : void 0;
         if (midTop == null) {
@@ -269,10 +303,10 @@
         const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
         const p1 = { x: c.x + dirx * postW / 2, y: c.y + diry * postW / 2, z: c.z };
         if (facing || down <= 0) {
-          box(p0, p1, postW, -down, base + Math.min(postTop, capTop - capH), "post3d", 4);
+          box(p0, p1, postW, -down, base + (model.openTopMm != null ? capTop : Math.min(postTop, capTop - capH)), "post3d", 4);
         } else {
           box(p0, p1, postW, -down, 0, "post3d", -15e8);
-          box(p0, p1, postW, 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
+          box(p0, p1, postW, 0, base + (model.openTopMm != null ? capTop : Math.min(postTop, capTop - capH)), "post3d", 4);
         }
       }
       capRuns.push({ index: runs.indexOf(r), nx, ny, dirx, diry, shift, start: toPlan(-capExtend(section, model, "start", model.sections.indexOf(section))), end: toPlan(slopeLen + capExtend(section, model, "end", model.sections.indexOf(section))) });

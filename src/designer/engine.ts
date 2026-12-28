@@ -324,6 +324,8 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
     plateStuds: studsPerPlate(plates.inline),
     endCapCode: endCapFor(input.capProfile),
     endCaps: endCapCount(input),
+    sideRail: input.sideRail ? 1 : 0,
+    coated: (input.finishGroup ?? "").startsWith("PC") ? 1 : 0,
     startOpen: input.startEnd === "wall" || input.startEnd === "existing" ? 0 : 1,
     finishOpen: input.finishEnd === "wall" || input.finishEnd === "existing" ? 0 : 1,
     capEndStart: capEndDeduct(input.startEnd, input, system, shortCap.start),
@@ -1906,6 +1908,15 @@ function toDrawing(
         ...(input.sideRail ? { sideRail: true } : {}),
       },
     } : {}),
+    // Unex VD.35.00 and VD.35.08S: the post runs 2 past the glass and its cap stands 13 above the post.
+    ...(system.code === "vetro" ? {
+      openTopMm: input.heightMm,
+      glassThicknessMm: input.glassThicknessMm,
+      postTopMm: input.heightMm + (system.parameters.topExtension ?? 2),
+      capTopMm: input.heightMm + (system.parameters.topExtension ?? 2) + 13,
+      capAboveMm: 0,
+      ...(input.sideRail ? { sideRailTopMm: input.heightMm } : {}),
+    } : {}),
     heightDatum: topline ? "cap" : input.heightDatum ?? "post",
     startLabel: panorama ? (input.startEnd === "wall" ? "Wall" : "Free end") : onRun(input, "start") ? "Landing run" : endLabel(input.startEnd),
     finishLabel: panorama ? (input.finishEnd === "wall" ? "wall" : "free end") : onRun(input, "finish") ? "Landing run" : endLabel(input.finishEnd),
@@ -1980,8 +1991,8 @@ function panoramaContext(input: DesignInput): FormulaContext {
 
 function endFittings(input: DesignInput, system: SystemDef, pitchAt: { start: number; finish: number }): BomLine[] {
   const lines: BomLine[] = [];
-  // Panorama with no top rail has nothing to fix to the wall.
-  const noWallPlate = isExtreme(system.code) || (system.code === "panorama" && (!input.capProfile || isLinkRail(input)));
+  // Panorama and Vetro with no rail have nothing to fix to the wall.
+  const noWallPlate = isExtreme(system.code) || (system.code === "vetro" && !input.sideRail) || (system.code === "panorama" && (!input.capProfile || isLinkRail(input)));
   const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
   const mid = system.rules.some((rule) => rule.role === "midRail");
   const addWall = (where: string) => {

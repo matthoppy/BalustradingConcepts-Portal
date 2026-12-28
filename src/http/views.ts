@@ -323,7 +323,7 @@ function glassFields(fills: Array<{ code: string; description: string; thickness
     ${box("Glass thickness (mm)", `<input name="thickness" value="${input.glassThicknessMm || ""}" inputmode="decimal" ${lock}>`)}
     ${shape.laminate ? box("Laminated", `<select name="laminated" ${lock}>${option("0", "No", !input.glassLaminated)}${option("1", "Yes", !!input.glassLaminated)}</select>`) : hidden("laminated", input.glassLaminated ? "1" : "0")}
     ${shape.laminate ? box("Interlayer", `<select name="interlayer" ${lock}>${["none", "SGP", "PVB", "EVA"].map((name) => option(name, name, name === (input.glassInterlayer || "none"))).join("")}</select>`) : hidden("interlayer", input.glassInterlayer || "none")}
-    ${shape.sideRail ? box("Side rail", `<select name="side_rail" ${lock}>${option("0", "No", !input.sideRail)}${option("1", "Yes", !!input.sideRail)}</select>`, shape.overallHeight ? "On the inside face of the glass, instead of a top rail." : "Vetro only.") : hidden("side_rail", input.sideRail ? "1" : "0")}`;
+    ${shape.sideRail ? box("Side rail", `<select name="side_rail" ${lock}>${option("0", "No", !input.sideRail)}${option("1", "Yes", !!input.sideRail)}</select>`, shape.overallHeight ? "On the inside face of the glass, instead of a top rail." : "VRE rail on the inside of the posts, level with the top of the glass. Takes toughened glass, not laminated.") : hidden("side_rail", input.sideRail ? "1" : "0")}`;
 }
 
 function hiddenGlass(input: DesignInput): string {

@@ -494,12 +494,18 @@ export interface DrawingModel {
   startEnd?: EndKind;
   finishEnd?: EndKind;
   /** The shared post is in the landing's straight run, drawn end on. */
+  /** Vetro has no top rail: this is the top of the glass. The posts stand past it with a machined cap on each. */
+  openTopMm?: number;
+  /** Vetro: top of the VRE side rail above the floor, level with the top of the glass (Unex VD.35.08S). */
+  sideRailTopMm?: number;
   startOnRun?: boolean;
   finishOnRun?: boolean;
   /** How far the finished cap, end cap on, goes past an end post that doesn't take the usual overhang. */
   shortCap?: { start?: number; finish?: number };
   /** The little piece between the last post and the wall, where the opening there is over the limit. Baluster centres are from the post face. */
   wallPiece?: { start?: WallPiece; finish?: WallPiece };
+  /** Glass thickness, written on a drawing whose glass has no top rail. */
+  glassThicknessMm?: number;
   /** The landing run's own heights above its floor. */
   landingRun?: { heightMm: number; postTopMm: number; capTopMm: number };
 }

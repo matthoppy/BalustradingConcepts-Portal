@@ -58,3 +58,9 @@ These are the business's rules for how the designer measures, sets out, cuts and
 ## Drawings
 - Show renders to Matt and get his OK before anything goes live. Drawings show the powder coat colour.
 - A run with corners gets a 3D view: the cap is mitred and sits over the posts, and face-fix posts run down the fascia on every face.
+
+## Vetro
+- No top rail. Height is to the top of the glass; the post runs 2 past it (Unex VD.35.00, VD.35.08S). At 1000: post 990 on a 12 plate, insert 70, glass 912.
+- No rail takes EVA toughened laminated glass (SS.35.00), both upright edges siliconed. SentryGlas is accepted too.
+- VRE side rail (AS.35.08S, SS.35.08S): VRE over DRH on an LBWN bracket at each post, fixed 82 down from the post top, so the rail finishes level with the glass. It has its own post centre table and takes toughened glass, no silicone. HOLD: the rail lengths, because no page we have says how far it runs past the end posts or what it does at a corner.
+- Unex uses one APQ2 at a 90° corner (AS.35.08S). The Portal counts two posts there, so it warns.

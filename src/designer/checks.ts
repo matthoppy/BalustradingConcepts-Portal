@@ -279,19 +279,35 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
     });
   }
 
+  if (system.code === "vetro" && input.postProfile !== "APQ2" && input.sections.some((section, i) => section.cornerAfter && i < input.sections.length - 1)) {
+    warnings.push({ severity: "warning", code: "vetro-corner", message: "Unex uses one APQ2 corner recessed post at a 90° corner on Vetro. This run counts two posts of the chosen type at each corner, so check the posts and the glass widths there before ordering." });
+  }
+
+  if (system.code === "vetro" && input.sideRail) {
+    warnings.push({
+      severity: "warning",
+      code: "vetro-side-rail",
+      message: "HOLD the side rail lengths. How far the rail runs past the end posts and what it does at a corner are not on the Unex pages. The bracket is fixed 82 down from the top of the post, which puts the top of the rail level with the top of the glass.",
+    });
+    if (input.glassLaminated || ![10, 12, 15].some((t) => Math.abs(t - input.glassThicknessMm) < 0.05)) {
+      warnings.push({ severity: "warning", code: "vetro-side-glass", message: "Vetro with a side rail takes Grade A toughened glass, not laminated: 10 or 12 mm in APS and APR2 posts, 12 or 15 mm in APE posts (Unex SS.35.08S)." });
+    }
+  }
+
   if (system.code === "vetro" && !input.sideRail) {
     const interlayer = (input.glassInterlayer ?? "none").toUpperCase();
     const thick = input.glassThicknessMm;
-    const ok =
-      !!input.glassLaminated &&
-      interlayer === "SGP" &&
-      (Math.abs(thick - 11.2) < 0.05 || Math.abs(thick - 13.2) < 0.05);
+    const sgp = interlayer === "SGP" && (Math.abs(thick - 11.2) < 0.05 || Math.abs(thick - 13.2) < 0.05);
+    // Unex SS.35.00: EVA toughened laminated, 10 or 12 nominal in APS and APR2, 12 or 15 in APE. The interlayer adds up to 1.52.
+    const nominal = /^APE/.test(input.postProfile) ? [12, 15] : [10, 12];
+    const eva = interlayer === "EVA" && nominal.some((t) => thick > t - 0.05 && thick < t + 1.6);
+    const ok = !!input.glassLaminated && (sgp || eva);
     if (!ok) {
       warnings.push({
         severity: "warning",
         code: "vetro-laminate",
         message:
-          "Rail-free Vetro should be toughened laminated glass with a 1.2 mm SentryGlas interlayer, 11.2 or 13.2 mm overall. Grade A toughened is for Vetro with a side rail. This is a proposed rule (decision D2) and does not block the quote.",
+          "Rail-free Vetro takes toughened laminated glass: EVA, 10 or 12 mm in APS and APR2 posts, 12 or 15 mm in APE posts (Unex SS.35.00), or SentryGlas 11.2 or 13.2 mm overall. Grade A toughened is for Vetro with a side rail. This does not block the quote.",
       });
     }
   }

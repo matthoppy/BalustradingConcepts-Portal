@@ -481,7 +481,7 @@
   }
   var BOTTOM_RAIL_MM = 28;
   function bareGlass(model) {
-    return !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
+    return model.openTopMm != null || !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
   }
   var SATIN = "#a9b0b5";
   function stainlessRail(model) {
@@ -672,6 +672,16 @@
           postLayer.push(glassChannelBand(ctx, section, model.glassChannel.clampsMm[sectionIndex] ?? [], x0, x1, y0, y1));
           if (model.glassChannel.sideRail) capLayer.push(railBand(ctx, x0, y0, x1, y1, SIDE_RAIL_DRAWN_MM, SIDE_RAIL_DRAWN_MM + 45, `cap${raked}`));
         }
+        if (model.sideRailTopMm != null) {
+          const railTop = model.sideRailTopMm;
+          const deep = capSize("VRE").heightMm;
+          let d = 0;
+          for (const stop of [0, ...section.bays.map((bay) => d += bay.widthMm)]) {
+            const p = pointAlong(x0, y0, x1, y1, slope, stop);
+            capLayer.push(`<rect class="cap side-bracket" x="${n(p.x - 9)}" y="${n(yOf(p.rise, railTop - deep))}" width="18" height="${n(80 - deep)}" rx="9" />`);
+          }
+          capLayer.push(railBand(ctx, x0, y0, x1, y1, railTop - deep, railTop, `cap${raked}`));
+        }
         if (!top && !bareTop) capLayer.push(cutBand(ctx, c0.x, c0.rise, c1.x, kOf(section), capLow(section), capTop, `cap${raked}`, cut), ...endCaps);
         if (model.bottomRail !== false) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next);
         if (model.midRailDownMm) bottomRun(ctx, metal, section, x0, x1, y0, y1, slope, prev, next, model.midRailDownMm);
@@ -706,7 +716,7 @@
       yRise = y1;
     });
     if (!model.bare) {
-      const dimTop = model.heightDatum === "cap" ? capTop : postTop;
+      const dimTop = model.openTopMm ?? (model.heightDatum === "cap" ? capTop : postTop);
       const dimX = padLeft - font * 2.2;
       const first = model.sections[0];
       const firstLift = first?.topLiftPerMm && first.topKinkAtEnd ? first.topLiftPerMm * first.horizontalMm : 0;
@@ -718,7 +728,7 @@
       dims.push(tick(dimX, yHi, font, true));
       dims.push(line(dimX - font * 0.3, yHi, padLeft - font * 0.4, yHi, "leader"));
       const midY = (yHi + yLo) / 2;
-      const datumWord = model.glassChannel ? bareGlass(model) ? "glass" : "rail" : model.heightDatum === "cap" ? "cap" : "post";
+      const datumWord = model.glassChannel || model.openTopMm != null ? bareGlass(model) ? "glass" : "rail" : model.heightDatum === "cap" ? "cap" : "post";
       const p1 = Math.round(model.heightMm + firstLift - base);
       const heightLabel = firstLift > 0.5 ? `${p1} at P1 above FFL` : `${Math.round(model.heightMm)} mm to ${noOwnPosts(model) && datumWord === "post" ? "underside of top rail" : `top of ${datumWord}`}`;
       const heightAttrs = firstLift > 0.5 ? { "data-edit": "height_p1", "data-value": String(p1), "data-offset": String(Math.round((firstLift - base) * 10) / 10) } : { "data-edit": "height", "data-value": String(model.heightMm) };
@@ -1532,7 +1542,8 @@
   ${line(x, bottom, x, top, "post")}
   ${tag}`;
     }
-    return `${plate}<rect class="post-body" x="${n(x - postW / 2)}" y="${n(top)}" width="${n(postW)}" height="${n(bottom - top)}" />
+    const postCap = model.openTopMm != null && Math.abs(pitch) <= 0.5 ? `<rect class="cap" x="${n(x - postW / 2)}" y="${n(yOf(rise, ctx.capTop))}" width="${n(postW)}" height="${n(ctx.capTop - postTop)}" />` : "";
+    return `${plate}${postCap}<rect class="post-body" x="${n(x - postW / 2)}" y="${n(top)}" width="${n(postW)}" height="${n(bottom - top)}" />
   ${line(x, bottom, x, top, "post")}
   ${tag}`;
   }
@@ -1804,14 +1815,16 @@
     const noPosts = noOwnPosts(model);
     const finish = model.colourName ? `${model.colourName}${model.finishGroup?.startsWith("PC") ? " powder coat" : ""}` : finishLabel(model.finishGroup);
     const title = [model.systemName, finish].filter(Boolean).join(" \xB7 ");
+    const openCorner = model.openTopMm != null && model.postProfile !== "APQ2" && model.sections.some((section, i) => section.cornerAfter && i < model.sections.length - 1);
     const parts = [
-      model.glassChannel ? model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail" : model.capProfile ? `${model.capProfile} cap` : "",
-      model.postProfile && !model.postless && !noPosts ? `${model.postProfile} posts` : "",
+      model.glassChannel ? model.glassChannel.sideRail ? "Side rail, height not set" : stainlessRail(model) ? "S25 stainless link rail, lengths on HOLD" : model.capProfile ? `${model.capProfile} top rail` : "No rail" : model.capProfile ? `${model.capProfile} cap` : model.sideRailTopMm != null ? "VRE side rail, length on HOLD" : "",
+      model.postProfile && !model.postless && !noPosts ? `${model.postProfile} posts${openCorner ? ", check APQ2 at the corner" : ""}` : "",
       noPosts ? "" : fixing,
       model.glassChannel && model.substrate === "triple_joist" ? "Wet timber" : model.glassChannel && model.substrate === "timber" ? "Dry timber" : noPosts ? "" : substrateLabel(model.substrate),
       noPosts ? "" : plate,
       model.turnedPosts?.length ? `${model.turnedPosts.map((p) => `P${p}`).join(", ")} fixing switched (orange)` : "",
-      ends2
+      model.openTopMm != null ? "" : ends2,
+      model.openTopMm != null && model.glassThicknessMm ? `${model.glassThicknessMm} mm toughened ${model.sideRailTopMm == null ? "laminated glass, both upright edges siliconed" : "glass"}` : ""
     ].filter(Boolean).join(" \xB7 ");
     const sw = font * 1.9;
     const gap = Math.round(underGap);
@@ -2081,7 +2094,21 @@
           if (channel.sideRail) box(off(q0, nx, ny, 30), off(q1, nx, ny, 30), 45, SIDE_RAIL_DRAWN_MM, SIDE_RAIL_DRAWN_MM + 45, "metal3d", 9e5);
           box(c0, c1, CHANNEL_WIDE_MM, foot - channel.depthMm, foot, "channel3d", facing ? -300 : -16e8);
         } else if (bay.glass) {
-          poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
+          if (model.sideRailTopMm != null) {
+            const deep = capSize("VRE").heightMm;
+            const wide = capSize("VRE").widthMm;
+            const away = postW / 2 + 60;
+            const which = model.sections.indexOf(section);
+            const from = along === 0 && model.sections[which - 1]?.cornerAfter ? away - wide / 2 : 0;
+            const to = bay === section.bays[section.bays.length - 1] && section.cornerAfter && model.sections[which + 1] ? away - wide / 2 : 0;
+            for (const post of [from ? null : 0, bay.widthMm]) {
+              if (post == null || post && to) continue;
+              const c = toPlan(along + post);
+              box(off(c, nx, ny, postW / 2), off(c, nx, ny, away), 18, base + model.sideRailTopMm - 82, base + model.sideRailTopMm - deep, "metal3d", 8e5);
+            }
+            box(off(toPlan(along + from), nx, ny, away), off(toPlan(along + bay.widthMm - to), nx, ny, away), wide, base + model.sideRailTopMm - deep, base + model.sideRailTopMm, "metal3d", 9e5);
+          }
+          poly([up(g0, base + under), up(g1, base + under), up(g1, base + (model.openTopMm ?? capTop - capH)), up(g0, base + (model.openTopMm ?? capTop - capH))], "glass3d", 1);
         }
         const midTop = model.midRailDownMm ? base + capTop - capH - model.midRailDownMm : void 0;
         if (midTop == null) {
@@ -2140,10 +2167,10 @@
         const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
         const p1 = { x: c.x + dirx * postW / 2, y: c.y + diry * postW / 2, z: c.z };
         if (facing || down <= 0) {
-          box(p0, p1, postW, -down, base + Math.min(postTop, capTop - capH), "post3d", 4);
+          box(p0, p1, postW, -down, base + (model.openTopMm != null ? capTop : Math.min(postTop, capTop - capH)), "post3d", 4);
         } else {
           box(p0, p1, postW, -down, 0, "post3d", -15e8);
-          box(p0, p1, postW, 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
+          box(p0, p1, postW, 0, base + (model.openTopMm != null ? capTop : Math.min(postTop, capTop - capH)), "post3d", 4);
         }
       }
       capRuns.push({ index: runs.indexOf(r2), nx, ny, dirx, diry, shift, start: toPlan(-capExtend(section, model, "start", model.sections.indexOf(section))), end: toPlan(slopeLen + capExtend(section, model, "end", model.sections.indexOf(section))) });
@@ -2652,7 +2679,7 @@
       infill: "Glass in the post recesses. No top rail.",
       fixings: ["Top fix and side fix. Face fix on a double joist uses a base plate; other face fix does not."],
       unknown: [
-        "The VRE side rail (AS.35.08S, LBWN8) and LRR side rail (AS.35.14S, LRWN8) versions are not generated."
+        "The VRE side rail (AS.35.08S) is in the parts, with its lengths on HOLD. The LRR side rail (AS.35.14S, LRWN8) is not generated: its bracket height and post centres are not on the pages we have."
       ]
     }),
     panorama: build({
@@ -3099,13 +3126,13 @@
     completeness: "partial",
     postless: false,
     usesGlass: true,
-    summary: "Semi-frameless. Rail-free Vetro wants SentryGlas laminated glass, 11.2 or 13.2 mm.",
-    decisionNotes: "Parts follow Unex AS.35.00 (NZBAL-C12.0, Matt's photos): recess posts, AIA + AKS2 under the glass, SRG/SWE glazing seals, structural silicone on both vertical edges, ACPR/ACPE post caps. Post centres check against SS.35.00 and the Vetro-only fixing pages. Cut sizes follow VD.35.00. Still partial: the VRE / LRR side rail versions are not generated. SS.35.00 asks for EVA toughened laminated glass.",
+    summary: "Semi-frameless. Rail-free Vetro takes toughened laminated glass (EVA or SentryGlas). With a side rail it takes toughened.",
+    decisionNotes: "Parts follow Unex AS.35.00 (NZBAL-C12.0, Matt's photos): recess posts, AIA + AKS2 under the glass, SRG/SWE glazing seals, structural silicone on both vertical edges, ACPR/ACPE post caps. Post centres check against SS.35.00 and the Vetro-only fixing pages. Cut sizes follow VD.35.00. The VRE side rail follows AS.35.08S and VD.35.08S. Still partial: the side rail lengths are on HOLD (how far it runs past the end posts and round corners is not printed), and the LRR side rail is not generated. SS.35.00 asks for EVA toughened laminated glass.",
     sharedBlocks: ["base-plate-matrix"],
     defaults: { heightMm: 1030, gapMm: 0, fixing: "face", posts: 4, wallEnds: 0, plaMm: 0, capProfile: "", postProfile: "APS", glassCode: "13.2SGP", glassThicknessMm: 13.2, substrate: "concrete", finishGroup: "PC1" },
     parameters: { ...POST_PARAMS, underspace: 88, glassHeightDrop: 88, topExtension: 2, glassClearance: 2, glazingCover: 21, glazingCoverAps: 16 },
     rules: [
-      { id: "vetro-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane, EVA toughened laminated", qty: "1", width: 'bay - postAlong + 2 * (postProfile == "APS" || postProfile == "APS2" ? glazingCoverAps : glazingCover) - glassClearance', height: "H - underspace", unit: "pane", draw: "glass", notes: "Unex VD.35.00: GH = H - U (U 88). Width runs into each post recess by the glazing cover (APS 16, APE/APR2/APQ2 21), less 2 mm clearance as on Spectra." },
+      { id: "vetro-glass", scope: "bay", group: "glass", productFrom: "glassCode", description: "Glass pane", qty: "1", width: 'bay - postAlong + 2 * (postProfile == "APS" || postProfile == "APS2" ? glazingCoverAps : glazingCover) - glassClearance', height: "H - underspace", unit: "pane", draw: "glass", notes: "Unex VD.35.00: GH = H - U (U 88). Width runs into each post recess by the glazing cover (APS 16, APE/APR2/APQ2 21), less 2 mm clearance as on Spectra. With no rail SS.35.00 asks for EVA toughened laminated; with the VRE side rail SS.35.08S asks for Grade A toughened. Flat polish the edges that show." },
       { id: "vetro-post", scope: "run", group: "cut", productFrom: "postProfile", description: "Recess post", qty: "posts", length: 'fixing == "top" ? H + topExtension - basePlateMm : H + topExtension + faceDown + pla', unit: "mm", role: "post", notes: "Unex VD.35.00: PH = H + TE - 12 on a 12 mm base plate (TE 2). Face fix adds decking plus joist, and any extra post length typed." },
       { id: "vetro-aia", scope: "bay", group: "cut", code: "AIA", description: "Insert in the post recess under the glass, carries it to the base plate", qty: "2", length: 'fixing == "face" ? underspace - 6 + faceDown + pla : underspace - 18', unit: "mm", notes: "Unex VD.35.00: ILL = U - 18 = 70 on a 12 mm base plate. Side fixed, it runs down to the AAPS blank at the post foot (p154), so add the 12 back and the post below the deck. AKS2 press fits on top." },
       ...plates(),
@@ -3114,7 +3141,14 @@
       { id: "vetro-cap-aps", scope: "run", group: "hardware", code: "ACPR", description: "Post cap, machined, 50 x 50 post", qty: "posts", when: 'postProfile != "APE" && postProfile != "APE2"', unit: "each", notes: "Unex AS.35.00: push fit after glazing, a little silicone on the prongs." },
       { id: "vetro-cap-ape", scope: "run", group: "hardware", code: "ACPE", description: "Post cap, machined, 50 x 60 post", qty: "posts", when: 'postProfile == "APE" || postProfile == "APE2"', unit: "each", notes: "Unex AS.35.00." },
       ...glazingSeals("vetro", "2 * panelCount * (H - glassHeightDrop) / 1000", "post recess"),
-      { id: "vetro-silicone", scope: "run", group: "hardware", code: "TASV60C", description: "Structural glazing silicone (Bostik V60), both vertical glass edges full height", qty: "ceil(2 * panelCount * (H - glassHeightDrop) / 1000 / 4)", unit: "each", notes: "Unex SS.35.00 note 4 and AS.35.00. About 4 m of edge per cartridge is my estimate, not a Unex figure." },
+      { id: "vetro-silicone", scope: "run", group: "hardware", code: "TASV60C", description: "Structural glazing silicone (Bostik V60), both vertical glass edges full height", qty: "ceil(2 * panelCount * (H - glassHeightDrop) / 1000 / 4)", when: "sideRail == 0", unit: "each", notes: "Unex SS.35.00 note 4 and AS.35.00. The side rail version (AS.35.08S) does not list it. About 4 m of edge per cartridge is my estimate, not a Unex figure." },
+      { id: "vetro-side", scope: "section", group: "cut", code: "VRE", ownName: true, description: "Side rail (HOLD, DON'T CUT: end post to end post only, what it runs past them is not set)", qty: "1", length: "sectionLength", when: "sideRail == 1", unit: "mm", notes: "Unex VD.35.08S: top of the rail level with the top of the glass, outside the posts on LBWN8 brackets." },
+      { id: "vetro-side-drh", scope: "section", group: "cut", code: "DRH", ownName: true, description: "Inner side rail (HOLD, DON'T CUT: end post to end post only, what it runs past them is not set)", qty: "1", length: "sectionLength", when: "sideRail == 1", unit: "mm", notes: "Unex AS.35.08S." },
+      { id: "vetro-lbwn-pc", scope: "run", group: "hardware", code: "LBWN.P1", description: "Side rail bracket kit LBWN8 with post insert, powder coated, fixed 82 down from the post top", qty: "posts", when: "sideRail == 1 && coated == 1", unit: "each", notes: "Unex VD.35.08S: HF = TE + 80 = 82, on the centre of the post." },
+      { id: "vetro-lbwn", scope: "run", group: "hardware", code: "LBWN.PF", description: "Side rail bracket kit LBWN8 with post insert, polished, fixed 82 down from the post top", qty: "posts", when: "sideRail == 1 && coated == 0", unit: "each", notes: "Unex VD.35.08S: HF = TE + 80 = 82, on the centre of the post." },
+      { id: "vetro-side-screw", scope: "run", group: "hardware", code: "FV10-19TR.T1", description: "Screw, bracket to inner side rail (drill 4.1)", qty: "2 * posts", when: "sideRail == 1", unit: "each", notes: "Unex AS.35.08S draws 2 a bracket." },
+      { id: "vetro-side-rivet", scope: "section", group: "hardware", code: "FS4-4B", description: "Rivet, inner rail to side rail (pair 150 from each end, 1000 max between, drill 3.3)", qty: "2 * (1 + max(1, ceil((sectionLength - 300) / 1000)))", when: "sideRail == 1", unit: "each", notes: "Unex AS.35.08S: pairs at 1000 max. The 150 is from the Panorama rail." },
+      { id: "vetro-side-cap", scope: "run", group: "hardware", code: "VECT", description: "Side rail end cap", qty: "endCaps", when: "sideRail == 1", unit: "each" },
       { id: "vetro-glaze", scope: "run", group: "labour", code: "GLAZE", description: "Glazing", qty: "20 * panelCount", unit: "min" }
     ]
   };
@@ -4706,10 +4740,23 @@
     r(1.2, "APE", "1.37 1.28 1.20 1.12 1.06 0.99 0.93 0.88", 2, "1.80 1.80 1.78 1.66 1.56 1.46 1.37 1.28 1.20 1.12", 12),
     r(1.2, "APE", "1.37 1.28 1.20 1.12 1.06 0.99 0.93 0.88", 2, "2.02 1.90 1.78 1.66 1.56 1.46 1.37 1.28 1.20 1.12", 15)
   ];
+  var VETRO_SIDE = [
+    ...["APR2", "APS"].flatMap((post) => [10, 12].flatMap((glass) => [
+      r(1, post, "1.13 1.13 1.13 1.13 1.13 1.13 1.13 1.06", 1.33, "1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33", glass),
+      r(1.1, post, "1.13 1.13 1.13 1.13 1.06 0.99 0.93 0.87", 1.33, "1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.30 1.22 1.14", glass),
+      r(1.2, post, "1.03 0.96 0.89 0.83 0.78 0.73 0.68 0.64", 1.33, "1.33 1.33 1.33 1.30 1.20 1.11 1.03 0.96 0.89 0.83", glass)
+    ])),
+    ...[12, 15].flatMap((glass) => [
+      r(1, "APE", "1.13 1.13 1.13 1.13 1.13 1.13 1.13 1.13", 1.33, "1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33", glass),
+      r(1.1, "APE", "1.13 1.13 1.13 1.13 1.13 1.13 1.13 1.11", 1.33, "1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.33", glass),
+      r(1.2, "APE", "1.13 1.13 1.13 1.12 1.06 0.99 0.93 0.88", 1.33, "1.33 1.33 1.33 1.33 1.33 1.33 1.33 1.28 1.20 1.12", glass)
+    ])
+  ];
   var SPAN_TABLES = {
     avon: { spec: "SS.25.06T", rows: AVON, usesGlass: false },
     spectra: { spec: "SS.40.06T", rows: SPECTRA, usesGlass: true },
-    vetro: { spec: "SS.35.00", rows: VETRO, usesGlass: true }
+    vetro: { spec: "SS.35.00", rows: VETRO, usesGlass: true },
+    "vetro-side": { spec: "SS.35.08S", rows: VETRO_SIDE, usesGlass: true }
   };
   function column(speeds, speed) {
     const i = speeds.findIndex((s2) => speed <= s2 + 1e-9);
@@ -4723,7 +4770,7 @@
     return i < 0 ? null : values[i];
   }
   function spanMax(code, input) {
-    const table = SPAN_TABLES[code];
+    const table = SPAN_TABLES[code === "vetro" && input.sideRail ? "vetro-side" : code];
     const cls = input.loadingClass;
     if (!table || !cls) return { ok: false, reason: "no table" };
     const speed = input.windSpeedMs ?? 0;
@@ -5177,7 +5224,7 @@
   ];
   var N07_SPEEDS3 = [50, 52, 54, 56, 58, 60, 62, 64];
   var NPF_SPEEDS3 = [38, 40, 42, 44, 46, 48, 50, 52, 54, 56];
-  var VETRO_SIDE = [
+  var VETRO_SIDE2 = [
     row(1, "APS@140", "3 x FC8-165", "0.97 0.97 0.93 0.87 0.81 0.75 0.71 0.66", "2.09", "1.49 1.49 1.49 1.40 1.28 1.18 1.09 1.00 0.93 0.87"),
     row(1, "APS@190", "4 x FC8-165", "1.39 1.39 1.39 1.34 1.25 1.16 1.09 1.02", "2.97", "2.23 2.23 2.23 2.16 1.98 1.82 1.68 1.55 1.44 1.34"),
     row(1, "APE@140", "3 x FC8-165", "1.01 1.01 1.00 0.93 0.86 0.81 0.76 0.71", "2.17", "1.54 1.54 1.54 1.50 1.37 1.26 1.16 1.07 1.00 0.93"),
@@ -5246,7 +5293,7 @@
   ];
   var T = ["19", "25", "32", "bolts"];
   var FIXING_SPECS = [
-    { id: "vetro-timber-side", label: "Vetro: timber (dry), side fix screws, 90 edge joist, residential", spec: "FS.1S.04.05", rows: VETRO_SIDE, mode: "post@size", detailLabel: "Joist depth (mm)", details: ["140", "190", "240"], systems: ["vetro"] },
+    { id: "vetro-timber-side", label: "Vetro: timber (dry), side fix screws, 90 edge joist, residential", spec: "FS.1S.04.05", rows: VETRO_SIDE2, mode: "post@size", detailLabel: "Joist depth (mm)", details: ["140", "190", "240"], systems: ["vetro"] },
     { id: "vetro-wet-side", label: "Vetro: timber (wet), side fix screws, 90 edge joist, residential", spec: "FS.2S.04.05", rows: VETRO_WET_SIDE, mode: "post@size", detailLabel: "Joist depth (mm)", details: ["190", "240", "290"], note: "FC8-165 bonded with TASG.", systems: ["vetro"] },
     { id: "vetro-wet-top-90", label: "Vetro: timber (wet), top fix, 115 x 105 plate, 90 crs, residential", spec: "FS.2T.02.00 (C12)", rows: VETRO_WET_TOP_90, mode: "detail", detailLabel: "t (19 / 25 / 32 mm) or bolts", details: T, note: "FC8-165 bonded with TASG.", systems: ["vetro"] },
     { id: "vetro-dkg2", label: "Vetro: DKG2 gutter bracket (dry timber or concrete)", spec: "FS.1S.07.03 / FS.4S.07.03", rows: VETRO_DKG2, mode: "post@size", detailLabel: "t (mm)", details: ["100", "150", "200", "250", "300"], note: "Concrete: 4 x M8 316 rod in Epcon C6. 1.0 m high only.", systems: ["vetro"] },
@@ -5565,15 +5612,31 @@
         message: "DKG2 bracket: the top of the bracket must be no more than 300 mm below FFL."
       });
     }
+    if (system.code === "vetro" && input.postProfile !== "APQ2" && input.sections.some((section, i) => section.cornerAfter && i < input.sections.length - 1)) {
+      warnings.push({ severity: "warning", code: "vetro-corner", message: "Unex uses one APQ2 corner recessed post at a 90\xB0 corner on Vetro. This run counts two posts of the chosen type at each corner, so check the posts and the glass widths there before ordering." });
+    }
+    if (system.code === "vetro" && input.sideRail) {
+      warnings.push({
+        severity: "warning",
+        code: "vetro-side-rail",
+        message: "HOLD the side rail lengths. How far the rail runs past the end posts and what it does at a corner are not on the Unex pages. The bracket is fixed 82 down from the top of the post, which puts the top of the rail level with the top of the glass."
+      });
+      if (input.glassLaminated || ![10, 12, 15].some((t) => Math.abs(t - input.glassThicknessMm) < 0.05)) {
+        warnings.push({ severity: "warning", code: "vetro-side-glass", message: "Vetro with a side rail takes Grade A toughened glass, not laminated: 10 or 12 mm in APS and APR2 posts, 12 or 15 mm in APE posts (Unex SS.35.08S)." });
+      }
+    }
     if (system.code === "vetro" && !input.sideRail) {
       const interlayer = (input.glassInterlayer ?? "none").toUpperCase();
       const thick = input.glassThicknessMm;
-      const ok = !!input.glassLaminated && interlayer === "SGP" && (Math.abs(thick - 11.2) < 0.05 || Math.abs(thick - 13.2) < 0.05);
+      const sgp = interlayer === "SGP" && (Math.abs(thick - 11.2) < 0.05 || Math.abs(thick - 13.2) < 0.05);
+      const nominal = /^APE/.test(input.postProfile) ? [12, 15] : [10, 12];
+      const eva = interlayer === "EVA" && nominal.some((t) => thick > t - 0.05 && thick < t + 1.6);
+      const ok = !!input.glassLaminated && (sgp || eva);
       if (!ok) {
         warnings.push({
           severity: "warning",
           code: "vetro-laminate",
-          message: "Rail-free Vetro should be toughened laminated glass with a 1.2 mm SentryGlas interlayer, 11.2 or 13.2 mm overall. Grade A toughened is for Vetro with a side rail. This is a proposed rule (decision D2) and does not block the quote."
+          message: "Rail-free Vetro takes toughened laminated glass: EVA, 10 or 12 mm in APS and APR2 posts, 12 or 15 mm in APE posts (Unex SS.35.00), or SentryGlas 11.2 or 13.2 mm overall. Grade A toughened is for Vetro with a side rail. This does not block the quote."
         });
       }
     }
@@ -5861,6 +5924,8 @@
       plateStuds: studsPerPlate(plates2.inline),
       endCapCode: endCapFor(input.capProfile),
       endCaps: endCapCount(input),
+      sideRail: input.sideRail ? 1 : 0,
+      coated: (input.finishGroup ?? "").startsWith("PC") ? 1 : 0,
       startOpen: input.startEnd === "wall" || input.startEnd === "existing" ? 0 : 1,
       finishOpen: input.finishEnd === "wall" || input.finishEnd === "existing" ? 0 : 1,
       capEndStart: capEndDeduct(input.startEnd, input, system, shortCap.start),
@@ -7269,6 +7334,15 @@
           ...input.sideRail ? { sideRail: true } : {}
         }
       } : {},
+      // Unex VD.35.00 and VD.35.08S: the post runs 2 past the glass and its cap stands 13 above the post.
+      ...system.code === "vetro" ? {
+        openTopMm: input.heightMm,
+        glassThicknessMm: input.glassThicknessMm,
+        postTopMm: input.heightMm + (system.parameters.topExtension ?? 2),
+        capTopMm: input.heightMm + (system.parameters.topExtension ?? 2) + 13,
+        capAboveMm: 0,
+        ...input.sideRail ? { sideRailTopMm: input.heightMm } : {}
+      } : {},
       heightDatum: topline2 ? "cap" : input.heightDatum ?? "post",
       startLabel: panorama2 ? input.startEnd === "wall" ? "Wall" : "Free end" : onRun(input, "start") ? "Landing run" : endLabel(input.startEnd),
       finishLabel: panorama2 ? input.finishEnd === "wall" ? "wall" : "free end" : onRun(input, "finish") ? "Landing run" : endLabel(input.finishEnd),
@@ -7336,7 +7410,7 @@
   }
   function endFittings(input, system, pitchAt) {
     const lines = [];
-    const noWallPlate = isExtreme(system.code) || system.code === "panorama" && (!input.capProfile || isLinkRail(input));
+    const noWallPlate = isExtreme(system.code) || system.code === "vetro" && !input.sideRail || system.code === "panorama" && (!input.capProfile || isLinkRail(input));
     const bottom = system.rules.some((rule) => rule.role === "bottomRail" || rule.exportAs === "bottomRail");
     const mid = system.rules.some((rule) => rule.role === "midRail");
     const addWall = (where) => {

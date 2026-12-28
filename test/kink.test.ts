@@ -217,6 +217,11 @@ describe("deck edge, face fix", () => {
     // Moving the corner end 30 out, from 3 short of the centre to 27 past it, moves the hole nearest it by 30 and no other.
     expect(straight.map((l) => [l.firstCutMm, l.firstCutEndMm])).toEqual([[147, 95], [94, 95], [94, 148]]);
     expect(turned.map((l) => [l.firstCutMm, l.firstCutEndMm])).toEqual([[147, 95], [94, 125], [124, 148]]);
+    // The sheet gives 125 and 124 at the mitres. The punched holes 10 and 9 from the long point are cut away there.
+    const s = getSystem("ascot")!;
+    const sheet = workshopSheet(design(s, { ...s.defaults, heightMm: 1000, fixing: "top", substrate: "timber", sections: [{ lengthMm: 2000, bays: 2, cornerAfter: true }, { lengthMm: 1000, bays: 1 }] } as any), "Sample");
+    expect(sheet).toContain('<td class="ws-offset">94</td><td>125</td>');
+    expect(sheet).toContain('<td class="ws-offset">124</td><td>33*</td>');
     // The others stop their inner rails 21 or 1.5 short of the post's centre, and still meet 27 past it.
     const turnedLengths = (code: string, rule?: string) => rails(code, { cornerAfter: true }, rule).map((l) => [l.lengthMm, l.endAngleDeg ?? 0, l.endAngle2Deg ?? 0]);
     expect(turnedLengths("avon")).toEqual([[1018, 0, 0], [1000 - 21 + 27, 0, 45], [27 + 1000 + 39, 45, 0]]);

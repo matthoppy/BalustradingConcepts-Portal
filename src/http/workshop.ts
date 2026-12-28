@@ -3,7 +3,7 @@ import { workshopView } from "./jig-sheet";
 import { sectionSvg } from "./cutlist";
 import { factoryCut, siteCap, siteCapLengths, type FullLengths } from "./mitre-picture";
 import { CAP_SIZES } from "../designer/profiles";
-import { renderElevation, renderSwitchedCorner } from "../designer/svg";
+import { paperElevation, renderSwitchedCorner } from "../designer/svg";
 
 function drillStrip(label:string,length:number,centres:number[],end:string) {
   if (!Number.isFinite(length) || length<=0 || !centres.length || centres.some((x,i)=>!(x>0 && x<length && x>(centres[i-1]??0)))) return "<b>HOLD · Hole centres not worked out.</b>";
@@ -108,7 +108,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1, wholeJob?:
   const n=flight?.bays.length||0;
   const stair=!!bend && flight && n>0 && flight.pitchDeg<0 && d.sections.length===2 && result.meta.posts===n+1;
   const endCap=hardware.find(l=>l.code==="VECT");
-  const svg=renderElevation(d).replace(/data-edit=/g,"data-reference=");
+  const svg=paperElevation(d);
   const platePoints=Array.from(svg.matchAll(/<polygon class="plate" points="([^"]+)"/g));
   const index=Math.min(2,platePoints.length-1);
   const values=platePoints[index]?.[1]?.split(" ").map(s=>s.split(",").map(Number));

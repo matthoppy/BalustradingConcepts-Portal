@@ -1325,6 +1325,9 @@
   function turnSign(section) {
     return section?.cornerTurn === "left" ? -1 : 1;
   }
+  function paperElevation(model) {
+    return renderElevation(model).replace(/data-edit=/g, "data-reference=").replace(/ ?Blue figures change the run\./, "").replace(/ ?Colour on screen is a guide only\./, "");
+  }
   function renderPlan(model) {
     if (model.bare || !model.sections.some((section) => section.cornerAfter)) return "";
     const pts = [{ x: 0, y: 0 }];
@@ -2927,7 +2930,7 @@
     const n2 = flight?.bays.length || 0;
     const stair = !!bend && flight && n2 > 0 && flight.pitchDeg < 0 && d.sections.length === 2 && result.meta.posts === n2 + 1;
     const endCap = hardware.find((l) => l.code === "VECT");
-    const svg = renderElevation(d).replace(/data-edit=/g, "data-reference=");
+    const svg = paperElevation(d);
     const platePoints = Array.from(svg.matchAll(/<polygon class="plate" points="([^"]+)"/g));
     const index = Math.min(2, platePoints.length - 1);
     const values = platePoints[index]?.[1]?.split(" ").map((s2) => s2.split(",").map(Number));

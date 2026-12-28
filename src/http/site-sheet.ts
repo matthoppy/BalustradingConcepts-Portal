@@ -1,5 +1,5 @@
 import type { BomLine, DesignResult } from "../designer/types";
-import { renderElevation, renderPlan } from "../designer/svg";
+import { paperElevation, renderPlan } from "../designer/svg";
 import { sectionSvg } from "./cutlist";
 import { mitrePicture, mitreText, siteCapLengths, siteMitre } from "./mitre-picture";
 
@@ -14,11 +14,11 @@ function holes(line: BomLine): string {
   const mitre = siteMitre(line);
   if (line.role === "cap" || !mitre || line.balusterQty == null) return "";
   const ends = [mitre.start ? line.firstCutMm : undefined, mitre.finish ? line.firstCutEndMm : undefined].filter((v) => v != null);
-  return ends.length ? `First baluster hole is ${ends.join(" and ")} from the long point.` : "";
+  if (!ends.length) return "";
+  // Continuous punching leaves an empty hole nearer the long point whenever there is room for one.
+  const spare = [...new Set(ends.map((v) => (line.holeSpacingMm && v! > line.holeSpacingMm ? Math.round((v! % line.holeSpacingMm) * 10) / 10 : 0)).filter(Boolean))];
+  return `First baluster hole is ${ends.join(" and ")} from the long point.${spare.length ? ` Ignore the empty one at ${spare.join(" and ")}.` : ""}`;
 }
-
-/** The elevation without the lines that only make sense on the designer's screen. */
-const elevation = (drawing: DesignResult["drawing"]) => renderElevation(drawing).replace(/data-edit=/g, "data-reference=").replace(/ ?Blue figures change the run\./, "").replace(/ ?Colour on screen is a guide only\./, "");
 
 const partName = (line: BomLine) => (line.role === "cap" ? "Capping" : "Inner top rail");
 const isTop = (line: BomLine) => line.role === "cap" || line.role === "topInner" || line.ruleId === "wind-drh";
@@ -38,9 +38,9 @@ export function siteSheet(result: DesignResult, ref: string, title: string, run:
     <td><div class="site-pics">${mitrePicture(l)}</div>${/tip to tip/.test(mitreText(l)) ? `${esc(mitreText(l).replace(/^.*?(?=Length is)/, ""))}. ` : ""}${esc(holes(l))}</td></tr>`).join("");
   return `<section class="site-page">
     <header><img src="/brand/logo.png" alt="Balustrading Concepts"><div><strong>Site install · ${esc(title)}</strong><br>${esc(ref)} · ${esc(drawing.systemName)}${drawing.colourName ? ` · ${esc(drawing.colourName)}` : ""}</div><b>Run ${run}<br>All sizes in mm</b></header>
-    <div class="site-draw${plan ? " two" : ""}"><div>${elevation(drawing)}</div>${plan ? `<div>${plan}</div>` : ""}</div>
+    <div class="site-draw${plan ? " two" : ""}"><div>${paperElevation(drawing)}</div>${plan ? `<div>${plan}</div>` : ""}</div>
     <h3>Corners to mitre on site</h3>
-    ${rows ? `<p>${full ? `Capping comes in full lengths (${full}), cut on site. ` : ""}${mitred.some((l) => l.role !== "cap") ? "The inner top rail comes cut square at the length shown, so only the angle is left to cut. " : ""}Lengths are to the long point, the orange dot. Each picture looks straight down on the piece, top face up, with the end nearest P1 on the left.${mitred.some((l) => [siteMitre(l)!.start, siteMitre(l)!.finish].includes("either")) ? " <b>Cut only the one that matches the way the corner turns.</b>" : ""}</p>
+    ${rows ? `<p>${full ? `Capping comes in full lengths (${full}), cut on site. ` : ""}${mitred.some((l) => l.role !== "cap") ? "The inner top rail comes cut square at the length shown, so only the angle is left to cut. " : ""}Lengths are to the long point, the orange dot. Each picture looks straight down on the piece, top face up, with the end nearest P1 on the left.${mitred.some((l) => [siteMitre(l)!.start, siteMitre(l)!.finish].includes("either")) ? " <b>Cut only the one that matches the way the corner turns, walking from P1.</b>" : ""}</p>
     <table><thead><tr><th>Piece</th><th>Posts</th><th>Which way the angle goes</th></tr></thead><tbody>${rows}</tbody></table>` : `${held.length ? (full ? `<p>Capping comes in full lengths (${full}).</p>` : "") : "<p>No corners to mitre on this run.</p>"}`}
     ${madeUp.map((l) => `<p><b>Inner top rail at the corner posts</b> · ${l.qty} × ${esc(l.code)}, ${l.lengthMm} long. Make up the corner piece from it and cut both legs to fit.</p>`).join("")}
     ${held.map((l) => `<p class="site-hold"><b>${partName(l)} · ${esc(/HOLD, DON'T CUT[^)]*/.exec(l.description)![0])}</b></p>`).join("")}

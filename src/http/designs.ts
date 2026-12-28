@@ -77,7 +77,7 @@ function readFigures(v: unknown): SetOutFigures {
     return side === undefined || leftMm === undefined || gateMm === undefined || rightMm === undefined ? [] : [{ side, leftMm, gateMm, rightMm }];
   });
   // One for each side, in order.
-  const styles = list(v.styles).flatMap((style, i) => (isObject(style) ? [{ side: mm(style.side) ?? i, name: clip(style.name, 80) || undefined, mostMm: mm(style.mostMm) || undefined, lineInMm: mm(style.lineInMm) || undefined }] : []));
+  const styles = list(v.styles).flatMap((style, i) => (isObject(style) ? [{ side: mm(style.side) ?? i, name: clip(style.name, 80) || undefined, mostMm: mm(style.mostMm) || undefined, lineInMm: mm(style.lineInMm) || undefined, postMm: mm(style.postMm) || undefined }] : []));
   return { mostMm: mm(v.mostMm) || undefined, lineInMm: mm(v.lineInMm) || undefined, gates, panels: list(v.panels).map((n) => mm(n) ?? 0), ...(styles.length ? { styles } : {}) };
 }
 

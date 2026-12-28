@@ -161,7 +161,10 @@ describe("a customer's design set out in the Portal", () => {
     const made = d.sides.map((): number[] => []);
     const inOrder = plan.runs.flatMap((run) => bays(run).map((widths, i) => ({ side: `${run.sides[i]!.label} ${run.sides[i]!.part ?? ""}`, widths })));
     inOrder.sort((a, b) => a.side.localeCompare(b.side)).forEach(({ side, widths }) => made[side.charCodeAt(5) - 65]!.push(...widths));
+    const unex = (i: number) => ["siena", "spectra", "avon", "ascot", "windsor", "keston"].includes(d.sides[i]!.style ?? d.style);
     d.sides.forEach((side, i) => {
+      // The fence calculator's sides, and glass on mini posts.
+      if (!unex(i)) return expect(made[i]).toEqual([]);
       const gaps = posts[i]!.slice(1).map((x, k) => x - posts[i]![k]!);
       // Gate post to gate post is the opening and a 50 post.
       const fence = side.gate ? gaps.filter((mm) => Math.abs(mm - side.gate!.wideMm - 50) > 0.2) : gaps;
@@ -175,12 +178,15 @@ describe("a customer's design set out in the Portal", () => {
     const drawn = posts.flat().length - (closed ? d.sides.length : d.sides.length - 1);
     const words = plan.byHand.join(" ");
     const counted = plan.runs.reduce((sum, run) => sum + run.input.posts, 0);
-    expect(counted + (words.match(/so add one/g)?.length ?? 0) - (words.includes("Take one post off") ? 1 : 0)).toBe(drawn);
+    const twice = plan.byHand.find((line) => line.includes("the style changes"))?.match(/ meets /g)?.length ?? 0;
+    if (d.sides.every((_, i) => unex(i))) expect(counted + (words.match(/so add one/g)?.length ?? 0) - (words.includes("Take one post off") ? 1 : 0) - twice).toBe(drawn);
     for (const run of plan.runs) {
       expect(run.input).toMatchObject({ heightMm: 1200, occupancy: "pool", fixing: "top" });
       expect(design(getSystem(run.system)!, run.input).warnings.filter((warning) => warning.code === "f9-height")).toEqual([]);
     }
-    expect(plan.leftOut).toEqual(d.sides.some((side) => side.gate) ? [d.sides.filter((side) => side.gate).length > 1 ? "the gates" : "the gate"] : []);
+    const gates = d.sides.filter((side, i) => side.gate && unex(i)).length;
+    const elsewhere = d.sides.flatMap((_, i) => (unex(i) ? [] : [String.fromCharCode(65 + i)]));
+    expect(plan.leftOut).toEqual([...(gates ? [gates > 1 ? "the gates" : "the gate"] : []), ...(elsewhere.length ? [`side${elsewhere.length > 1 ? "s" : ""} ${elsewhere.join(" and ")}`] : [])]);
   });
 
   const mixed = (sides: Array<Record<string, unknown>>, styles: Array<[string, string, number, number]>, figures: SetOutFigures = {}, change: Record<string, unknown> = {}) => {
@@ -203,7 +209,16 @@ describe("a customer's design set out in the Portal", () => {
       { label: "Side C", style: "Ascot", lengthMm: 4000 },
     ]);
     expect(plan.leftOut).toEqual(["side B"]);
-    expect(plan.byHand.join(" ")).toContain("The style changes where side A meets B and where side B meets C. Their picture has one post at each, but both sides count one, so at each of them take one post off one of the two.");
+    expect(plan.byHand.join(" ")).toContain("Where side A meets B and where side B meets C, the style changes and both sides count the corner post. Take one off at each.");
+  });
+
+  it("stops a run short of a fence's wider post at the corner", () => {
+    const document = { ...sent({ project: "pool", heightMm: 1200, fixing: "top", sides: [{ lengthMm: 5000, turn: 90 }, { lengthMm: 3000, turn: 90, style: "ug-premier" }] as never }), format: 2 };
+    const styles = [{ side: 0, mostMm: 930, lineInMm: 45, postMm: 50 }, { side: 1, mostMm: 2450, lineInMm: 67.5, postMm: 65 }];
+    const [run] = planFromDesign(read(document), { lineInMm: 67.5, styles }).runs;
+    // 5000 - 50 - 67.5 = 4882.5 to the middle of the corner post, which sticks out 32.5 where Ascot's is 25.
+    expect(total(bays(run!)[0]!)).toBeCloseTo(4875, 1);
+    expect(run!.sides[0]!.why).toBe("post centre to post centre, 50 off at the end, 67.5 off at the corner, 7.5 for the wider post there");
   });
 
   it("carries a run round the corners in the same style, and only those", () => {
@@ -214,14 +229,14 @@ describe("a customer's design set out in the Portal", () => {
     expect(bays(plan.runs[0]!).map((widths) => [widths.length, Math.round(total(widths))])).toEqual([[4, 2880], [5, 3880], [4, 2880]]);
     expect(plan.runs[0]!.input.posts).toBe(14);
     expect(plan.runs[0]!.input.sections.map((section) => !!section.cornerAfter)).toEqual([true, true, false]);
-    expect(plan.byHand.join(" ")).toContain("so at each of them take one post off");
+    expect(plan.byHand.join(" ")).toContain("both sides count the corner post. Take one off at each.");
     expect(plan.byHand.join(" ")).not.toContain("all the way round");
     // Two of the same calculator style that meet have one post too many. The one across from them doesn't.
     const fences = mixed([{ lengthMm: 4000 }, { lengthMm: 3000 }, { lengthMm: 4000 }], [DELTA, DELTA, ["vecta", "DuraPanel Vecta", 2300, 60]]);
     expect(fences.runs).toEqual([]);
     expect(fences.fences!.map(({ name, params }) => [name, params.len0, params.len1])).toEqual([["DuraPanel Delta, sides A and B", "4000", "3000"], ["DuraPanel Vecta, side C", "4000", undefined]]);
     expect(fences.byHand.join(" ")).toContain("DuraPanel Delta: the calculator counts each length on its own, so it has 1 post too many, where side A meets B.");
-    expect(fences.byHand.join(" ")).toContain("The style changes where side B meets C. Their picture has one post there");
+    expect(fences.byHand.join(" ")).toContain("Where side B meets C, the style changes and both sides count the corner post. Take one off.");
   });
 
   it("leaves glass on mini posts to be worked out by hand, and says whose post is at the corner", () => {

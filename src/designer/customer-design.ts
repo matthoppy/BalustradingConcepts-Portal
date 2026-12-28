@@ -71,7 +71,7 @@ export interface SetOutFigures {
   /** Panels on each side in the customer's picture. */
   panels?: number[];
   /** Each side's own style and figures, when they aren't all the same. The ones above are then side A's. */
-  styles?: Array<{ side: number; name?: string; mostMm?: number; lineInMm?: number }>;
+  styles?: Array<{ side: number; name?: string; mostMm?: number; lineInMm?: number; postMm?: number }>;
 }
 
 /** One of the customer's lengths, and what it became. */
@@ -655,6 +655,7 @@ const reachesEnd = (piece: Piece) => piece.part !== "left";
 
 /** "a, b and c". */
 export const listed = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words.join(""));
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const sidesNamed = (sides: number[]) => `side${sides.length > 1 ? "s" : ""} ${listed(sides.map(letter))}`;
 
 function styleName(d: CustomerDesign, figures: SetOutFigures, systemOf: SystemOf, i: number): string {
@@ -703,14 +704,20 @@ function poolRun(d: CustomerDesign, figures: SetOutFigures, system: SystemDef, c
   const sections = chain.map((piece, i): SectionInput => {
     const off: string[] = [];
     let lengthMm = piece.lengthMm;
-    const takeOff = (reaches: boolean, joint: Joint | undefined) => {
+    const takeOff = (reaches: boolean, joint: Joint | undefined, onto: number | undefined) => {
       const mm = !reaches ? half : joint ? cornerOffMm(joint.turn, lineInMm) : CAP_PAST_POST_MM + half;
       lengthMm -= mm;
       if (mm) off.push(!reaches ? `${mm} off at the gate` : joint ? cornerWords(mm) : `${mm} off at the end`);
+      // A fence's post stands at the corner in the picture. The run ends at its face, so it stops short by what that post is wider.
+      const wider = reaches && onto !== undefined && styleOf(d, onto) !== inStyle.style ? (figures.styles?.find((style) => style.side === onto)?.postMm ?? 0) / 2 - half : 0;
+      if (wider > 0) {
+        lengthMm -= wider;
+        off.push(`${tenth(wider)} for the wider post there`);
+      }
     };
-    const next = joints.find((joint) => joint.before === piece.side);
-    takeOff(reachesStart(piece), joints.find((joint) => joint.after === piece.side));
-    takeOff(reachesEnd(piece), next);
+    const [before, next] = [joints.find((joint) => joint.after === piece.side), joints.find((joint) => joint.before === piece.side)];
+    takeOff(reachesStart(piece), before, before?.before);
+    takeOff(reachesEnd(piece), next, next?.after);
     lengthMm = Math.max(1, tenth(lengthMm));
     const both = off.length === 2 && off[0] === off[1];
     used.push({
@@ -797,10 +804,7 @@ function fencePlan(d: CustomerDesign, figures: SetOutFigures, systemOf: SystemOf
   const changes = joints.filter((joint) => styleOf(d, joint.before) !== styleOf(d, joint.after));
   const twice = changes.filter((joint) => atEnd(joint.before) && atStart(joint.after));
   if (twice.length) {
-    const several = twice.length > 1;
-    plan.byHand.push(
-      `The style changes ${listed(twice.map(meet))}. Their picture has one post ${several ? "at each" : "there"}, but both sides count one, so ${several ? "at each of them " : ""}take one post off one of the two. Settle whose post it is, and how each rail finishes on it.`,
-    );
+    plan.byHand.push(`${capital(listed(twice.map(meet)))}, the style changes and both sides count the corner post. Take one off${twice.length > 1 ? " at each" : ""}.`);
   }
   for (const joint of changes) {
     const [post, glass] = atEnd(joint.before) ? [joint.before, joint.after] : [joint.after, joint.before];

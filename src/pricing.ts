@@ -138,6 +138,18 @@ export function allocateBarCosts(
   return totals(lines, priced.discountPct, markups.gst);
 }
 
+/**
+ * Sell some items at a set price each instead of cost times markup,
+ * for example the handrail wall bracket, which is priced against retail.
+ */
+export function applyFixedSell(priced: PricedQuote, sellEach: Record<string, number>, gstRate: number): PricedQuote {
+  const lines = priced.lines.map((row) => {
+    const each = sellEach[row.line.code];
+    return each == null ? row : { ...row, sell: money(row.line.qty * each) };
+  });
+  return totals(lines, priced.discountPct, gstRate);
+}
+
 function totals(lines: PricedLine[], discountPct: number, gstRate: number): PricedQuote {
   const gross = money(lines.reduce((s, p) => s + p.sell, 0));
   const cost = money(lines.reduce((s, p) => s + p.cost, 0));

@@ -1,5 +1,34 @@
 "use strict";
 (() => {
+  // src/designer/panorama.ts
+  var CHANNEL_WIDE_MM = 70;
+
+  // src/designer/finCorners.ts
+  var FIN_ACROSS_MM = 40;
+  var FIN_CHANNEL_DEEP_MM = 39;
+  var FIN_LINE_OFF_BACK_MM = FIN_CHANNEL_DEEP_MM + FIN_ACROSS_MM / 2;
+  var CRT_WIDE_MM = 50;
+
+  // src/designer/profiles.ts
+  var CAP_SIZES = {
+    ART: { widthMm: 84, heightMm: 26, shape: "rect" },
+    PRR: { widthMm: 68, heightMm: 24, shape: "rect" },
+    VRE: { widthMm: 68, heightMm: 26, shape: "ellipse" },
+    VRR: { widthMm: 64, heightMm: 30, shape: "rect" },
+    VRT: { widthMm: 64, heightMm: 38, shape: "rect" },
+    CRT: { widthMm: 50, heightMm: 16, shape: "rect" },
+    CRR: { widthMm: 58, heightMm: 22, shape: "rect" },
+    DRO: { widthMm: 87, heightMm: 40, shape: "rect" },
+    ARN: { widthMm: 39, heightMm: 30, shape: "rect" },
+    ERT: { widthMm: 100, heightMm: 50, shape: "rect" },
+    HRT: { widthMm: 80, heightMm: 44, shape: "rect" },
+    S25: { widthMm: 25, heightMm: 21, shape: "rect" },
+    LRR: { widthMm: 44.5, heightMm: 44.5, shape: "round" }
+  };
+  function capSize(code) {
+    return code && CAP_SIZES[code] || { widthMm: 68, heightMm: 26, shape: "rect" };
+  }
+
   // src/designer/svg.ts
   var drawingCount = 0;
   function scoped(id, css) {
@@ -7,6 +36,47 @@
       const scopedSelectors = selectors.split(",").map((part) => `#${id} ${part.trim()}`).join(", ");
       return `${start}${indent}${scopedSelectors} {`;
     });
+  }
+  function bareGlass(model) {
+    return model.openTopMm != null || !!model.glassChannel && !(model.capAboveMm && model.capAboveMm > 0);
+  }
+  var SATIN = "#a9b0b5";
+  function stainlessRail(model) {
+    return model.capProfile === "S25";
+  }
+  var SIDE_RAIL_DRAWN_MM = 900;
+  function turnSign(section) {
+    return section?.cornerTurn === "left" ? -1 : 1;
+  }
+  function pieceRoom(model, side) {
+    const piece = model.wallPiece?.[side];
+    return piece ? piece.openingMm + (model.postWidthMm ?? 50) / 2 : 0;
+  }
+  function pieceCap(model, side) {
+    const piece = model.wallPiece?.[side];
+    return piece ? piece.openingMm - piece.capClearMm : void 0;
+  }
+  function cosOf(section) {
+    return Math.max(0.2, Math.cos(section.pitchDeg * Math.PI / 180));
+  }
+  function capExtend(section, model, side, index) {
+    const postW = model.postWidthMm ?? 50;
+    const free = (side === "start" ? model.startEnd : model.finishEnd) !== "building" && model.freeRailOverhangMm != null;
+    const overhang = free ? model.freeRailOverhangMm ?? 35 : 25;
+    const last = index === model.sections.length - 1;
+    const first = index === 0;
+    if (side === "start") {
+      if (!first) return 0;
+      if (model.startOnRun) return -postW / 2 / cosOf(section);
+      if (model.startEnd === "wall" || model.startEnd === "existing" || model.startEnd === "corner") return 0;
+      if (model.startPost === false) return 0;
+      return postW / 2 / (free ? cosOf(section) : 1) + (model.shortCap?.start ?? pieceCap(model, "start") ?? overhang);
+    }
+    if (!last) return 0;
+    if (model.finishOnRun) return -postW / 2 / cosOf(section);
+    if (model.finishEnd === "wall" || model.finishEnd === "existing" || model.finishEnd === "corner") return 0;
+    if (model.finishPost === false) return 0;
+    return postW / 2 / (free ? cosOf(section) : 1) + (model.shortCap?.finish ?? pieceCap(model, "finish") ?? overhang);
   }
   function n(value) {
     if (!Number.isFinite(value)) return "0";
@@ -19,12 +89,13 @@
     const base = model.baseAboveMm ?? 0;
     const postTop = model.postTopMm ?? model.heightMm;
     const capTop = model.capTopMm ?? postTop + 26;
-    const capH = 30;
-    const capW = 64;
+    const finned = model.finLineOutMm != null || model.mountRailMm != null;
+    const capH = finned ? 16 : 30;
+    const capW = finned ? CRT_WIDE_MM : 64;
     const postW = model.postWidthMm ?? 50;
     const under = model.underspaceMm ?? 68;
     const railH = 28;
-    const down = model.faceDownMm ? Math.min(model.faceDownMm, 260) : 0;
+    const down = model.faceDownMm ? Math.min(model.faceDownMm, model.fasciaPlate ? 340 : 260) : 0;
     const fascia = Math.max(down, 180);
     const runs = [];
     let heading = 0;
@@ -32,11 +103,11 @@
     for (const section of model.sections) {
       const ux = Math.cos(heading);
       const uy = Math.sin(heading);
-      const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
+      const edge = section.horizontalMm + inset3d(section, "start") + inset3d(section, "end");
       const b = { x: at.x + ux * edge, y: at.y + uy * edge, z: at.z + section.riseMm };
       runs.push({ a: at, b, ux, uy, section });
       at = b;
-      if (section.cornerAfter) heading -= (section.cornerDeg ?? 90) * Math.PI / 180;
+      if (section.cornerAfter) heading += turnSign(section) * (section.cornerDeg ?? 90) * Math.PI / 180;
     }
     let sumNx = 0;
     let sumNy = 0;
@@ -44,7 +115,11 @@
       sumNx += -r.uy * r.section.horizontalMm;
       sumNy += r.ux * r.section.horizontalMm;
     }
-    const view = Math.atan2(sumNy, sumNx) + Math.PI;
+    const corners = runs.filter((r, i) => r.section.cornerAfter && runs[i + 1]);
+    const side = corners.length && corners.reduce((sum, r) => sum + turnSign(r.section), 0) >= 0 ? 0 : Math.PI;
+    let view = Math.atan2(sumNy, sumNx) + side;
+    const nearer = (p) => p.x * (Math.cos(-view - Math.PI / 4) + Math.sin(-view - Math.PI / 4)) + p.y * (Math.cos(-view - Math.PI / 4) - Math.sin(-view - Math.PI / 4));
+    if (corners.length && runs.reduce((sum, r) => sum + (nearer(r.b) - nearer(r.a)) * (r.b.z - r.a.z), 0) > 0) view += Math.PI;
     const turn = -view - Math.PI / 4 + (view3d.turn ?? 0);
     const ct = Math.cos(turn);
     const st = Math.sin(turn);
@@ -85,9 +160,9 @@
         const mid2 = lerp(face[0], face[1], 0.5);
         const centre = lerp(lerp(lo[0], lo[2], 0.5), mid2, 0);
         const outward = rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
-        if (outward.x + outward.y > 1e-3) poly(face, `${cls} side`, bias);
+        if (outward.x + outward.y > 1e-3) poly(face, `${cls} face-side`, bias);
       }
-      poly(hi, `${cls} top`, bias + 0.5);
+      poly(hi, `${cls} face-top`, bias + 0.5);
     };
     const ends = runs.flatMap((r) => [r.a, r.b]);
     const mid = { x: ends.reduce((s, p) => s + p.x, 0) / ends.length, y: ends.reduce((s, p) => s + p.y, 0) / ends.length };
@@ -109,24 +184,81 @@
       }
       const outward = rot({ x: -nx, y: -ny, z: 0 });
       const facing = outward.x + outward.y > 0;
-      if (facing || down > 0) poly([a, b, up(b, -fascia), up(a, -fascia)], "fascia", -2e9);
-      if (!flat || runs.length < 2) poly([a, b, off(b, nx, ny, 900), off(a, nx, ny, 900)], "deck", -400);
+      const index = model.sections.indexOf(section);
+      const fa = lerp(a, b, index === 0 ? -pieceRoom(model, "start") / len : 0);
+      const fb = lerp(a, b, 1 + (index === model.sections.length - 1 ? pieceRoom(model, "finish") / len : 0));
+      if (facing || down > 0) poly([fa, fb, up(fb, -fascia), up(fa, -fascia)], "fascia", -2e9);
+      if (!flat || runs.length < 2) poly([fa, fb, off(fb, nx, ny, 900), off(fa, nx, ny, 900)], "deck", -400);
       if (model.bare) continue;
       let along = 0;
       const slopeLen = section.lengthMm || len;
-      const inset0 = section.insetStartMm ?? 0;
-      const shift = model.fixing === "face" ? postW / 2 + 6 : 0;
+      const inset0 = inset3d(section, "start");
+      const shift = model.glassChannel ? 34 : model.finLineOutMm ?? (model.fixing === "face" ? postW / 2 + 6 : 0);
       const edgeAt = (d2) => lerp(a, b, (inset0 + d2 / slopeLen * section.horizontalMm) / len);
       const toPlan = (d2) => off(edgeAt(d2), nx, ny, -shift);
+      if (finned) {
+        const at2 = model.sections.indexOf(section);
+        const short0 = model.sections[at2 - 1]?.finCorner?.after.bottomShortMm ?? 0;
+        const short1 = section.finCorner?.before.bottomShortMm ?? 0;
+        const cap0 = model.sections[at2 - 1]?.finCorner?.after.capMm ?? 0;
+        const cap1 = section.finCorner?.before.capMm ?? 0;
+        const finMm = section.bays[0]?.infill[0]?.lengthMm;
+        if (model.finLineOutMm != null && finMm) {
+          const foot = base + capTop - capH - finMm;
+          const back = (p) => off(p, nx, ny, FIN_LINE_OFF_BACK_MM - FIN_CHANNEL_DEEP_MM / 2);
+          box(back(toPlan(short0 - cap0)), back(toPlan(slopeLen - short1 + cap1)), FIN_CHANNEL_DEEP_MM, foot, foot + 180, "channel3d", facing ? -1e8 : -16e8);
+        } else if (model.mountRailMm) box(toPlan(Math.abs(short0)), toPlan(slopeLen - short1), section.finCorner?.railMm ?? 75, base + 10, base + model.mountRailMm, "metal3d", -300);
+      }
       section.bays.forEach((bay) => {
         const p0 = toPlan(along);
         const p1 = toPlan(along + bay.widthMm);
         const g0 = toPlan(along + postW / 2);
         const g1 = toPlan(along + bay.widthMm - postW / 2);
-        if (bay.glass) {
-          poly([up(g0, base + under), up(g1, base + under), up(g1, base + capTop - capH), up(g0, base + capTop - capH)], "glass3d", 1);
+        const channel = model.glassChannel;
+        if (channel && bay.glass) {
+          const pane = (d2) => off(edgeAt(along + d2), nx, ny, -34);
+          const which = model.sections.indexOf(section);
+          const over0 = along === 0 && model.sections[which - 1]?.cornerAfter ? CHANNEL_WIDE_MM : 0;
+          const over1 = bay === section.bays[section.bays.length - 1] && section.cornerAfter && model.sections[which + 1] ? CHANNEL_WIDE_MM : 0;
+          const c0 = off(edgeAt(along - over0), nx, ny, -CHANNEL_WIDE_MM / 2);
+          const c1 = off(edgeAt(along + bay.widthMm + over1), nx, ny, -CHANNEL_WIDE_MM / 2);
+          const foot = channel.topMm;
+          const head = bareGlass(model) ? capTop : capTop - capH;
+          const q0 = pane(bay.glass.xMm);
+          const q1 = pane(bay.glass.xMm + bay.glass.widthMm);
+          poly([up(q0, foot), up(q1, foot), up(q1, head), up(q0, head)], "glass3d", 1e6);
+          if (channel.sideRail) box(off(q0, nx, ny, 30), off(q1, nx, ny, 30), 45, SIDE_RAIL_DRAWN_MM, SIDE_RAIL_DRAWN_MM + 45, "metal3d", 9e5);
+          box(c0, c1, CHANNEL_WIDE_MM, foot - channel.depthMm, foot, "channel3d", facing ? -300 : -16e8);
+        } else if (bay.glass) {
+          if (model.sideRailTopMm != null) {
+            const deep = capSize("VRE").heightMm;
+            const wide = capSize("VRE").widthMm;
+            const away = postW / 2 + 60;
+            const which = model.sections.indexOf(section);
+            const from = along === 0 && model.sections[which - 1]?.cornerAfter ? away - wide / 2 : 0;
+            const to = bay === section.bays[section.bays.length - 1] && section.cornerAfter && model.sections[which + 1] ? away - wide / 2 : 0;
+            for (const post of [from ? null : 0, bay.widthMm]) {
+              if (post == null || post && to) continue;
+              const c = toPlan(along + post);
+              box(off(c, nx, ny, postW / 2), off(c, nx, ny, away), 18, base + model.sideRailTopMm - 82, base + model.sideRailTopMm - deep, "metal3d", 8e5);
+            }
+            box(off(toPlan(along + from), nx, ny, away), off(toPlan(along + bay.widthMm - to), nx, ny, away), wide, base + model.sideRailTopMm - deep, base + model.sideRailTopMm, "metal3d", 9e5);
+          }
+          poly([up(g0, base + under), up(g1, base + under), up(g1, base + (model.openTopMm ?? capTop - capH)), up(g0, base + (model.openTopMm ?? capTop - capH))], "glass3d", 1);
         }
-        if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
+        const midTop = model.midRailDownMm ? base + capTop - capH - model.midRailDownMm : void 0;
+        if (midTop == null) {
+          if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
+        } else {
+          const marks = bay.infill.map((m2) => m2.xMm);
+          const cuts = [postW / 2, ...marks.slice(1).map((x, i) => (x + marks[i]) / 2), bay.widthMm - postW / 2];
+          cuts.slice(1).forEach((to, i) => {
+            const s0 = toPlan(along + cuts[i]);
+            const s1 = toPlan(along + to);
+            box(s0, s1, 36, base + under, base + under + railH, "metal3d slice", -20);
+            box(s0, s1, 36, midTop - railH, midTop, "metal3d slice", 30);
+          });
+        }
         for (const mark of bay.infill) {
           const m2 = toPlan(along + mark.xMm);
           const w2 = mark.widthMm || 16;
@@ -134,16 +266,26 @@
           const diry2 = (b.y - a.y) / len;
           const m0 = { x: m2.x - dirx2 * w2 / 2, y: m2.y - diry2 * w2 / 2, z: m2.z };
           const m1 = { x: m2.x + dirx2 * w2 / 2, y: m2.y + diry2 * w2 / 2, z: m2.z };
-          box(m0, m1, 19, base + under + railH, base + capTop - capH, "metal3d", 3);
+          const top3d = midTop != null ? midTop - railH : base + capTop - capH;
+          if (finned && mark.lengthMm) box(m0, m1, FIN_ACROSS_MM, top3d - mark.lengthMm, top3d, "metal3d", 3);
+          else box(m0, m1, 19, base + under + railH, top3d, "metal3d", 3);
         }
         along += bay.widthMm;
         void p0;
         void p1;
       });
+      for (const side2 of ["start", "finish"]) {
+        const piece = model.wallPiece?.[side2];
+        const here = model.sections.indexOf(section);
+        if (!piece || here !== (side2 === "start" ? 0 : model.sections.length - 1)) continue;
+        const out = (d2) => toPlan(side2 === "start" ? -postW / 2 - d2 : slopeLen + postW / 2 + d2);
+        box(out(0), out(piece.openingMm - piece.capClearMm), 36, base + under, base + under + railH, "metal3d", 2);
+        for (const at2 of piece.centresMm) box(out(at2 - 8), out(at2 + 8), 19, base + under + railH, base + capTop - capH, "metal3d", 3);
+      }
       let d = 0;
       const posts = [];
-      section.bays.forEach((bay, index) => {
-        if (index === 0 && bay.postAtStart !== false) posts.push(0);
+      section.bays.forEach((bay, index2) => {
+        if (index2 === 0 && bay.postAtStart !== false) posts.push(0);
         d += bay.widthMm;
         if (bay.postAtEnd !== false) posts.push(d);
       });
@@ -152,16 +294,22 @@
       const diry = (b.y - a.y) / len;
       for (const at2 of posts) {
         const c = toPlan(at2);
+        const fp = model.fasciaPlate;
+        if (fp) {
+          const back = off(edgeAt(at2), nx, ny, -3);
+          const end = (side2) => ({ x: back.x + side2 * dirx * fp.wideMm / 2, y: back.y + side2 * diry * fp.wideMm / 2, z: back.z });
+          box(end(-1), end(1), 6, -fp.topDownMm - fp.deepMm, -fp.topDownMm, "plate3d", facing ? -200 : -16e8);
+        }
         const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
         const p1 = { x: c.x + dirx * postW / 2, y: c.y + diry * postW / 2, z: c.z };
         if (facing || down <= 0) {
-          box(p0, p1, postW, -down, base + Math.min(postTop, capTop - capH), "post3d", 4);
+          box(p0, p1, postW, -down, base + (model.openTopMm != null ? capTop : Math.min(postTop, capTop - capH)), "post3d", 4);
         } else {
           box(p0, p1, postW, -down, 0, "post3d", -15e8);
-          box(p0, p1, postW, 0, base + Math.min(postTop, capTop - capH), "post3d", 4);
+          box(p0, p1, postW, 0, base + (model.openTopMm != null ? capTop : Math.min(postTop, capTop - capH)), "post3d", 4);
         }
       }
-      capRuns.push({ index: runs.indexOf(r), nx, ny, dirx, diry, shift, start: toPlan(-postW / 2 - 25), end: toPlan(slopeLen + postW / 2 + 25) });
+      capRuns.push({ index: runs.indexOf(r), nx, ny, dirx, diry, shift, start: toPlan(-capExtend(section, model, "start", model.sections.indexOf(section))), end: toPlan(slopeLen + capExtend(section, model, "end", model.sections.indexOf(section))) });
     }
     const meet = (p, d, q, e) => {
       const cross = d.x * e.y - d.y * e.x;
@@ -169,12 +317,13 @@
       const t = ((q.x - p.x) * e.y - (q.y - p.y) * e.x) / cross;
       return { x: p.x + d.x * t, y: p.y + d.y * t, z: p.z };
     };
+    if (bareGlass(model)) capRuns.length = 0;
     capRuns.forEach((c, i) => {
       const run = runs[c.index];
       const prev = i > 0 && runs[c.index - 1].section.cornerAfter ? capRuns[i - 1] : void 0;
       const next = run.section.cornerAfter ? capRuns[i + 1] : void 0;
-      const edge = (side) => {
-        const o = side * capW / 2;
+      const edge = (side2) => {
+        const o = side2 * capW / 2;
         const p0 = off(c.start, c.nx, c.ny, o);
         const p1 = off(c.end, c.nx, c.ny, o);
         const dir = { x: c.dirx, y: c.diry };
@@ -198,12 +347,12 @@
         const sides = [[lo[0], lo[1], hi[1], hi[0]], [lo[2], lo[3], hi[3], hi[2]]];
         if (k === 0 && !prev) sides.push([lo[3], lo[0], hi[0], hi[3]]);
         if (k === slices - 1 && !next) sides.push([lo[1], lo[2], hi[2], hi[1]]);
-        for (const face of sides) {
+        sides.forEach((face, side2) => {
           const mid2 = lerp(face[0], face[1], 0.5);
-          const outward = rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
-          if (outward.x + outward.y > 1e-3) poly(face, "cap3d side slice", 1e9);
-        }
-        poly(hi, "cap3d top slice", 1e9 + 0.5);
+          const outward = side2 < 2 ? rot({ x: side2 === 0 ? -c.nx : c.nx, y: side2 === 0 ? -c.ny : c.ny, z: 0 }) : rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
+          if (outward.x + outward.y > 1e-3) poly(face, "cap3d face-side slice", 1e9);
+        });
+        poly(hi, "cap3d face-top slice", 1e9 + 0.5);
       }
       const line = (pts) => {
         const ps = pts.map(proj);
@@ -280,10 +429,15 @@
     .fascia { fill: #d8c7a8; stroke: #a08a6c; stroke-width: ${stroke}; }
     .deck { fill: #eee3d0; fill-opacity: .82; stroke: #c9b79a; stroke-width: ${stroke}; }
     .glass3d { fill: #bfe0ea; fill-opacity: .45; stroke: #6f97a8; stroke-width: ${stroke}; }
+    .channel3d { fill: ${mixWhite(coat, 0.2)}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
     .post3d, .metal3d, .cap3d { fill: ${coat}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
-    .post3d.top, .metal3d.top, .cap3d.top { fill: ${mixWhite(coat, 0.35)}; }
+    .plate3d { fill: ${mixWhite(coat, 0.35)}; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; }
+    .post3d.face-top, .metal3d.face-top, .cap3d.face-top { fill: ${mixWhite(coat, 0.35)}; }
     .cap3d.slice { stroke: ${coat}; stroke-opacity: 1; }
-    .cap3d.top.slice { stroke: ${mixWhite(coat, 0.35)}; }
+    .metal3d.face-side.slice { stroke: ${coat}; stroke-opacity: 1; }
+    .metal3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; stroke-opacity: 1; }
+    .cap3d.face-top.slice { stroke: ${mixWhite(coat, 0.35)}; }
+    ${stainlessRail(model) ? `.cap3d, .cap3d.slice { fill: ${SATIN}; stroke: ${SATIN}; } .cap3d.face-top, .cap3d.face-top.slice { fill: ${mixWhite(SATIN, 0.45)}; stroke: ${mixWhite(SATIN, 0.45)}; }` : ""}
     .cap3d-edge { fill: none; stroke: #111; stroke-opacity: .5; stroke-width: ${stroke}; stroke-linejoin: round; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
   </style>
@@ -291,6 +445,9 @@
   <text class="label" x="${n(minX + font * 0.6)}" y="${n(minY + font * 1.2)}">3D view</text>
   ${faces.map((f) => f.svg).join("\n  ")}
 </svg>`;
+  }
+  function inset3d(section, end) {
+    return end === "start" ? section.deckInsetStartMm ?? section.insetStartMm ?? 0 : section.deckInsetEndMm ?? section.insetEndMm ?? 0;
   }
   function mixWhite(hex, t) {
     const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());

@@ -1,7 +1,7 @@
 import { workshopSheet } from "../src/http/workshop";
 import { parseDesignForm } from "../src/http/calc";
 import { design } from "../src/designer/engine";
-import { render3d, renderElevation, renderPlan } from "../src/designer/svg";
+import { render3d, renderElevation, renderFinCorners, renderPlan } from "../src/designer/svg";
 import { parseSteps, stepsText } from "../src/designer/stairs";
 import type { BomLine, DesignResult, SystemDef } from "../src/designer/types";
 
@@ -102,7 +102,7 @@ function patchBom(lines: BomLine[]): void {
       const size = line.lengthMm ? String(line.lengthMm) : "";
       const angles = line.endAngleDeg || line.endAngle2Deg ? `${line.endAngleDeg ?? 0}° / ${line.endAngle2Deg ?? 0}°` : "";
       const extra = cols > 5 ? `<td>Save to price</td>`.repeat(cols - 5) : "";
-      return `<tr><td>${line.code}</td><td>${line.description}</td><td>${line.qty}</td><td>${size}</td><td>${angles}</td>${extra}</tr>`;
+      return `<tr><td>${line.code}</td><td>${line.description}${line.cutNote ? `<br>${line.cutNote}` : ""}</td><td>${line.qty}</td><td>${size}</td><td>${angles}</td>${extra}</tr>`;
     })
     .join("");
 }
@@ -136,7 +136,7 @@ function draw(): void {
       lastDrawing = key;
       host.innerHTML = renderElevation(result.drawing);
       const planHost = document.getElementById("live-plan");
-      if (planHost) planHost.innerHTML = renderPlan(result.drawing) + render3d(result.drawing);
+      if (planHost) planHost.innerHTML = renderPlan(result.drawing) + renderFinCorners(result.drawing) + render3d(result.drawing);
     }
   } catch {
     if (cuts) cuts.innerHTML = "";
@@ -302,6 +302,26 @@ document.getElementById("elev-viewport")?.addEventListener("click", (event) => {
   event.preventDefault();
   if (target.getAttribute("data-edit") === "top_rake") {
     toggleTopRake(target);
+    return;
+  }
+  if (target.getAttribute("data-edit") === "corner_through") {
+    const form = formOf();
+    if (!form) return;
+    const previous: Array<{ name: string; value: string }> = [];
+    writeField(form, `s${target.getAttribute("data-section")}_corner_through`, target.getAttribute("data-value") === "next" ? "this" : "next", previous);
+    if (previous.length) remember(previous);
+    return;
+  }
+  if (target.getAttribute("data-edit") === "turn_post") {
+    const form = formOf();
+    const field = form && named(form, "turned_posts");
+    if (!form || !field) return;
+    const post = Number(target.getAttribute("data-value"));
+    const now = (field.value.match(/\d+/g) ?? []).map(Number);
+    const next = now.includes(post) ? now.filter((p) => p !== post) : [...now, post].sort((a, b) => a - b);
+    const previous: Array<{ name: string; value: string }> = [];
+    writeField(form, "turned_posts", next.join(", "), previous);
+    if (previous.length) remember(previous);
     return;
   }
   if (target.getAttribute("data-edit") === "sides") {

@@ -1,3 +1,4 @@
+import { capStockMm } from "./designer/unex";
 import { design as workshopDesign } from "./designer/engine";
 import { getSystem as workshopSystem } from "./designer/catalogue";
 import { profileImages } from "./http/section-assets";
@@ -9,7 +10,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { optimiseCuts } from "./cutting";
 import { applyBarrier } from "./designer/checks";
 import { applyStyleDefaults } from "./designer/form";
-import { render3d, renderElevation, renderPlan } from "./designer/svg";
+import { render3d, renderElevation, renderFinCorners, renderPlan, renderSwitchedCorner } from "./designer/svg";
 import orbitJs from "./http/orbit-draw.txt";
 import { dashboardHtml, aucklandToday } from "./http/dashboard";
 import { assignedToJob, createSnag, finishVisit, resolveSnag, saveFieldFile, scheduleReturn, snagList, todayHtml, SNAG_CATEGORIES } from "./http/field";
@@ -86,12 +87,14 @@ import { createLead, leadAuthorised, leadRateLimited, leadTooLarge, readLead } f
 import { cutGroups, cutListHtml, CUTLIST_CSS } from "./http/cutlist";
 import { setupSheet } from "./http/jig-sheet";
 import { designerView, printBar, quoteLinks } from "./http/views";
+import { siteCapLengths, type FullLengths } from "./http/mitre-picture";
+import { SITE_CSS, siteSheet } from "./http/site-sheet";
 import { handrailPage, parseHandrailQuery } from "./http/handrail";
 import { designHandrail, HANDRAIL_FIXED_SELL, withTubeBendCost } from "./handrail/engine";
 import { fencePage, parseFenceQuery } from "./http/fence";
 import { designFence, FENCE_SUPPLY_MARKUP } from "./fence/engine";
 import { applyFixedSell, priceBom } from "./pricing";
-import type { BarrierRule, DesignInput, DesignResult } from "./designer/types";
+import type { BarrierRule, BomLine, DesignInput, DesignResult } from "./designer/types";
 import type { PricedQuote } from "./pricing";
 import { buildXeroInvoice, depositLines, quoteLines, xeroAuthorizeUrl } from "./xero";
 
@@ -961,7 +964,7 @@ app.get("/app/jobs/:id", async (c) => {
     <p>${user.installer ? esc(job.customer) : `<a href="/app/customers/${job.customer_id}">${esc(job.customer)}</a>`} · ${statusPill(job.status)} · ${esc(job.job_type_name)}${value ? ` · ${value} incl GST` : ""}</p>
     ${measure ? `<p><strong>${measure}</strong></p>` : ""}
     ${latest?.status === "accepted" && !items.length ? `<div class="warn">${missingDesign}</div>` : ""}
-    <p class="row noprint">${user.installer ? "" : `<a class="button" href="/app/schedule/new?job=${job.id}">Book</a>`}${latest && !user.installer ? `<a class="button ghost" href="/app/jobs/${job.id}/quotes/${latest.version_id}">Open design</a>` : ""}</p></header>`;
+    <p class="row noprint">${user.installer ? "" : `<a class="button" href="/app/schedule/new?job=${job.id}">Book</a>`}${latest && !user.installer ? `<a class="button ghost" href="/app/jobs/${job.id}/quotes/${latest.version_id}">Open design</a>` : ""}${latest && items.length ? `<a class="button ghost" href="/app/jobs/${job.id}/site">Site install sheet</a>` : ""}</p></header>`;
   const schedule = `<h2>Schedule</h2><ul>${bookings.map((booking) => `<li><a href="/app/schedule/${booking.id}">${esc(kindMeta(booking.kind).label)}</a> ${esc(nzWhen(booking.starts_at))} ${esc(booking.address ?? "")}</li>`).join("") || "<li class='muted'>No bookings yet</li>"}</ul>`;
   const view3d = latest ? await jobOrbit(c.env.DB, job.id, latest.version_id) : "";
   // Model previews are private job files, not customer-specific source code or quote items.
@@ -1010,6 +1013,26 @@ app.get("/app/jobs/:id", async (c) => {
 });
 
 app.post("/app/jobs/:id", async (c) => saveJobRequest(c, Number(c.req.param("id"))));
+
+/** For the installers: what gets cut on site. No prices. Kept off /quotes, which installers can't open. */
+app.get("/app/jobs/:id/site", async (c) => {
+  const job = await loadJob(c.env.DB, Number(c.req.param("id")));
+  if (!job) return c.notFound();
+  const user = c.get("user");
+  if (user.installer && !(await assignedToJob(c.env.DB, user.id, job.id))) return c.notFound();
+  const selected = await one<{ version_id: number | null }>(c.env.DB, `SELECT ${reportVersion} AS version_id FROM jobs j WHERE j.id = ?`, job.id);
+  const versionId = (!user.installer && Number(c.req.query("quote"))) || selected?.version_id || -1;
+  const items = await many<{ description: string | null; result_json: string; number: string; version_no: number }>(
+    c.env.DB,
+    `SELECT i.description, i.result_json, q.number, v.version_no FROM quote_items i
+     JOIN quote_versions v ON v.id = i.version_id JOIN quotes q ON q.id = v.quote_id
+     WHERE v.id = ? AND q.job_id = ? AND i.result_json IS NOT NULL ORDER BY i.sort_order, i.id`,
+    versionId, job.id,
+  );
+  const sheets = items.map((item, i) => siteSheet(JSON.parse(item.result_json) as DesignResult, `${job.number} · ${item.number} ${revLabel(item.version_no)}`, item.description || `Run ${i + 1}`, i + 1)).join("");
+  return html(c, "Site install sheet", `<style>${SITE_CSS}</style>${sheets ? printBar("site sheet") : ""}${sheets || "<h1>Site install sheet</h1><p>No design on this job yet.</p>"}
+    <p class="noprint"><a class="button ghost" href="/app/jobs/${job.id}">Back to the job</a></p>`);
+});
 
 app.post("/app/jobs/:id/notes", async (c) => {
   const id = Number(c.req.param("id"));
@@ -1343,7 +1366,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId/drawings", async (c) => {
       const title = `${index + 1}. ${item.description || "Run"}`;
       if (!item.result_json) return `<section class="sheet">${titleBlock(title)}<p class="muted">Open this run and press Calculate and save to draw it.</p></section>`;
       const result = JSON.parse(item.result_json) as DesignResult;
-      const plan = renderPlan(result.drawing) + render3d(result.drawing);
+      const plan = renderSwitchedCorner(result.drawing) + renderPlan(result.drawing) + renderFinCorners(result.drawing) + render3d(result.drawing);
       return `<section class="sheet">${titleBlock(title)}<div class="sheet-body"><div class="sheet-drawing">${renderElevation(result.drawing)}</div>${plan ? `<div class="sheet-plan">${plan}</div>` : ""}</div></section>`;
     })
     .join("");
@@ -1386,29 +1409,34 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
   if (ctx.version.status === "draft") await recalcVersion(c.env.DB, ctx.version.id);
   if (!(await hasDesign(c.env.DB, ctx.version.id))) return c.redirect(go(`/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}`, missingDesign));
   const settings = await loadSettings(c.env.DB);
-  const scheduled = await many<{ result_json: string; system_code: string }>(
-    c.env.DB, "SELECT result_json, system_code FROM quote_items WHERE version_id = ? ORDER BY sort_order, id", ctx.version.id,
+  const scheduled = await many<{ result_json: string; system_code: string; description: string | null }>(
+    c.env.DB, "SELECT result_json, system_code, description FROM quote_items WHERE version_id = ? ORDER BY sort_order, id", ctx.version.id,
   );
   const results = scheduled.map(item => JSON.parse(item.result_json) as DesignResult);
   const finishes = Array.from(new Set(results.map(r => [r.drawing?.colourName, r.drawing?.finishGroup].filter(Boolean).join(" / ") || "Finish unconfirmed")));
   const mixed = finishes.length > 1;
   const finish = finishes.join(" · ");
-  const groups = cutGroups(results.flatMap(result => result.lines));
+  const runOf = results.length > 1 ? new Map(results.flatMap((result, i) => result.lines.map(line => [line, i + 1] as const))) : undefined;
+  const groups = cutGroups(results.flatMap(result => result.lines), runOf);
+  const runKey = results.length > 1 ? scheduled.map((item, i) => `Run ${i + 1}: ${item.description || "Run"}`).join(" · ") : "";
+  const panes = results.reduce((sum, r) => sum + r.lines.filter(l => l.category === "glass" && l.widthMm).reduce((n, l) => n + l.qty, 0), 0);
   const plans = mixed ? [] : await cutPlans(c.env.DB, ctx.version.id, settings);
   const ref = [ctx.job.number, ctx.quote.number, revLabel(ctx.version.version_no), ctx.version.status.toUpperCase()].join(" · ");
   const holds = [
     ...(ctx.version.status !== "accepted" ? ["Review copy only · This revision has not been accepted for cutting."] : []),
+    ...Array.from(new Set(scheduled.map((item) => workshopSystem(item.system_code)).filter((s) => s?.completeness === "partial").map((s) => `HOLD · ${s!.name} is not fully set up in the Portal yet.`))),
     ...(mixed ? ["HOLD · Multiple finishes. Separate the runs by finish before planning stock."] : []),
     ...Array.from(new Set(results.flatMap(r => (r.warnings ?? []).filter(w => w.severity === "warning").map(w => w.message)))),
   ];
-  const workshop = results.map((r,i)=>workshopSheet(r,ref,i+1));
+  const full = mixed ? [] : await siteCapping(c.env.DB, results.flatMap(r => r.lines), settings);
+  const workshop = results.map((r,i)=>workshopSheet(r,ref,i+1,{lengths:full,runs:results.length}));
   if (!mixed && workshop.length && workshop.every(Boolean)) {
     return html(c,"Cutting list",`<style>${WORKSHOP_CSS}</style>
       ${printBar("cutting list")}
       ${workshop.join("")}
       <div class="noprint"><details><summary>Stock and offcuts</summary>
         <style>@media screen {${CUTLIST_CSS}}</style>
-        <div class="sheet">${cutListHtml(groups,plans,ref,finish,settings.kerf_mm)}</div></details>
+        <div class="sheet">${cutListHtml(groups,plans,ref,finish,settings.kerf_mm,full)}</div></details>
     ${!mixed && plans.length && !plans.some(p => p.plan.unplaced.length) ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/offcuts" class="noprint"><button type="submit">Save reusable offcuts and mark used ones</button></form>` : ""}
       ${quoteLinks(ctx.job.id,ctx.version.id,ctx.version.status)}</div>`);
   }
@@ -1420,8 +1448,10 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
       <b>${esc(ref)} · ${esc(finish)}</b>
       <p>All lengths in mm · Saw angles from square · Keep offcuts ≥ ${settings.min_offcut_mm} mm</p>
       <p>Sections are schematic. Match the stock code before cutting. Use the table for dimensions.</p>
+      ${runKey ? `<p><b>${esc(runKey)}</b></p>` : ""}
+      ${panes ? `<p><b>Aluminium only.</b> The ${panes} glass pane${panes === 1 ? " is" : "s are"} on the Glass PDF.</p>` : ""}
       ${holds.map(message => `<div class="hold">${esc(message)}</div>`).join("")}</div>
-      ${mixed ? "" : cutListHtml(groups, plans, ref, finish, settings.kerf_mm)}
+      ${mixed ? "" : cutListHtml(groups, plans, ref, finish, settings.kerf_mm, full)}
       ${mixed ? "" : results.map((r,i) => setupSheet(r,ref,i+1,scheduled[i]?.system_code ?? "")).join("")}
     </div>
     ${!mixed && plans.length && !plans.some(p => p.plan.unplaced.length) ? `<form method="post" action="/app/jobs/${ctx.job.id}/quotes/${ctx.version.id}/offcuts" class="noprint"><button type="submit">Save reusable offcuts and mark used ones</button></form>` : ""}
@@ -1511,6 +1541,13 @@ app.post("/app/jobs/:jobId/quotes/:versionId/po", async (c) => {
     }
   }
   const items = await many<{ result_json: string }>(c.env.DB, "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL", ctx.version.id);
+  for (const full of await siteCapping(c.env.DB, items.flatMap((item) => (JSON.parse(item.result_json) as DesignResult).lines), settings)) {
+    await run(
+      c.env.DB,
+      "INSERT INTO purchase_order_lines (po_id, code, description, qty, unit, length_mm, notes) VALUES (?, ?, ?, ?, 'bar', ?, ?)",
+      poId, full.code, "Corner capping, full lengths", full.bars, full.stockMm, "Sent to site in full lengths and cut there.",
+    );
+  }
   const hardware = new Map<string, { qty: number; description: string; unit: string }>();
   for (const item of items) {
     const result = JSON.parse(item.result_json) as DesignResult;
@@ -1684,12 +1721,22 @@ app.post("/app/systems/:code", async (c) => {
   const code = c.req.param("code");
   const system = await loadSystem(c.env.DB, code);
   const body = await formOf(c);
+  const catalogue = workshopSystem(code);
+  const edits: Record<string, number> = { ...(system.parameterEdits ?? {}) };
   for (const [key, value] of Object.entries(body)) {
-    if (key.startsWith("p_") && key.slice(2) in system.parameters) system.parameters[key.slice(2)] = Number(value);
+    if (key.startsWith("p_") && key.slice(2) in system.parameters) {
+      const name = key.slice(2);
+      const num = Number(value);
+      system.parameters[name] = num;
+      // Keep only what differs from the catalogue, so later catalogue changes still show.
+      if (catalogue && catalogue.parameters[name] === num) delete edits[name];
+      else edits[name] = num;
+    }
     if (key.startsWith("g_") && system.glassHeightByCap && key.slice(2) in system.glassHeightByCap) {
       system.glassHeightByCap[key.slice(2)] = Number(value);
     }
   }
+  system.parameterEdits = edits;
   await run(
     c.env.DB,
     "UPDATE systems SET definition_json = ?, name = ?, summary = ?, decision_notes = ?, active = ?, completeness = ? WHERE code = ?",
@@ -2476,6 +2523,16 @@ async function renderItem(c: Context<AppVars>, saving: boolean): Promise<Respons
   );
 }
 
+/** Corner capping leaves the factory in full lengths, so it is counted apart from the factory's cutting. */
+async function siteCapping(db: D1Database, lines: BomLine[], settings: SettingsRow): Promise<FullLengths[]> {
+  const stock = new Map<string, number>();
+  for (const { code } of siteCapLengths(lines)) {
+    const profile = await one<{ stock_length_mm: number }>(db, "SELECT stock_length_mm FROM profiles WHERE code = ?", code);
+    if (profile?.stock_length_mm) stock.set(code, profile.stock_length_mm);
+  }
+  return siteCapLengths(lines, settings.kerf_mm, (code) => stock.get(code) ?? capStockMm(code));
+}
+
 async function cutPlans(db: D1Database, versionId: number, settings: SettingsRow) {
   const items = await many<{ result_json: string }>(db, "SELECT result_json FROM quote_items WHERE version_id = ? AND result_json IS NOT NULL ORDER BY sort_order, id", versionId);
   const lines = items.flatMap((item) => (JSON.parse(item.result_json) as DesignResult).lines);
@@ -2495,13 +2552,13 @@ async function cutPlans(db: D1Database, versionId: number, settings: SettingsRow
       code,
     );
     const plan = optimiseCuts({
-      stockLengthMm: profile?.stock_length_mm ?? 6000,
+      stockLengthMm: profile?.stock_length_mm ?? capStockMm(code),
       kerfMm: settings.kerf_mm,
       minOffcutMm: settings.min_offcut_mm,
       offcuts: offcuts.map((row) => ({ id: row.id, lengthMm: row.length_mm })),
       pieces: group.pieces,
     });
-    plans.push({ code, assumed: !profile?.stock_length_mm, description: profile?.description || group.description, stock: profile?.stock_length_mm ?? 6000, plan });
+    plans.push({ code, assumed: !profile?.stock_length_mm, description: profile?.description || group.description, stock: profile?.stock_length_mm ?? capStockMm(code), plan });
   }
   return plans;
 }

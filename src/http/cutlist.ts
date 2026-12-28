@@ -1,4 +1,5 @@
 import type { BomLine } from "../designer/types";
+import { factoryCut, siteCap, type FullLengths } from "./mitre-picture";
 import type { CutPlan, PlanBar } from "../cutting";
 import { CAP_SIZES, INNER_RAIL_SIZES, LOWER_RAIL_SIZES } from "../designer/profiles";
 
@@ -24,6 +25,8 @@ export interface CutRow {
   lastHoleMm?: number;
   holeCount?: number;
   note: string;
+  /** Pieces per run, when the quote has more than one. */
+  runs?: Map<number, number>;
 }
 
 export interface CutGroup {
@@ -43,12 +46,19 @@ function splitDescription(description: string): { name: string; note: string } {
 function holesText(line: BomLine): string {
   const parts: string[] = [];
   if (line.wallEndCut) parts.push("Wall bracket end");
+  if (line.clampsMm?.length) parts.push(`Clamp centres from the LEFT${line.endAngleDeg && /mitred in plan/.test(line.description) ? " long point" : ""}: ` + line.clampsMm.join(", ") + ". 60 below the top of the channel. Line the drilled holes up with them, or drill there");
+  if (line.cutNote) parts.push(line.cutNote);
   if (line.firstCutMm != null) parts.push("First centre " + line.firstCutMm + " from LEFT");
   if (line.firstCutEndMm != null) parts.push("Last centre " + line.firstCutEndMm + " from RIGHT");
   if (line.holeSpacingMm != null || line.balusterQty != null) {
     const punched = /\bpunched\b/i.test(line.description) || /\sP(U)?$/.test(line.code);
-    const qty = line.balusterQty != null ? line.balusterQty + " holes" : "Holes";
+    const qty = line.balusterQty != null ? line.balusterQty + (/holes a baluster/.test(line.description) ? " balusters" : /fin centre/.test(line.description) ? " fins" : " holes") : "Holes";
     parts.push((punched ? "Pre-punched · " : "") + qty + (line.holeSpacingMm != null ? " at " + line.holeSpacingMm + " c/c" : ""));
+  }
+  if (line.role === "infill" && line.code === "DTS3") {
+    const [a, b] = [line.endAngleDeg ?? 0, line.endAngle2Deg ?? 0];
+    if (a > 0.05 && Math.abs(a - b) < 0.05) parts.push("Measure along either edge, not tip to tip. Ends cut parallel");
+    else if (a > 0.05 || b > 0.05) parts.push("Square foot to the long point at the top");
   }
   return parts.join(" · ");
 }
@@ -64,11 +74,26 @@ function markFor(index: number): string {
 }
 
 /** Aluminium cuts grouped by profile, identical cuts merged, lettered longest first. */
-export function cutGroups(lines: BomLine[]): CutGroup[] {
+export function cutGroups(lines: BomLine[], runOf?: Map<BomLine, number>): CutGroup[] {
   const groups = new Map<string, CutGroup>();
+  // The same section can do two jobs in one quote (ARN is mouth down under balusters, mouth up under glass).
+  const jobs = new Map<string, Set<string>>();
   for (const line of lines) {
     if (line.category !== "aluminium" || !line.lengthMm || line.qty <= 0) continue;
-    const { name, note } = splitDescription(line.description);
+    const names = jobs.get(line.code) ?? new Set<string>();
+    names.add(splitDescription(line.description).name);
+    jobs.set(line.code, names);
+  }
+  for (const source of lines) {
+    // Corner capping goes out in full lengths, and the inner rail's corner mitres are cut on site.
+    if (siteCap(source)) continue;
+    const line = factoryCut(source);
+    if (line.category !== "aluminium" || !line.lengthMm || line.qty <= 0) continue;
+    const split = splitDescription(line.description);
+    const mixed = jobs.get(line.code)!.size > 1 && line.code === "ARN";
+    const name = mixed ? "Lower rail" : split.name;
+    const note = mixed ? [split.name.replace(/^Lower rail, /, "").replace(/^m/, "M"), split.note].filter(Boolean).join(" · ") : split.note;
+    const run = runOf?.get(source);
     const group = groups.get(line.code) ?? { code: line.code, name, rows: [] };
     const row: CutRow = {
       mark: "",
@@ -82,12 +107,23 @@ export function cutGroups(lines: BomLine[]): CutGroup[] {
       holeCount: line.balusterQty,
       firstHoleMm: line.holeSpacingMm != null ? line.firstCutMm : undefined,
       note,
+      ...(run != null ? { runs: new Map([[run, line.qty]]) } : {}),
     };
     const same = group.rows.find(
       (r) => r.lengthMm === row.lengthMm && r.leftDeg === row.leftDeg && r.rightDeg === row.rightDeg && r.holes === row.holes && r.note === row.note,
     );
-    if (same) same.qty += row.qty;
-    else group.rows.push(row);
+    // Turned end for end it is the same piece: one mark, not two.
+    const turned = same ? undefined : group.rows.find(
+      (r) => r.lengthMm === row.lengthMm && !r.leftDeg && !r.rightDeg && !row.leftDeg && !row.rightDeg && r.note === row.note && r.holeCount === row.holeCount
+        && r.firstHoleMm != null && r.firstHoleMm === row.lastHoleMm && r.lastHoleMm === row.firstHoleMm && r.holes.replace(/\d+ from (LEFT|RIGHT)/g, "") === row.holes.replace(/\d+ from (LEFT|RIGHT)/g, ""),
+    );
+    if (turned) {
+      turned.qty += row.qty;
+      if (run != null) turned.runs = new Map(turned.runs).set(run, (turned.runs?.get(run) ?? 0) + line.qty);
+    } else if (same) {
+      same.qty += row.qty;
+      if (run != null) same.runs = new Map(same.runs).set(run, (same.runs?.get(run) ?? 0) + line.qty);
+    } else group.rows.push(row);
     groups.set(line.code, group);
   }
   for (const group of groups.values()) {
@@ -123,7 +159,9 @@ function capShape(w: number, h: number, ellipse: boolean): Shape {
     const d = `M0,${h} V${ry} A${w / 2},${ry} 0 0 1 ${w},${ry} V${h} H${w - foot} V${h - t} H${w - t} V${ry} A${w / 2 - t},${ry - t} 0 0 0 ${t},${ry} V${h - t} H${foot} V${h} Z`;
     return { w, h, d, extra: pipes.replace(/cy="5"/g, `cy="${h * 0.3}"`) };
   }
-  const d = `M0,0 H${w} V${h} H${w - foot} V${h - t} H${w - t} V${t} H${t} V${h - t} H${foot} V${h} H0 Z`;
+  // The Extreme caps are slightly domed (EX-BA.01 p7).
+  const dome = w >= 80 && h >= 44 ? 6 : 0;
+  const d = `M0,${dome} Q${w / 2},${-dome} ${w},${dome} V${h} H${w - foot} V${h - t} H${w - t} V${dome + t} Q${w / 2},${t - dome} ${t},${dome + t} V${h - t} H${foot} V${h} H0 Z`;
   return { w, h, d, extra: pipes };
 }
 
@@ -149,10 +187,30 @@ function postShape(w: number, h: number, pockets: number): Shape {
   return { w, h, d };
 }
 
+/** Extreme glazing post: a pocket in each side, glass running left to right, two webs up the middle (EX-BA.01 p5). */
+function recessPost(w: number, h: number, depth: number): Shape {
+  const t = 2.4;
+  const mouth = 19.6;
+  const a = (h - mouth) / 2;
+  const web = w / 2 - depth;
+  const side = (x: (v: number) => number) =>
+    `M${x(0)},0 H${x(w / 2)} V${t} H${x(t)} V${a - t} H${x(9)} V${a} H${x(0)} Z M${x(0)},${h} H${x(w / 2)} V${h - t} H${x(t)} V${h - a + t} H${x(9)} V${h - a} H${x(0)} Z M${x(depth)},${t} H${x(depth + Math.min(t, web))} V${h - t} H${x(depth)} Z`;
+  return { w, h, d: `${side((v) => v)} ${side((v) => w - v)}` };
+}
+
+/** Extreme inner top rail: glazing pocket facing down with a clip flange each side (EX-BA.01 p7). */
+function hatRail(w: number, h: number): Shape {
+  const t = 2.4;
+  const a = (w - 19.6) / 2 - t;
+  return { w, h, d: `M0,${h - 5} H${t} V${h - t} H${a} V0 H${w - a} V${h - t} H${w - t} V${h - 5} H${w} V${h} H${w - a - t} V${t} H${a + t} V${h} H0 Z` };
+}
+
 function shapeFor(code: string, name: string): Shape | null {
-  const key = code.trim().toUpperCase().replace(/\s+(P|PU)$/, "").trim();
+  const key = code.trim().toUpperCase().replace(/\s+(P|PU)$/, "").replace(/^DIAP$/, "DIA").trim();
   const cap = CAP_SIZES[key];
   if (cap?.shape === "round") return { w: cap.widthMm, h: cap.heightMm, d: "", extra: `<circle cx="${cap.widthMm/2}" cy="${cap.heightMm/2}" r="${cap.widthMm/2-1.5}" fill="none" stroke-width="3"/>` };
+  // Slot size off other sellers of the same 25 x 21 rail, for the picture only.
+  if (key === "S25") return { w: 25, h: 21, d: "M0,0 H25 V21 H19.5 V7 H5.5 V21 H0 Z" };
   if (cap && key !== "ARN") return capShape(cap.widthMm, cap.heightMm, cap.shape !== "rect");
   const inner = INNER_RAIL_SIZES[key];
   if (inner) {
@@ -167,6 +225,7 @@ function shapeFor(code: string, name: string): Shape | null {
     const m = 19.6;
     const a = (w - m) / 2;
     const t = 2.4;
+    if (/mouth down/i.test(name)) return { w, h, d: `M0,${h} H${a} V${h - t} H${t} V${t} H${w - t} V${h - t} H${w - a} V${h} H${w} V0 H0 Z` };
     return { w, h, d: `M0,0 H${a} V${t} H${t} V${h - t} H${w - t} V${t} H${w - a} V0 H${w} V${h} H0 Z` };
   }
   if (key === "DTS3") return { w: 19, h: 16, d: hollow(19, 16, 1.4) };
@@ -179,6 +238,12 @@ function shapeFor(code: string, name: string): Shape | null {
   if (key === "VPM2") return postShape(40, 50, 0);
   if (key === "APS" || key === "APS2") return postShape(50, 50, 1);
   if (key === "APE" || key === "APE2" || key === "API" || key === "API2") return postShape(60, 50, /API/.test(key) ? 2 : 1);
+  if (key === "HPH") return postShape(50, 70, 0);
+  if (key === "EPE") return postShape(60, 90, 0);
+  if (key === "HPU" || key === "HPU2") return recessPost(60, 70, 22);
+  if (key === "EPU" || key === "EPU2") return recessPost(60, 90, 22.3);
+  if (key === "HRZ") return hatRail(74, 28);
+  if (key === "ERZ") return hatRail(94, 28);
   if (key === "APQ2" || key === "APT") return postShape(50, 40, 1);
   return null;
 }
@@ -186,7 +251,7 @@ function shapeFor(code: string, name: string): Shape | null {
 /** Recognition only. Unverified wall thicknesses and pocket details are schematic. */
 export function sectionSvg(code: string, name: string): string {
   const shape = shapeFor(code, name);
-  if (!shape) return '<div class="section-na">Check profile<br>against code</div>';
+  if (!shape) return '<div class="section-na">No profile<br>picture</div>';
   const { w, h, d, extra } = shape;
   return `<svg class="section-id" viewBox="-3 -3 ${w+6} ${h+6}" role="img" aria-label="${esc(code)} schematic cross section">
     <g fill="#283e4f" stroke="#112331" stroke-width="0.5" fill-rule="evenodd" stroke-linejoin="round">
@@ -241,41 +306,52 @@ function endDetail(row: CutRow): string {
   return `<svg viewBox="0 0 300 22" style="display:block;width:100%;max-width:320px" role="img" aria-label="Schematic punch layout, end holes highlighted"><rect x="5" y="3" width="290" height="16" fill="#f2f6f6" stroke="#5d747d"/>${holes}</svg>`;
 }
 
-export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference: string, finish: string, kerf: number): string {
+/** A length that is not settled yet. */
+function held(row: CutRow): boolean {
+  return /HOLD, DON'T CUT/.test(row.note);
+}
+
+export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference: string, finish: string, kerf: number, full: FullLengths[] = []): string {
+  const site = full.map((f) => `<section class="cut-profile"><div class="full-lengths">${sectionSvg(f.code, "")}<div><div class="sheet-ref">${esc(reference)} · Send with the job</div><h2>${esc(f.code)} &nbsp; ${f.bars} × ${f.stockMm} full length${f.bars === 1 ? "" : "s"}</h2><div>${esc(f.code === "S25" ? "Satin stainless, not coated" : finish)} · <b>Don't cut.</b> Corner capping, cut on site.</div></div><span class="tick" style="margin-left:auto"></span></div></section>`).join("");
+  if (!groups.length && site) return site;
   if (!groups.length) return "<p>No aluminium cuts on this revision.</p>";
   return groups.map((group,index) => {
     const plan = plans.find(p => p.code === group.code);
     const pieces = group.rows.reduce((sum,row) => sum + row.qty,0);
-    const trim = /\sP(U)?$/.test(group.code) || group.rows.some(r => r.holes.includes("Pre-punched") || r.leftDeg || r.rightDeg);
+    const trim = /\sP(U)?$|^DIAP$/.test(group.code) || group.rows.some(r => r.holes.includes("Pre-punched") || r.leftDeg || r.rightDeg);
     const newBars = plan?.plan.bars.filter(b => b.source === "bar").length ?? 0;
     const offcuts = (plan?.plan.bars.length ?? 0) - newBars;
     const missing = new Set(plan?.plan.unplaced.map(p => p.label));
     const rows = group.rows.map(r => `<tr>
-      <td><b>${r.mark}</b></td><td class="mm">${r.lengthMm}</td><td class="qty">${r.qty}</td>
+      <td><b>${r.mark}</b></td><td class="mm">${held(r) ? `<b class="held">HOLD</b>${r.lengthMm}` : r.lengthMm}</td><td class="qty">${r.qty}</td>
       <td>${angleWord(r.leftDeg)}</td><td>${angleWord(r.rightDeg)}</td>
-      <td class="detail">${missing.has(r.mark) ? "<b>HOLD · Check stock length</b><br>" : ""}${endDetail(r)}${esc(r.holes)}${r.holes && r.note ? "<br>" : ""}${esc(r.note) || (r.holes ? "" : "—")}</td>
+      <td class="detail">${missing.has(r.mark) ? "<b>HOLD · Longer than the stock bar</b><br>" : ""}${endDetail(r)}${esc(r.holes)}${r.holes && r.note ? "<br>" : ""}${esc(r.note) || (r.holes || r.runs ? "" : "—")}${r.runs ? `${r.holes || r.note ? "<br>" : ""}<b>${[...r.runs].map(([run, qty]) => `Run ${run}${r.runs!.size > 1 ? ` × ${qty}` : ""}`).join(" · ")}</b>` : ""}</td>
       <td><span class="tick"></span></td></tr>`).join("");
     return `<section class="cut-profile"><table class="work-cuts"><thead><tr><th colspan="7">
       <div class="profile-id">${sectionSvg(group.code,group.name)}
         <div><div class="sheet-ref">${esc(reference)} · Profile ${index+1} of ${groups.length}</div>
         <h2>${esc(group.code)} <span>${esc(group.name)}</span></h2>
-        <div>${esc(finish)} · ${pieces} pcs · ${trim ? "Allow for trim · check stock manually" : `${newBars} new bar${newBars===1?"":"s"} · ${offcuts} offcut${offcuts===1?"":"s"}`} · Kerf ${kerf} mm</div>
-        ${plan?.assumed ? "<b>Check stock · 6000 mm assumed</b>" : ""}
+        <div>${esc(group.code === "S25" ? "Satin stainless, not coated" : finish)} · ${pieces} pcs · ${trim ? "Allow for trim" : `${newBars} new bar${newBars===1?"":"s"} · ${offcuts} offcut${offcuts===1?"":"s"}`} · Kerf ${kerf} mm</div>
+        ${plan?.assumed ? `<b>${plan.stock} mm bars assumed</b>` : ""}
         ${missing.size ? "<b>HOLD · Some cuts do not fit stock</b>" : ""}</div>
       </div></th></tr><tr><th>Mark</th><th>Length mm</th><th>Qty</th><th>Left</th><th>Right</th><th>Holes &amp; notes · mm</th><th>Done</th></tr></thead>
       <tbody>${rows}</tbody></table>
-      ${trim ? `<p><b>Manual layout</b> · Allow for each end cut. On punched stock, locate the first hole and check both end offsets for every piece.</p>` : plan?.plan.bars.length ? `<table class="stock-plan"><thead><tr><th>${esc(group.code)} · Bar plan &nbsp; / &nbsp; ${esc(reference)} · ${esc(finish)}</th></tr></thead>
-      <tbody>${barsHtml(plan.plan.bars)}</tbody></table>` : ""}</section>`;
-  }).join("");
+      ${trim ? `<p><b>Manual layout</b> · Allow for each end cut. On punched stock, start each piece from its first hole.</p>` : plan?.plan.bars.length ? `<table class="stock-plan"><thead><tr><th>${esc(group.code)} · Bar plan &nbsp; / &nbsp; ${esc(reference)} · ${esc(finish)}</th></tr></thead>
+      <tbody>${group.rows.some(held) ? '<tr><td><b class="held">HOLD</b> Some of these lengths are not settled. Use the plan for buying only.</td></tr>' : ""}${barsHtml(plan.plan.bars)}</tbody></table>` : ""}</section>`;
+  }).join("") + site;
 }
 
 export const CUTLIST_CSS = `
 .sheet {color:#132635; font:14px/1.32 Arial,sans-serif;font-variant-numeric:tabular-nums}
 .sheet-head {border-top:5px solid #183c55; border-bottom:2px solid #183c55;padding:12px 0;margin-bottom:14px}
 .sheet-head h1 {font-size:25px;margin:4px 0}
+.sheet .held {display:inline-block;background:#b42318;color:#fff;font-size:12px;letter-spacing:.06em;padding:1px 6px;margin-right:6px}
+.sheet .mm .held {display:table;margin:0 0 3px}
 .sheet-ref,.sheet-head small {font-size:12px;letter-spacing:.06em;font-weight:bold;color:#37546b;text-transform:uppercase}
 .cut-profile,.setup {margin:0 0 22px;break-inside:avoid;border:1px solid #8397a4;background:white}
 .profile-id {display:flex;align-items:center;gap:15px;text-transform:none;font-size:13px;font-weight:normal;letter-spacing:0;color:#142734}
+.full-lengths {display:flex;align-items:center;gap:15px;padding:10px 0}
+.full-lengths h2 {font-size:22px;margin:4px 0}
 .section-id,.section-na {width:95px;height:60px;flex:none;text-align:center}
 .profile-id h2,.setup h2 {font-size:22px;margin:4px 0;letter-spacing:.01em}
 .profile-id h2 span {font-size:16px;font-weight:normal;margin-left:6px}

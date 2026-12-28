@@ -59,7 +59,7 @@ describe("top caps", () => {
     expect(getSystem("keston")?.build?.caps.map((cap) => cap.code)).toEqual(["VRR"]);
     expect(getSystem("finline")?.build?.caps.map((cap) => cap.code)).toEqual(["CRT"]);
     expect(styleShape(getSystem("vetro")!).cap).toBe(false);
-    expect(styleShape(getSystem("panorama")!).cap).toBe(false);
+    expect(styleShape(getSystem("panorama")!).cap).toBe(true);
     expect(getSystem("windsor")?.build?.insert).toBe("DRH");
     expect(getSystem("avon")?.build?.insertByCap?.VRT).toBe("DZT3");
   });
@@ -236,7 +236,7 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
     const along = raked.lines.filter((item) => item.code === "DRI2 P");
     expect(along).toHaveLength(2);
     expect(along.every((item) => item.lengthMm === Math.round(1000 + 25 / Math.cos(37.5 * Math.PI / 180) + 35 - 3))).toBe(true);
-    expect(along.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 7)).toBe(true);
+    expect(along.every((item) => item.holeSpacingMm === 115 && item.balusterQty === 8)).toBe(true);
     expect(along.every((item) => (item.firstCutMm ?? 0) > 0 && (item.firstCutEndMm ?? 0) > 0)).toBe(true);
     expect(along.every(item => item.endAngleDeg === 0 && item.endAngle2Deg === 0)).toBe(true);
     const rakedBottom = raked.lines.find((item) => item.code === "VRL3 PU");
@@ -256,13 +256,52 @@ describe("Quote 13158 v2, Ascot face fix, 2100 mm wall to wall", () => {
       sections: [{ lengthMm: 2000, bays: 1 }],
     });
     const wallRail = walled.lines.find((item) => item.code === "DRI2 P");
-    expect(wallRail?.wallEndCut).toBe(true);
-    expect(wallRail?.lengthMm).toBe(2000 - 42);
-    expect(wallRail?.firstCutMm).toBeUndefined();
-    expect(walled.warnings.some((warning) => warning.code === "wall-rail")).toBe(true);
+    // Off the 4 end cap at the wall, past the far post centre by half the post and the 25 overhang: as long as the cap.
+    expect(wallRail?.wallEndCut).toBeUndefined();
+    expect(wallRail?.lengthMm).toBe(2000 - 4 + 50);
+    expect(walled.lines.find((item) => item.role === "cap")?.lengthMm).toBe(wallRail?.lengthMm);
+    // "It is a style actually to wall mount the top rail and the bottom rail into existing wooden posts" (Matt, 28 Dec 2026).
+    const between = (code: string) => design(getSystem(code)!, { ...getSystem(code)!.defaults, startEnd: "wall", finishEnd: "wall", sections: [{ lengthMm: 1200, bays: 1 }] } as never);
+    const ascot = between("ascot");
+    expect(ascot.lines.filter((item) => ["DRI2 P", "VRL3 PU", "VRR", "AIR"].includes(item.code!)).map((item) => [item.role === "cap" || item.code === "DRI2 P" ? "top" : "bottom", item.lengthMm]).sort()).toEqual([["bottom", 1188], ["bottom", 1188], ["top", 1192], ["top", 1192]]);
+    // The punched holes line up: the top rail starts 2 nearer the wall than the bottom one.
+    const first = (code: string) => ascot.lines.find((item) => item.code === code)!.firstCutMm!;
+    expect(4 + first("DRI2 P")).toBe(6 + first("VRL3 PU"));
+    expect(ascot.lines.some((item) => item.role === "post" || /BCSM|WASHER|VAP|TEC5/.test(item.code!))).toBe(false);
+    // Rails go on wall plates at both ends, so no spigot connectors.
+    const count = (r: typeof ascot, code: string) => r.lines.filter((item) => item.code === code).reduce((n, item) => n + item.qty, 0);
+    expect([count(ascot, "AWL"), count(ascot, "ANGG"), count(ascot, "VRCT"), count(ascot, "VRWT")]).toEqual([2, 0, 2, 0]);
+    expect([count(between("windsor"), "AWL"), count(between("windsor"), "ANGG")]).toEqual([4, 0]);
+    expect(renderElevation(ascot.drawing)).toContain("between the two faces");
+    // Avon the same: top rail off a 4 end cap each end, lower rail off a 6 AWL, glass 20 off each face less 2 to fit.
+    const avon = between("avon");
+    const lengths = (r: typeof ascot, code: string) => r.lines.filter((item) => item.code === code).map((item) => item.lengthMm);
+    expect([count(avon, "VPH2"), avon.meta.posts]).toEqual([0, 0]);
+    expect([lengths(avon, "VRR"), lengths(avon, "PZT"), lengths(avon, "VRL2")]).toEqual([[1192], [1192], [1188]]);
+    const pane = avon.lines.find((item) => item.group === "glass")!;
+    expect(pane.widthMm).toBe(1200 - 2 * 20 - 2);
+    expect([count(avon, "AWL"), count(avon, "ANG"), count(avon, "SCREW-10G-PAN")]).toEqual([2, 0, 0]);
+    expect(avon.lines.some((item) => /HOLD/.test(item.description))).toBe(false);
+    // One end on our own post, 2 bays of 1000: lower rail loses 6 at the wall and its usual 30.5 at a post.
+    const half = design(getSystem("avon")!, { ...getSystem("avon")!.defaults, startEnd: "wall", finishEnd: "post", sections: [{ lengthMm: 2000, bays: 2 }] } as never);
+    expect(count(half, "VPH2")).toBe(2);
+    expect(lengths(half, "VRL2").sort()).toEqual([939, 964]);
+    expect(half.lines.filter((item) => item.group === "glass").map((item) => item.widthMm).sort()).toEqual([908, 933]);
+    const glassAt = half.drawing.sections[0]!.bays[0]!.glass!;
+    expect([glassAt.xMm, 1000 - glassAt.xMm - glassAt.widthMm]).toEqual([21, 46]);
     const wallBottom = walled.lines.find((item) => item.code === "VRL3 PU");
-    expect(wallBottom?.lengthMm).toBe(1950);
-    expect(wallBottom?.firstCutMm).toBeGreaterThan(0);
+    // Wall to the post face is 1975, less the 6 AWL.
+    expect(wallBottom?.lengthMm).toBe(1969);
+    // The top rail starts 4 off the wall and the bottom one 6, so its first hole is 2 further along.
+    expect(wallRail?.firstCutMm).toBe(wallBottom!.firstCutMm! + 2);
+    const holes = wallBottom!.balusterQty!;
+    expect(6 + wallBottom!.firstCutMm! + (holes - 1) * 115 + wallBottom!.firstCutEndMm! + 25).toBe(2000);
+    // Drawn where they are cut, with no gap over 100 at the wall or the post.
+    const marks = walled.drawing.sections[0]!.bays[0]!.infill.map((m) => m.xMm);
+    expect(marks).toHaveLength(holes);
+    expect(Math.abs(marks[0]! - 6 - wallBottom!.firstCutMm!)).toBeLessThan(1);
+    expect(marks[0]! - 8).toBeLessThanOrEqual(100);
+    expect(1975 - marks.at(-1)! - 8).toBeLessThanOrEqual(100);
     expect(qty(result, "VRL3 PU", 920)).toBe(2);
     expect(qty(result, "DTS3", 885)).toBe(16);
     expect(qty(result, "BCSM608165")).toBe(12);
@@ -478,11 +517,11 @@ describe("stairs", () => {
     expect(qty(result, "VRL3 PU", 1150)).toBe(2);
     expect(qty(result, "VRL3 PU", 838)).toBe(2);
     expect(line(result, "VRL3 PU", 838)?.endAngleDeg).toBeCloseTo(36.87, 2);
-    // A projected 62.5 mm post leaves 837.5 along the rake. Six at 115 leave 97 mm clear at each end horizontally.
-    expect(qty(result, "DTS3")).toBe(32);
-    expect(qty(result, "DTS3", 785)).toBe(32);
+    // A projected 62.5 mm post leaves 837.5 along the rake. Six at 115 leave 97 mm clear at each post against 76 between, so a seventh goes in.
+    expect(qty(result, "DTS3")).toBe(34);
+    expect(qty(result, "DTS3", 785)).toBe(34);
     const rakedFins = result.lines.find((item) => item.code === "DTS3" && item.endAngleDeg && item.endAngleDeg > 1);
-    expect(rakedFins?.qty).toBe(12);
+    expect(rakedFins?.qty).toBe(14);
     expect(rakedFins?.lengthMm).toBe(785);
     const squarePosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("square"));
     const rakedPosts = result.lines.find((item) => item.code === "VPE" && item.description.includes("top cut"));
@@ -967,7 +1006,7 @@ describe("flat landing then a raked flight", () => {
     expect(svg).toContain("End post");
     expect(svg).toContain('class="rail raked"');
     const walled = design(getSystem("ascot")!, { ...input, startEnd: "wall", finishEnd: "post" });
-    expect(walled.lines.some((item) => item.code === "PRWT")).toBe(true);
+    expect(walled.lines.some((item) => item.code === "PRCT" && /wall mount/.test(item.description))).toBe(true);
     expect(walled.drawing.startPost).toBe(false);
     expect(walled.lines.find((item) => item.description === "Top rail end cap")?.qty).toBe(1);
   });
@@ -1035,7 +1074,7 @@ describe("flat landing then a raked flight", () => {
       .find((points) => Math.abs(points[0][0] - points[1][0]) > 1000);
     expect(flight?.[0][1]).toBeCloseTo(pitchAt(flight?.[0][0] ?? 0) - 70, 0);
     expect(flight?.[1][1]).toBeCloseTo(pitchAt(flight?.[1][0] ?? 0) - 70, 0);
-    const profile = svg.match(/<polygon class="step" points="([^"]+)"/);
+    const profile = svg.match(/<polygon class="step(?: behind)?" points="([^"]+)"/);
     const housed = (profile?.[1] ?? "").split(" ").map((pair) => pair.split(",").map(Number));
     expect(housed.length).toBeGreaterThan(8);
     for (const [x, y] of housed) {
@@ -1131,5 +1170,76 @@ describe("print bar", () => {
     expect(html).toContain('onclick="window.print()"');
     expect(html).toContain("Print cutting list");
     expect(html).toContain("noprint");
+  });
+});
+
+describe("lower rail between plumb posts on a stair", () => {
+  it("cuts the same Ascot lower rail for every top rail, and it fits between the posts", () => {
+    const s = getSystem("ascot")!;
+    for (const capProfile of ["VRR", "PRR", "VRT", "ART", "VRE"]) {
+      for (const pitchDeg of [0, 30, 35, 37.5]) {
+        const r = design(s, { ...s.defaults, capProfile, postProfile: "VPH2", heightMm: 1000, fixing: "top", substrate: "concrete", posts: 2, sections: [{ lengthMm: 1000, pitchDeg }] } as any);
+        const rail = r.lines.find((l) => l.role === "bottomRail")!;
+        const cos = Math.cos((pitchDeg * Math.PI) / 180);
+        // Along the slope: a 50 wide plumb post takes 50 / cos.
+        expect(rail.lengthMm).toBe(Math.round(1000 - 50 / cos));
+        // Second way, all level: the rail and one post width make the bay.
+        expect(rail.lengthMm! * cos + 50).toBeCloseTo(1000 * cos, 0);
+      }
+    }
+  });
+});
+
+describe("one more baluster on a stair when the post gaps are left wide (Matt, 27 Dec 2026)", () => {
+  // Level gaps, worked out from the rail that gets cut: first hole, 115 centres, last hole.
+  const gaps = (lengthMm: number, pitchDeg: number) => {
+    const s = getSystem("ascot")!;
+    const r = design(s, { ...s.defaults, capProfile: "VRR", postProfile: "VPH2", heightMm: 1000, fixing: "top", substrate: "concrete", posts: 2, sections: [{ lengthMm, pitchDeg }] } as any);
+    const rail = r.lines.find((l) => l.role === "bottomRail")!;
+    const cos = Math.cos((pitchDeg * Math.PI) / 180);
+    const n = rail.balusterQty!;
+    expect(r.lines.filter((l) => l.code === "DTS3").reduce((sum, l) => sum + l.qty, 0)).toBe(n);
+    expect(rail.firstCutMm! + (n - 1) * 115 + rail.firstCutEndMm!).toBeCloseTo(rail.lengthMm!, 0);
+    return { n, post: Math.round(rail.firstCutMm! * cos - 8), between: Math.round(115 * cos - 16) };
+  };
+  it("adds one at 1000 centres and 35 degrees", () => {
+    expect(gaps(1000, 35)).toEqual({ n: 8, post: 46, between: 78 });
+  });
+  it("leaves a stair alone when the post gap is close to the others", () => {
+    expect(gaps(1200, 37.5)).toEqual({ n: 9, post: 78, between: 75 });
+  });
+  it("leaves level runs at the fewest that pass", () => {
+    expect(gaps(1200, 0)).toEqual({ n: 10, post: 49, between: 99 });
+    expect(gaps(1186, 0).n).toBe(9);
+  });
+  it("sets a stair out to look like the flat it meets", () => {
+    const s = getSystem("ascot")!;
+    const marks = (flat: number, stair: number, pitchDeg: number) => {
+      const r = design(s, { ...s.defaults, capProfile: "VRR", postProfile: "VPH2", heightMm: 1000, fixing: "top", substrate: "concrete", posts: 3, sections: [{ lengthMm: stair, pitchDeg, transitionAfter: "post" }, { lengthMm: flat }] } as any);
+      return r.drawing!.sections.map((section) => {
+        const cos = Math.cos((section.pitchDeg * Math.PI) / 180);
+        const x = section.bays[0]!.infill.map((m) => m.xMm * cos);
+        return [Math.round(x[0]! - 33), Math.round(x[1]! - x[0]! - 16), x.length];
+      });
+    };
+    // Flat posts at half the baluster gap: the stair follows, even where 9 on their own would pass.
+    expect(marks(1200, 1200, 37.5)).toEqual([[32, 75, 10], [50, 99, 10]]);
+    // The flat keeps its 9: matching would take one more, and fewer wins when it is close.
+    expect(marks(1186, 1000, 35)).toEqual([[47, 78, 8], [100, 99, 9]]);
+  });
+  it("matches the faces of a level run that turns corners", () => {
+    const s = getSystem("ascot")!;
+    const run = (side: number) => design(s, { ...s.defaults, capProfile: "VRR", postProfile: "VPH2", heightMm: 1000, fixing: "top", substrate: "concrete", posts: 2, sections: [{ lengthMm: 2 * side, bays: 2, cornerAfter: true }, { lengthMm: 1180, bays: 1, cornerAfter: true }, { lengthMm: side, bays: 1 }] } as any);
+    const count = (r: ReturnType<typeof run>) => r.drawing!.sections.flatMap((section) => section.bays.map((bay) => {
+      const x = bay.infill.map((m) => m.xMm);
+      // Level sum: post face to post face is the bay less one post.
+      expect(x[0]! - 33 + (x.length - 1) * 115 + 16 + (bay.widthMm - x[x.length - 1]! - 33)).toBeCloseTo(bay.widthMm - 50, 5);
+      return x.length;
+    }));
+    // 1180 alone takes 9 and leaves 97 at the posts. Beside faces that leave 50 it takes 10 and leaves 40.
+    expect(count(run(1200))).toEqual([10, 10, 10, 10]);
+    expect(run(1200).lines.filter((l) => l.code === "DTS3").reduce((sum, l) => sum + l.qty, 0)).toBe(40);
+    // Beside faces that leave 65 the gain is small, so it keeps the fewest.
+    expect(count(run(1000))).toEqual([8, 8, 9, 8]);
   });
 });

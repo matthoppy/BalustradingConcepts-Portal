@@ -1,3 +1,5 @@
+import type { FinCorner } from "./finCorners";
+import type { GlassCorner } from "./panorama";
 export type Fixing = "face" | "top";
 /** Deck default is the top of the post. A stair can be measured to the top of the cap. */
 export type HeightDatum = "post" | "cap";
@@ -70,8 +72,12 @@ export interface SectionInput {
   autoSpan?: boolean;
   /** Measured surface. When set, pitch and horizontal length come from it. */
   surface?: SurfaceInput;
-  /** Plan turn at a corner after this section, degrees. Omitted is 90. Positive turns left. */
+  /** Plan turn at a corner after this section, degrees. Omitted is 90. */
   cornerDeg?: number;
+  /** Which way it turns, walking from P1. Omitted has not been picked, and is drawn turning right. */
+  cornerTurn?: "left" | "right";
+  /** Finline: whose bottom channel runs through at the corner after this section. The other butts up to it. Omitted is this one. */
+  cornerThrough?: "this" | "next";
   /**
    * A level landing whose top (cap, top rail, post tops) carries on up the rake of the
    * stair it meets at a mitre kink. Only the bottom rail doglegs. The far post rises by the
@@ -96,7 +102,8 @@ export interface CutoutSpec {
   heightMm: number;
 }
 
-export type LoadingClass = "N07" | "N03R" | "NPF";
+/** N15, N20 and N30 are the crowd classes. Only Extreme has tables for them. */
+export type LoadingClass = "N07" | "N03R" | "NPF" | "N15" | "N20" | "N30";
 
 export interface DesignInput {
   heightMm: number;
@@ -117,6 +124,10 @@ export interface DesignInput {
    * the posts fix to. Omitted means that surface is the pitch line or FFL.
    */
   baseAbovePitchMm?: number;
+  /** Panorama: what sits between the face and the back of the channel. Blank uses the default for the substrate. */
+  channelPackingMm?: number;
+  /** Panorama on wet timber: a full length EPDM strip unless washers are picked. */
+  channelEpdm?: "washer" | "strip";
   fixing: Fixing;
   substrate: string;
   posts: number;
@@ -155,6 +166,34 @@ export interface DesignInput {
   /** What the finish of the run terminates into. Omitted means an end post. */
   finishEnd?: EndKind;
   /**
+   * With a "corner" end: the top rail is wall mounted to a post in the straight run of the landing balustrade, and
+   * the bottom rail goes into it on an angled spigot (Matt, 27 Dec 2026: "you can have the stair wall mounted into
+   * the straight run", "bottom rail doesnt need to be wallmount there but it will have an angled spigot").
+   * That post is on the end centre.
+   */
+  startOnRun?: boolean;
+  finishOnRun?: boolean;
+  /**
+   * On the landing's run, with a "post" end: a stair rail is wall mounted to this end post, so the top cap stops in
+   * line with the side of the stair rail (Matt, 27 Dec 2026: "i usually do the landing post topcap and top rail flush
+   * so you dont get caught on it").
+   */
+  startStairHere?: boolean;
+  finishStairHere?: boolean;
+  /**
+   * With a "post" end: the top cap finishes flush with the end post's outside face, end cap on. For a landing post
+   * standing beside the stair's own last post, as on the job Matt sent photos of on 27 Dec 2026.
+   */
+  startCapFlush?: boolean;
+  finishCapFlush?: boolean;
+  /**
+   * Face fix only: the posts, by their number on the drawing, whose fixing holes go through their other two faces, so the
+   * drill fits beside a stringer or the next post. Matt, 28 Dec 2026: "just should be an option to switch fixing direction".
+   */
+  turnedPosts?: number[];
+  /** Height of the landing's own balustrade above its floor, measured the same way as heightMm. Omitted means 1000. */
+  landingRunHeightMm?: number;
+  /**
    * Building face to the outside face of a post that is set off the wall.
    * Omitted uses the style default, 55 mm.
    */
@@ -189,7 +228,11 @@ export interface Rule {
   height?: string;
   when?: string;
   unit: "mm" | "each" | "m" | "m2" | "min" | "pane";
+  /** Print the baluster holes on this line. Omitted: top inner and bottom rails do, nothing else. */
+  holes?: boolean;
   role?: string;
+  /** Print this description, not the usual name for the code. */
+  ownName?: boolean;
   draw?: "punched" | "even" | "glass" | "slats";
   category?: LineCategory;
   notes?: string;
@@ -255,6 +298,8 @@ export interface SystemDef {
   };
   parameters: Record<string, number>;
   glassHeightByCap?: Record<string, number>;
+  /** Parameters staff changed on the systems page, kept over catalogue values. */
+  parameterEdits?: Record<string, number>;
   /**
    * How the public Unex sheets build this style. Numbers are the residential
    * barrier spans. Wind, fixing details, and crowd loadings can be tighter.
@@ -291,6 +336,20 @@ export interface BomLine {
   holeSpacingMm?: number;
   /** Balusters in this bay. The same holes are used on the top and bottom rails. */
   balusterQty?: number;
+  /** Panorama back channel: clamp centres from the left end. */
+  clampsMm?: number[];
+  /** A short note for the workshop, printed beside the cut. */
+  cutNote?: string;
+  /** Ends of a sloped top rail cut plumb for a wall mount. */
+  plumbEnds?: { start: boolean; finish: boolean };
+  /** An inner top rail's ends mitred in plan at a corner on one post. */
+  cornerEnds?: { start: boolean; finish: boolean };
+  /** Ends mitred in plan at a corner, and the way the run turns there walking from P1. "either" when nobody picked. */
+  mitre?: { start?: "left" | "right" | "either"; finish?: "left" | "right" | "either";
+    /** The posts it runs between: "P1 to P3". */
+    posts?: string;
+    /** Only while the lines are being worked out. */
+    at?: Array<{ section: number; bay?: number }> };
   /** Top-rail length still uses the wall-bracket deduction. */
   wallEndCut?: boolean;
   category: LineCategory;
@@ -299,12 +358,25 @@ export interface BomLine {
   ruleId?: string;
 }
 
+export interface WallPiece {
+  /** Post face to the wall. */
+  openingMm: number;
+  /** Baluster centres from the post face. */
+  centresMm: number[];
+  /** Clear gap either side of each baluster. */
+  gapMm: number;
+  /** How far the cap stops off the wall. */
+  capClearMm: number;
+}
+
 export interface InfillMark {
   xMm: number;
   widthMm: number;
   /** "up" is a vertical member. "across" is a horizontal slat at yMm. */
   axis?: "up" | "across";
   yMm?: number;
+  /** A postless fin's cut length, drawn down from the rail. */
+  lengthMm?: number;
 }
 
 export interface BayDrawing {
@@ -312,7 +384,8 @@ export interface BayDrawing {
   widthMm: number;
   pitchDeg: number;
   infill: InfillMark[];
-  glass?: { xMm: number; widthMm: number; heightMm: number };
+  /** upMm: glass foot above the underside of the bottom rail, when it sits down inside the rail. */
+  glass?: { xMm: number; widthMm: number; heightMm: number; upMm?: number; hold?: boolean };
   bottomRailMm?: number;
   postAtStart?: boolean;
   postAtEnd?: boolean;
@@ -348,6 +421,13 @@ export interface SectionDrawing {
   surfaceMode?: "steps" | "each_step" | "rise_going" | "angle";
   /** Plan turn after this section, degrees. */
   cornerDeg?: number;
+  /** Which way it turns, walking from P1. Omitted has not been picked, and is drawn turning right. */
+  cornerTurn?: "left" | "right";
+  /** Topline and Finline: how the fins, rails and channels meet at the corner after this section. */
+  finCorner?: FinCorner;
+  /** Finline: rail corner back to the deck corner, for a length measured to the rail line. */
+  deckInsetStartMm?: number;
+  deckInsetEndMm?: number;
   /** The top follows this rake over a level landing: the top rises this many mm per mm away from the kink. */
   topLiftPerMm?: number;
   /** The kink the top rake comes from is at the end of this section. */
@@ -357,6 +437,10 @@ export interface SectionDrawing {
 }
 
 export interface DrawingModel {
+  /** Finline: the rail line stands this far out from the deck face. */
+  finLineOutMm?: number;
+  /** Panorama: the channel on the deck face, its top above FFL, and the clamp centres along each section. */
+  glassChannel?: { topMm: number; gapMm: number; depthMm: number; clampsMm: number[][]; sideRail?: boolean; corners?: Array<GlassCorner | undefined> };
   freeRailOverhangMm?: number;
   heightMm: number;
   /** False for a style with no bottom rail (glass held in the posts, such as Siena). */
@@ -367,6 +451,12 @@ export interface DrawingModel {
   sections: SectionDrawing[];
   /** Bottom rail above FFL, vertical. */
   underspaceMm?: number;
+  /** Clear space from the post top down to a mid rail. */
+  midRailDownMm?: number;
+  /** Extreme's plate between the post and a timber fascia. The top is that far under the fixing surface. */
+  fasciaPlate?: { wideMm: number; deepMm: number; topDownMm: number; thickMm: number; holeWideMm: number; holesDownMm: number[] };
+  /** Posts whose face fixing is switched to go along the run, by drawn number. */
+  turnedPosts?: number[];
   /** Post continuing below FFL on a face fix. */
   faceDownMm?: number;
   /** Cap allowance drawn above the post. This is the 26 mm cut allowance, not a measured profile. */
@@ -401,12 +491,29 @@ export interface DrawingModel {
   colourHex?: string;
   capProfile?: string;
   postProfile?: string;
+  /** Postless, top fixed: packer plus mounting rail under the fins, mm. */
+  mountRailMm?: number;
   /** Infill member width along the rail, mm (16 mm DTS3, 19 mm DTH, slat face). */
   infillWidthMm?: number;
   systemName?: string;
   finishGroup?: string;
   startEnd?: EndKind;
   finishEnd?: EndKind;
+  /** The shared post is in the landing's straight run, drawn end on. */
+  /** Vetro has no top rail: this is the top of the glass. The posts stand past it with a machined cap on each. */
+  openTopMm?: number;
+  /** Vetro: top of the VRE side rail above the floor, level with the top of the glass (Unex VD.35.08S). */
+  sideRailTopMm?: number;
+  startOnRun?: boolean;
+  finishOnRun?: boolean;
+  /** How far the finished cap, end cap on, goes past an end post that doesn't take the usual overhang. */
+  shortCap?: { start?: number; finish?: number };
+  /** The little piece between the last post and the wall, where the opening there is over the limit. Baluster centres are from the post face. */
+  wallPiece?: { start?: WallPiece; finish?: WallPiece };
+  /** Glass thickness, written on a drawing whose glass has no top rail. */
+  glassThicknessMm?: number;
+  /** The landing run's own heights above its floor. */
+  landingRun?: { heightMm: number; postTopMm: number; capTopMm: number };
 }
 
 export interface GlassPane {
@@ -426,6 +533,10 @@ export interface GlassPane {
   pitchDeg: number;
   /** Closed outline, 1:1 mm, origin at the lower plumb corner. */
   outline: Array<{ x: number; y: number }>;
+  /** Something to check before ordering, printed on the glass order. */
+  note?: string;
+  /** The size is not settled, so it must not be ordered. */
+  hold?: boolean;
 }
 
 export interface DesignWarning {

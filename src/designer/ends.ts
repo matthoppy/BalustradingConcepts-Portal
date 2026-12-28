@@ -1,4 +1,7 @@
-import type { DesignInput, EndKind, MeasureRef, SectionInput, SystemDef } from "./types";
+import { capSize } from "./profiles";
+import { cornerTan, finDeckLineMm, isFinStyle } from "./finCorners";
+import { extremeSpanLimitMm, isExtreme } from "./extreme";
+import type { DesignInput, EndKind, MeasureRef, SectionInput, SystemDef, WallPiece } from "./types";
 import { evenSlatCount, evenSlatGap, punchedCount } from "./formula";
 import { plateFootprintMm, resolvePlates } from "./plates";
 import { pitchFromRiseGoing, resolveSegments } from "./stairs";
@@ -18,7 +21,16 @@ export const WALL_PLATE_MM = 6;
 
 export function postAlongMm(profile: string, posted: number): number {
   if (profile === "VPM2") return 40;
+  if (profile === "HPH") return 50;
+  if (profile === "HPU2" || profile === "EPE" || profile === "EPU2") return 60;
   return posted > 0 ? posted : 50;
+}
+
+/** Post size square to the rail. Extreme posts are deeper that way. */
+export function postAcrossMm(profile: string): number {
+  if (profile === "HPH" || profile === "HPU2") return 70;
+  if (profile === "EPE" || profile === "EPU2") return 90;
+  return postAlongMm(profile, 0);
 }
 
 export function plateAlongMm(system: SystemDef): number {
@@ -26,7 +38,15 @@ export function plateAlongMm(system: SystemDef): number {
   return value > 0 ? value : PLATE_ALONG_MM;
 }
 
+/** Styles worked out to a wall bracket, level: top rail on its end cap, lower rails on AWL. */
+export const WALL_MOUNTED = new Set(["ascot", "windsor", "avon"]);
+
+/**
+ * What a level top rail loses to its wall mount. Matt, 28 Dec 2026, on the plates between posts: "they are unex end caps
+ * that you make wall mounted ones".
+ */
 export function wallPlateMm(system: SystemDef): number {
+  if (WALL_MOUNTED.has(system.code)) return END_CAP_MM;
   const value = system.parameters.wallPlateMm;
   return value > 0 ? value : WALL_PLATE_MM;
 }
@@ -57,18 +77,103 @@ export function keepsEndPost(kind: EndKind | undefined): boolean {
   return end === "post" || end === "building" || end === "edge";
 }
 
+/** The rails end on a post in the landing's straight run, so the stair has no post of its own there. */
+export function onRun(input: Pick<DesignInput, "startEnd" | "finishEnd" | "startOnRun" | "finishOnRun">, end: "start" | "finish"): boolean {
+  return end === "start" ? input.startEnd === "corner" && !!input.startOnRun : input.finishEnd === "corner" && !!input.finishOnRun;
+}
+
+/**
+ * The landing run's own height, and how far up its post the top of the stair rail lands.
+ * Matt, 27 Dec 2026: "they are usually different heights as handrails are 900-1000mm and balustrades up there are 1000+".
+ */
+export function landingRunHeights(input: DesignInput, system: SystemDef): { heightMm: number; postTopMm: number; capTopMm: number } {
+  const landing = { ...input, heightMm: input.landingRunHeightMm && input.landingRunHeightMm > 0 ? input.landingRunHeightMm : 1000 };
+  return { heightMm: landing.heightMm, postTopMm: postTopAbovePitchMm(landing, system), capTopMm: capTopAbovePitchMm(landing, system) };
+}
+
+/** The end post of a landing run that a stair rail is wall mounted to. */
+export function stairHere(input: Pick<DesignInput, "startEnd" | "finishEnd" | "startStairHere" | "finishStairHere">, end: "start" | "finish"): boolean {
+  return end === "start" ? (input.startEnd ?? "post") === "post" && !!input.startStairHere : (input.finishEnd ?? "post") === "post" && !!input.finishStairHere;
+}
+
+/** The top rail end cap plate (Unex A12.0: 4 thick on the cast caps). */
+export const END_CAP_MM = 4;
+/** The lower rail blank screwed on an open end: VAL2 on VRL2 is a 3 mm plate (Unex NZBAL-A12.0). VAL3 on VRL3 is taken as the same. */
+export const LOWER_RAIL_CAP_MM = 3;
+/** AWL, the flat wallplate for the lower rail (Unex NZBAL-A12.0 p33). */
+export const LOWER_RAIL_PLATE_MM = 6;
+
+/**
+ * The plate a sloped top rail is wall mounted on, made in the workshop. Matt, 28 Dec 2026: "it's an angled plate, we make
+ * it out of 4mm and paint it, unex ones are quite expensive I believe they are 6mm".
+ */
+export const OWN_WALL_PLATE_MM = 4;
+export const OWN_WALL_PLATE_CODE = "BCL-WALLPLATE-4";
+
+/**
+ * How much a rail's long point is past the length on its underside, where an end is cut plumb to a post face.
+ * The underside sits on the line the posts are set out on. At the top of a slope the top edge reaches further.
+ */
+export function plumbLongPointMm(pitchDeg: number, end: "start" | "finish", railHeightMm: number): number {
+  return Math.max(0, Math.tan((pitchDeg * Math.PI) / 180) * (end === "finish" ? 1 : -1)) * railHeightMm;
+}
+
+/** The top cap finishes flush with the outside face of this end post. */
+export function capFlush(input: Pick<DesignInput, "startEnd" | "finishEnd" | "startCapFlush" | "finishCapFlush">, end: "start" | "finish"): boolean {
+  return end === "start" ? (input.startEnd ?? "post") === "post" && !!input.startCapFlush : (input.finishEnd ?? "post") === "post" && !!input.finishCapFlush;
+}
+
+/**
+ * How far the cap is cut past an end post that doesn't take the usual overhang, or undefined where it does.
+ * The end cap finishes in line with the side of a stair rail mounted to the post (both rails are the same section and
+ * share the post's centre line), or flush with the post itself, so the cut stops the end cap's thickness short of that.
+ */
+export function shortCapPastPostMm(input: DesignInput, system: SystemDef, end: "start" | "finish"): number | undefined {
+  if (capFlush(input, end)) return -END_CAP_MM;
+  if (!stairHere(input, end)) return undefined;
+  return Math.max(0, capSize(input.capProfile).widthMm / 2 - postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0) / 2) - END_CAP_MM;
+}
+
+/** Post face to the wall at a building end, or 0 where the end isn't one. */
+export function wallOpeningMm(input: DesignInput, system: SystemDef, end: "start" | "finish"): number {
+  if ((end === "start" ? input.startEnd : input.finishEnd) !== "building") return 0;
+  const section = end === "start" ? input.sections[0] : input.sections[input.sections.length - 1];
+  return section?.measure === "deck_edge" ? system.parameters.cornerSetbackMm ?? 50 : input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
+}
+
+/**
+ * The little piece from the last post to the wall. Matt, 27 Dec 2026: "against the wall we had to put a little piece in
+ * that's where the fixing was where the post is but a gap more than 100 to the wall, we use a wall mount for the bottom
+ * rail there", then "the wall mount goes into the post and the bottom rail has an end cap on the end", "nothing fixed into
+ * the wall". So the bottom rail hangs off the post and stops in line with the cap, clear of the wall. Fewest balusters that keep every gap within the limit, evenly spaced.
+ */
+export function wallPieceAt(input: DesignInput, system: SystemDef, end: "start" | "finish"): WallPiece | undefined {
+  const openingMm = wallOpeningMm(input, system, end);
+  const maxGap = system.parameters.maxClearGap ?? 100;
+  const width = system.parameters.balusterWidth;
+  if (system.code !== "ascot" || !width || openingMm <= maxGap) return undefined;
+  const count = evenSlatCount(openingMm, width, maxGap);
+  const gapMm = (openingMm - count * width) / (count + 1);
+  return {
+    openingMm,
+    gapMm: Math.round(gapMm * 10) / 10,
+    centresMm: Array.from({ length: count }, (_, i) => Math.round((gapMm + width / 2 + i * (gapMm + width)) * 10) / 10),
+    capClearMm: buildingClearanceMm(input, system),
+  };
+}
+
 export function endCapCount(input: DesignInput): number {
   const want = (kind: EndKind | undefined) => {
     const end = kind ?? "post";
     return end === "wall" || end === "existing" ? 0 : 1;
   };
-  return want(input.startEnd) + want(input.finishEnd);
+  return (onRun(input, "start") ? 0 : want(input.startEnd)) + (onRun(input, "finish") ? 0 : want(input.finishEnd));
 }
 
 export function endLabel(kind: EndKind | undefined): string {
   switch (kind ?? "post") {
     case "wall":
-      return "Wall";
+      return "Wall or existing post";
     case "building":
       return "Building, post set off";
     case "corner":
@@ -102,6 +207,7 @@ export function measureLabel(measure: MeasureRef | undefined): string {
 }
 
 export function spanLimitMm(system: SystemDef, input: DesignInput): number | null {
+  if (isExtreme(system.code)) return extremeSpanLimitMm(system.code, input);
   if (!system.sMaxMm) return null;
   const key = system.sharedBlocks.includes("safa-slats") ? input.slatCode || "SAF" : input.postProfile || "VPH2";
   const table = system.sMaxMm[key] ?? system.sMaxMm.VPH2 ?? system.sMaxMm.SAF;
@@ -142,7 +248,9 @@ export function prepareMeasuredInput(system: SystemDef, input: DesignInput): Des
   const last = input.sections.length - 1;
   const sections = input.sections.map((section, index) =>
     section.measure === "deck_edge"
-      ? deckEdgeSection(section, index === 0, index === last, index > 0 && !!input.sections[index - 1]?.cornerAfter, start, finish, postAlong, cornerSetback, cornerSetback)
+      ? deckEdgeSection(section, index === 0, index === last, index > 0 && !!input.sections[index - 1]?.cornerAfter, start, finish, postAlong, cornerSetback, cornerSetback, isFinStyle(system)
+        ? { start: finDeckInset(system, input.sections[index - 1], cornerSetback + postAlong / 2), end: finDeckInset(system, section, cornerSetback + postAlong / 2) }
+        : undefined)
       : adjustSection(section, index === 0, index === last, start, finish, postAlong, plate, wall, setoff, edgeAlong, clearance),
   );
   const next: DesignInput = { ...input, sections };
@@ -166,6 +274,15 @@ function alongLoss(section: SectionInput, setback: number): number {
 }
 
 /**
+ * Deck corner to rail corner on a postless style. Topline stands in from the edge. Finline hangs
+ * outside it, so its rail line meets past the deck corner and the inset is negative.
+ */
+export function finDeckInset(system: SystemDef, corner: SectionInput | undefined, inMm: number): number {
+  const off = system.code === "finline" ? -finDeckLineMm(system) : inMm;
+  return off * cornerTan(corner);
+}
+
+/**
  * A length along the deck edge, corner to corner or house to corner. A corner is two posts, each
  * set back from the corner to its near edge; a house end is set off the wall the same way
  * (Matt, Dec 2026: 50 mm for face fix).
@@ -180,6 +297,7 @@ function deckEdgeSection(
   postAlong: number,
   wallSetoff: number,
   cornerSetback: number,
+  finInset?: { start: number; end: number },
 ): SectionInput {
   const typed = typedLengthOf(section) > 0 ? typedLengthOf(section) : section.lengthMm;
   const half = postAlong / 2;
@@ -188,8 +306,8 @@ function deckEdgeSection(
     if (kind === "post" || kind === "edge") return cornerSetback + half;
     return 0;
   };
-  const insetStartMm = isFirst ? atEnd(start) : cornerBefore ? cornerSetback + half : 0;
-  const insetEndMm = isLast ? atEnd(finish) : section.cornerAfter ? cornerSetback + half : 0;
+  const insetStartMm = isFirst ? atEnd(start) : cornerBefore ? finInset?.start ?? cornerSetback + half : 0;
+  const insetEndMm = isLast ? atEnd(finish) : section.cornerAfter ? finInset?.end ?? cornerSetback + half : 0;
   return { ...section, typedLengthMm: typed, lengthMm: Math.max(1, section.lengthMm - insetStartMm - insetEndMm), insetStartMm, insetEndMm };
 }
 
@@ -262,7 +380,11 @@ function assignSpans(sections: SectionInput[], limit: number, start: EndKind, fi
       return (section.bayWidthsMm != null && section.bayWidthsMm.length > 0) || (section.bays != null && section.bays > 0);
     });
     const chainPosts = chain.length > 1 && !manual ? equalChain(sections, chain, limit) : manualOrSingle(sections, chain, limit);
-    posts += chainPosts - (chainIndex > 0 ? 1 : 0);
+    const first = chain[0]!;
+    const before = sections[first - 1];
+    // A corner on a deck edge is two posts, one each side of it, so the two faces don't share one.
+    const splitCorner = !!before?.cornerAfter && (before.insetEndMm ?? 0) + (sections[first]!.insetStartMm ?? 0) > 0;
+    posts += chainPosts - (chainIndex > 0 && !splitCorner ? 1 : 0);
   });
   if (dropsPost(start)) posts -= 1;
   if (dropsPost(finish)) posts -= 1;
@@ -349,29 +471,39 @@ export function workshopTopRail(opts: {
   finishEnd?: EndKind;
   postAlongMm: number;
   overhangMm: number;
+  /** An end post with a short cap: how far past it the rails are cut instead. */
+  startOverhangMm?: number;
+  finishOverhangMm?: number;
   jointGapMm: number;
   innerDeductMm: number;
+  /** A top rail wall mounted to a post in the landing's straight run: its long point past the post centre. */
+  startMountMm?: number;
+  finishMountMm?: number;
   /** Building face to the outside face of a post set off the wall. */
   wallSetoffMm?: number;
+  /** A level rail on a wall bracket: the plate its end screws to. Left out, a wall end keeps the old deduction. */
+  wallPlateMm?: number;
   /** How far a building-end top rail stops short of the wall. */
   railClearanceMm?: number;
 }): WorkshopRail {
   const startWall = opts.runStart && !opts.startMitre && opts.startEnd === "wall";
   const finishWall = opts.runFinish && !opts.endMitre && opts.finishEnd === "wall";
-  if (startWall || finishWall) {
+  if ((startWall || finishWall) && opts.wallPlateMm == null) {
     return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
   }
   const half = opts.postAlongMm / 2;
-  const extension = (atRunEnd: boolean, mitre: boolean, kind: EndKind | undefined) => {
+  const extension = (atRunEnd: boolean, mitre: boolean, kind: EndKind | undefined, own?: number, mount?: number) => {
     if (mitre) return 0;
     if (!atRunEnd) return -opts.jointGapMm;
+    if (mount != null) return mount;
     const end = kind ?? "post";
     if (end === "corner" || end === "existing") return -opts.jointGapMm;
+    if (end === "wall") return -(opts.wallPlateMm ?? 0);
     if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
-    return half + opts.overhangMm;
+    return half + (own ?? opts.overhangMm);
   };
-  const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd);
-  const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd);
+  const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startOverhangMm, opts.startMountMm);
+  const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishOverhangMm, opts.finishMountMm);
   return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
 }
 
@@ -400,23 +532,25 @@ export interface BalusterHoles {
  * cos is the cosine of the rake. Balusters are plumb, so the clear gap a 100 mm sphere has to pass is
  * measured level: along-the-rail distances shrink by cos when the count is chosen.
  */
-export function balusterHoles(openingMm: number, pitchMm: number | undefined, widthMm: number | undefined, maxClearMm: number | undefined, cos = 1): BalusterHoles {
+export function balusterHoles(openingMm: number, pitchMm: number | undefined, widthMm: number | undefined, maxClearMm: number | undefined, cos = 1, extra = 0): BalusterHoles {
   const blank: BalusterHoles = { count: 0, spacingMm: 0, firstCutMm: 0, firstCutEndMm: 0, derivedPitch: false, missing: true };
   if (!(openingMm > 0) || !(widthMm != null && widthMm > 0)) return blank;
   const maxClear = maxClearMm != null && maxClearMm >= 0 ? maxClearMm : pitchMm != null && pitchMm > 0 ? Math.max(0, pitchMm - widthMm) : -1;
   if (maxClear < 0) return blank;
   if (pitchMm != null && pitchMm > 0) {
     const fit = 1 + Math.floor((openingMm - widthMm) / pitchMm + 1e-9);
-    const count = Math.min(fit, punchedCount(openingMm * cos, pitchMm * cos, widthMm, maxClear));
+    const count = Math.min(fit, punchedCount(openingMm * cos, pitchMm * cos, widthMm, maxClear, extra));
     if (count < 1) return blank;
     const leftover = openingMm - (count - 1) * pitchMm;
     const firstCutMm = Math.floor(leftover / 2);
     return { count, spacingMm: pitchMm, firstCutMm, firstCutEndMm: leftover - firstCutMm, derivedPitch: false, missing: false };
   }
-  const count = evenSlatCount(openingMm, widthMm, maxClear);
+  // Balusters are plumb, so the gap is even and limited level. The holes are then marked along the slope.
+  const count = evenSlatCount(openingMm * cos, widthMm, maxClear);
   if (count < 1) return blank;
-  const gap = evenSlatGap(openingMm, count, widthMm);
-  return { count, spacingMm: widthMm + gap, firstCutMm: gap + widthMm / 2, firstCutEndMm: gap + widthMm / 2, derivedPitch: true, missing: false };
+  const gap = evenSlatGap(openingMm * cos, count, widthMm);
+  const first = (gap + widthMm / 2) / cos;
+  return { count, spacingMm: (widthMm + gap) / cos, firstCutMm: first, firstCutEndMm: first, derivedPitch: true, missing: false };
 }
 
 /** Face-fix drop below FFL. The bolt pattern can make this longer than decking plus joist. */
@@ -440,7 +574,9 @@ export function topPlateMm(input: DesignInput, system: SystemDef): number {
   return base;
 }
 
-export function capAllowanceMm(system: SystemDef): number {
+/** Top rail above the post top. Windsor takes the real rail height (Unex VD.05 pages); the rest use one figure. */
+export function capAllowanceMm(system: SystemDef, input: Pick<DesignInput, "capProfile">): number {
+  if (system.parameters.capAllowanceFromRail) return capSize(input.capProfile).heightMm;
   return system.parameters.postCapDeductMm ?? 0;
 }
 
@@ -451,14 +587,14 @@ export function baseAbovePitchMm(input: DesignInput): number {
 
 /** Top of the post extrusion above the pitch line. A cap datum takes the cap allowance off the typed height. */
 export function postTopAbovePitchMm(input: DesignInput, system: SystemDef): number {
-  const cap = input.heightDatum === "cap" ? capAllowanceMm(system) : 0;
+  const cap = input.heightDatum === "cap" ? capAllowanceMm(system, input) : 0;
   return input.heightMm - cap;
 }
 
 /** Top of the cap above the pitch line. */
 export function capTopAbovePitchMm(input: DesignInput, system: SystemDef): number {
   if (input.heightDatum === "cap") return input.heightMm;
-  return input.heightMm + capAllowanceMm(system);
+  return input.heightMm + capAllowanceMm(system, input);
 }
 
 /** Top of the post above the fixing surface. */
@@ -483,7 +619,7 @@ export function ruleHeightMm(input: DesignInput, system: SystemDef): number {
  */
 export function postCutMm(input: DesignInput, system: SystemDef): number {
   const alreadyAtPostTop = input.heightDatum === "cap";
-  const cap = alreadyAtPostTop ? 0 : capAllowanceMm(system);
+  const cap = alreadyAtPostTop ? 0 : capAllowanceMm(system, input);
   const top = postTopAboveBaseMm(input, system);
   if (input.fixing === "face") {
     const decking = input.deckingMm ?? system.parameters.deckingMm ?? 20;
@@ -504,6 +640,8 @@ export function railBuildingClearanceMm(input: DesignInput, system: SystemDef): 
 
 export function wallPlateCode(capProfile: string): string {
   if (capProfile === "VRR" || capProfile === "VRT") return "VRWT";
-  if (capProfile === "CRT" || capProfile === "CRR") return "CCL";
+  // Unex NZBAL-E13.0 p17: CWT is the CRT wallplate. CCL is the fin cap.
+  if (capProfile === "CRT") return "CWT";
+  if (capProfile === "CRR") return "CCL";
   return "PRWT";
 }

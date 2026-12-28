@@ -1,3 +1,4 @@
+import { isExtreme } from "./extreme";
 import type { DesignInput } from "./types";
 
 export interface PlateChoice {
@@ -23,6 +24,11 @@ export function resolvePlates(systemCode: string, input: DesignInput): PlateChoi
     return { inline: "BEMF", corner: "BEMF" };
   }
   if (input.fixing === "face") return { inline: "NONE", corner: "NONE" };
+  if (isExtreme(systemCode)) {
+    // Unex EX-BA.01 p8.
+    const plate = input.postProfile.startsWith("EP") ? "BUTV" : input.postProfile === "HPU2" ? "BISP" : "BHSP";
+    return { inline: plate, corner: plate };
+  }
   if (pitched && (sub === "concrete" || sub === "masonry")) {
     return { inline: "BSORG", corner: "BEORG" };
   }
@@ -41,7 +47,10 @@ const END_CAPS: Record<string, string> = {
   VRR: "VRCT",
   VRT: "VCT",
   CRR: "PRCT",
-  CRT: "CCL",
+  CRT: "CCT", // Unex NZBAL-E13.0 p17
+  HRT: "HCG",
+  ERT: "ECG",
+  S25: "S25EC-SS", // Opus Section 2, p17
 };
 
 export function endCapFor(capProfile: string): string {
@@ -66,6 +75,11 @@ export function plateFootprintMm(code: string): { along: number; across: number 
     case "BSLR":
     case "BSRR":
       return { along: 115, across: 105 };
+    case "BHSP":
+    case "BISP":
+      return { along: 105, across: 130 };
+    case "BUTV":
+      return { along: 120, across: 150 };
     case "BSRB":
       return { along: 115, across: 115 };
     default:

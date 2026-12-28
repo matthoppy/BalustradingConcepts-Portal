@@ -1,5 +1,7 @@
+import { capStockMm } from "../designer/unex";
 import { optimiseCuts } from "../cutting";
 import { getSystem } from "../designer/catalogue";
+import { SEEDED_PARAMETERS } from "./seed-params";
 import { design } from "../designer/engine";
 import { parseSteps } from "../designer/stairs";
 import type { DesignInput, DesignResult, SectionInput, SurfaceInput, SystemDef } from "../designer/types";
@@ -47,21 +49,34 @@ export async function loadSettings(db: D1Database): Promise<SettingsRow> {
 /**
  * Saved rows keep parameter edits. The rules come from the catalogue, so a
  * style saved before a formula change still calculates with the current rules.
+ * Only real edits are kept: a row saved from the systems page lists them in
+ * parameterEdits; an older row counts a value as edited only where it differs
+ * from what migration 0003 seeded. Otherwise a catalogue change (for example a
+ * Unex figure) would stay hidden behind the seeded copy.
  */
 export function mergeStoredSystem(stored: SystemDef, known: SystemDef): SystemDef {
   const merged: SystemDef = {
     ...known,
     active: stored.active,
-    completeness: stored.completeness || known.completeness,
     parameters: { ...known.parameters },
     glassHeightByCap: known.glassHeightByCap ? { ...known.glassHeightByCap } : undefined,
   };
-  for (const [key, value] of Object.entries(stored.parameters ?? {})) {
-    if (key in merged.parameters && typeof value === "number" && Number.isFinite(value)) merged.parameters[key] = value;
+  const seed = SEEDED_PARAMETERS[known.code];
+  const edits = stored.parameterEdits;
+  const editedParam = (key: string, value: number) =>
+    edits ? key in edits : !(seed && seed.parameters[key] === value);
+  const applied: Record<string, number> = {};
+  for (const [key, value] of Object.entries(edits ? edits : (stored.parameters ?? {}))) {
+    if (key in merged.parameters && typeof value === "number" && Number.isFinite(value) && editedParam(key, value)) {
+      merged.parameters[key] = value;
+      applied[key] = value;
+    }
   }
+  merged.parameterEdits = applied;
   if (merged.glassHeightByCap && stored.glassHeightByCap) {
     for (const [key, value] of Object.entries(stored.glassHeightByCap)) {
-      if (key in merged.glassHeightByCap && typeof value === "number" && Number.isFinite(value)) merged.glassHeightByCap[key] = value;
+      const seeded = seed?.glassHeightByCap?.[key] === value;
+      if (key in merged.glassHeightByCap && typeof value === "number" && Number.isFinite(value) && !seeded) merged.glassHeightByCap[key] = value;
     }
   }
   return merged;
@@ -218,7 +233,7 @@ async function barCostByCode(
     const rate = lookup.extrusionPerM(code, finishGroup);
     if (rate == null) continue;
     const profile = await one<{ stock_length_mm: number }>(db, "SELECT stock_length_mm FROM profiles WHERE code = ?", code);
-    const stock = profile?.stock_length_mm ?? 6000;
+    const stock = profile?.stock_length_mm ?? capStockMm(code);
     const offcuts = await many<{ id: number; length_mm: number }>(
       db,
       "SELECT id, length_mm FROM offcuts WHERE profile_code = ? AND status = 'available' ORDER BY length_mm",
@@ -257,7 +272,7 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
       riserMm: kind === "flat" ? 0 : num(body[prefix + "riser"]),
       treadMm: kind === "flat" ? 0 : num(body[prefix + "tread"]),
       transitionAfter: body[prefix + "transition"] === "mitre" ? "mitre" : "post",
-      cornerAfter: body[prefix + "corner"] === "1",
+      cornerAfter: ["1", "left", "right"].includes(body[prefix + "corner"] ?? ""),
       measure: measureOf(body[prefix + "measure"]),
     };
     if (entry === "angle" && !surfaceMode) {
@@ -268,6 +283,9 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
     if (kind === "flat" && body[prefix + "top_rake"] === "1") section.topRake = true;
     const cornerDeg = num(body[prefix + "corner_deg"]);
     if (section.cornerAfter && cornerDeg > 0 && Math.abs(cornerDeg - 90) > 0.01) section.cornerDeg = cornerDeg;
+    const cornerTurn = body[prefix + "corner"];
+    if (cornerTurn === "left" || cornerTurn === "right") section.cornerTurn = cornerTurn;
+    if (section.cornerAfter && body[prefix + "corner_through"] === "next") section.cornerThrough = "next";
     if (surfaceMode === "each_step") {
       section.surface = { mode: "each_step", steps: parseSteps(body[prefix + "each"] ?? "") };
     } else if (surfaceMode === "rise_going") {
@@ -294,7 +312,7 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
   const input: DesignInput = {
     heightMm: num(body.height) || 1000,
     sides: body.sides === "2" ? 2 : 1,
-    loadingClass: body.loading_class === "N07" || body.loading_class === "N03R" || body.loading_class === "NPF" ? body.loading_class : undefined,
+    loadingClass: (["N07", "N03R", "NPF", "N15", "N20", "N30"] as const).find((name) => name === body.loading_class),
     windSpeedMs: num(body.wind_speed) || undefined,
     fixingSpec: (body.fixing_spec ?? "").trim() || undefined,
     fixingDetail: (body.fixing_detail ?? "").trim() || undefined,
@@ -326,10 +344,21 @@ export function parseDesignForm(body: Record<string, string>): { input: DesignIn
     startEnd: endOf(body.start_end),
     finishEnd: endOf(body.finish_end),
   };
+  if (body.start_end === "run") input.startOnRun = true;
+  if (body.finish_end === "run") input.finishOnRun = true;
+  if (body.start_end === "flush") input.startCapFlush = true;
+  if (body.finish_end === "flush") input.finishCapFlush = true;
+  const turned = [...new Set((body.turned_posts ?? "").match(/\d+/g)?.map(Number) ?? [])].filter((p) => p > 0).sort((a, b) => a - b);
+  if (turned.length) input.turnedPosts = turned;
+  if (body.start_end === "stair") input.startStairHere = true;
+  if (body.finish_end === "stair") input.finishStairHere = true;
+  if ((input.startOnRun || input.finishOnRun) && num(body.landing_run_height) > 0) input.landingRunHeightMm = num(body.landing_run_height);
   if ((body.wall_setoff ?? "").trim()) input.wallSetoffMm = num(body.wall_setoff);
   if ((body.building_clearance ?? "").trim()) input.buildingEndClearanceMm = num(body.building_clearance);
   if ((body.decking ?? "").trim()) input.deckingMm = num(body.decking);
   if ((body.joist ?? "").trim()) input.joistMm = num(body.joist);
+  if ((body.channel_packing ?? "").trim()) input.channelPackingMm = Math.max(0, num(body.channel_packing));
+  if (body.channel_epdm === "washer") input.channelEpdm = "washer";
   if ((body.plate_clearance ?? "").trim()) input.plateClearanceMm = num(body.plate_clearance);
   if ((body.underspace ?? "").trim()) input.underspaceMm = num(body.underspace);
   if ((body.bottom_deduct ?? "").trim()) input.bottomDeductMm = num(body.bottom_deduct);
@@ -369,6 +398,8 @@ function measureOf(value: string | undefined): DesignInput["sections"][number]["
 }
 
 function endOf(value: string | undefined): DesignInput["startEnd"] {
+  if (value === "run") return "corner";
+  if (value === "stair" || value === "flush") return "post";
   if (value === "post" || value === "wall" || value === "building" || value === "corner" || value === "existing" || value === "open" || value === "edge") return value;
   return undefined;
 }

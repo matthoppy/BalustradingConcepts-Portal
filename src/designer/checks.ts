@@ -1,6 +1,7 @@
 import { postAlongMm } from "./ends";
 import { evenSlatCount, evenSlatGap } from "./formula";
 import { spanMax } from "./spans";
+import { extremeWarnings, isExtreme } from "./extreme";
 import { fixingMax } from "./fixings";
 import { stairOpening, type ResolvedSegment } from "./stairs";
 import type { BarrierRule, BayDrawing, DesignInput, DesignWarning, SystemDef } from "./types";
@@ -269,19 +270,44 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
     }
   }
 
+  if (system.code === "vetro" && (input.fixingSpec === "vetro-dkg2" || input.fixingSpec === "vetro-dkg2-res")) {
+    // Matt (27 Dec 2026), on Unex FS.1S.07.05: the top of the DKG2 bracket sits no more than 300 below FFL.
+    warnings.push({
+      severity: "warning",
+      code: "vetro-dkg2-height",
+      message: "DKG2 bracket: the top of the bracket must be no more than 300 mm below FFL.",
+    });
+  }
+
+  if (system.code === "vetro" && input.postProfile !== "APQ2" && input.sections.some((section, i) => section.cornerAfter && i < input.sections.length - 1)) {
+    warnings.push({ severity: "warning", code: "vetro-corner", message: "Unex uses one APQ2 corner recessed post at a 90° corner on Vetro. This run counts two posts of the chosen type at each corner, so check the posts and the glass widths there before ordering." });
+  }
+
+  if (system.code === "vetro" && input.sideRail) {
+    warnings.push({
+      severity: "warning",
+      code: "vetro-side-rail",
+      message: "HOLD the side rail lengths. How far the rail runs past the end posts and what it does at a corner are not on the Unex pages. The bracket is fixed 82 down from the top of the post, which puts the top of the rail level with the top of the glass.",
+    });
+    if (input.glassLaminated || ![10, 12, 15].some((t) => Math.abs(t - input.glassThicknessMm) < 0.05)) {
+      warnings.push({ severity: "warning", code: "vetro-side-glass", message: "Vetro with a side rail takes Grade A toughened glass, not laminated: 10 or 12 mm in APS and APR2 posts, 12 or 15 mm in APE posts (Unex SS.35.08S)." });
+    }
+  }
+
   if (system.code === "vetro" && !input.sideRail) {
     const interlayer = (input.glassInterlayer ?? "none").toUpperCase();
     const thick = input.glassThicknessMm;
-    const ok =
-      !!input.glassLaminated &&
-      interlayer === "SGP" &&
-      (Math.abs(thick - 11.2) < 0.05 || Math.abs(thick - 13.2) < 0.05);
+    const sgp = interlayer === "SGP" && (Math.abs(thick - 11.2) < 0.05 || Math.abs(thick - 13.2) < 0.05);
+    // Unex SS.35.00: EVA toughened laminated, 10 or 12 nominal in APS and APR2, 12 or 15 in APE. The interlayer adds up to 1.52.
+    const nominal = /^APE/.test(input.postProfile) ? [12, 15] : [10, 12];
+    const eva = interlayer === "EVA" && nominal.some((t) => thick > t - 0.05 && thick < t + 1.6);
+    const ok = !!input.glassLaminated && (sgp || eva);
     if (!ok) {
       warnings.push({
         severity: "warning",
         code: "vetro-laminate",
         message:
-          "Rail-free Vetro should be toughened laminated glass with a 1.2 mm SentryGlas interlayer, 11.2 or 13.2 mm overall. Grade A toughened is for Vetro with a side rail. This is a proposed rule (decision D2) and does not block the quote.",
+          "Rail-free Vetro takes toughened laminated glass: EVA, 10 or 12 mm in APS and APR2 posts, 12 or 15 mm in APE posts (Unex SS.35.00), or SentryGlas 11.2 or 13.2 mm overall. Grade A toughened is for Vetro with a side rail. This does not block the quote.",
       });
     }
   }
@@ -306,9 +332,20 @@ const underspace = (input.underspaceMm ?? system.parameters.underspace ?? 68) + 
   }
 
   // Unex maximum post centres (S max): the lesser of the style and the fixing specification.
-  if (input.loadingClass) {
+  if (system.code === "topline") {
+    warnings.push({
+      severity: "warning",
+      code: "topline-holes",
+      message: "The Topline rails come drilled. Check the fin positions against the holes in the bar before cutting: the drawing spaces the fins evenly.",
+    });
+  }
+  if (isExtreme(system.code)) {
+    warnings.push(...extremeWarnings(system, input, Math.max(0, ...bays.map((bay) => bay.widthMm * Math.cos((bay.pitchDeg * Math.PI) / 180)))));
+  } else if (input.loadingClass === "N15" || input.loadingClass === "N20" || input.loadingClass === "N30") {
+    warnings.push({ severity: "warning", code: "post-centres", message: `${input.loadingClass} is a crowd loading. The Unex tables for ${system.name} do not cover it. Use Extreme.` });
+  } else if (input.loadingClass) {
     const span = spanMax(system.code, input);
-    const fix = fixingMax(input);
+    const fix = fixingMax(input, system.code);
     const limits = [span, fix].filter((r): r is Extract<typeof r, { ok: true }> => r.ok);
     for (const r of [span, fix]) if (!r.ok && r.reason !== "no table") warnings.push({ severity: r.reason.includes("does not allow") ? "warning" : "info", code: "post-centres", message: r.reason });
     if (limits.length > 0) {

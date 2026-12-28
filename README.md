@@ -51,6 +51,7 @@ After the systems migration, edits made under Systems live in D1. Regenerating `
 
 - Customers, contacts and sites. Customer class sets the discount: Home Owner and Maintenance 0%, Builder 5%, Construction 10%, Project 15%, Special Project 20%.
 - Jobs from lead through measure, quote sent, accepted, deposit paid, in production, installed, invoiced and paid. Lost and cancelled sit beside that list.
+- Designs customers send from the balustrade and fence designer, on the website or in SetOut, arrive as a lead, with their picture, their own sizes and a draft quote. They are posted to `/api/designs`. The job page shows each of their sizes beside what it became in the run, what is still to sort out, and what was assumed. Fences open filled in on the fence calculator. A changed design is another draft quote on the same job. The rules are in `src/designer/customer-design.ts`.
 - Quotes with versions. A draft recalculates. Sent and accepted versions keep the stored price. A new version copies the inputs and calculates again. A manual discount replaces the class discount and cannot exceed 35%.
 - Designer for each Unex style BCL still sells, plus Boundaryline, Extreme and handrails. Inactive 2026 styles stay in the admin list and out of the quote dropdown. Wilton is omitted.
 - Mixed flat and stair runs. Pitch is an angle, or a step count with riser and tread. The elevation is to scale. Rails, channels and posts carry saw angles. Raked glass is a parallelogram in the DXF and the PDF.
@@ -125,6 +126,7 @@ Dashboard → Workers & Pages → `bcl-portal` → Settings → Variables and Se
 
 - `SESSION_SECRET`: replace it and everyone signs in again. Do not commit the value.
 - `SETUP_TOKEN`: only used while no staff user exists. Setup is closed.
+- `DESIGN_INTAKE_TOKEN`: lets the website and SetOut send designs in. Use a long random value and put the same one on whichever sends them (`PORTAL_TOKEN` in SetOut). Without it `/api/designs` turns everything away.
 - `XERO_CLIENT_ID`, `XERO_CLIENT_SECRET`, `XERO_REDIRECT_URI`: when Xero is connected, the redirect URI has to match the host used to click Connect, `https://portal.balustrading.co.nz/app/settings/xero/callback`.
 
 ## Not in this version

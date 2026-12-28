@@ -5992,7 +5992,8 @@
         cornerEnds: (previous?.cornerAfter ? 1 : 0) + (section.cornerAfter && !section.isLast ? 1 : 0),
         // Panorama channel ends at a corner that is not worked out.
         cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
-        capLength: section.slopeMm + capExt(section.isFirst, startMitre, input.startEnd, section.pitchDeg, onRun(input, "start") ? "start" : void 0, shortCap.start) + capExt(section.isLast, endMitre, input.finishEnd, section.pitchDeg, onRun(input, "finish") ? "finish" : void 0, shortCap.finish)
+        // Caps butt up tight where they are mitred at a corner. "Tight, so important mitres for the top cap are good" (Matt, 28 Dec 2026).
+        capLength: section.slopeMm + capExt(section.isFirst, startMitre || !!previous?.cornerAfter, input.startEnd, section.pitchDeg, onRun(input, "start") ? "start" : void 0, shortCap.start) + capExt(section.isLast, endMitre || section.cornerAfter && !section.isLast, input.finishEnd, section.pitchDeg, onRun(input, "finish") ? "finish" : void 0, shortCap.finish)
       };
     });
     const syncAggregates = () => {
@@ -6522,7 +6523,7 @@
     if (!sections.some((_, i) => corner(i))) return lines;
     const cap = capSize(input.capProfile);
     const offset = input.fixing === "face" ? postAcrossMm(input.postProfile) / 2 : 0;
-    const past = (inset) => (inset ?? 0) + offset + cap.widthMm / 2;
+    const past = (inset, k) => (inset ?? 0) + (offset + cap.widthMm / 2) * Math.tan((sections[k]?.source.cornerDeg ?? 90) * Math.PI / 360);
     const out = [];
     let innerCode = "";
     let innerDescription = "";
@@ -6548,7 +6549,7 @@
       out.push({
         ...line2,
         ...held ? { description: withNote(line2.description, compound) } : {},
-        lengthMm: Math.round(line2.lengthMm + (before ? past(sections[i].source.insetStartMm) : 0) + (after ? past(sections[i].source.insetEndMm) : 0)),
+        lengthMm: Math.round(line2.lengthMm + (before ? past(sections[i].source.insetStartMm, i - 1) : 0) + (after ? past(sections[i].source.insetEndMm, i) : 0)),
         ...before ? { endAngleDeg: half(i - 1) } : {},
         ...after ? { endAngle2Deg: half(i) } : {},
         notes: [line2.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" ")
@@ -6556,7 +6557,7 @@
     }
     const corners = sections.filter((_, i) => corner(i)).length;
     if (innerCode && corners > 0) {
-      const legs = sections.flatMap((section, i) => corner(i) ? [past(section.source.insetEndMm) + past(sections[i + 1].source.insetStartMm)] : []);
+      const legs = sections.flatMap((section, i) => corner(i) ? [past(section.source.insetEndMm, i) + past(sections[i + 1].source.insetStartMm, i)] : []);
       out.push({
         group: "cut",
         code: innerCode,

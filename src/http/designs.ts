@@ -5,7 +5,8 @@
  * the runs already in it, and the customer's picture. The sizes are never typed twice, and never trusted
  * for cutting: the job says they are the customer's own.
  */
-import { planFromDesign, readCustomerDesign, systemCodeFor, type CustomerDesign, type DesignPlan, type SetOutFigures, type SideUsed } from "../designer/customer-design";
+import { listed, planFromDesign, readCustomerDesign, systemCodesFor, type CustomerDesign, type DesignPlan, type SetOutFigures, type SideUsed } from "../designer/customer-design";
+import type { SystemDef } from "../designer/types";
 import { loadSettings, loadSystem } from "./calc";
 import { many, manyOrEmpty, nextNumber, one, run } from "./db";
 import { esc } from "./html";
@@ -47,6 +48,9 @@ type StoredDesign = Pick<DesignIntake, "from" | "notes" | "siteMeasure" | "name"
 /** The plan as it was put on the job, with the run each part became. */
 interface StoredPlan extends Omit<DesignPlan, "runs"> {
   runs: Array<{ itemId: number; name: string; sides: SideUsed[] }>;
+  /** How a plan kept these before a design could have more than one style. */
+  fence?: Record<string, string>;
+  stairsLeftOut?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -72,7 +76,9 @@ function readFigures(v: unknown): SetOutFigures {
     const [side, leftMm, gateMm, rightMm] = [mm(gate.side), mm(gate.leftMm), mm(gate.gateMm), mm(gate.rightMm)];
     return side === undefined || leftMm === undefined || gateMm === undefined || rightMm === undefined ? [] : [{ side, leftMm, gateMm, rightMm }];
   });
-  return { mostMm: mm(v.mostMm) || undefined, lineInMm: mm(v.lineInMm) || undefined, gates, panels: list(v.panels).map((n) => mm(n) ?? 0) };
+  // One for each side, in order.
+  const styles = list(v.styles).flatMap((style, i) => (isObject(style) ? [{ side: mm(style.side) ?? i, name: clip(style.name, 80) || undefined, mostMm: mm(style.mostMm) || undefined, lineInMm: mm(style.lineInMm) || undefined }] : []));
+  return { mostMm: mm(v.mostMm) || undefined, lineInMm: mm(v.lineInMm) || undefined, gates, panels: list(v.panels).map((n) => mm(n) ?? 0), ...(styles.length ? { styles } : {}) };
 }
 
 export function readDesignIntake(raw: string): DesignIntake | null {
@@ -173,7 +179,7 @@ async function fillJob(db: D1Database, jobId: number, design: CustomerDesign, su
 function jobTypeFor(design: CustomerDesign | null): string {
   if (design?.project === "pool") return "pool";
   // Extreme is made for crowds, so the job is checked as a commercial one.
-  return design && systemCodeFor(design)?.startsWith("extreme") ? "commercial" : "residential";
+  return design && systemCodesFor(design).some((code) => code.startsWith("extreme")) ? "commercial" : "residential";
 }
 
 /** The draft quote with a run for each part of the design. Prices are worked out after. */
@@ -202,9 +208,9 @@ async function makePlan(db: D1Database, design: CustomerDesign | null, figures: 
   const byHand = (why: string): DesignPlan => ({ runs: [], byHand: [why], assumed: [] });
   if (!design) return byHand("The Portal couldn't read this design, so there are no runs. Work from the customer's picture and the sizes under it.");
   try {
-    const code = systemCodeFor(design);
-    const system = code ? await loadSystem(db, code) : undefined;
-    return planFromDesign(design, figures, (wanted) => (wanted === code ? system : undefined));
+    const systems = new Map<string, SystemDef>();
+    for (const code of systemCodesFor(design)) systems.set(code, await loadSystem(db, code));
+    return planFromDesign(design, figures, (code) => systems.get(code));
   } catch (error) {
     // The job matters more than the runs.
     console.error(JSON.stringify({ message: "customer design not set out", error: error instanceof Error ? error.message : String(error) }));
@@ -299,14 +305,16 @@ const shownMm = (length: number) => `<span class="mm">${Math.round(length).toLoc
 const nzTime = (utc: string) => new Date(`${utc.replace(" ", "T")}Z`).toLocaleString("en-NZ", { timeZone: "Pacific/Auckland", day: "2-digit", month: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit" });
 const bullets = (items: string[]) => `<ul>${items.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>`;
 
+const under = (html: string) => `<br><small class="muted">${html}</small>`;
+
 function sideRows(sides: SideUsed[]): string {
   return sides
     .map((side) => {
       const differs = side.shownPanels !== undefined && side.panels !== undefined && side.shownPanels !== side.panels;
       const count = side.panels === undefined ? "" : `<span class="mm">${differs ? `<strong>${side.panels}</strong>` : side.panels}${side.eachSide ? " each side" : ""}</span>`;
       const small = [side.centresMm ? `${side.centresMm} centres` : "", differs ? `${side.shownPanels} in their picture` : ""].filter(Boolean);
-      const panels = `${count}${small.map((text) => `<br><small class="muted">${esc(text)}</small>`).join("")}`;
-      return `<tr><td class="mm">${esc(side.label)}</td><td>${side.typed ? `<span class="mm">${esc(side.typed)}</span>` : shownMm(side.typedMm)}</td><td>${shownMm(side.runMm)}<br><small class="muted">${esc(side.why)}</small></td><td>${panels}</td></tr>`;
+      const panels = `${count}${small.map((text) => under(esc(text))).join("")}`;
+      return `<tr><td><span class="mm">${esc(side.label)}</span>${side.part ? under(`${side.part} of the gate`) : ""}</td><td>${side.typed ? `<span class="mm">${esc(side.typed)}</span>` : shownMm(side.typedMm)}${side.ofMm ? under(`of ${shownMm(side.ofMm)}`) : ""}</td><td>${shownMm(side.runMm)}${under(esc(side.why))}</td><td>${panels}</td></tr>`;
     })
     .join("");
 }
@@ -346,16 +354,25 @@ function designCard(jobId: number, row: CardRow, previous: CardRow | undefined, 
       ${items.has(part.itemId) ? `<p><a class="button ghost" href="${href}">Open this run</a></p>` : ""}`;
     })
     .join("");
-  const fence = plan.fence
-    ? `<p><a class="button" href="/app/fencing?${esc(new URLSearchParams({ ...plan.fence, job: String(jobId) }).toString())}">Open the fence calculator</a></p><p class="muted">The style, height, lengths and number of gates are filled in. Fences are priced there, so there is no draft quote.</p>`
+  const fences = plan.fences ?? (plan.fence ? [{ name: "", params: plan.fence }] : []);
+  const fence = fences.length
+    ? `${fences
+        .map(({ name, params }) => `${plan.sides ? `<h3>${esc(name)}</h3>` : ""}<p><a class="button" href="/app/fencing?${esc(new URLSearchParams({ ...params, job: String(jobId) }).toString())}">Open the fence calculator</a></p><p class="muted">Filled in: ${esc(fenceFilledIn(params))}.</p>`)
+        .join("")}<p class="muted">${plan.runs.length ? "These sides are priced there, so they are not on the draft quote." : "Fences are priced there, so there is no draft quote."}</p>`
+    : "";
+  const chosen = plan.sides
+    ? `<h3>Style on each side</h3><table class="tight sides"><thead><tr><th>Side</th><th>Style</th><th>Their size</th></tr></thead><tbody>${plan.sides
+        .map((side) => `<tr><td class="mm">${esc(side.label)}</td><td>${esc(side.style)}</td><td>${shownMm(side.lengthMm)}${side.gate ? under(`Gate ${esc(side.gate)}`) : ""}</td></tr>`)
+        .join("")}</tbody></table>`
     : "";
   const sort = [
+    ...sent.warnings,
     ...plan.byHand,
     ...(more.length ? [`${more.join(", ")}: not the same number of panels as the customer's picture. The post spacing here is the one to use.`] : []),
-    ...sent.warnings,
   ];
-  const guide = plan.runs.length ? ` Then put the measured sizes in the runs below. Until that is done the price on this job is a guide${plan.stairsLeftOut ? ", and it leaves out the stairs" : ""}.` : "";
-  const body = `<div class="warn">These are the customer's own sizes, in mm. Measure on site before anything is ordered or cut.${guide}</div>
+  const leftOut = plan.leftOut ?? (plan.stairsLeftOut ? ["the stairs"] : []);
+  const guide = plan.runs.length ? ` Then put the measured sizes in the runs${fences.length ? " and the fence calculator" : ""} below. Until that is done the price on this job is a guide.${leftOut.length ? ` Not in that price: ${leftOut.join(" and ")}.` : ""}` : "";
+  const body = `<div class="warn">These sizes are from the customer's design, in mm. Measure on site before anything is ordered or cut.${guide}</div>
     ${sent.siteMeasure ? "<p><strong>They asked for a site measure.</strong></p>" : ""}
     ${previous ? changedHtml(sent, JSON.parse(previous.payload_json) as StoredDesign, row.version_id !== null) : ""}
     <div class="customer-design">
@@ -365,6 +382,7 @@ function designCard(jobId: number, row: CardRow, previous: CardRow | undefined, 
         ${sent.notes ? `<p><strong>They said:</strong> ${esc(sent.notes).replaceAll("\n", "<br>")}</p>` : ""}
       </div>
     </div>
+    ${chosen}
     ${sort.length ? `<h3>To sort out</h3>${bullets(sort)}` : ""}
     ${runs}${fence}
     ${plan.assumed.length ? `<h3>Assumed, so confirm on site</h3>${bullets(plan.assumed)}` : ""}
@@ -374,6 +392,13 @@ function designCard(jobId: number, row: CardRow, previous: CardRow | undefined, 
   return latest
     ? `<section class="card" aria-label="Customer's design"><h2 style="margin-top:0">Customer's design · ${esc(sent.name)}</h2>${foot}${body}</section>`
     : `<details class="card"><summary>Earlier design · ${from}</summary>${body}</details>`;
+}
+
+/** "1200 high, 1 gate, and their lengths of 3550 and 3550". */
+function fenceFilledIn(params: Record<string, string>): string {
+  const lengths = Object.entries(params).flatMap(([key, value]) => (/^len\d+$/.test(key) ? [value] : []));
+  const gates = Number(params.gates ?? 0);
+  return `${params.height} high, ${gates ? `${gates} gate${gates > 1 ? "s" : ""}` : "no gate"}, and their length${lengths.length > 1 ? "s" : ""} of ${listed(lengths)}`;
 }
 
 const CARD_CSS = `<style>

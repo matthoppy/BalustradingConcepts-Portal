@@ -99,10 +99,10 @@ export function setupSheet(result: DesignResult, ref: string, run: number, syste
   const d = jigData(result, system);
   if (!d.balusters.length || !d.posts.length || !d.lower.length) return "";
   const post = escapeText(d.posts.join(" / "));
-  const inner = escapeText(d.inner.join(" / ") || "Check inner rail");
+  const inner = escapeText(d.inner.join(" / ") || "Inner rail not set");
   const bottom = escapeText(d.lower.join(" / "));
   const bal = escapeText(unique(d.balusters.map(l => l.code)).join(" / "));
-  const cuts = d.lengths.map(n => n ? n + " mm" : "check length").join(" / ");
+  const cuts = d.lengths.map(n => n ? n + " mm" : "length not set").join(" / ");
   const reference = escapeText(ref);
   if (d.ascot && d.angle && d.single) {
     const raked = result.drawing.sections.some(s => s.pitchDeg || s.riseMm || s.topLiftPerMm);
@@ -111,22 +111,21 @@ export function setupSheet(result: DesignResult, ref: string, run: number, syste
       <div class="sheet-ref">${reference} · Run ${run} · BCL workshop method</div>
       <h2>Mark from the spigot</h2>
       <div class="decision">Use the actual cut baluster and matching VRL3 rail. No straight jig setting applies here.</div>
-      <p>${post} · ${inner} · ${bottom} · ${bal} &nbsp; / &nbsp; mm · Schematic only · Check slope and hand</p>
+      <p>${post} · ${inner} · ${bottom} · ${bal} &nbsp; / &nbsp; mm · Schematic only</p>
       ${workshopView(post,inner,bottom,bal,"",true,raked)}
       <p><b>1.</b> Match the bay and end to the job drawing. Cut the actual baluster and VRL3 rail to the scheduled lengths and angles.</p>
       <p><b>2.</b> Fit the spigot into the cut VRL3. Offer up the assembly with the baluster in place and mark from the spigot on the post face.</p>
-      <p><b>3.</b> Check the opposite hand and every change in angle separately. Do not transfer the straight jig hole pair.</p>
-      <h3>Check bay and hand against the job drawing</h3>
+      <p><b>3.</b> Mark the opposite hand and every change in angle on its own. Do not transfer the straight jig hole pair.</p>
+      <h3>Cut sizes</h3>
       <table><thead><tr><th>Code</th><th>Length mm</th><th>Qty</th><th>Left</th><th>Right</th></tr></thead><tbody>
-      ${actual.map(l=>`<tr><td>${escapeText(l.code)}</td><td><b>${l.lengthMm}</b></td><td>${l.qty}</td><td>${l.endAngleDeg || 0}°</td><td>${l.endAngle2Deg || 0}°</td></tr>`).join("")}</tbody></table>
-      <p class="sign">Bay / hand _____________ &nbsp; Marked by ______________ &nbsp; Checked by ______________</p></section>`;
+      ${actual.map(l=>`<tr><td>${escapeText(l.code)}</td><td><b>${l.lengthMm}</b></td><td>${l.qty}</td><td>${l.endAngleDeg || 0}°</td><td>${l.endAngle2Deg || 0}°</td></tr>`).join("")}</tbody></table></section>`;
   }
   if (!d.spacer) return `<section class="setup"><div class="sheet-ref">${reference} · Run ${run}</div>
-    <h2>Post &amp; rail setup · check required</h2>
+    <h2>Post &amp; rail setup</h2>
     <p>${post} · ${inner} · ${bottom} · ${bal} · ${cuts}</p>
-    <div class="decision">HOLD · No confirmed spacer for this combination. Check each bay against the job drawing and applicable system detail.</div></section>`;
-  const stop = d.top === "DRI2" ? "Baluster projects 4 mm above the post with DRI2" : d.top === "DRH" ? "Baluster projects 1 mm above the post with DRH" : "Check stop profile";
-  const spacer = d.spacer ? d.spacer + " mm" : "CHECK";
+    <div class="decision">HOLD · No jig spacer worked out for this combination.</div></section>`;
+  const stop = d.top === "DRI2" ? "Baluster projects 4 mm above the post with DRI2" : d.top === "DRH" ? "Baluster projects 1 mm above the post with DRH" : "Stop profile not set";
+  const spacer = d.spacer ? d.spacer + " mm" : "HOLD";
   const decision = d.ascot ? "Slide a " + spacer + " finished baluster into the preset clamp. Leave the matching inner rail offcut fitted. No extra deduction."
     : "Spacer " + spacer + " · Single top rail, matching inner rail offcut and perpendicular ANG connection only.";
   return `<section class="setup">
@@ -136,10 +135,9 @@ export function setupSheet(result: DesignResult, ref: string, run: number, syste
     <div class="decision"><strong>${spacer}</strong>${decision}</div>
     ${workshopView(post,inner,bottom,bal,spacer,false,false)}
     <p><b>Top reference</b> &nbsp; ${stop}. Seat the matching inner rail offcut on the post top. The projection is already allowed for by the stop.</p>
-    <p><b>Connector reference</b> &nbsp; ${d.ascot ? "Check the clamp is fully seated on the post and the spacer is located in the jig. Use the workshop jig for the straight setup only." : "Perpendicular ANG connections only. Two Ø4.1 mm holes at 20 mm centres. Use the correct guide holes on the actual jig."}</p>
-    <p><b>Run check</b> &nbsp; ${post} · ${inner} · ${bottom} · ${bal} cut lengths ${cuts}</p>
+    <p><b>Connector reference</b> &nbsp; ${d.ascot ? "Seat the clamp fully on the post and locate the spacer in the jig. Use the workshop jig for the straight setup only." : "Perpendicular ANG connections only. Two Ø4.1 mm holes at 20 mm centres. Use the correct guide holes on the actual jig."}</p>
+    <p><b>Run</b> &nbsp; ${post} · ${inner} · ${bottom} · ${bal} cut lengths ${cuts}</p>
     <p>For stairs, mid rails or other combinations, use the applicable system detail. Do not scale this drawing.</p>
     <p class="sheet-ref">${d.ascot ? "BCL workshop method · Straight Ascot · Preset clamp" : "UNEX NZBAL-B12.0 · Drill guide for connectors to posts · Notes 1–4"}</p>
-    <p class="sign">Spacer confirmed __________ mm &nbsp; &nbsp; Checked by __________________ &nbsp; &nbsp; Date __________</p>
   </section>`;
 }

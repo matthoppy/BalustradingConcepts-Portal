@@ -33,6 +33,11 @@ These are the business's rules for how the designer measures, sets out, cuts and
 - A run that ends on a wall bracket has no post there. It is its own style: "to wall mount the top rail and the bottom rail into existing wooden posts" (Matt, 28 Dec 2026), not the little infill between our post and a wall. Level Ascot, Windsor and Avon ("And glass Avon", Matt): the bottom rail stops 6 (AWL) off the wall and butts the far post, the Ascot inner top rail stops 6 (VRWT) off the wall, and the balusters are set out from the wall with no gap over 100. Avon's lower rail and PZT stop 6 off each wall and its glass 20, less the 2 to fit. Slopes and every other posted style print HOLD in that bay.
 - At deck corners the cap is mitred 45°, with its length to the long point. The two caps butt up tight, with nothing taken off for a gap ("tight, so important mitres for the top cap are good", Matt, 28 Dec 2026). Measured to post centres, the long point is half the cap's width past the corner post's centre (32 on VRR). With one post at the corner the inner top rail is mitred too, its long point 27 past the post's centre ("mitre that if it's one post like what top fix would be", Matt, 28 Dec 2026). Where a stair starts at the corner both are on HOLD. Measured on the deck edge, where the corner has two posts, the inner top rail turns it on corner pieces made up and cut to size on site.
 
+- Each corner says whether it turns left or right, walking from P1. The sheet prints it beside each mitred piece and shows a plan from above. The long point is on the outside of the turn. Finline, Topline and the all-glass styles have their own corner drawings and don't ask.
+
+## Sheets
+- "I don't want any check before cutting stuff" (Matt, 28 Dec 2026): no notes telling the workshop to check, verify or confirm a size. Print the answer. If it isn't worked out, that line says HOLD and why.
+
 ## Face-fix decks
 - Measure along the deck edge, corner to corner or to the house.
 - Corners are split posts: two posts, each 50 mm in from the corner to the edge of the post. The post at the house is 50 mm off the wall to its edge.

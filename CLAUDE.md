@@ -21,7 +21,7 @@ When Matt asks for a size he is usually standing at the saw.
 - Known cutting-list faults at 23 Dec 2026. Check the current code first, and delete each line in the PR that fixes it. Work round them and still answer. Hold a size only if it can't be settled.
   - With the landing on the rake, the straight P1 to P2 DRI2 is split in two (PR 22).
   - The P1 end overhang works out about 44 along the rail, not 35. Give the listed length and say "runs 44 past the post face at P1".
-- Every angled workshop sheet prints "REVIEW ONLY · DO NOT CUT" automatically. On its own that is not a reason to hold back a size you have checked.
+- Workshop sheets print "REVIEW ONLY · DO NOT CUT" only for a draft, or when there is a warning on that run. Matt wants no "check before cutting" notes on sheets (28 Dec 2026): work it out, or print HOLD on that line with the reason.
 - Use the job's own saved design. `/app/workshop/suntory` is a sample and its height and landing differ from the real job.
 - No method and no working unless he asks. A follow-up gets only the number he asked for.
 

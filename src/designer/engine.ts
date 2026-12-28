@@ -1074,7 +1074,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
         ...(before ? { endAngleDeg: roundAngle(half(i - 1)) } : {}),
         ...(after ? { endAngle2Deg: roundAngle(half(i)) } : {}),
         cornerEnds: { start: before, finish: after },
-        cutNote: [line.cutNote, `${before && after ? "Both ends" : before ? "LEFT end" : "RIGHT end"} mitred for the corner, length to the long point`].filter(Boolean).join(". "),
+        cutNote: [line.cutNote, mitreNote(sections, before ? i - 1 : undefined, after ? i : undefined)].filter(Boolean).join(". "),
       };
     };
     lines = lines.map((line) => {
@@ -1098,7 +1098,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
             ...(before ? { endAngleDeg: roundAngle(half(i - 1)) } : {}),
             ...(after ? { endAngle2Deg: roundAngle(half(i)) } : {}),
             notes: [line.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
-            cutNote: [line.cutNote, `${before && after ? "Both ends" : before ? "LEFT end" : "RIGHT end"} mitred for the corner, length to the long point`].filter(Boolean).join(". "),
+            cutNote: [line.cutNote, mitreNote(sections, before ? i - 1 : undefined, after ? i : undefined)].filter(Boolean).join(". "),
           };
       tags.set(next, tags.get(line)!);
       return next;
@@ -1138,6 +1138,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
       ...(before ? { endAngleDeg: half(i - 1) } : {}),
       ...(after ? { endAngle2Deg: half(i) } : {}),
       notes: [line.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
+      ...(held ? {} : { cutNote: [line.cutNote, mitreNote(sections, before ? i - 1 : undefined, after ? i : undefined)].filter(Boolean).join(". ") }),
     });
   }
   const corners = sections.filter((_, i) => corner(i)).length;
@@ -1157,6 +1158,18 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
   }
   void system;
   return out;
+}
+
+/** Which end is mitred and which way the run turns there. The long point is always on the outside of the turn. */
+function mitreNote(sections: BuiltSection[], start: number | undefined, end: number | undefined): string {
+  const turn = (k: number) => sections[k]!.source.cornerTurn;
+  const at = [start, end].filter((k) => k != null) as number[];
+  const which = at.length === 2 ? "Both ends" : start != null ? "LEFT end" : "RIGHT end";
+  const ways = at.map(turn);
+  const way = ways.some((w) => !w)
+    ? "at the corner, left or right turn not picked in the designer"
+    : `where the run turns ${ways.length === 2 && ways[0] !== ways[1] ? `${ways[0]} then ${ways[1]}` : ways[0]}`;
+  return `${which} mitred ${way}. Length to the long point, on the outside of the turn`;
 }
 
 /** Fin centres never go past the style's limit for the height. Above the table the tightest row holds. */
@@ -1840,6 +1853,7 @@ function toDrawing(
     steps: surfaceSteps(section.source),
     surfaceMode: section.source.surface?.mode ?? (section.source.pitchEntry === "steps" ? "steps" : "angle"),
     cornerDeg: section.cornerAfter ? (section.source.cornerDeg ?? 90) : undefined,
+    cornerTurn: section.cornerAfter ? section.source.cornerTurn : undefined,
     bays: [...bayDraw.values()].filter((bay) => bay.sectionIndex === section.index),
   }));
   const deck = input.deckingMm ?? 20;

@@ -1389,7 +1389,7 @@ app.get("/app/jobs/:jobId/quotes/:versionId/cutting", async (c) => {
   const ref = [ctx.job.number, ctx.quote.number, revLabel(ctx.version.version_no), ctx.version.status.toUpperCase()].join(" · ");
   const holds = [
     ...(ctx.version.status !== "accepted" ? ["Review copy only · This revision has not been accepted for cutting."] : []),
-    ...Array.from(new Set(scheduled.map((item) => workshopSystem(item.system_code)).filter((s) => s?.completeness === "partial").map((s) => `HOLD · ${s!.name} is not fully set up in the Portal yet. Check the sizes against the Unex pages before cutting.`))),
+    ...Array.from(new Set(scheduled.map((item) => workshopSystem(item.system_code)).filter((s) => s?.completeness === "partial").map((s) => `HOLD · ${s!.name} is not fully set up in the Portal yet.`))),
     ...(mixed ? ["HOLD · Multiple finishes. Separate the runs by finish before planning stock."] : []),
     ...Array.from(new Set(results.flatMap(r => (r.warnings ?? []).filter(w => w.severity === "warning").map(w => w.message)))),
   ];

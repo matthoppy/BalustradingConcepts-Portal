@@ -1,9 +1,10 @@
 import { complianceWarnings } from "../src/designer/checks";
 import { workshopSheet } from "../src/http/workshop";
+import { parseDesignForm } from "../src/http/calc";
 import { describe, expect, it } from "vitest";
 import { getSystem } from "../src/designer/catalogue";
 import { design } from "../src/designer/engine";
-import { renderElevation } from "../src/designer/svg";
+import { renderElevation, renderPlan } from "../src/designer/svg";
 
 // Landing into a stair with a mitre and no post at the kink (the Suntory stair).
 const input: any = {
@@ -211,7 +212,7 @@ describe("deck edge, face fix", () => {
     const turned = rails("ascot", { cornerAfter: true });
     // P1 end 25 post + 25 overhang, 3 back at the middle post. Then 27, half the 54 rail, past the corner post's centre.
     expect(turned.map((l) => [l.lengthMm, l.endAngleDeg ?? 0, l.endAngle2Deg ?? 0])).toEqual([[1047, 0, 0], [1000 - 3 + 27, 0, 45], [27 + 1000 + 50, 45, 0]]);
-    expect(turned.map((l) => l.cutNote ?? "")).toEqual(["", "RIGHT end mitred for the corner, length to the long point", "LEFT end mitred for the corner, length to the long point"]);
+    expect(turned.map((l) => l.cutNote ?? "")).toEqual(["", "RIGHT end mitred at the corner, left or right turn not picked in the designer. Length to the long point, on the outside of the turn", "LEFT end mitred at the corner, left or right turn not picked in the designer. Length to the long point, on the outside of the turn"]);
     // First hole, the holes between and the last one still add up to each piece.
     for (const l of turned) expect(l.firstCutMm! + (l.balusterQty! - 1) * 115 + l.firstCutEndMm!).toBe(l.lengthMm);
     // Moving the corner end 30 out, from 3 short of the centre to 27 past it, moves the hole nearest it by 30 and no other.
@@ -229,6 +230,29 @@ describe("deck edge, face fix", () => {
     // The link and the stair meet on a slope: held, not mitred.
     const stair = design(getSystem("ascot")!, { ...getSystem("ascot")!.defaults, heightMm: 1000, sections: [{ lengthMm: 1000, bays: 1, cornerAfter: true }, { lengthMm: 0, pitchEntry: "steps", stepCount: 9, riserMm: 175, treadMm: 280, descends: true }] } as any);
     expect(stair.lines.filter((l) => l.role === "topInner" && l.description.includes("HOLD, DON'T CUT")).reduce((n, l) => n + l.qty, 0)).toBe(2);
+  });
+  it("says which way a corner turns on the pieces that are mitred for it, and draws it", () => {
+    const ascot = getSystem("ascot")!;
+    const at = (cornerTurn?: "left" | "right", measure = "centres") => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "face", substrate: "timber", sections: [{ lengthMm: 2000, bays: 2, cornerAfter: true, cornerTurn, measure }, { lengthMm: 1000, bays: 1, measure }] } as any);
+    const notes = (r: any) => r.lines.filter((l: any) => l.cutNote && (l.role === "cap" || l.cornerEnds)).map((l: any) => l.cutNote);
+    expect(notes(at("left"))).toHaveLength(4);
+    for (const note of notes(at("left"))) expect(note).toContain("where the run turns left. Length to the long point, on the outside of the turn");
+    for (const note of notes(at("right", "deck_edge"))) expect(note).toContain("where the run turns right");
+    // The way it turns never moves a size.
+    const sizes = (r: any) => r.lines.map((l: any) => [l.code, l.qty, l.lengthMm, l.endAngleDeg, l.endAngle2Deg, l.firstCutMm]);
+    expect(sizes(at("left"))).toEqual(sizes(at("right")));
+    // On the plan the second leg goes up the page for a left turn and down it for a right one.
+    const legs = (r: any) => /polyline points="([^"]+)"/.exec(renderPlan(r.drawing))![1]!.split(" ").map((q) => Number(q.split(",")[1]));
+    const [, l1, l2] = legs(at("left"));
+    const [, r1, r2] = legs(at("right"));
+    expect(l1! - l2!).toBeCloseTo(1000, 0);
+    expect(r2! - r1!).toBeCloseTo(1000, 0);
+    expect(renderPlan(at("left").drawing)).toContain("P3 · 90° left");
+    // Two posts at the corner: the short inner rail piece is made up on site, so it has no holes to give.
+    expect(workshopSheet(at("left", "deck_edge"), "Sample")).toMatch(/Corner piece, made up on site<\/td>\s*<td>1<\/td><td><strong>\d+<\/strong><\/td><td>–<\/td><td>–<\/td>/);
+    // Nothing on a plain sheet tells the workshop to check, verify or confirm.
+    expect(workshopSheet(at("left"), "Sample")).not.toMatch(/\b(check|verify|confirm)|review only/i);
+    expect(parseDesignForm({ system: "ascot", s0_length: "2000", s0_corner: "left", s1_length: "1000" } as never).input.sections[0]).toMatchObject({ cornerAfter: true, cornerTurn: "left" });
   });
   it("mitres the caps at a corner measured to post centres", () => {
     const ascot = getSystem("ascot")!;

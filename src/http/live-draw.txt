@@ -2415,7 +2415,7 @@
     ${spacer ? `<aside><b>TJN-AL \xB7 ${spacer} mm</b> \xB7 Slide a matching finished baluster into the preset clamp with its fitted offcut. No deduction.</aside>` : ""}
     ${angled ? `<aside><b>Angled posts</b> \xB7 Match the cut baluster and VRL3 for each bay. Fit the spigot and mark on the post. Do not use the straight jig.</aside>` : ""}
     ${!spacer && !angled ? "<p>No preset jig spacer for this combination.</p>" : ""}
-    <p>VRL3 \xB7 Measure from the long point on the top face to the first hole centre. DRI2 \xB7 ${["Square ends", plumbTop ? "cut plumb at the wall mount" : "", mitredTop ? "mitred where it turns the corner" : ""].filter(Boolean).join(", ")}. Cut VRL3 and matching AIR together.${bal.some((l) => (l.endAngleDeg || 0) > 0.05 || (l.endAngle2Deg || 0) > 0.05) ? " DTS3 \xB7 Both ends angled: measure along either edge, not tip to tip, ends cut parallel. Square foot: foot to the long point at the top." : ""}</p>
+    <p>VRL3 \xB7 Measure from the long point on the top face to the first hole centre. DRI2 \xB7 ${["Square ends", plumbTop ? "cut plumb at the wall mount" : "", mitredTop ? "mitred at the corner end" : ""].filter(Boolean).join(", except ").replace(/, except (.*), except /, ", except $1, and ")}. Cut VRL3 and matching AIR together.${bal.some((l) => (l.endAngleDeg || 0) > 0.05 || (l.endAngle2Deg || 0) > 0.05) ? " DTS3 \xB7 Both ends angled: measure along either edge, not tip to tip, ends cut parallel. Square foot: foot to the long point at the top." : ""}</p>
     ${stair ? "<p>The raked illustration uses a 115 mm minimum plate length.</p>" : ""}
     </div></div>
     ${checks.length ? `<div class="ws-hold">HOLD \xB7 ${checks.join(" ")}</div>` : ""}
@@ -6522,7 +6522,7 @@
           ...before ? { endAngleDeg: roundAngle(half(i - 1)) } : {},
           ...after ? { endAngle2Deg: roundAngle(half(i)) } : {},
           cornerEnds: { start: before, finish: after },
-          cutNote: [line2.cutNote, mitreNote(sections, before ? i - 1 : void 0, after ? i : void 0)].filter(Boolean).join(". ")
+          cutNote: [line2.cutNote, mitreNote(sections, before ? i - 1 : void 0, after ? i : void 0, line2.lengthMm + start + end, wide)].filter(Boolean).join(". ")
         };
       };
       lines = lines.map((line2) => {
@@ -6544,7 +6544,7 @@
           ...before ? { endAngleDeg: roundAngle(half(i - 1)) } : {},
           ...after ? { endAngle2Deg: roundAngle(half(i)) } : {},
           notes: [line2.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
-          cutNote: [line2.cutNote, mitreNote(sections, before ? i - 1 : void 0, after ? i : void 0)].filter(Boolean).join(". ")
+          cutNote: [line2.cutNote, mitreNote(sections, before ? i - 1 : void 0, after ? i : void 0, line2.lengthMm + (before ? reach(i - 1) : 0) + (after ? reach(i) : 0), capSize(input.capProfile).widthMm)].filter(Boolean).join(". ")
         };
         tags.set(next, tags.get(line2));
         return next;
@@ -6554,6 +6554,8 @@
     const cap = capSize(input.capProfile);
     const offset = input.fixing === "face" ? postAcrossMm(input.postProfile) / 2 : 0;
     const past = (inset) => (inset ?? 0) + offset + cap.widthMm / 2;
+    const bothWays = new Set(sections.flatMap((section, i) => corner(i) ? [section.source.cornerTurn ?? "right"] : [])).size > 1;
+    const inside = "HOLD, DON'T CUT: an inside deck corner is not worked out, measure this run to post centres";
     const out = [];
     let innerCode = "";
     let innerDescription = "";
@@ -6575,15 +6577,15 @@
         continue;
       }
       const half = (k) => roundAngle((sections[k]?.source.cornerDeg ?? 90) / 2);
-      const held = before && !level(i - 1) || after && !level(i);
+      const held = bothWays ? inside : before && !level(i - 1) || after && !level(i) ? compound : "";
       out.push({
         ...line2,
-        ...held ? { description: withNote(line2.description, compound) } : {},
+        ...held ? { description: withNote(line2.description, held) } : {},
         lengthMm: Math.round(line2.lengthMm + (before ? past(sections[i].source.insetStartMm) : 0) + (after ? past(sections[i].source.insetEndMm) : 0)),
         ...before ? { endAngleDeg: half(i - 1) } : {},
         ...after ? { endAngle2Deg: half(i) } : {},
         notes: [line2.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
-        ...held ? {} : { cutNote: [line2.cutNote, mitreNote(sections, before ? i - 1 : void 0, after ? i : void 0)].filter(Boolean).join(". ") }
+        ...held ? {} : { cutNote: [line2.cutNote, mitreNote(sections, before ? i - 1 : void 0, after ? i : void 0, line2.lengthMm + (before ? past(sections[i].source.insetStartMm) : 0) + (after ? past(sections[i].source.insetEndMm) : 0), cap.widthMm)].filter(Boolean).join(". ") }
       });
     }
     const corners = sections.filter((_, i) => corner(i)).length;
@@ -6604,12 +6606,17 @@
     void system;
     return out;
   }
-  function mitreNote(sections, start, end) {
+  function mitreNote(sections, start, end, lengthMm, widthMm) {
     const turn = (k) => sections[k].source.cornerTurn;
     const at = [start, end].filter((k) => k != null);
     const which = at.length === 2 ? "Both ends" : start != null ? "LEFT end" : "RIGHT end";
     const ways = at.map(turn);
     const way = ways.some((w) => !w) ? "at the corner, left or right turn not picked in the designer" : `where the run turns ${ways.length === 2 && ways[0] !== ways[1] ? `${ways[0]} then ${ways[1]}` : ways[0]}`;
+    if (ways.length === 2 && ways[0] && ways[1] && ways[0] !== ways[1]) {
+      const half = at.map((k) => (sections[k].source.cornerDeg ?? 90) / 2 * (Math.PI / 180));
+      const edge = Math.abs(half[0] - half[1]) < 1e-3 ? `, ${Math.round(lengthMm - widthMm * Math.tan(half[0]))} along either edge with the ends cut parallel` : "";
+      return `${which} mitred ${way}. Length is tip to tip${edge}`;
+    }
     return `${which} mitred ${way}. Length to the long point, on the outside of the turn`;
   }
   function finCentresLimit(system, heightMm) {

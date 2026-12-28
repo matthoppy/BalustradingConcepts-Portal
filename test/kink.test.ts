@@ -250,6 +250,13 @@ describe("deck edge, face fix", () => {
     expect(renderPlan(at("left").drawing)).toContain("P3 · 90° left");
     // Two posts at the corner: the short inner rail piece is made up on site, so it has no holes to give.
     expect(workshopSheet(at("left", "deck_edge"), "Sample")).toMatch(/Corner piece, made up on site<\/td>\s*<td>1<\/td><td><strong>\d+<\/strong><\/td><td>–<\/td><td>–<\/td>/);
+    // Left then right: 1000 centres + 32 - 3 joint gap each end is 1058 tip to tip, and 64 less along either edge of the 64 cap.
+    const zed = (measure: string) => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "face", substrate: "timber", capProfile: "VRR", sections: [{ lengthMm: 1000, bays: 1, cornerAfter: true, cornerTurn: "left", measure }, { lengthMm: 1000, bays: 1, cornerAfter: true, cornerTurn: "right", measure }, { lengthMm: 1000, bays: 1, measure }] } as any);
+    const middle = zed("centres").lines.find((l) => l.role === "cap" && l.endAngleDeg && l.endAngle2Deg)!;
+    expect(middle.lengthMm).toBe(1058);
+    expect(middle.cutNote).toBe("Both ends mitred where the run turns left then right. Length is tip to tip, 994 along either edge with the ends cut parallel");
+    // On a deck edge that makes one an inside corner, which is not worked out.
+    for (const l of zed("deck_edge").lines.filter((x) => x.role === "cap")) expect(l.description).toContain("HOLD, DON'T CUT: an inside deck corner");
     // Nothing on a plain sheet tells the workshop to check, verify or confirm.
     expect(workshopSheet(at("left"), "Sample")).not.toMatch(/\b(check|verify|confirm)|review only/i);
     expect(parseDesignForm({ system: "ascot", s0_length: "2000", s0_corner: "left", s1_length: "1000" } as never).input.sections[0]).toMatchObject({ cornerAfter: true, cornerTurn: "left" });
@@ -259,7 +266,7 @@ describe("deck edge, face fix", () => {
     const caps = (second: any, first: any = {}) => design(ascot, { ...ascot.defaults, heightMm: 1000, fixing: "face", substrate: "timber", capProfile: "VRR", sections: [{ lengthMm: 2000, bays: 2, cornerAfter: true, ...first }, second] } as any)
       .lines.filter((l) => l.role === "cap");
     const show = (l: ReturnType<typeof caps>) => l.map((c) => [c.lengthMm, c.endAngleDeg ?? 0, c.endAngle2Deg ?? 0]);
-    // Free end 25 post + 25 past it - 3 end cap = 47. The corner's long point is half the 64 cap, 32, past the post's centre.
+    // Free end 25 post + 25 past it, less the 3 joint gap at the corner = 47. Then half the 64 cap, 32.
     expect(show(caps({ lengthMm: 1000, bays: 1 }))).toEqual([[2000 + 47 + 32, 0, 45], [1000 + 47 + 32, 45, 0]]);
     // A 45 degree turn is a 22.5 mitre: 32 x tan 22.5 = 13.3.
     expect(show(caps({ lengthMm: 1000, bays: 1 }, { cornerDeg: 45 }))).toEqual([[2060, 0, 22.5], [1060, 22.5, 0]]);

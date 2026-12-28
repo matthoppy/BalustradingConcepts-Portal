@@ -4586,18 +4586,18 @@
       return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
     }
     const half = opts.postAlongMm / 2;
-    const extension = (atRunEnd, mitre, kind, own, mount) => {
+    const extension = (atRunEnd, mitre, kind, setoff, own, mount) => {
       if (mitre) return 0;
       if (!atRunEnd) return -opts.jointGapMm;
       if (mount != null) return mount;
       const end = kind ?? "post";
       if (end === "corner" || end === "existing") return -opts.jointGapMm;
       if (end === "wall") return -(opts.wallPlateMm ?? 0);
-      if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
+      if (end === "building") return (setoff ?? 55) + half - (opts.railClearanceMm ?? 19);
       return half + (own ?? opts.overhangMm);
     };
-    const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startOverhangMm, opts.startMountMm);
-    const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishOverhangMm, opts.finishMountMm);
+    const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startSetoffMm, opts.startOverhangMm, opts.startMountMm);
+    const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishSetoffMm, opts.finishOverhangMm, opts.finishMountMm);
     return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
   }
   function balusterHoles(openingMm, pitchMm, widthMm, maxClearMm, cos = 1, extra = 0) {
@@ -5996,7 +5996,8 @@
         finishOverhangMm: shortCap.finish,
         jointGapMm: system.parameters.railJointGapMm ?? 3,
         innerDeductMm: Number(base.innerDeduct ?? 0),
-        wallSetoffMm: input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55,
+        startSetoffMm: wallOpeningMm(input, system, "start"),
+        finishSetoffMm: wallOpeningMm(input, system, "finish"),
         railClearanceMm: railBuildingClearanceMm(input, system),
         wallPlateMm: onWall ? wallPlateMm(system) : void 0
       });
@@ -6060,17 +6061,16 @@
     }
     const along = postAlongMm(input.postProfile, system.parameters.postWidthForCount ?? 0);
     const capClear = buildingClearanceMm(input, system);
-    const setoffMm = input.wallSetoffMm ?? system.parameters.wallSetoffMm ?? 55;
     const joint = system.parameters.railJointGapMm ?? 3;
     const overhang = freeOverhang;
-    const capExt = (atRunEnd, mitre, kind, pitch, mounted, short) => {
+    const capExt = (atRunEnd, mitre, kind, side, pitch, mounted, short) => {
       if (mitre) return 0;
       if (!atRunEnd) return -joint;
       if (mounted) return mountedPast(pitch, mounted, capSize(input.capProfile).heightMm);
       if (short != null) return along / 2 + short;
       const end = kind ?? "post";
       const half = along / 2;
-      if (end === "building") return setoffMm + half - capClear;
+      if (end === "building") return wallOpeningMm(input, system, side) + half - capClear;
       if (end === "wall") return -wallPlateMm(system);
       if (end === "corner" || end === "existing") return -joint;
       return half * projection(pitch) + overhang;
@@ -6092,7 +6092,7 @@
         // Panorama channel ends at a corner that is not worked out.
         cornerHold: (previous?.cornerAfter && !glassCornerAt(input, sections, index - 1) ? 1 : 0) + (section.cornerAfter && !section.isLast && !glassCornerAt(input, sections, index) ? 1 : 0),
         // Caps butt up tight where they are mitred at a corner. "Tight, so important mitres for the top cap are good" (Matt, 28 Dec 2026).
-        capLength: section.slopeMm + capExt(section.isFirst, startMitre || !!previous?.cornerAfter, input.startEnd, section.pitchDeg, onRun(input, "start") ? "start" : void 0, shortCap.start) + capExt(section.isLast, endMitre || section.cornerAfter && !section.isLast, input.finishEnd, section.pitchDeg, onRun(input, "finish") ? "finish" : void 0, shortCap.finish)
+        capLength: section.slopeMm + capExt(section.isFirst, startMitre || !!previous?.cornerAfter, input.startEnd, "start", section.pitchDeg, onRun(input, "start") ? "start" : void 0, shortCap.start) + capExt(section.isLast, endMitre || section.cornerAfter && !section.isLast, input.finishEnd, "finish", section.pitchDeg, onRun(input, "finish") ? "finish" : void 0, shortCap.finish)
       };
     });
     const syncAggregates = () => {

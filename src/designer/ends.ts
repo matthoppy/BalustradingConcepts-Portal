@@ -480,7 +480,9 @@ export function workshopTopRail(opts: {
   startMountMm?: number;
   finishMountMm?: number;
   /** Building face to the outside face of a post set off the wall. */
-  wallSetoffMm?: number;
+  /** Post face to the wall at a building end: 50 measured on the deck edge, otherwise the typed set-off. */
+  startSetoffMm?: number;
+  finishSetoffMm?: number;
   /** A level rail on a wall bracket: the plate its end screws to. Left out, a wall end keeps the old deduction. */
   wallPlateMm?: number;
   /** How far a building-end top rail stops short of the wall. */
@@ -492,18 +494,18 @@ export function workshopTopRail(opts: {
     return { lengthMm: opts.bayMm - opts.innerDeductMm, startExtMm: 0, endExtMm: 0, wall: true };
   }
   const half = opts.postAlongMm / 2;
-  const extension = (atRunEnd: boolean, mitre: boolean, kind: EndKind | undefined, own?: number, mount?: number) => {
+  const extension = (atRunEnd: boolean, mitre: boolean, kind: EndKind | undefined, setoff?: number, own?: number, mount?: number) => {
     if (mitre) return 0;
     if (!atRunEnd) return -opts.jointGapMm;
     if (mount != null) return mount;
     const end = kind ?? "post";
     if (end === "corner" || end === "existing") return -opts.jointGapMm;
     if (end === "wall") return -(opts.wallPlateMm ?? 0);
-    if (end === "building") return (opts.wallSetoffMm ?? 55) + half - (opts.railClearanceMm ?? 19);
+    if (end === "building") return (setoff ?? 55) + half - (opts.railClearanceMm ?? 19);
     return half + (own ?? opts.overhangMm);
   };
-  const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startOverhangMm, opts.startMountMm);
-  const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishOverhangMm, opts.finishMountMm);
+  const startExtMm = extension(opts.runStart, opts.startMitre === true, opts.startEnd, opts.startSetoffMm, opts.startOverhangMm, opts.startMountMm);
+  const endExtMm = extension(opts.runFinish, opts.endMitre === true, opts.finishEnd, opts.finishSetoffMm, opts.finishOverhangMm, opts.finishMountMm);
   return { lengthMm: opts.bayMm + startExtMm + endExtMm, startExtMm, endExtMm, wall: false };
 }
 

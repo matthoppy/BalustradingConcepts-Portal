@@ -7158,12 +7158,28 @@
     const capOver = /* @__PURE__ */ new Map();
     const out = [];
     const otherOf = (i) => rakes[i].kinkAtEnd ? i + 1 : i - 1;
+    const partners = /* @__PURE__ */ new Map();
+    for (const line2 of raw) {
+      const tag = tags.get(line2);
+      const i = tag?.bay?.sectionIndex;
+      const rake = i != null ? rakes[i] : null;
+      if (!tag?.bay || !rake || line2.role !== "topInner" || !line2.lengthMm) continue;
+      if (!(rake.kinkAtEnd ? tag.bay.isLastInSection : tag.bay.isFirstInSection)) continue;
+      const stairSection = otherOf(i);
+      const partner = raw.find((other) => {
+        const t = tags.get(other);
+        return other !== line2 && other.role === "topInner" && other.code === line2.code && other.qty === line2.qty && t?.bay?.sectionIndex === stairSection && (rake.kinkAtEnd ? t.bay.isFirstInSection : t.bay.isLastInSection);
+      });
+      if (partner?.lengthMm && Math.abs((line2.holeSpacingMm ?? 0) / rake.cos - 115) < 1) partners.set(line2, partner);
+    }
+    const joined = new Set(partners.values());
     rakes.forEach((rake, i) => {
       if (!rake) return;
       const cap = raw.find((line2) => tags.get(line2)?.section === i && line2.role === "cap");
       if (cap?.lengthMm) capOver.set(otherOf(i), (capOver.get(otherOf(i)) ?? 0) + cap.lengthMm / rake.cos);
     });
     for (const line2 of raw) {
+      if (joined.has(line2)) continue;
       const tag = tags.get(line2);
       const sectionIndex = tag?.bay?.sectionIndex ?? tag?.section;
       const rake = sectionIndex != null ? rakes[sectionIndex] : null;
@@ -7180,6 +7196,27 @@
       if (tag?.bay && rake && (line2.role === "topInner" || !line2.role && tag.rule.holes) && line2.lengthMm) {
         const scale = (v) => v == null ? v : Math.round(v / rake.cos);
         const standard = Math.abs((line2.holeSpacingMm ?? 0) / rake.cos - 115) < 1;
+        const partner = partners.get(line2);
+        if (partner?.lengthMm && standard) {
+          const total = scale(line2.lengthMm) + partner.lengthMm;
+          const spacing = partner.holeSpacingMm ?? scale(line2.holeSpacingMm) ?? 115;
+          const holes = line2.balusterQty != null && partner.balusterQty != null ? line2.balusterQty + partner.balusterQty : partner.balusterQty;
+          const first = rake.kinkAtEnd ? scale(line2.firstCutMm) : partner.firstCutMm;
+          const last = first != null && holes != null ? total - first - (holes - 1) * spacing : rake.kinkAtEnd ? partner.firstCutEndMm : scale(line2.firstCutEndMm);
+          out.push({
+            ...line2,
+            lengthMm: total,
+            firstCutMm: first,
+            firstCutEndMm: last,
+            holeSpacingMm: spacing,
+            balusterQty: holes,
+            endAngleDeg: rake.deg,
+            endAngle2Deg: rake.deg,
+            description: `${line2.description} (one length over the landing and the first stair bay)`,
+            notes: [line2.notes, `Runs straight on the ${rake.deg}\xB0 rake from the landing post over the bend to the next stair post, so it is one piece, not two.`].filter(Boolean).join(" ")
+          });
+          continue;
+        }
         out.push({
           ...line2,
           lengthMm: scale(line2.lengthMm),

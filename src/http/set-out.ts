@@ -44,7 +44,7 @@ function datum(model: DrawingModel, i: number, side: "start" | "finish"): Datum 
     const other = model.sections[start ? i - 1 : i + 1]!;
     if (!joint.cornerAfter) return { text: centre, inMm: 0, solid: false };
     const inset = (start ? section.insetStartMm : section.insetEndMm) ?? 0;
-    if (inset > 0) return { text: "Deck corner", inMm: inset, solid: true };
+    if (inset > 0) return { text: "Deck corner", inMm: inset, solid: true, ...(joint.cornerTurn === "right" && !isSlope(joint.pitchDeg) && !isSlope(model.sections[start ? i : i + 1]!.pitchDeg) ? { hold: "where the posts go at an inside deck corner isn't worked out" } : {}) };
     const crosses = model.fixing === "top" && !isSlope(section.pitchDeg) && !isSlope(other.pitchDeg);
     return crosses && here ? { text: `Where the chalk lines cross, the centre of P${here.number}`, inMm: 0, solid: true } : { text: centre, inMm: 0, solid: false };
   }
@@ -95,12 +95,12 @@ export function setOutLegs(model: DrawingModel): SetOutLeg[] {
 
 const esc = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
 
-/** One side from above, P1's end on the left and the deck at the bottom. */
+/** One side from above, the way every drawing is: from outside, P1's end on the left and the deck behind. */
 function legPicture(model: DrawingModel, leg: SetOutLeg): string {
   const [left, right] = [46, 654];
   const top = model.fixing === "top";
-  const edge = 46;
-  const line = top ? 78 : edge - 11;
+  const edge = 84;
+  const line = top ? 50 : edge + 11;
   const x = (mm: number) => {
     const along = (mm / Math.max(1, leg.endMm)) * (right - left);
     return leg.back ? right - along : left + along;
@@ -110,13 +110,13 @@ function legPicture(model: DrawingModel, leg: SetOutLeg): string {
   const sorted = leg.posts.map((p) => x(p.mm)).sort((a, b) => a - b);
   const clear = sorted.length > 1 ? (sorted[0]! + sorted[1]!) / 2 : 350;
   const far = sorted.length > 2 ? (sorted.at(-1)! + sorted.at(-2)!) / 2 : clear;
-  const out: string[] = [`<rect x="${left - 12}" y="${edge}" width="${right - left + 24}" height="66" fill="#eadfce"/><path d="M${left - 12} ${edge}H${right + 12}" stroke="#6b5a44" stroke-width="3"/>`];
-  out.push(`<text x="${clear}" y="${top ? 106 : 88}" text-anchor="middle" fill="#6b5a44">${leg.slope ? "Stair" : "Deck"}</text>`);
+  const out: string[] = [`<rect x="${left - 12}" y="${edge - 72}" width="${right - left + 24}" height="72" fill="#eadfce"/><path d="M${left - 12} ${edge}H${right + 12}" stroke="#6b5a44" stroke-width="3"/>`];
+  out.push(`<text x="${clear}" y="${top ? 36 : 44}" text-anchor="middle" fill="#6b5a44">${leg.slope ? "Stair" : "Deck"}</text>`);
   for (const [text, at] of [[leg.start, hook], [leg.end, x(leg.endMm)]] as const) {
     if (/wall/i.test(text)) out.push(`<rect x="${at < 350 ? at - 34 : at}" y="12" width="34" height="100" fill="#9aa5af"/>`);
   }
-  out.push(`<text x="${far}" y="${edge - 6}" text-anchor="middle" font-size="13" fill="#6b5a44">${leg.slope ? "Outside" : "Deck edge"}</text>`);
-  if (top) out.push(`<text x="${far}" y="106" text-anchor="middle" font-size="14" fill="#0667a8">Chalk line${model.setBackMm && !leg.slope ? `, ${model.setBackMm} in` : ""}</text><path d="M${left - 4} ${line}H${right + 4}" stroke="#0667a8" stroke-width="2.5" stroke-dasharray="9 5"/>`);
+  out.push(`<text x="${far}" y="${edge + 16}" text-anchor="middle" font-size="13" fill="#6b5a44">${leg.slope ? "Outside" : "Deck edge"}</text>`);
+  if (top) out.push(`<text x="${far}" y="${line + 21}" text-anchor="middle" font-size="14" fill="#0667a8">Chalk line${model.setBackMm && !leg.slope ? `, ${model.setBackMm} in` : ""}</text><path d="M${left - 4} ${line}H${right + 4}" stroke="#0667a8" stroke-width="2.5" stroke-dasharray="9 5"/>`);
   let last = { at: -99, low: false };
   for (const post of [...leg.posts].sort((a, b) => x(a.mm) - x(b.mm))) {
     const at = x(post.mm);
@@ -164,7 +164,7 @@ export function whereToStart(model: DrawingModel, postLengths: number[]): string
   if (!legs.length) return `<h3>Where to start</h3><p class="site-hold"><b>HOLD · the set-out for ${esc(model.systemName ?? "this style")} isn't worked out yet.</b></p>`;
   const many = legs.length > 1;
   return `<h3>Where to start</h3>${chalkLine(model, postLengths)}
-    <p>Hook the tape at START and leave it there. Every number is from START to the middle of the post${legs.some((l) => l.slope) ? ", along the slope on a stair" : ""}.${(model.sides ?? 1) > 1 ? " Both sides are the same." : ""}</p>
+    <p>Hook the tape at START and leave it there. Every number is from START to the middle of the post${legs.some((l) => l.slope) ? ", along the slope on a stair" : ""}. Each side is drawn as you see it from outside.${(model.sides ?? 1) > 1 ? " Both sides are the same." : ""}</p>
     ${legs.map((leg, i) => `<div class="site-leg">${many ? `<b>Side ${i + 1}</b> · ` : ""}${leg.hold ? `<span class="site-hold"><b>HOLD · ${esc(leg.hold)}.</b></span>` : `<b class="site-start">START: ${esc(leg.start)}</b>
       ${legPicture(model, leg)}
       ${leg.loose ? `<p class="site-hold"><b>HOLD · this run was measured to post centres, so the design doesn't say how far ${esc(leg.start.replace(/^.* of /, ""))} is from a wall or the end of the deck.</b></p>` : ""}

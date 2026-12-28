@@ -86,7 +86,7 @@ describe("installer field work", () => {
     const version = Number(db.prepare("INSERT INTO quote_versions (quote_id, version_no, status) VALUES (?, 1, 'accepted')").run(quote).lastInsertRowid);
     db.prepare("INSERT INTO quote_items (version_id, sort_order, system_code, description, input_json, result_json) VALUES (?, 1, 'ascot', 'Deck', '{}', ?)").run(version, JSON.stringify(drawn));
     const site = await (await get(db, `/app/jobs/${mine}/site`, installer.cookie)).text();
-    expect(site).toContain("If it turns left");
+    expect(site).toContain("House at the top.");
     expect(site).not.toContain("$");
     expect((await get(db, `/app/jobs/${other}/site`, installer.cookie)).status).toBe(404);
     expect(await (await get(db, `/app/jobs/${other}/site?quote=${version}`, office.cookie)).text()).toContain("No design on this job yet");

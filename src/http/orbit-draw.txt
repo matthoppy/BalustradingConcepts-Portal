@@ -9,6 +9,22 @@
   var FIN_LINE_OFF_BACK_MM = FIN_CHANNEL_DEEP_MM + FIN_ACROSS_MM / 2;
   var CRT_WIDE_MM = 50;
 
+  // src/designer/posts.ts
+  function planStart(model) {
+    let at = 0;
+    const sides = model.sections.map((section) => {
+      const here = { at, level: Math.abs(section.pitchDeg) <= 0.5 };
+      if (section.cornerAfter) at += (section.cornerTurn === "right" ? -1 : 1) * (section.cornerDeg ?? 90) * Math.PI / 180;
+      return here;
+    });
+    const level = sides.filter((side) => side.level);
+    const all = level.length ? level : sides;
+    const middle = (all[0].at + all[all.length - 1].at) / 2;
+    const later = model.startEnd === "building" && model.finishEnd !== "building";
+    const front = (later ? [...all].reverse() : all).reduce((best, side) => Math.abs(side.at - middle) < Math.abs(best.at - middle) - 1e-3 ? side : best);
+    return -front.at;
+  }
+
   // src/designer/profiles.ts
   var CAP_SIZES = {
     ART: { widthMm: 84, heightMm: 26, shape: "rect" },
@@ -46,7 +62,7 @@
   }
   var SIDE_RAIL_DRAWN_MM = 900;
   function turnSign(section) {
-    return section?.cornerTurn === "left" ? -1 : 1;
+    return section?.cornerTurn === "right" ? 1 : -1;
   }
   function pieceRoom(model, side) {
     const piece = model.wallPiece?.[side];
@@ -98,7 +114,7 @@
     const down = model.faceDownMm ? Math.min(model.faceDownMm, model.fasciaPlate ? 340 : 260) : 0;
     const fascia = Math.max(down, 180);
     const runs = [];
-    let heading = 0;
+    let heading = -planStart(model);
     let at = { x: 0, y: 0, z: 0 };
     for (const section of model.sections) {
       const ux = Math.cos(heading);
@@ -109,18 +125,10 @@
       at = b;
       if (section.cornerAfter) heading += turnSign(section) * (section.cornerDeg ?? 90) * Math.PI / 180;
     }
-    let sumNx = 0;
-    let sumNy = 0;
-    for (const r of runs) {
-      sumNx += -r.uy * r.section.horizontalMm;
-      sumNy += r.ux * r.section.horizontalMm;
-    }
-    const corners = runs.filter((r, i) => r.section.cornerAfter && runs[i + 1]);
-    const side = corners.length && corners.reduce((sum, r) => sum + turnSign(r.section), 0) >= 0 ? 0 : Math.PI;
-    let view = Math.atan2(sumNy, sumNx) + side;
-    const nearer = (p) => p.x * (Math.cos(-view - Math.PI / 4) + Math.sin(-view - Math.PI / 4)) + p.y * (Math.cos(-view - Math.PI / 4) - Math.sin(-view - Math.PI / 4));
-    if (corners.length && runs.reduce((sum, r) => sum + (nearer(r.b) - nearer(r.a)) * (r.b.z - r.a.z), 0) > 0) view += Math.PI;
-    const turn = -view - Math.PI / 4 + (view3d.turn ?? 0);
+    const plan = runs.flatMap((r) => [r.a, r.b]);
+    const middleX = (Math.min(...plan.map((p) => p.x)) + Math.max(...plan.map((p) => p.x))) / 2;
+    const lean = runs.reduce((sum, r) => sum + ((r.a.x + r.b.x) / 2 - middleX) * Math.abs(r.b.y - r.a.y), 0);
+    const turn = -Math.PI / 4 + (lean < -1 ? -1 : 1) * (Math.PI / 7) + (view3d.turn ?? 0);
     const ct = Math.cos(turn);
     const st = Math.sin(turn);
     const rot = (p) => ({ x: p.x * ct - p.y * st, y: p.x * st + p.y * ct, z: p.z });
@@ -133,8 +141,10 @@
       return { sx: (q.x - q.y) * c30, sy: (q.x + q.y) * kDepth - q.z * kUp, depth: q.x + q.y };
     };
     const faces = [];
+    const floor = [];
     const poly = (pts, cls, bias = 0) => {
       const ps = pts.map(proj);
+      if (cls === "deck") floor.push(...ps);
       const depth = ps.reduce((sum, p) => sum + p.depth, 0) / ps.length + bias;
       faces.push({ depth, svg: `<polygon class="${cls}" points="${ps.map((p) => `${n(p.sx)},${n(p.sy)}`).join(" ")}" />` });
     };
@@ -157,31 +167,26 @@
         [lo[3], lo[0], hi[0], hi[3]]
       ];
       for (const face of sides) {
-        const mid2 = lerp(face[0], face[1], 0.5);
-        const centre = lerp(lerp(lo[0], lo[2], 0.5), mid2, 0);
-        const outward = rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
+        const mid = lerp(face[0], face[1], 0.5);
+        const centre = lerp(lerp(lo[0], lo[2], 0.5), mid, 0);
+        const outward = rot({ x: mid.x - centre.x, y: mid.y - centre.y, z: 0 });
         if (outward.x + outward.y > 1e-3) poly(face, `${cls} face-side`, bias);
       }
       poly(hi, `${cls} face-top`, bias + 0.5);
     };
-    const ends = runs.flatMap((r) => [r.a, r.b]);
-    const mid = { x: ends.reduce((s, p) => s + p.x, 0) / ends.length, y: ends.reduce((s, p) => s + p.y, 0) / ends.length };
     const flat = runs.every((r) => Math.abs(r.section.riseMm) < 1);
     if (flat && runs.length > 1) {
       const ring = [runs[0].a, ...runs.map((r) => r.b)];
+      const house = Math.min(...ring.map((p) => p.y));
+      ring.push({ ...ring[ring.length - 1], y: house }, { ...ring[0], y: house });
       poly(ring, "deck", -1e9);
     }
     const capRuns = [];
     for (const r of runs) {
       const { a, b, section } = r;
       const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      let nx = -r.uy;
-      let ny = r.ux;
-      const m = lerp(a, b, 0.5);
-      if ((mid.x - m.x) * nx + (mid.y - m.y) * ny < 0) {
-        nx = -nx;
-        ny = -ny;
-      }
+      const nx = r.uy;
+      const ny = -r.ux;
       const outward = rot({ x: -nx, y: -ny, z: 0 });
       const facing = outward.x + outward.y > 0;
       const index = model.sections.indexOf(section);
@@ -250,7 +255,7 @@
         if (midTop == null) {
           if (model.bottomRail !== false) box(g0, g1, 36, base + under, base + under + railH, "metal3d", 2);
         } else {
-          const marks = bay.infill.map((m2) => m2.xMm);
+          const marks = bay.infill.map((m) => m.xMm);
           const cuts = [postW / 2, ...marks.slice(1).map((x, i) => (x + marks[i]) / 2), bay.widthMm - postW / 2];
           cuts.slice(1).forEach((to, i) => {
             const s0 = toPlan(along + cuts[i]);
@@ -260,12 +265,12 @@
           });
         }
         for (const mark of bay.infill) {
-          const m2 = toPlan(along + mark.xMm);
+          const m = toPlan(along + mark.xMm);
           const w2 = mark.widthMm || 16;
           const dirx2 = (b.x - a.x) / len;
           const diry2 = (b.y - a.y) / len;
-          const m0 = { x: m2.x - dirx2 * w2 / 2, y: m2.y - diry2 * w2 / 2, z: m2.z };
-          const m1 = { x: m2.x + dirx2 * w2 / 2, y: m2.y + diry2 * w2 / 2, z: m2.z };
+          const m0 = { x: m.x - dirx2 * w2 / 2, y: m.y - diry2 * w2 / 2, z: m.z };
+          const m1 = { x: m.x + dirx2 * w2 / 2, y: m.y + diry2 * w2 / 2, z: m.z };
           const top3d = midTop != null ? midTop - railH : base + capTop - capH;
           if (finned && mark.lengthMm) box(m0, m1, FIN_ACROSS_MM, top3d - mark.lengthMm, top3d, "metal3d", 3);
           else box(m0, m1, 19, base + under + railH, top3d, "metal3d", 3);
@@ -274,11 +279,11 @@
         void p0;
         void p1;
       });
-      for (const side2 of ["start", "finish"]) {
-        const piece = model.wallPiece?.[side2];
+      for (const side of ["start", "finish"]) {
+        const piece = model.wallPiece?.[side];
         const here = model.sections.indexOf(section);
-        if (!piece || here !== (side2 === "start" ? 0 : model.sections.length - 1)) continue;
-        const out = (d2) => toPlan(side2 === "start" ? -postW / 2 - d2 : slopeLen + postW / 2 + d2);
+        if (!piece || here !== (side === "start" ? 0 : model.sections.length - 1)) continue;
+        const out = (d2) => toPlan(side === "start" ? -postW / 2 - d2 : slopeLen + postW / 2 + d2);
         box(out(0), out(piece.openingMm - piece.capClearMm), 36, base + under, base + under + railH, "metal3d", 2);
         for (const at2 of piece.centresMm) box(out(at2 - 8), out(at2 + 8), 19, base + under + railH, base + capTop - capH, "metal3d", 3);
       }
@@ -297,7 +302,7 @@
         const fp = model.fasciaPlate;
         if (fp) {
           const back = off(edgeAt(at2), nx, ny, -3);
-          const end = (side2) => ({ x: back.x + side2 * dirx * fp.wideMm / 2, y: back.y + side2 * diry * fp.wideMm / 2, z: back.z });
+          const end = (side) => ({ x: back.x + side * dirx * fp.wideMm / 2, y: back.y + side * diry * fp.wideMm / 2, z: back.z });
           box(end(-1), end(1), 6, -fp.topDownMm - fp.deepMm, -fp.topDownMm, "plate3d", facing ? -200 : -16e8);
         }
         const p0 = { x: c.x - dirx * postW / 2, y: c.y - diry * postW / 2, z: c.z };
@@ -322,8 +327,8 @@
       const run = runs[c.index];
       const prev = i > 0 && runs[c.index - 1].section.cornerAfter ? capRuns[i - 1] : void 0;
       const next = run.section.cornerAfter ? capRuns[i + 1] : void 0;
-      const edge = (side2) => {
-        const o = side2 * capW / 2;
+      const edge = (side) => {
+        const o = side * capW / 2;
         const p0 = off(c.start, c.nx, c.ny, o);
         const p1 = off(c.end, c.nx, c.ny, o);
         const dir = { x: c.dirx, y: c.diry };
@@ -347,9 +352,9 @@
         const sides = [[lo[0], lo[1], hi[1], hi[0]], [lo[2], lo[3], hi[3], hi[2]]];
         if (k === 0 && !prev) sides.push([lo[3], lo[0], hi[0], hi[3]]);
         if (k === slices - 1 && !next) sides.push([lo[1], lo[2], hi[2], hi[1]]);
-        sides.forEach((face, side2) => {
-          const mid2 = lerp(face[0], face[1], 0.5);
-          const outward = side2 < 2 ? rot({ x: side2 === 0 ? -c.nx : c.nx, y: side2 === 0 ? -c.ny : c.ny, z: 0 }) : rot({ x: mid2.x - centre.x, y: mid2.y - centre.y, z: 0 });
+        sides.forEach((face, side) => {
+          const mid = lerp(face[0], face[1], 0.5);
+          const outward = side < 2 ? rot({ x: side === 0 ? -c.nx : c.nx, y: side === 0 ? -c.ny : c.ny, z: 0 }) : rot({ x: mid.x - centre.x, y: mid.y - centre.y, z: 0 });
           if (outward.x + outward.y > 1e-3) poly(face, "cap3d face-side slice", 1e9);
         });
         poly(hi, "cap3d face-top slice", 1e9 + 0.5);
@@ -377,7 +382,7 @@
       }
     });
     faces.sort((p, q) => p.depth - q.depth);
-    const all = runs.flatMap((r) => [r.a, r.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]);
+    const all = runs.flatMap((r) => [r.a, r.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]).concat(floor.map((p) => ({ ...p, depth: 0 })));
     const xs = all.map((p) => p.sx);
     const ys = all.map((p) => p.sy);
     const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1e3);

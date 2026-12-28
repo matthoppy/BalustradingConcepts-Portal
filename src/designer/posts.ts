@@ -96,3 +96,31 @@ export function switchedNote(model: DrawingModel, post: NumberedPost, posts: Num
   const rail = joined ? `the P${Math.min(post.number, other.number)} to P${Math.max(post.number, other.number)} rail` : `the rail ${fixing.dir > 0 ? "before" : "after"} P${post.number}`;
   return `drill the face-fix holes in line with ${rail}, not square to it`;
 }
+
+/**
+ * Which way a corner turns, walking from P1. Every drawing is seen from outside with the house behind and P1 on the left
+ * (Matt, 28 Dec 2026: "we usually view the drawing from the outside so if you're looking at a house it goes from left to
+ * right"). So a corner goes back towards the house, which is left. A stair comes out from the house, which is right.
+ */
+export function cornerWay(picked: "left" | "right" | undefined, pitchDeg: number, nextPitchDeg: number): "left" | "right" {
+  return picked ?? (Math.abs(pitchDeg) > 0.5 || Math.abs(nextPitchDeg) > 0.5 ? "right" : "left");
+}
+
+/**
+ * How far left of straight across the first side sets off, in radians, on a plan with the house at the top. The front is
+ * the level side that faces out most squarely. Where two are as good, a run that starts at the house has its front second.
+ */
+export function planStart(model: DrawingModel): number {
+  let at = 0;
+  const sides = model.sections.map((section) => {
+    const here = { at, level: Math.abs(section.pitchDeg) <= 0.5 };
+    if (section.cornerAfter) at += ((section.cornerTurn === "right" ? -1 : 1) * (section.cornerDeg ?? 90) * Math.PI) / 180;
+    return here;
+  });
+  const level = sides.filter((side) => side.level);
+  const all = level.length ? level : sides;
+  const middle = (all[0]!.at + all[all.length - 1]!.at) / 2;
+  const later = model.startEnd === "building" && model.finishEnd !== "building";
+  const front = (later ? [...all].reverse() : all).reduce((best, side) => (Math.abs(side.at - middle) < Math.abs(best.at - middle) - 0.001 ? side : best));
+  return -front.at;
+}

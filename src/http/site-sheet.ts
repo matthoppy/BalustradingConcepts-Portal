@@ -34,7 +34,7 @@ export function siteSheet(result: DesignResult, ref: string, title: string, run:
   const lines = result.lines.filter((l) => l.qty > 0 && l.lengthMm && isTop(l));
   const mitred = lines.filter((l) => siteMitre(l)).sort((a, b) => Number(b.role === "cap") - Number(a.role === "cap"));
   const held = lines.filter((l) => /HOLD, DON'T CUT[^)]*corner/.test(l.description));
-  const madeUp = lines.filter((l) => /corner made up on site/.test(l.description));
+  const madeUp = lines.filter((l) => /corner made up on site/.test(l.description) && !held.includes(l));
   const corners = drawing.sections.filter((s) => s.cornerAfter);
   // A height typed to the post has the cap taken off the post when it is cut, so the finished rail is what lands on it.
   const elevation = drawing.postless || !drawing.capAboveMm ? paperElevation(drawing) : paperElevation(drawing).replace(/ mm to top of post/g, " mm to top of rail");
@@ -49,10 +49,10 @@ export function siteSheet(result: DesignResult, ref: string, title: string, run:
     ${whereToStart(drawing, postLengths(result.lines))}
     ${installHtml(result)}
     ${corners.length ? `<h3>Corners to mitre on site <small>${esc(ref)} · Run ${run}</small></h3>` : ""}
-    ${rows ? `<p>${full ? `Capping comes in full lengths (${full}), cut on site. ` : ""}${mitred.some((l) => l.role !== "cap") ? "The inner top rail comes cut square at the length shown, so only the angle is left to cut. " : ""}Lengths are to the long point, the orange dot. Each picture looks straight down on the piece, top face up, with the end nearest P1 on the left.${mitred.some((l) => [siteMitre(l)!.start, siteMitre(l)!.finish].includes("either")) ? " <b>Cut only the one that matches the way the corner turns, walking from P1.</b>" : ""}</p>
+    ${rows ? `<p>${full ? `Capping comes in full lengths (${full}), cut on site. ` : ""}${mitred.some((l) => l.role !== "cap") ? "The inner top rail comes cut square at the length shown, so only the angle is left to cut. " : ""}Lengths are to the long point, the orange dot. Each picture looks straight down on the piece, top face up, deck side at the top and the end nearest P1 on the left.</p>
     <table><thead><tr><th>Piece</th><th>Posts</th><th>Which way the angle goes</th></tr></thead><tbody>${rows}</tbody></table>` : `${held.length ? (full ? `<p>Capping comes in full lengths (${full}).</p>` : "") : ""}`}
     ${madeUp.map((l) => `<p><b>Inner top rail at the corner posts</b> · ${l.qty} × ${esc(l.code)}, ${l.lengthMm} long. Make up the corner piece from it and cut both legs to fit.</p>`).join("")}
-    ${held.map((l) => `<p class="site-hold"><b>${partName(l)} · ${esc(/HOLD, DON'T CUT[^)]*/.exec(l.description)![0])}</b></p>`).join("")}
+    ${held.map((l) => `<p class="site-hold"><b>${/made up on site/.test(l.description) ? "Inner rail corner piece" : partName(l)} · ${esc(/HOLD, DON'T CUT[^)]*/.exec(l.description)![0])}</b></p>`).join("")}
   </section>`;
 }
 

@@ -1,6 +1,6 @@
 import { CHANNEL_REACH_MM, CHANNEL_WIDE_MM, GLASS_LINE_MM, type GlassCorner } from "./panorama";
 import { CHANNEL_CAP_MM, FIN_WIDTH_MM, CRT_WIDE_MM, FIN_BACKING_DEEP_MM, FIN_ACROSS_MM, FIN_CHANNEL_DEEP_MM, FIN_LINE_OFF_BACK_MM, type FinCorner } from "./finCorners";
-import { cornerGap, numberedPosts, switchedFixing, type NumberedPost } from "./posts";
+import { cornerGap, numberedPosts, planStart, switchedFixing, type NumberedPost } from "./posts";
 import { capSize } from "./profiles";
 import type { BayDrawing, DrawingModel, SectionDrawing, StepMeasure } from "./types";
 
@@ -429,7 +429,7 @@ export function renderElevation(model: DrawingModel): string {
 
 /** 1 for a corner that turns right, walking from P1, and -1 for one that turns left. */
 function turnSign(section: SectionDrawing | undefined): number {
-  return section?.cornerTurn === "left" ? -1 : 1;
+  return section?.cornerTurn === "right" ? 1 : -1;
 }
 
 /**
@@ -444,7 +444,7 @@ export function paperElevation(model: DrawingModel): string {
 export function renderPlan(model: DrawingModel): string {
   if (model.bare || !model.sections.some((section) => section.cornerAfter)) return "";
   const pts: Array<{ x: number; y: number }> = [{ x: 0, y: 0 }];
-  let heading = 0;
+  let heading = planStart(model);
   model.sections.forEach((section) => {
     const last = pts[pts.length - 1]!;
     const edge = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
@@ -480,6 +480,42 @@ export function renderPlan(model: DrawingModel): string {
     top = Math.min(top, y - font * 2.6);
     bottom = Math.max(bottom, y + font * 1.6);
   };
+  // The deck behind the balustrade, which is the left of it walking from P1.
+  const deep = Math.min(font * 2.2, ...model.sections.map((s) => s.horizontalMm * 0.45));
+  const level = (i: number) => model.sections[i] != null && Math.abs(model.sections[i]!.pitchDeg) <= 0.5;
+  const back = (i: number) => {
+    const [a, b] = [pts[i]!, pts[i + 1]!];
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    return { x: (-(b.y - a.y) / len) * deep, y: ((b.x - a.x) / len) * deep };
+  };
+  const strip = (corners: Array<{ x: number; y: number }>, cls = "deck") => out.push(`<polygon class="${cls}" points="${corners.map((p) => `${n(X(p))},${n(Y(p))}`).join(" ")}" />`);
+  model.sections.forEach((section, i) => {
+    const [a, b, o] = [pts[i]!, pts[i + 1]!, back(i)];
+    if (!level(i)) {
+      // A stair shows its nosings, on the side people walk.
+      const steps = Math.max(2, section.stepCount ?? Math.round(section.horizontalMm / 280));
+      const lines = Array.from({ length: steps + 1 }, (_, k) => {
+        const p = { x: a.x + ((b.x - a.x) * k) / steps, y: a.y + ((b.y - a.y) * k) / steps };
+        return `M${n(X(p))} ${n(Y(p))}L${n(X({ x: p.x + o.x }))} ${n(Y({ y: p.y + o.y }))}`;
+      });
+      out.push(`<path class="tread" d="${lines.join("")}" />`);
+      return;
+    }
+    strip([a, b, { x: b.x + o.x, y: b.y + o.y }, { x: a.x + o.x, y: a.y + o.y }]);
+    if (!section.cornerAfter || section.cornerTurn !== "right" || !level(i + 1)) return;
+    // The deck carries on round the back of an inside corner.
+    const q = back(i + 1);
+    const meet = 1 + (o.x * q.x + o.y * q.y) / (deep * deep);
+    strip([b, { x: b.x + o.x, y: b.y + o.y }, { x: b.x + (o.x + q.x) / meet, y: b.y + (o.y + q.y) / meet }, { x: b.x + q.x, y: b.y + q.y }]);
+  });
+  // The house, where an end of the run is at it.
+  for (const [end, at, next] of [[model.startEnd, pts[0]!, pts[1]!], [model.finishEnd, pts[pts.length - 1]!, pts[pts.length - 2]!]] as const) {
+    if (end !== "building") continue;
+    const len = Math.hypot(at.x - next.x, at.y - next.y) || 1;
+    const [ux, uy] = [(at.x - next.x) / len, (at.y - next.y) / len];
+    const [wide, thickness] = [deep, font * 0.45];
+    strip([[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([k, t]) => ({ x: at.x - uy * wide * k! + ux * thickness * t!, y: at.y + ux * wide * k! + uy * thickness * t! })), "house");
+  }
   out.push(`<polyline points="${pts.map((p) => `${n(X(p))},${n(Y(p))}`).join(" ")}" fill="none" stroke="${coat}" stroke-width="${n(thick)}" stroke-linejoin="round" stroke-linecap="butt" />`);
   // Chips stay level on the page, so how far one has to stand off a line depends on which way the line runs.
   const wide = (text: string) => (textWidth(text, font) + font * 0.9) / 2;
@@ -505,7 +541,7 @@ export function renderPlan(model: DrawingModel): string {
   // Name the two ends, so the plan reads the same way round as the elevation.
   const name = (at: Spot, from: Spot, words: string) => {
     const len = Math.hypot(X(at) - X(from), Y(at) - Y(from)) || 1;
-    const off = font * (words.length > 3 ? 1.7 : 1.3);
+    const off = font * ((words.length > 3 ? 1.7 : 1.3) + ((at === pts[0] ? model.startEnd : model.finishEnd) === "building" ? 0.45 : 0));
     const spot = { x: X(at) + ((X(at) - X(from)) / len) * off, y: Y(at) + ((Y(at) - Y(from)) / len) * off };
     placed.push({ ...spot, half: words.length * font * 0.3, high: font * 0.5 });
     out.push(`<text class="end" x="${n(spot.x)}" y="${n(spot.y + font * 0.35)}" text-anchor="middle">${words}</text>`);
@@ -538,8 +574,9 @@ export function renderPlan(model: DrawingModel): string {
     // One post at the corner, or the split pair either side of it.
     const posts = numbered.filter((p) => p.before === index ? p.after !== index : p.after === index + 1 && p.before == null).map((p) => p.number).join("/P");
     // A square corner reads the same either way round. Any other angle has to say it is off straight, not between the rails.
-    const which = Math.abs(deg - 90) > 0.05 ? `off straight${section.cornerTurn ? `, ${section.cornerTurn}` : ""}` : section.cornerTurn ?? "corner";
-    const words = `${posts ? `P${posts} · ` : ""}${round1(deg)}° ${which}`;
+    const which = Math.abs(deg - 90) > 0.05 ? "off straight" : "corner";
+    const inside = section.cornerTurn === "right" && [section, model.sections[index + 1]!].every((s) => Math.abs(s.pitchDeg) <= 0.5);
+    const words = `${posts ? `P${posts} · ` : ""}${round1(deg)}° ${inside ? (which === "corner" ? "inside corner" : `${which}, inside corner`) : which}`;
     const beside = (v: number) => (Math.abs(v) < 0.2 ? 0 : Math.sign(v));
     const spots = [0, 1.2, 2.4, 3.6].map((more) => ({
       x: X(b) + ux * (reachOn + font * (0.3 + more)) + beside(ux) * wide(words),
@@ -573,12 +610,15 @@ export function renderPlan(model: DrawingModel): string {
     .chip.quiet rect { fill: #ffffff; stroke: #b9c2cc; }
     .chip.quiet text { fill: #4b535b; font-weight: 500; }
     .edit { cursor: pointer; }
+    .deck { fill: #eadfce; }
+    .house { fill: #9aa5af; }
+    .tread { fill: none; stroke: #c9b797; stroke-width: ${n(font / 12)}; }
     .angle { fill: none; stroke: #1452b8; stroke-width: ${n(font / 12)}; }
     .end { fill: #1f2933; font: 700 ${n(font * 0.9)}px system-ui, -apple-system, "Segoe UI", sans-serif; }
     .label { fill: #6b6357; font: italic ${n(font * 0.8)}px system-ui, sans-serif; }`)}
   </style>
   <rect x="${Math.floor(left)}" y="${Math.floor(top)}" width="100%" height="100%" fill="#fbfaf7" />
-  <text class="label" x="${n(left + font * 0.6)}" y="${n(top + font * 1.2)}">Plan, from above${model.sections.some((s, i) => s.cornerAfter && !s.cornerTurn && i < model.sections.length - 1) ? " · could turn either way" : ""}</text>
+  <text class="label" x="${n(left + font * 0.6)}" y="${n(top + font * 1.2)}">Plan, from above. House at the top.</text>
   ${out.join("\n  ")}
 </svg>`;
 }
@@ -598,7 +638,7 @@ export function renderSwitchedCorner(model: DrawingModel): string {
   const marks: string[] = [];
   const pts: Array<{ x: number; y: number }> = [];
   const placed = new Set<number>();
-  let heading = 0;
+  let heading = -planStart(model);
   let at = { x: 0, y: 0 };
   model.sections.forEach((section, i) => {
     const u = { x: Math.cos(heading), y: Math.sin(heading) };
@@ -689,7 +729,7 @@ export function renderSwitchedCorner(model: DrawingModel): string {
   ${rails.join("\n  ")}
   ${marks.join("\n  ")}
   <text class="foot" x="${n(x0 + 20)}" y="${n(y0 + h - 44)}">Arrow = way the screws go, into the timber edge.</text>
-  <text class="foot" x="${n(x0 + 20)}" y="${n(y0 + h - 18)}">Not to scale. Always drawn turning right.</text>
+  <text class="foot" x="${n(x0 + 20)}" y="${n(y0 + h - 18)}">Not to scale.</text>
 </svg>`;
 }
 
@@ -786,6 +826,11 @@ export function renderFinCorners(model: DrawingModel): string {
   }).join("");
 }
 
+/** Corner close-ups are worked out with the second side running down the page, then turned over so it runs back to the house. */
+function turnedOver(parts: string[]): string {
+  return `<g transform="scale(1 -1)">${parts.join("\n  ")}</g>`;
+}
+
 /** Panorama corner from above: which pane runs past, the clear gap, and how far each pane goes past the measured deck corner. */
 function glassCornerDetail(model: DrawingModel, corner: GlassCorner, index: number): string {
   const S = 2;
@@ -800,7 +845,8 @@ function glassCornerDetail(model: DrawingModel, corner: GlassCorner, index: numb
   ];
   const rect = (l: (typeof legs)[number], a: number, b: number, o0: number, o1: number, cls: string) =>
     `<polygon class="${cls}" points="${[l.p(a, o0), l.p(b, o0), l.p(b, o1), l.p(a, o1)].map((q) => `${n(q.x)},${n(q.y)}`).join(" ")}" />`;
-  const text = (x: number, y: number, s: string, cls = "t", anchor = "middle") => `<text class="${cls}" x="${n(x)}" y="${n(y + font * 0.35)}" text-anchor="${anchor}">${xml(s)}</text>`;
+  const text = (x: number, y: number, s: string, cls = "t", anchor = "middle") => `<text class="${cls}" transform="translate(${n(x)} ${n(y)}) scale(1 -1)" y="${n(font * 0.35)}" text-anchor="${anchor}">${xml(s)}</text>`;
+  const plain = (x: number, y: number, s: string, cls: string) => `<text class="${cls}" x="${n(x)}" y="${n(y + font * 0.35)}" text-anchor="middle">${xml(s)}</text>`;
   const seg = (x1: number, y1: number, x2: number, y2: number, cls = "dim") => `<line class="${cls}" x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" />`;
   const out: string[] = [];
   out.push(`<polygon class="deck" points="${n(-LEG * S)},0 0,0 0,${n(LEG * S)} ${n(-LEG * S)},${n(LEG * S)}" />`);
@@ -835,7 +881,7 @@ function glassCornerDetail(model: DrawingModel, corner: GlassCorner, index: numb
   const col = (packing + CHANNEL_WIDE_MM) * S + 34;
   const endY = -afterMm * S;
   out.push(seg(0, 0, col + 6, 0, "lead"), seg(outer, endY, col + 6, endY, "lead"), seg(col, Math.min(0, endY), col, Math.max(0, endY)), seg(col - 6, 0, col + 6, 0), seg(col - 6, endY, col + 6, endY));
-  out.push(text(col + 14, Math.max(0, endY) + 22, `${label(Math.abs(afterMm))} ${afterMm < 0 ? "short of" : "past"}`, "t big", "start"), text(col + 14, Math.max(0, endY) + 48, "the deck corner", "t big", "start"));
+  out.push(text(col + 14, Math.max(0, endY) + 48, `${label(Math.abs(afterMm))} ${afterMm < 0 ? "short of" : "past"}`, "t big", "start"), text(col + 14, Math.max(0, endY) + 22, "the deck corner", "t big", "start"));
   out.push(`<circle class="dot" cx="0" cy="0" r="5" />`, text(-14, 26, "Measured deck corner", "t", "end"));
   // Deck edge to the glass centreline.
   const at = LEG * S - 50;
@@ -843,14 +889,15 @@ function glassCornerDetail(model: DrawingModel, corner: GlassCorner, index: numb
   out.push(text(-LEG * S + 14, -(packing + CHANNEL_WIDE_MM) * S + 24, `Section ${index + 1}`, "t", "start"), text(col + 14, LEG * S - 20, `Section ${index + 2}`, "t name", "start"));
   const minX = -LEG * S - 20;
   const maxX = col + 190;
-  const minY = row - 70;
-  const foot = LEG * S;
+  const minY = -LEG * S - 50;
+  const foot = -row + 12;
   const long = first ? index + 1 : index + 2;
   const words = `Section ${long} glass runs past, section ${first ? index + 2 : index + 1} stops short`;
   const wide = textWidth(words, font) + 28;
   const mid = (minX + maxX) / 2;
-  out.push(text(mid, foot + 34, `Channel mitred 45°. Long points past the deck corner: back ${label(backOut)}, cover ${label(coverOut)}`, "t"));
-  out.push(`<g class="chip edit" data-edit="corner_through" data-section="${index}" data-value="${corner.through}"><rect x="${n(mid - wide / 2)}" y="${n(foot + 60)}" width="${n(wide)}" height="30" rx="15" />${text(mid, foot + 75, words, "chiptext")}</g>`);
+  const under: string[] = [];
+  under.push(plain(mid, foot + 34, `Channel mitred 45°. Long points past the deck corner: back ${label(backOut)}, cover ${label(coverOut)}`, "t"));
+  under.push(`<g class="chip edit" data-edit="corner_through" data-section="${index}" data-value="${corner.through}"><rect x="${n(mid - wide / 2)}" y="${n(foot + 60)}" width="${n(wide)}" height="30" rx="15" />${plain(mid, foot + 75, words, "chiptext")}</g>`);
   drawingCount += 1;
   const id = `glasscorner${drawingCount}`;
   const h = foot + 106 - minY;
@@ -873,8 +920,9 @@ function glassCornerDetail(model: DrawingModel, corner: GlassCorner, index: numb
     .edit { cursor: pointer; }`)}
   </style>
   <rect x="${n(minX)}" y="${n(minY)}" width="${n(maxX - minX)}" height="${n(h)}" fill="#fbfaf7" />
-  ${out.join("\n  ")}
-  <text class="label" x="${n(minX + 10)}" y="${n(minY + 24)}">Glass corner ${index + 1} from above, in mm.</text>
+  ${turnedOver(out)}
+  ${under.join("\n  ")}
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 24)}">Glass corner ${index + 1} from above, in mm. House at the top.</text>
 </svg>`;
 }
 
@@ -896,7 +944,8 @@ function finCornerDetail(model: DrawingModel, corner: FinCorner, index: number):
   // A strip down a leg, cut on the mitre line at the corner.
   const mitred = (l: Leg, w: number, cls: string) => shape([P(l, (-w / 2) * t, w / 2), P(l, LEG, w / 2), P(l, LEG, -w / 2), P(l, (w / 2) * t, -w / 2)], cls);
   const out: string[] = [];
-  const text = (p: { x: number; y: number }, s: string, cls = "t", anchor = "middle") => `<text class="${cls}" x="${n(p.x)}" y="${n(p.y + font * 0.35)}" text-anchor="${anchor}">${xml(s)}</text>`;
+  const text = (p: { x: number; y: number }, s: string, cls = "t", anchor = "middle") => `<text class="${cls}" transform="translate(${n(p.x)} ${n(p.y)}) scale(1 -1)" y="${n(font * 0.35)}" text-anchor="${anchor}">${xml(s)}</text>`;
+  const plain = (p: { x: number; y: number }, s: string, cls: string) => `<text class="${cls}" x="${n(p.x)}" y="${n(p.y + font * 0.35)}" text-anchor="middle">${xml(s)}</text>`;
   const deckLine = finline ? -(model.finLineOutMm ?? FIN_LINE_OFF_BACK_MM) : 75;
   const deckAt = (l: Leg, along: number) => P(l, along, deckLine);
   const meet = P(legs[0]!, -deckLine * t, deckLine);
@@ -948,10 +997,12 @@ function finCornerDetail(model: DrawingModel, corner: FinCorner, index: number):
     out.push(`<line class="call" x1="${n(at.x)}" y1="${n(at.y)}" x2="${n(cap.x)}" y2="${n(cap.y)}" />`, `<circle class="dot" cx="${n(cap.x)}" cy="${n(cap.y)}" r="2.6" />`);
     out.push(text({ x: at.x - 6, y: at.y + 4 }, `End cap ${CHANNEL_CAP_MM}, flush`, "t big", "end"));
   }
-  const foot = Math.max(...legs.flatMap((l) => [P(l, LEG, 80).y, P(l, LEG, -80).y, 0]));
+  const far = Math.max(...legs.flatMap((l) => [P(l, LEG, 80).y, P(l, LEG, -80).y, 0]));
+  const foot = 110;
+  const under: string[] = [];
   const minX = -LEG - 20;
   const maxX = Math.max(P(legs[1]!, LEG, 110).x + 90, 210);
-  const minY = -160;
+  const minY = -far - 70;
   const words = finline
     ? `Section ${corner.through === "this" ? index + 1 : index + 2} channel through, section ${corner.through === "this" ? index + 2 : index + 1} butts`
     : "Mounting rail and top rails mitred";
@@ -962,13 +1013,13 @@ function finCornerDetail(model: DrawingModel, corner: FinCorner, index: number):
   const gapWords = gaps.length === 0 ? "" : even ? `Clear gap ${gaps[0]} along both sides` : `Clear gaps ${gaps.join(" and ")}`;
   const extra = [gapWords, stop].filter(Boolean);
   const wordsY = foot + 48 + extra.length * 28;
-  extra.forEach((line, i) => out.push(text({ x: (minX + maxX) / 2, y: foot + 42 + i * 28 }, line, i === 0 && gapWords ? "t big" : "t")));
+  extra.forEach((line, i) => under.push(plain({ x: (minX + maxX) / 2, y: foot + 42 + i * 28 }, line, i === 0 && gapWords ? "t big" : "t")));
   const wide = textWidth(words, font) + 28;
   const mid = (minX + maxX) / 2;
   const chipAttrs = finline ? ` data-edit="corner_through" data-section="${index}" data-value="${corner.through}"` : "";
-  out.push(finline
-    ? `<g class="chip edit"${chipAttrs}><rect x="${n(mid - wide / 2)}" y="${n(wordsY - 15)}" width="${n(wide)}" height="30" rx="15" />${text({ x: mid, y: wordsY }, words, "chiptext")}</g>`
-    : text({ x: mid, y: wordsY }, words, "t name"));
+  under.push(finline
+    ? `<g class="chip edit"${chipAttrs}><rect x="${n(mid - wide / 2)}" y="${n(wordsY - 15)}" width="${n(wide)}" height="30" rx="15" />${plain({ x: mid, y: wordsY }, words, "chiptext")}</g>`
+    : plain({ x: mid, y: wordsY }, words, "t name"));
   drawingCount += 1;
   const id = `fincorner${drawingCount}`;
   const h = wordsY + 30 - minY;
@@ -993,8 +1044,9 @@ function finCornerDetail(model: DrawingModel, corner: FinCorner, index: number):
     .edit { cursor: pointer; }`)}
   </style>
   <rect x="${n(minX)}" y="${n(minY)}" width="${n(maxX - minX)}" height="${n(h)}" fill="#fbfaf7" />
-  ${out.join("\n  ")}
-  <text class="label" x="${n(minX + 10)}" y="${n(minY + 20)}">Corner ${index + 1} from above. Top rail dashed.</text>
+  ${turnedOver(out)}
+  ${under.join("\n  ")}
+  <text class="label" x="${n(minX + 10)}" y="${n(minY + 20)}">Corner ${index + 1} from above, house at the top. Top rail dashed.</text>
   <text class="label" x="${n(minX + 10)}" y="${n(minY + 44)}">mm, rail centreline corner to fin centres.</text>
 </svg>`;
 }
@@ -1861,7 +1913,7 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
   const fascia = Math.max(down, 180);
   // Walk the plan in 3D: x and y in plan, z up.
   const runs: Array<{ a: P3; b: P3; ux: number; uy: number; section: SectionDrawing }> = [];
-  let heading = 0;
+  let heading = -planStart(model);
   let at: P3 = { x: 0, y: 0, z: 0 };
   for (const section of model.sections) {
     const ux = Math.cos(heading);
@@ -1873,21 +1925,11 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     // The projection below has y running down the page, so a right turn on the plan adds to the heading here.
     if (section.cornerAfter) heading += (turnSign(section) * (section.cornerDeg ?? 90) * Math.PI) / 180;
   }
-  // View from the side most of the run faces, so the returns are seen from the front.
-  let sumNx = 0;
-  let sumNy = 0;
-  for (const r of runs) {
-    sumNx += -r.uy * r.section.horizontalMm;
-    sumNy += r.ux * r.section.horizontalMm;
-  }
-  // The outside of a run that turns right is one normal, and of one that turns left the other.
-  const corners = runs.filter((r, i) => r.section.cornerAfter && runs[i + 1]);
-  const side = corners.length && corners.reduce((sum, r) => sum + turnSign(r.section), 0) >= 0 ? 0 : Math.PI;
-  let view = Math.atan2(sumNy, sumNx) + side;
-  // A stair round a corner is seen from its low end, so the landing doesn't hide it.
-  const nearer = (p: P3) => p.x * (Math.cos(-view - Math.PI / 4) + Math.sin(-view - Math.PI / 4)) + p.y * (Math.cos(-view - Math.PI / 4) - Math.sin(-view - Math.PI / 4));
-  if (corners.length && runs.reduce((sum, r) => sum + (nearer(r.b) - nearer(r.a)) * (r.b.z - r.a.z), 0) > 0) view += Math.PI;
-  const turn = -view - Math.PI / 4 + (view3d.turn ?? 0);
+  // Seen from outside with P1 on the left and the house behind, from whichever end the other sides are at.
+  const plan = runs.flatMap((r) => [r.a, r.b]);
+  const middleX = (Math.min(...plan.map((p) => p.x)) + Math.max(...plan.map((p) => p.x))) / 2;
+  const lean = runs.reduce((sum, r) => sum + ((r.a.x + r.b.x) / 2 - middleX) * Math.abs(r.b.y - r.a.y), 0);
+  const turn = -Math.PI / 4 + (lean < -1 ? -1 : 1) * (Math.PI / 7) + (view3d.turn ?? 0);
   const ct = Math.cos(turn);
   const st = Math.sin(turn);
   const rot = (p: P3): P3 => ({ x: p.x * ct - p.y * st, y: p.x * st + p.y * ct, z: p.z });
@@ -1902,8 +1944,10 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     return { sx: (q.x - q.y) * c30, sy: (q.x + q.y) * kDepth - q.z * kUp, depth: q.x + q.y };
   };
   const faces: Array<{ depth: number; svg: string }> = [];
+  const floor: Array<{ sx: number; sy: number }> = [];
   const poly = (pts: P3[], cls: string, bias = 0) => {
     const ps = pts.map(proj);
+    if (cls === "deck") floor.push(...ps);
     const depth = ps.reduce((sum, p) => sum + p.depth, 0) / ps.length + bias;
     faces.push({ depth, svg: `<polygon class="${cls}" points="${ps.map((p) => `${n(p.sx)},${n(p.sy)}`).join(" ")}" />` });
   };
@@ -1935,27 +1979,22 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     }
     poly(hi, `${cls} face-top`, bias + 0.5);
   };
-  // The deck is on the side of the run towards the middle of the shape.
-  const ends = runs.flatMap((r) => [r.a, r.b]);
-  const mid = { x: ends.reduce((s, p) => s + p.x, 0) / ends.length, y: ends.reduce((s, p) => s + p.y, 0) / ends.length };
   const flat = runs.every((r) => Math.abs(r.section.riseMm) < 1);
   if (flat && runs.length > 1) {
     // Close the shape for the deck surface.
     const ring = [runs[0]!.a, ...runs.map((r) => r.b)];
+    // The house is square across the back.
+    const house = Math.min(...ring.map((p) => p.y));
+    ring.push({ ...ring[ring.length - 1]!, y: house }, { ...ring[0]!, y: house });
     poly(ring, "deck", -1e9);
   }
   const capRuns: Array<{ index: number; nx: number; ny: number; dirx: number; diry: number; shift: number; start: P3; end: P3 }> = [];
   for (const r of runs) {
     const { a, b, section } = r;
     const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-    // Deck edge: the fascia under the line, and a strip of deck on the inside.
-    let nx = -r.uy;
-    let ny = r.ux;
-    const m = lerp(a, b, 0.5);
-    if ((mid.x - m.x) * nx + (mid.y - m.y) * ny < 0) {
-      nx = -nx;
-      ny = -ny;
-    }
+    // Deck edge: the fascia under the line, and a strip of deck on the house side.
+    const nx = r.uy;
+    const ny = -r.ux;
     // A run whose outside faces away is seen over the deck, so its fascia and post feet are hidden.
     const outward = rot({ x: -nx, y: -ny, z: 0 });
     const facing = outward.x + outward.y > 0;
@@ -2163,7 +2202,7 @@ export function render3d(model: DrawingModel, view3d: View3d = {}): string {
     if (!next) { line([up(o1, z0), up(o1, z1)]); line([up(i1, z0), up(i1, z1)]); }
   });
   faces.sort((p, q) => p.depth - q.depth);
-  const all = runs.flatMap((r) => [r.a, r.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]);
+  const all = runs.flatMap((r) => [r.a, r.b]).flatMap((p) => [proj(up(p, -fascia)), proj(up(p, base + capTop + 100))]).concat(floor.map((p) => ({ ...p, depth: 0 })));
   const xs = all.map((p) => p.sx);
   const ys = all.map((p) => p.sy);
   const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1000);

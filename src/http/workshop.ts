@@ -1,6 +1,9 @@
 import type { DesignResult, BomLine } from "../designer/types";
 import { workshopView } from "./jig-sheet";
-import { renderElevation, renderPlan, renderSwitchedCorner } from "../designer/svg";
+import { sectionSvg } from "./cutlist";
+import { factoryCut, siteCap, siteCapLengths, type FullLengths } from "./mitre-picture";
+import { CAP_SIZES } from "../designer/profiles";
+import { paperElevation, renderSwitchedCorner } from "../designer/svg";
 
 function drillStrip(label:string,length:number,centres:number[],end:string) {
   if (!Number.isFinite(length) || length<=0 || !centres.length || centres.some((x,i)=>!(x>0 && x<length && x>(centres[i-1]??0)))) return "<b>HOLD · Hole centres not worked out.</b>";
@@ -33,7 +36,8 @@ function wsText(value: unknown) {
 function profilePicture(code: string) {
   const base = code.split(" ")[0]!;
   return ["VRE","DRI2","VRL3","DTS3","VPH2","VECT"].includes(base)
-    ? `<img class="ws-section" alt="${base} section" src="/app/workshop/profile/${base}">` : "";
+    ? `<img class="ws-section" alt="${base} section" src="/app/workshop/profile/${base}">` :
+    CAP_SIZES[base] ? sectionSvg(base,"").replace('class="section-id"','class="ws-section"') : "";
 }
 function wsAngle(value?:number) {
   return value ? Number(value.toFixed(2)) + "°" : "Sq";
@@ -51,10 +55,21 @@ function siteCorner(l:BomLine) {
 function pairKey(l:BomLine) {
   return [l.lengthMm,l.endAngleDeg||0,l.endAngle2Deg||0].join("/");
 }
-export function workshopSheet(result:DesignResult, ref:string, run=1) {
+/** With its corner cut square, a piece can match another one: one row, not two. */
+function mergeCuts(lines:BomLine[]) {
+  const out=new Map<string,BomLine>();
+  for(const l of lines) {
+    const key=JSON.stringify([l.code,l.description,l.lengthMm,l.widthMm,l.heightMm,l.endAngleDeg||0,l.endAngle2Deg||0,l.firstCutMm,l.firstCutEndMm,l.holeSpacingMm,l.balusterQty,l.cutNote,l.bendMm,l.landingCentres,l.unit]);
+    const same=out.get(key);
+    out.set(key,same?{...same,qty:same.qty+l.qty}:l);
+  }
+  return [...out.values()];
+}
+export function workshopSheet(result:DesignResult, ref:string, run=1, wholeJob?:{lengths:FullLengths[];runs:number}) {
   const d=result.drawing;
   if (!d || !d.systemName?.toLowerCase().includes("ascot") || !result.lines.some(l=>l.code==="DRI2 P") || !result.lines.some(l=>l.code.startsWith("VRL3"))) return "";
-  const lines=result.lines.filter(l=>l.qty>0);
+  const full=siteCapLengths(result.lines).map(f=>wholeJob?.lengths.find(x=>x.code===f.code)??f);
+  const lines=mergeCuts(result.lines.filter(l=>l.qty>0 && !siteCap(l)).map(factoryCut));
   const aluminium=lines.filter(l=>l.category==="aluminium" && l.lengthMm);
   const air=new Map<string,number>();
   for (const l of aluminium.filter(x=>x.code==="AIR")) air.set(pairKey(l),(air.get(pairKey(l))||0)+l.qty);
@@ -69,16 +84,15 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
   const angled=d.sections.some(s=>Math.abs(s.pitchDeg)>.05);
   const bend=lines.find(l=>l.bendMm);
   const plumbTop=lines.some(l=>l.code==="DRI2 P" && l.plumbEnds);
-  // Turning a corner on one post, the inner rail is mitred in plan. The mitre can cut away the punched hole
-  // nearest the long point, so a mitred end shows its first baluster hole instead.
+  // Turning a corner on one post, the inner rail is mitred on site. The mitre can cut away the punched hole
+  // nearest the long point, so a corner end shows its first baluster hole instead.
   const mitredTop=lines.some(l=>l.code==="DRI2 P" && l.cornerEnds);
-  // The switched corner drawing already shows the turn from above.
-  const turns=d.sections.some(s=>s.cornerAfter) && !renderSwitchedCorner(d);
   const sides=result.meta?.sides||1;
   const bal=lines.filter(l=>l.code==="DTS3");
   const level=!angled && d.sections.length===1 && !d.sections[0]?.cornerAfter && !d.sections[0]?.topLiftPerMm &&
     !aluminium.some(l=>l.endAngleDeg || l.endAngle2Deg || /mid[ -]?rail/i.test(l.description+" "+l.role));
   const spacer=level && bal.length && bal.every(l=>l.lengthMm===bal[0]?.lengthMm) && d.postProfile==="VPH2" ? bal[0]?.lengthMm : undefined;
+  const send=full.map(f=>`<div class="ws-send">${profilePicture(f.code)}<span><b>Send with the job, don't cut · ${f.bars} × ${f.stockMm} ${wsText(f.code)}</b><br>Corner capping in full lengths, cut on site.${(wholeJob?.runs??1)>1?" Quantity is for the whole job.":""}</span></div>`).join("");
   const table=rows.map((l,i)=>{
     const punched=l.code==="DRI2 P"||l.code==="VRL3 PU";
     const same=rows[i-1]?.code===l.code;
@@ -94,7 +108,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
   const n=flight?.bays.length||0;
   const stair=!!bend && flight && n>0 && flight.pitchDeg<0 && d.sections.length===2 && result.meta.posts===n+1;
   const endCap=hardware.find(l=>l.code==="VECT");
-  const svg=renderElevation(d).replace(/data-edit=/g,"data-reference=");
+  const svg=paperElevation(d);
   const platePoints=Array.from(svg.matchAll(/<polygon class="plate" points="([^"]+)"/g));
   const index=Math.min(2,platePoints.length-1);
   const values=platePoints[index]?.[1]?.split(" ").map(s=>s.split(",").map(Number));
@@ -111,10 +125,10 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
     <b>${checks.length||ref.includes("DRAFT")?"REVIEW ONLY · DO NOT CUT":"Workshop sheet"}<br>${sides===2?"Both sides · totals shown":"All lengths in mm"}</b></header>
     <div class="ws-columns"><div><h3>Elevation</h3><div class="ws-elev">${svg}</div>
       ${detail}
-      <p>${d.freeRailOverhangMm!=null?`VRE + DRI2 · ${d.freeRailOverhangMm} mm past free post faces along rail. `:""}</p>${turns?`${renderPlan(d).replace("<svg ",'<svg class="ws-plan" ').replace('class="plan" ',"").replace(/data-edit=/g,"data-reference=")}`:""}${renderSwitchedCorner(d).replace("<svg ",'<svg class="ws-switched" ').replace('class="plan switched" ',"")}
+      <p>${d.freeRailOverhangMm!=null?`VRE + DRI2 · ${d.freeRailOverhangMm} mm past free post faces along rail. `:""}</p>${renderSwitchedCorner(d).replace("<svg ",'<svg class="ws-switched" ').replace('class="plan switched" ',"")}
     </div><div><h3>Cut list</h3>
-      <table><thead><tr><th>Section</th><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Right</th><th>L °</th><th>R °</th></tr></thead><tbody>${table}</tbody></table>
-      <p>VRL3 + AIR · Cut together per pair. First cut to hole centre from the top long point on VRL3 and ${plumbTop||mitredTop?`the end shown on DRI2, long point where it is ${[plumbTop?"cut plumb":"",mitredTop?"mitred":""].filter(Boolean).join(" or ")}`:"square end on DRI2"}. Right offset from opposite end. ${pitch?"* Continuous punching assumed at "+pitch+" mm centres. A * hole is the first one punched from that end and can sit empty over or past a post.":""}${mitredTop?" A mitred end shows its first baluster hole.":""}</p>
+      <table><thead><tr><th>Section</th><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Right</th><th>L °</th><th>R °</th></tr></thead><tbody>${table}</tbody></table>${send}
+      <p>VRL3 + AIR · Cut together per pair. First cut to hole centre from the top long point on VRL3 and ${plumbTop?"the end shown on DRI2, long point where it is cut plumb":"square end on DRI2"}. Right offset from opposite end. ${pitch?"* Continuous punching assumed at "+pitch+" mm centres. A * hole is the first one punched from that end and can sit empty over or past a post.":""}${mitredTop?" A corner end, mitred on site, shows its first baluster hole.":""}</p>
       <h3>Components</h3><div class="ws-parts">
       ${plates?`<span>${plates} × ${wsText(d.plateCode)} plates${stair && plates===(n+1)*sides?` · ${sides} standard P1, ${n*sides} angled holes P2–P${n+1}`:""}</span>`:""}
       ${hardware.map(l=>`<span>${l.qty} × ${wsText(l.code)} · ${wsText(l.description)}</span>`).join("")}
@@ -131,7 +145,7 @@ export function workshopSheet(result:DesignResult, ref:string, run=1) {
     ${spacer?`<aside><b>TJN-AL · ${spacer} mm</b> · Slide a matching finished baluster into the preset clamp with its fitted offcut. No deduction.</aside>`:""}
     ${angled?`<aside><b>Angled posts</b> · Match the cut baluster and VRL3 for each bay. Fit the spigot and mark on the post. Do not use the straight jig.</aside>`:""}
     ${!spacer&&!angled?"<p>No preset jig spacer for this combination.</p>":""}
-    <p>VRL3 · Measure from the long point on the top face to the first hole centre. DRI2 · ${["Square ends",plumbTop?"cut plumb at the wall mount":"",mitredTop?"mitred at the corner end":""].filter(Boolean).join(", except ").replace(/, except (.*), except /,", except $1, and ")}. Cut VRL3 and matching AIR together.${bal.some(l=>(l.endAngleDeg||0)>.05||(l.endAngle2Deg||0)>.05)?" DTS3 · Both ends angled: measure along either edge, not tip to tip, ends cut parallel. Square foot: foot to the long point at the top.":""}</p>
+    <p>VRL3 · Measure from the long point on the top face to the first hole centre. DRI2 · ${plumbTop?"Square ends, except cut plumb at the wall mount":"Square ends"}. Cut VRL3 and matching AIR together.${bal.some(l=>(l.endAngleDeg||0)>.05||(l.endAngle2Deg||0)>.05)?" DTS3 · Both ends angled: measure along either edge, not tip to tip, ends cut parallel. Square foot: foot to the long point at the top.":""}</p>
     ${stair?"<p>The raked illustration uses a 115 mm minimum plate length.</p>":""}
     </div></div>
     ${checks.length?`<div class="ws-hold">HOLD · ${checks.join(" ")}</div>`:""}

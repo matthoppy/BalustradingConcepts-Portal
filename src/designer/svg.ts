@@ -432,6 +432,11 @@ function turnSign(section: SectionDrawing | undefined): number {
  * Plan of the run, drawn when it turns a corner. Lengths are horizontal.
  * Each corner shows how far the run turns, and that angle can be edited.
  */
+/** The elevation for a printed sheet: nothing to tap, and without the lines about the designer's screen. */
+export function paperElevation(model: DrawingModel): string {
+  return renderElevation(model).replace(/data-edit=/g, "data-reference=").replace(/ ?Blue figures change the run\./, "").replace(/ ?Colour on screen is a guide only\./, "");
+}
+
 export function renderPlan(model: DrawingModel): string {
   if (model.bare || !model.sections.some((section) => section.cornerAfter)) return "";
   const pts: Array<{ x: number; y: number }> = [{ x: 0, y: 0 }];

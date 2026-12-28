@@ -1,4 +1,5 @@
 import type { BomLine } from "../designer/types";
+import { factoryCut, siteCap, type FullLengths } from "./mitre-picture";
 import type { CutPlan, PlanBar } from "../cutting";
 import { CAP_SIZES, INNER_RAIL_SIZES, LOWER_RAIL_SIZES } from "../designer/profiles";
 
@@ -83,13 +84,16 @@ export function cutGroups(lines: BomLine[], runOf?: Map<BomLine, number>): CutGr
     names.add(splitDescription(line.description).name);
     jobs.set(line.code, names);
   }
-  for (const line of lines) {
+  for (const source of lines) {
+    // Corner capping goes out in full lengths, and the inner rail's corner mitres are cut on site.
+    if (siteCap(source)) continue;
+    const line = factoryCut(source);
     if (line.category !== "aluminium" || !line.lengthMm || line.qty <= 0) continue;
     const split = splitDescription(line.description);
     const mixed = jobs.get(line.code)!.size > 1 && line.code === "ARN";
     const name = mixed ? "Lower rail" : split.name;
     const note = mixed ? [split.name.replace(/^Lower rail, /, "").replace(/^m/, "M"), split.note].filter(Boolean).join(" · ") : split.note;
-    const run = runOf?.get(line);
+    const run = runOf?.get(source);
     const group = groups.get(line.code) ?? { code: line.code, name, rows: [] };
     const row: CutRow = {
       mark: "",
@@ -307,7 +311,9 @@ function held(row: CutRow): boolean {
   return /HOLD, DON'T CUT/.test(row.note);
 }
 
-export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference: string, finish: string, kerf: number): string {
+export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference: string, finish: string, kerf: number, full: FullLengths[] = []): string {
+  const site = full.map((f) => `<section class="cut-profile"><div class="full-lengths">${sectionSvg(f.code, "")}<div><div class="sheet-ref">${esc(reference)} · Send with the job</div><h2>${esc(f.code)} &nbsp; ${f.bars} × ${f.stockMm} full length${f.bars === 1 ? "" : "s"}</h2><div>${esc(f.code === "S25" ? "Satin stainless, not coated" : finish)} · <b>Don't cut.</b> Corner capping, cut on site.</div></div><span class="tick" style="margin-left:auto"></span></div></section>`).join("");
+  if (!groups.length && site) return site;
   if (!groups.length) return "<p>No aluminium cuts on this revision.</p>";
   return groups.map((group,index) => {
     const plan = plans.find(p => p.code === group.code);
@@ -332,7 +338,7 @@ export function cutListHtml(groups: CutGroup[], plans: ProfilePlan[], reference:
       <tbody>${rows}</tbody></table>
       ${trim ? `<p><b>Manual layout</b> · Allow for each end cut. On punched stock, start each piece from its first hole.</p>` : plan?.plan.bars.length ? `<table class="stock-plan"><thead><tr><th>${esc(group.code)} · Bar plan &nbsp; / &nbsp; ${esc(reference)} · ${esc(finish)}</th></tr></thead>
       <tbody>${group.rows.some(held) ? '<tr><td><b class="held">HOLD</b> Some of these lengths are not settled. Use the plan for buying only.</td></tr>' : ""}${barsHtml(plan.plan.bars)}</tbody></table>` : ""}</section>`;
-  }).join("");
+  }).join("") + site;
 }
 
 export const CUTLIST_CSS = `
@@ -344,6 +350,8 @@ export const CUTLIST_CSS = `
 .sheet-ref,.sheet-head small {font-size:12px;letter-spacing:.06em;font-weight:bold;color:#37546b;text-transform:uppercase}
 .cut-profile,.setup {margin:0 0 22px;break-inside:avoid;border:1px solid #8397a4;background:white}
 .profile-id {display:flex;align-items:center;gap:15px;text-transform:none;font-size:13px;font-weight:normal;letter-spacing:0;color:#142734}
+.full-lengths {display:flex;align-items:center;gap:15px;padding:10px 0}
+.full-lengths h2 {font-size:22px;margin:4px 0}
 .section-id,.section-na {width:95px;height:60px;flex:none;text-align:center}
 .profile-id h2,.setup h2 {font-size:22px;margin:4px 0;letter-spacing:.01em}
 .profile-id h2 span {font-size:16px;font-weight:normal;margin-left:6px}

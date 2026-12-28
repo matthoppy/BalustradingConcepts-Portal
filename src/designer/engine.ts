@@ -1044,15 +1044,32 @@ function capEndDeduct(kind: DesignInput["startEnd"], input: DesignInput, system:
  */
 function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, sections: BuiltSection[], input: DesignInput, system: SystemDef): BomLine[] {
   const corner = (i: number) => sections[i]?.source.measure === "deck_edge" && !!sections[i]?.cornerAfter && !!sections[i + 1];
-  // Measured to post centres the caps stop on the corner post's centre with square ends, which isn't how they meet.
+  // Measured to post centres the caps are listed to the corner post's centre, where the middles of the two caps cross.
   const loose = (i: number) => !corner(i) && !!sections[i]?.cornerAfter && !!sections[i + 1];
+  const level = (i: number) => Math.abs(sections[i]!.pitchDeg) < 0.05 && Math.abs(sections[i + 1]!.pitchDeg) < 0.05;
+  const compound = "HOLD, DON'T CUT: the mitre into a stair at this corner is not worked out";
   if (!system.postless && sections.some((_, i) => loose(i))) {
+    const half = (k: number) => (sections[k]!.source.cornerDeg ?? 90) / 2;
+    // The long point is past the centre by half the cap's width x tan of half the turn: 32 on a 64 cap at 90 degrees.
+    const reach = (k: number) => (capSize(input.capProfile).widthMm / 2) * Math.tan((half(k) * Math.PI) / 180);
     lines = lines.map((line) => {
       const i = tags.get(line)?.section;
-      if (i == null || line.role !== "cap" || !line.lengthMm || !(loose(i) || loose(i - 1))) return line;
-      const held = { ...line, description: withNote(line.description, "HOLD, DON'T CUT: listed square to the corner post's centre, the mitre is not worked out") };
-      tags.set(held, tags.get(line)!);
-      return held;
+      if (i == null || line.role !== "cap" || !line.lengthMm) return line;
+      const before = loose(i - 1);
+      const after = loose(i);
+      if (!before && !after) return line;
+      const held = (before && !level(i - 1)) || (after && !level(i));
+      const next: BomLine = held
+        ? { ...line, description: withNote(line.description, compound) }
+        : {
+            ...line,
+            lengthMm: Math.round(line.lengthMm + (before ? reach(i - 1) : 0) + (after ? reach(i) : 0)),
+            ...(before ? { endAngleDeg: roundAngle(half(i - 1)) } : {}),
+            ...(after ? { endAngle2Deg: roundAngle(half(i)) } : {}),
+            notes: [line.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
+          };
+      tags.set(next, tags.get(line)!);
+      return next;
     });
   }
   if (!sections.some((_, i) => corner(i))) return lines;
@@ -1081,8 +1098,10 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
       continue;
     }
     const half = (k: number) => roundAngle((sections[k]?.source.cornerDeg ?? 90) / 2);
+    const held = (before && !level(i - 1)) || (after && !level(i));
     out.push({
       ...line,
+      ...(held ? { description: withNote(line.description, compound) } : {}),
       lengthMm: Math.round(line.lengthMm + (before ? past(sections[i]!.source.insetStartMm) : 0) + (after ? past(sections[i]!.source.insetEndMm) : 0)),
       ...(before ? { endAngleDeg: half(i - 1) } : {}),
       ...(after ? { endAngle2Deg: half(i) } : {}),

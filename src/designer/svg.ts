@@ -501,7 +501,11 @@ export function renderPlan(model: DrawingModel): string {
       out.push(`<path class="tread" d="${lines.join("")}" />`);
       return;
     }
-    strip([a, b, { x: b.x + o.x, y: b.y + o.y }, { x: a.x + o.x, y: a.y + o.y }]);
+    // Where a stair comes out from the deck, the deck carries on past the corner to the top of it.
+    const past = (corner: SectionDrawing | undefined, other: number) => (corner?.cornerAfter && corner.cornerTurn === "right" && model.sections[other] && !level(other) ? 1 : 0);
+    const [before, after] = [past(model.sections[i - 1], i - 1), past(section, i + 1)];
+    const [from, to] = [{ x: a.x - o.y * before, y: a.y + o.x * before }, { x: b.x + o.y * after, y: b.y - o.x * after }];
+    strip([from, to, { x: to.x + o.x, y: to.y + o.y }, { x: from.x + o.x, y: from.y + o.y }]);
     if (!section.cornerAfter || section.cornerTurn !== "right" || !level(i + 1)) return;
     // The deck carries on round the back of an inside corner.
     const q = back(i + 1);
@@ -593,7 +597,7 @@ export function renderPlan(model: DrawingModel): string {
       ? { "data-edit": "length", "data-section": String(index), "data-value": String(Math.round(section.typedLengthMm ?? section.lengthMm)) }
       : {};
     const shown = section.horizontalMm + (section.insetStartMm ?? 0) + (section.insetEndMm ?? 0);
-    const length = `${Math.round(shown)}${Math.abs(section.pitchDeg) > 0.5 ? " going" : ""}`;
+    const length = `${Math.round(shown)}${Math.abs(section.pitchDeg) > 0.5 ? ` going, ${section.pitchDeg < 0 ? "down" : "up"}` : ""}`;
     const spots = [0, 1.2, 2.4, 3.6].flatMap((more) => [inside, -inside].flatMap((side) => [0.5, 0.35, 0.65, 0.2, 0.8].map((part) => {
       const [nx, ny] = [side * uy, -side * ux];
       const off = Math.abs(nx) * wide(length) + Math.abs(ny) * font * 0.7 + font * (0.7 + more);
@@ -1782,8 +1786,9 @@ function flatNote(model: DrawingModel): string {
   const turns = model.sections.flatMap((section, i) => {
     if (!section.cornerAfter || i === model.sections.length - 1) return [];
     const last = posts.find((p) => p.before === i && p.after !== i);
-    if (!last) return [`${round1(section.cornerDeg ?? 90)}°`];
-    return [`${round1(section.cornerDeg ?? 90)}° at ${last.after === i + 1 ? `P${last.number}` : `P${last.number}/P${last.number + 1}`}`];
+    const inside = section.cornerTurn === "right" && [section, model.sections[i + 1]!].every((s) => Math.abs(s.pitchDeg) <= 0.5) ? " (inside corner)" : "";
+    if (!last) return [`${round1(section.cornerDeg ?? 90)}°${inside}`];
+    return [`${round1(section.cornerDeg ?? 90)}° at ${last.after === i + 1 ? `P${last.number}` : `P${last.number}/P${last.number + 1}`}${inside}`];
   });
   return turns.length ? `<tspan font-weight="700">Drawn flat: it turns ${turns.join(" and ")}.</tspan> ` : "";
 }

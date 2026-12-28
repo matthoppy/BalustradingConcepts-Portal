@@ -40,6 +40,628 @@
     </g></svg>`;
   }
 
+  // src/cutting.ts
+  function optimiseCuts(opts) {
+    const kerf = opts.kerfMm;
+    const minOff = opts.minOffcutMm;
+    const expanded = [];
+    for (const piece of opts.pieces) {
+      const n2 = Math.max(0, Math.round(piece.qty));
+      for (let i = 0; i < n2; i += 1) {
+        expanded.push({ lengthMm: piece.lengthMm, label: piece.label, endAngleDeg: piece.endAngleDeg });
+      }
+    }
+    expanded.sort((a, b) => b.lengthMm - a.lengthMm);
+    const bins = [];
+    const offcuts = [...opts.offcuts ?? []].sort((a, b) => a.lengthMm - b.lengthMm);
+    function fits(bar, length) {
+      return bar.usedMm + length + kerf <= bar.stockMm + 1e-6;
+    }
+    const unplaced = [];
+    for (const piece of expanded) {
+      const need = piece.lengthMm + kerf;
+      if (need > opts.stockLengthMm + 1e-6 && !offcuts.some((o) => o.lengthMm + 1e-6 >= need)) {
+        unplaced.push({ lengthMm: piece.lengthMm, label: piece.label });
+        continue;
+      }
+      let placed = false;
+      const offcutBins = bins.filter((b) => b.source === "offcut");
+      for (const bar2 of offcutBins) {
+        if (fits(bar2, piece.lengthMm)) {
+          place(bar2, piece, kerf);
+          placed = true;
+          break;
+        }
+      }
+      if (placed) continue;
+      const idx = offcuts.findIndex((o) => o.lengthMm + 1e-6 >= need);
+      if (idx >= 0) {
+        const off = offcuts.splice(idx, 1)[0];
+        const bar2 = {
+          source: "offcut",
+          offcutId: off.id,
+          stockMm: off.lengthMm,
+          pieces: [],
+          usedMm: 0,
+          leftoverMm: off.lengthMm,
+          reusable: false
+        };
+        place(bar2, piece, kerf);
+        bins.push(bar2);
+        continue;
+      }
+      let bar = bins.find((b) => b.source === "bar" && fits(b, piece.lengthMm));
+      if (!bar) {
+        if (need > opts.stockLengthMm + 1e-6) {
+          unplaced.push({ lengthMm: piece.lengthMm, label: piece.label });
+          continue;
+        }
+        bar = {
+          source: "bar",
+          stockMm: opts.stockLengthMm,
+          pieces: [],
+          usedMm: 0,
+          leftoverMm: opts.stockLengthMm,
+          reusable: false
+        };
+        bins.push(bar);
+      }
+      place(bar, piece, kerf);
+    }
+    let wasteMm = 0;
+    let pieceMm = 0;
+    let stockMm = 0;
+    const newOffcuts = [];
+    const consumedOffcutIds = [];
+    for (const bar of bins) {
+      bar.leftoverMm = round1(bar.stockMm - bar.usedMm);
+      bar.reusable = bar.leftoverMm + 1e-6 >= minOff;
+      stockMm += bar.stockMm;
+      pieceMm += bar.pieces.reduce((s2, p) => s2 + p.lengthMm, 0);
+      if (bar.reusable) newOffcuts.push({ lengthMm: bar.leftoverMm });
+      else wasteMm += Math.max(0, bar.leftoverMm);
+      if (bar.source === "offcut" && bar.offcutId != null) consumedOffcutIds.push(bar.offcutId);
+    }
+    return {
+      bars: bins,
+      unplaced,
+      newOffcuts,
+      consumedOffcutIds,
+      wasteMm: round1(wasteMm),
+      pieceMm: round1(pieceMm),
+      stockMm: round1(stockMm),
+      wastePercent: stockMm > 0 ? wasteMm / stockMm * 100 : 0
+    };
+  }
+  function place(bar, piece, kerf) {
+    bar.pieces.push({ lengthMm: piece.lengthMm, label: piece.label, endAngleDeg: piece.endAngleDeg, kerfMm: kerf });
+    bar.usedMm += piece.lengthMm + kerf;
+  }
+  function round1(n2) {
+    return Math.round(n2 * 10) / 10;
+  }
+
+  // src/designer/unex.ts
+  var CAPS = [
+    { code: "ART", label: "ART square", stockMm: 1e4, inserts: ["DRI2", "DRH", "PZT"] },
+    { code: "PRR", label: "PRR rectangular (phasing out, use VRR)", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT"] },
+    { code: "VRE", label: "VRE elliptical", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT"] },
+    { code: "VRR", label: "VRR rectangular", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT", "CRF"] },
+    { code: "VRT", label: "VRT outer", stockMm: 6e3, inserts: ["DRI2", "DRH", "DZT3"] },
+    { code: "CRT", label: "CRT postless outer", stockMm: 6e3, inserts: ["CRH"] },
+    { code: "DRO", label: "DRO offset", stockMm: 6e3, inserts: ["DRS"] },
+    { code: "HRT", label: "HRT Extreme X1500", stockMm: 6e3, inserts: ["HRZ"] },
+    { code: "ERT", label: "ERT Extreme X3000", stockMm: 6e3, inserts: ["ERZ"] },
+    // Opus S25, slots over the glass with no inner rail. Opus Section 2 p17: 5800 lengths.
+    { code: "S25", label: "S25 stainless link rail (Opus)", stockMm: 5800, inserts: ["GLASS"] }
+  ];
+  function capsForInsert(inserts) {
+    return CAPS.filter((cap) => cap.inserts.some((insert) => inserts.includes(insert)));
+  }
+  function capStockMm(code) {
+    return CAPS.find((cap) => cap.code === code)?.stockMm ?? 6e3;
+  }
+  var SQUARE = ["VPM2", "VPH2", "VPE"];
+  var GLASS_SQUARE = ["VPC", "VPE2", "VPH2", "VPM2"];
+  var RECESS = ["APS2", "APE2", "APQ2"];
+  var FIX_FRAMED = [
+    "Top fix: dry or wet timber on 65 or 90 mm joists, concrete or masonry with epoxy anchors, or steel.",
+    "Side fix: screws or bolts into a 90 or 135 mm edge joist, or epoxy anchors into concrete or masonry. DKG2 is the gutter-bracket side fix.",
+    "The bay cannot be longer than the shorter of the style span and the fixing-spec span."
+  ];
+  function build(partial) {
+    return partial;
+  }
+  var UNEX_BUILD = {
+    ascot: build({
+      manual: "NZBAL-A13.1",
+      insert: "DRI2",
+      insertByCap: { ART: "DRI2 or DRH", PRR: "DRI2 or DRH", VRE: "DRI2 or DRH", VRR: "DRI2 or DRH", VRT: "DRI2 or DRH" },
+      caps: capsForInsert(["DRI2", "DRH"]),
+      capCut: "run",
+      bottom: "VRL3",
+      posts: SQUARE,
+      infill: "DTS3 up to 1100 mm. DTH at 1200 mm when the barrier stops a fall.",
+      residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1500, 1360, 1110] },
+      fixings: FIX_FRAMED,
+      unknown: [
+        "Baluster headroom of 23 mm is the remainder on quote 13158 (1000 \u2212 68 \u2212 24 \u2212 885). It is not a labeled profile size.",
+        "TR 1009, 1049, 39, 79 and POST 1004 are on the V6 sheet and are not reproduced as drill marks.",
+        "A free end still overhangs the post by 25 mm. That is waiting on Matt.",
+        "Crowd classes C1/C2, C5 and D are outside this sheet. Those jobs are Extreme."
+      ]
+    }),
+    windsor: build({
+      manual: "NZBAL-A13.1",
+      insert: "DRH",
+      caps: capsForInsert(["DRH"]),
+      capCut: "section",
+      bottom: "VRL3",
+      mid: "VRL2 with a DIA insert",
+      posts: SQUARE,
+      infill: "DTS3. The sheet does not switch Windsor to DTH at 1200 mm.",
+      residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1410, 1360, 1110] },
+      fixings: FIX_FRAMED,
+      unknown: [
+        "The VD.05 height tables are for level runs on 12 mm base plates. Balusters on a slope are marked HOLD.",
+        "The sheet names VRL2 and DIA. The price list has VRL3 and DIAP, so those are priced: VRL3 PU lower, plain VRL3 mid.",
+        "The cap is still one length per section. It is not yet cut to each DRH piece."
+      ]
+    }),
+    "safa-slat": build({
+      manual: "NZBAL-A13.1",
+      insert: "DRH",
+      caps: capsForInsert(["DRH"]),
+      capCut: "section",
+      posts: RECESS,
+      infill: "SAF slat on an AIA insert. Published gap between slats is 0 to 15 mm.",
+      residentialSpanMm: { APS2: [1280, 1150, 1040], APE2: [1280, 1280, 1280] },
+      fixings: FIX_FRAMED,
+      unknown: [
+        "Spans above are the low-wind residential figures. Higher design wind speeds shorten them, and the designer does not ask for wind speed yet.",
+        "The sheet's posts are APS2 and APE2, with APQ2 at corners. The quote still offers VPH2.",
+        "Horizontal slat screw count and the kerf between pieces are not in the style span table."
+      ]
+    }),
+    keston: build({
+      manual: "NZBAL-A13.1",
+      insert: "CRF",
+      caps: capsForInsert(["CRF"]),
+      capCut: "section",
+      bottom: "VRW with an AIW insert",
+      posts: SQUARE,
+      infill: "DTF2 fins",
+      residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1500, 1360, 1110] },
+      fixings: FIX_FRAMED,
+      unknown: [
+        "Fin cut length is not in the span table, so the quote still does not cut fin bars.",
+        "Only VRR is published on this style. Other caps that fit DRI2 are not listed for Keston."
+      ]
+    }),
+    hampton: build({
+      manual: "NZBAL-A13.1",
+      insert: "CRF",
+      caps: capsForInsert(["CRF"]),
+      capCut: "section",
+      bottom: "VRL3 with AIR2, top fixed. Side fixed uses CRF and VRR as the lower pair.",
+      posts: SQUARE,
+      infill: "SAF used as a fin",
+      fixings: ["Separate top-fix and side-fix style sheets. The same framed fixing families apply."],
+      unknown: ["Span table was not loaded. Hampton is not a current BCL quote."]
+    }),
+    henley: build({
+      manual: "NZBAL-A13.1",
+      insert: "DRS",
+      caps: capsForInsert(["DRS"]),
+      capCut: "section",
+      bottom: "DRS",
+      posts: ["VPH2", "VPE"],
+      infill: "Split DRS rails on the infill panels",
+      fixings: FIX_FRAMED,
+      unknown: ["Span table was not loaded. Henley is not a current BCL quote."]
+    }),
+    extreme: build({
+      manual: "EX-BA.01",
+      insert: "HRZ",
+      insertByCap: { ERT: "ERZ" },
+      caps: capsForInsert(["HRZ", "ERZ"]),
+      capCut: "section",
+      bottom: "ARN",
+      posts: ["HPH", "HPU2", "EPE", "EPU2"],
+      infill: "DTH balusters, 98 apart at the most",
+      fixings: ["Top fix to concrete or steel. Side fix to concrete, steel, or timber with an EKT fascia plate."],
+      unknown: ["AIA length in a recess post with balusters is not given. Full height is assumed.", "Labour is a placeholder at the Ascot rates."]
+    }),
+    "extreme-glass": build({
+      manual: "EX-BA.01",
+      insert: "HRZ",
+      insertByCap: { ERT: "ERZ" },
+      caps: capsForInsert(["HRZ", "ERZ"]),
+      capCut: "section",
+      bottom: "ARN",
+      posts: ["HPU2", "EPU2"],
+      infill: "8 mm toughened glass, held on 4 edges",
+      fixings: ["Top fix to concrete or steel. Side fix to concrete, steel, or timber with an EKT fascia plate."],
+      unknown: ["Labour is a placeholder at the Avon rates."]
+    }),
+    avon: build({
+      manual: "NZBAL-B13.1",
+      insert: "PZT",
+      insertByCap: { VRT: "DZT3" },
+      caps: capsForInsert(["PZT", "DZT3"]),
+      capCut: "section",
+      bottom: "VRL3",
+      posts: GLASS_SQUARE,
+      infill: "Toughened glass. Thickness comes from the wind and height table, not from a single default.",
+      residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1500, 1360, 1110] },
+      fixings: FIX_FRAMED,
+      unknown: [
+        "Those spans are the low-wind end of the glass table. Wind speed columns reduce them, and the designer does not ask for wind speed.",
+        "The sheet does not print a glass height deduction. The quote still uses the V6 drops: PRR 86, VRE 105, VRR 119.",
+        "The cap is still one length per section, 20 mm short at each outer end. It is not yet matched to each PZT piece."
+      ]
+    }),
+    camden: build({
+      manual: "NZBAL-B13.1",
+      insert: "DRH",
+      caps: capsForInsert(["DRH"]),
+      capCut: "section",
+      bottom: "VRL3",
+      posts: GLASS_SQUARE,
+      infill: "Toughened glass with a gap under the top rail",
+      fixings: FIX_FRAMED,
+      unknown: ["Span and glass-thickness tables were not loaded into the quote. Camden is inactive."]
+    }),
+    spectra: build({
+      manual: "NZBAL-B13.1",
+      insert: "DRH",
+      caps: capsForInsert(["DRH"]),
+      capCut: "section",
+      posts: RECESS,
+      infill: "Toughened glass, recessed into the posts, with a gap under the top rail",
+      fixings: FIX_FRAMED,
+      unknown: [
+        "DRH length still reuses the glazing-rail end formula.",
+        "Fabrication and install minutes are Avon placeholders.",
+        "The cap is still one length per section."
+      ]
+    }),
+    siena: build({
+      manual: "NZBAL-B13.1",
+      insert: "PZT",
+      insertByCap: { VRT: "DZT3" },
+      caps: capsForInsert(["PZT", "DZT3"]),
+      capCut: "section",
+      posts: RECESS,
+      infill: "Toughened glass running up into the top rail, held with bubble rubber",
+      fixings: FIX_FRAMED,
+      unknown: [
+        "Glass height is still the V6 drop of 86 mm.",
+        "The cap is still one length per section, not each PZT piece."
+      ]
+    }),
+    finline: build({
+      manual: "NZBAL-E13.0",
+      insert: "CRH",
+      caps: capsForInsert(["CRH"]),
+      capCut: "section",
+      posts: ["APQ2 at a free end"],
+      infill: "CTL fins. CSL 40 x 12 solid fins at a free end: none at 1000 mm, two at 1100 mm, four at 1200 mm.",
+      residentialSpanMm: { CTL: [110, 100, 75] },
+      fixings: ["Side fix only, into the framed side-fix specifications. Channel is CBC inside and CFC outside."],
+      unknown: ["The quote does not add the solid CSL fins at a free end."]
+    }),
+    topline: build({
+      manual: "NZBAL-E13.0",
+      insert: "CRH",
+      caps: capsForInsert(["CRH"]),
+      capCut: "section",
+      infill: "CTL fins on a CBB75 or CBB90 mounting rail. Same solid-fin rule as Finline at a free end.",
+      posts: [],
+      residentialSpanMm: { CTL: [110, 100, 75] },
+      fixings: ["Top fix only. The mounting rail and the packer depend on the fixing detail."],
+      unknown: ["Labour is a placeholder at the Finline per-fin rates.", "Wet timber (TASG on the coach screws) is not a separate choice."]
+    }),
+    vetro: build({
+      manual: "NZBAL-C13.1",
+      insert: "",
+      caps: [],
+      capCut: "none",
+      posts: RECESS,
+      infill: "Glass in the post recesses. No top rail.",
+      fixings: ["Top fix and side fix. Face fix on a double joist uses a base plate; other face fix does not."],
+      unknown: [
+        "The VRE side rail (AS.35.08S) is in the parts, with its lengths on HOLD. The LRR side rail (AS.35.14S, LRWN8) is not generated: its bracket height and post centres are not on the pages we have."
+      ]
+    }),
+    panorama: build({
+      manual: "NZBAL-D13.1",
+      insert: "PZT",
+      caps: [...capsForInsert(["GLASS"]), ...capsForInsert(["PZT"]).filter((cap) => ["VRE", "ART", "PRR"].includes(cap.code))],
+      capCut: "section",
+      posts: [],
+      infill: "Glass clamped in an AZS3 side channel. No posts. SentryGlas when there is no rail, toughened with a top or side rail.",
+      fixings: [
+        "Side fix. Clamps are double-fixed to timber and centre-fixed to concrete, masonry or steel.",
+        "Glass thickness picks the clamp: 12, 13.52, 14.28, 15 or 16.28 mm."
+      ],
+      unknown: [
+        "There is no Unex height page for the side rail, or for ART and PRR top rails. Those glass heights are on HOLD.",
+        "How far the glass goes up into the Opus S25 link rail is not published, so its glass height is on HOLD. Its bracket and corner sizes are not known either.",
+        "Corners and slopes are on HOLD."
+      ]
+    }),
+    metropolis: build({
+      manual: "NZBAL-D13.1",
+      insert: "PZT",
+      caps: capsForInsert(["PZT"]),
+      capCut: "section",
+      posts: [],
+      infill: "Glass in a top-fixed AZM2 channel. A VRR cap is optional. Q25 and Q40 are glass top rails, not clip-on caps.",
+      fixings: ["Top-fixed channel."],
+      unknown: ["Span table was not loaded. Metropolis is inactive. Q25 and Q40 are not in the cap list."]
+    })
+  };
+
+  // src/http/mitre-picture.ts
+  var NOTE = /(?:^|\. )((?:LEFT end|RIGHT end|Both ends) mitred (?:at the corner|where the run)[\s\S]*)$/;
+  function siteMitre(line2) {
+    if (!line2.lengthMm || /HOLD/.test(line2.description)) return void 0;
+    const old = line2.role === "cap" ? /Mitred at the deck corner/.test(line2.notes ?? "") : !!line2.cornerEnds;
+    const mitre = line2.mitre ?? (old ? { start: "either", finish: "either" } : void 0);
+    if (!mitre) return void 0;
+    const start = line2.endAngleDeg ? mitre.start : void 0;
+    const finish = line2.endAngle2Deg ? mitre.finish : void 0;
+    return start || finish ? { ...start ? { start } : {}, ...finish ? { finish } : {}, ...mitre.posts ? { posts: mitre.posts } : {} } : void 0;
+  }
+  function factoryCut(line2) {
+    const mitre = siteMitre(line2);
+    if (!mitre) return line2;
+    const { mitre: _, ...rest } = line2;
+    const ends2 = mitre.start && mitre.finish ? "Both ends" : mitre.start ? "LEFT end" : "RIGHT end";
+    return {
+      ...rest,
+      ...mitre.start ? { endAngleDeg: 0 } : {},
+      ...mitre.finish ? { endAngle2Deg: 0 } : {},
+      cutNote: [(line2.cutNote ?? "").replace(NOTE, ""), `${ends2} cut square, mitred on site`].filter(Boolean).join(". ")
+    };
+  }
+  function siteCap(line2) {
+    return line2.role === "cap" && !!line2.lengthMm && (!!siteMitre(line2) || /HOLD, DON'T CUT[^)]*corner/.test(line2.description));
+  }
+  function siteCapLengths(lines, kerfMm = 4, stockOf = capStockMm) {
+    const byCode = /* @__PURE__ */ new Map();
+    for (const line2 of lines) if (line2.qty > 0 && siteCap(line2)) byCode.set(line2.code, [...byCode.get(line2.code) ?? [], line2]);
+    return [...byCode].map(([code, caps]) => {
+      const stockMm = stockOf(code);
+      const plan = optimiseCuts({ stockLengthMm: stockMm, kerfMm, minOffcutMm: 500, pieces: caps.map((l) => ({ lengthMm: l.lengthMm, qty: l.qty })) });
+      return { code, stockMm, bars: plan.bars.length + plan.unplaced.length };
+    });
+  }
+
+  // src/designer/profiles.ts
+  var LOWER_RAIL_SIZES = {
+    VRL3: { widthMm: 36, heightMm: 28 },
+    VRL2: { widthMm: 36, heightMm: 28 },
+    // NZBAL-B12.0: same section, pocket 19.6 x 26.3, supersedes DRL3
+    ARN: { widthMm: 39, heightMm: 30 },
+    VRW: { widthMm: 42, heightMm: 25 }
+  };
+  var INNER_RAIL_SIZES = {
+    DRH: { widthMm: 54, heightMm: 7 },
+    DRI2: { widthMm: 54, heightMm: 7 },
+    CRF: { widthMm: 54, heightMm: 7.2 },
+    PZT: { widthMm: 54, heightMm: 18 },
+    DZT3: { widthMm: 54, heightMm: 28 },
+    CRH: { widthMm: 44, heightMm: 7 }
+  };
+  var CAP_SIZES = {
+    ART: { widthMm: 84, heightMm: 26, shape: "rect" },
+    PRR: { widthMm: 68, heightMm: 24, shape: "rect" },
+    VRE: { widthMm: 68, heightMm: 26, shape: "ellipse" },
+    VRR: { widthMm: 64, heightMm: 30, shape: "rect" },
+    VRT: { widthMm: 64, heightMm: 38, shape: "rect" },
+    CRT: { widthMm: 50, heightMm: 16, shape: "rect" },
+    CRR: { widthMm: 58, heightMm: 22, shape: "rect" },
+    DRO: { widthMm: 87, heightMm: 40, shape: "rect" },
+    ARN: { widthMm: 39, heightMm: 30, shape: "rect" },
+    ERT: { widthMm: 100, heightMm: 50, shape: "rect" },
+    HRT: { widthMm: 80, heightMm: 44, shape: "rect" },
+    S25: { widthMm: 25, heightMm: 21, shape: "rect" },
+    LRR: { widthMm: 44.5, heightMm: 44.5, shape: "round" }
+  };
+  function capSize(code) {
+    return code && CAP_SIZES[code] || { widthMm: 68, heightMm: 26, shape: "rect" };
+  }
+  function infillWidthMm(input, system) {
+    if (input.slatCode === "STH") return 70;
+    if (input.slatCode === "SAF") return 50;
+    if (system?.code === "extreme") return 19;
+    return 16;
+  }
+  var POWDER_COATS = [
+    { name: "Appliance White", hex: "#f1f1ec", code: "9151274M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Arctic White", hex: "#f5f5f2", code: "91558851", finish: "Satin, Duralloy", category: "PC1" },
+    { name: "Black", hex: "#1d1d1d", code: "9159041M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Bond Rivergum", hex: "#8a8e7e", code: "91552027", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Canvas Cloth", hex: "#cdc4b1", code: "9157327M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Charcoal", hex: "#363839", code: "9159058M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Desert Sand", hex: "#c9b597", code: "9153065M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "FlaxPod", hex: "#3a3c35", code: "9159145M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Ghost Grey", hex: "#c8c9c4", code: "9157401M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Gravel", hex: "#555654", code: "9157404M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Grey Friars", hex: "#484b4e", code: "9157167M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Gull Grey", hex: "#a2a6a3", code: "9157511M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Ironsand", hex: "#413f3b", code: "9158096M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Karaka", hex: "#3e4237", code: "9156064M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Lichen", hex: "#9a9b86", code: "9156101M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Lignite", hex: "#3d3530", code: "9158033M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Metro Coal Dust", hex: "#3b3c3d", code: "12P9069M", finish: "Kinetic matt, Duralloy", category: "PC1" },
+    { name: "Metro Silver Pearl", hex: "#b6b8b9", code: "12P7113S", finish: "Kinetic satin", category: "PC1" },
+    { name: "New Denim Blue", hex: "#4a5a6c", code: "9156063M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Off White", hex: "#ebe8dc", code: "9153144M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Permanent Green", hex: "#2f4a3b", code: "9156102M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Sandstone Grey", hex: "#8a877d", code: "9157217M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Scoria", hex: "#6a3b30", code: "9154114M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Thunder Grey", hex: "#5d5f60", code: "9157324M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Titania", hex: "#dbd7cb", code: "9152068M", finish: "Matt, Duralloy", category: "PC1" },
+    { name: "Window Bronze", hex: "#4b4036", code: "12P8068M", finish: "Kinetic matt, Duralloy", category: "PC1" },
+    { name: "Anotec Mid Bronze", hex: "#5a4a3a", code: "91558751", finish: "Matt, Duralloy", category: "PC2" },
+    { name: "Appliance White PTX", hex: "#f1f1ec", code: "20T1274F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Arctic White PTX", hex: "#f5f5f2", code: "20T1342F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Black PTX", hex: "#1d1d1d", code: "20T9215F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Black Satin", hex: "#1d1d1d", code: "91558651", finish: "Satin, Duralloy", category: "PC2" },
+    { name: "Charcoal PTX", hex: "#363839", code: "20T9081F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Cloud", hex: "#e6e4dc", code: "9159712S", finish: "Satin, Duralloy", category: "PC2" },
+    { name: "FlaxPod PTX", hex: "#3a3c35", code: "20T9225F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Flint", hex: "#6d6e6a", code: "9157484M", finish: "Matt, Duralloy", category: "PC2" },
+    { name: "Grey Friars PTX", hex: "#484b4e", code: "20T7167F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Ironsand PTX", hex: "#413f3b", code: "20T8406F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Metro Warm White Pearl", hex: "#ece7dc", code: "12P2075S", finish: "Kinetic satin, Duralloy", category: "PC2" },
+    { name: "Metropolis Electric Cow", hex: "#2c2d30", code: "12P8028M", finish: "Kinetic matt, Duralloy", category: "PC2" },
+    { name: "Mist Green", hex: "#9fa894", code: "9156103M", finish: "Matt, Duralloy", category: "PC2" },
+    { name: "Rivergum Beige", hex: "#b8ad94", code: "9153143M", finish: "Matt, Duralloy", category: "PC2" },
+    { name: "Sandstone Grey PTX", hex: "#8a877d", code: "20T7156F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Silver Star", hex: "#c3c5c6", code: "12P7043S", finish: "Kinetic satin, Duralloy", category: "PC2" },
+    { name: "Titania PTX", hex: "#dbd7cb", code: "20T2068F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
+    { name: "Warm White Pearl Kinetic", hex: "#ede8dc", code: "12P1176M", finish: "Kinetic matt, Duralloy", category: "PC2" },
+    { name: "Appliance White Duratec", hex: "#f1f1ec", code: "90Z1274M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Black Duratec", hex: "#1d1d1d", code: "90Z9238M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Charcoal Duratec", hex: "#363839", code: "90Z9081M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Dark Bronze", hex: "#3a3028", code: "9068184F", finish: "Kinetic flat, Electro", category: "PC3" },
+    { name: "FlaxPod Duratec", hex: "#3a3c35", code: "90Z9283M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Grey Friars Duratec", hex: "#484b4e", code: "90Z7A24M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Gunmetal Metallic", hex: "#54575a", code: "21P8391M", finish: "Kinetic matt, Duralloy Plus", category: "PC3" },
+    { name: "Ironsand Duratec", hex: "#413f3b", code: "90Z8531M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Metro Coal Dust Duratec", hex: "#3b3c3d", code: "91T9221M", finish: "Kinetic matt, Duratec", category: "PC3" },
+    { name: "Metro Silver Pearl Duratec", hex: "#b6b8b9", code: "91T7831S", finish: "Kinetic satin, Duratec", category: "PC3" },
+    { name: "Electric Cow Duratec", hex: "#2c2d30", code: "91T8153M", finish: "Kinetic matt, Duratec", category: "PC3" },
+    { name: "Palladium Silver", hex: "#a9abab", code: "12P7136S", finish: "Kinetic satin, Duralloy", category: "PC3" },
+    { name: "Sandstone Grey Duratec", hex: "#8a877d", code: "90Z7A23M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Slate", hex: "#50545a", code: "9157589M", finish: "Matt, Duralloy", category: "PC3" },
+    { name: "Titania Duratec", hex: "#dbd7cb", code: "90Z2332M", finish: "Matt, Duratec", category: "PC3" },
+    { name: "Tui Tuft", hex: "#4a5747", code: "9151266M", finish: "Matt, Duralloy", category: "PC3" },
+    { name: "Window Bronze Duratec", hex: "#4b4036", code: "91T8068M", finish: "Kinetic matt, Duratec", category: "PC3" },
+    { name: "Windsor Grey", hex: "#5c6164", code: "9157590M", finish: "Matt, Duralloy", category: "PC3" }
+  ];
+  var MILL = "#b8bcbf";
+  var DEFAULT_COAT = "#2f3a42";
+  function colourHex(colourName, finishGroup) {
+    const name = (colourName ?? "").trim();
+    if (/^#[0-9a-f]{6}$/i.test(name)) return name.toLowerCase();
+    const key = name.toLowerCase().replace(/\s+/g, " ");
+    const hit = POWDER_COATS.find((coat) => coat.name.toLowerCase() === key) ?? POWDER_COATS.find((coat) => key && key.includes(coat.name.toLowerCase()));
+    if (hit) return hit.hex;
+    if ((finishGroup ?? "").startsWith("MILL") || (finishGroup ?? "").startsWith("ANO")) return MILL;
+    return DEFAULT_COAT;
+  }
+
+  // src/http/cutlist.ts
+  function esc(value) {
+    return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function rectPath(x, y, w, h) {
+    return `M${x},${y} H${x + w} V${y + h} H${x} Z`;
+  }
+  function hollow(w, h, t) {
+    return `${rectPath(0, 0, w, h)} ${rectPath(t, t, w - 2 * t, h - 2 * t)}`;
+  }
+  function capShape(w, h, ellipse) {
+    const t = 2.2;
+    const foot = 11;
+    const pipes = `<circle cx="${w / 2 - 20}" cy="5" r="2.2" fill="none" stroke-width="1.2" /><circle cx="${w / 2 + 20}" cy="5" r="2.2" fill="none" stroke-width="1.2" />`;
+    if (ellipse) {
+      const ry = h * 0.6;
+      const d2 = `M0,${h} V${ry} A${w / 2},${ry} 0 0 1 ${w},${ry} V${h} H${w - foot} V${h - t} H${w - t} V${ry} A${w / 2 - t},${ry - t} 0 0 0 ${t},${ry} V${h - t} H${foot} V${h} Z`;
+      return { w, h, d: d2, extra: pipes.replace(/cy="5"/g, `cy="${h * 0.3}"`) };
+    }
+    const dome = w >= 80 && h >= 44 ? 6 : 0;
+    const d = `M0,${dome} Q${w / 2},${-dome} ${w},${dome} V${h} H${w - foot} V${h - t} H${w - t} V${dome + t} Q${w / 2},${t - dome} ${t},${dome + t} V${h - t} H${foot} V${h} H0 Z`;
+    return { w, h, d, extra: pipes };
+  }
+  function postShape(w, h, pockets) {
+    const t = 2;
+    if (!pockets) {
+      const r2 = 2.4;
+      const pipes = [
+        [t + r2 + 1, t + r2 + 1],
+        [w - t - r2 - 1, t + r2 + 1],
+        [t + r2 + 1, h - t - r2 - 1],
+        [w - t - r2 - 1, h - t - r2 - 1]
+      ].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="${r2}" fill="none" stroke-width="1.2" />`).join("");
+      return { w, h, d: hollow(w, h, t), extra: pipes };
+    }
+    const p = 19.6;
+    const depth = 18;
+    const x0 = (w - p) / 2;
+    const right = pockets === 2 ? `H${w} V${h} H${x0 + p} V${h - depth} H${x0} V${h} H0` : `H${w} V${h} H0`;
+    const d = `M0,0 H${x0} V${depth} H${x0 + p} V0 ${right} Z`;
+    return { w, h, d };
+  }
+  function recessPost(w, h, depth) {
+    const t = 2.4;
+    const mouth = 19.6;
+    const a = (h - mouth) / 2;
+    const web = w / 2 - depth;
+    const side = (x) => `M${x(0)},0 H${x(w / 2)} V${t} H${x(t)} V${a - t} H${x(9)} V${a} H${x(0)} Z M${x(0)},${h} H${x(w / 2)} V${h - t} H${x(t)} V${h - a + t} H${x(9)} V${h - a} H${x(0)} Z M${x(depth)},${t} H${x(depth + Math.min(t, web))} V${h - t} H${x(depth)} Z`;
+    return { w, h, d: `${side((v) => v)} ${side((v) => w - v)}` };
+  }
+  function hatRail(w, h) {
+    const t = 2.4;
+    const a = (w - 19.6) / 2 - t;
+    return { w, h, d: `M0,${h - 5} H${t} V${h - t} H${a} V0 H${w - a} V${h - t} H${w - t} V${h - 5} H${w} V${h} H${w - a - t} V${t} H${a + t} V${h} H0 Z` };
+  }
+  function shapeFor(code, name) {
+    const key = code.trim().toUpperCase().replace(/\s+(P|PU)$/, "").replace(/^DIAP$/, "DIA").trim();
+    const cap = CAP_SIZES[key];
+    if (cap?.shape === "round") return { w: cap.widthMm, h: cap.heightMm, d: "", extra: `<circle cx="${cap.widthMm / 2}" cy="${cap.heightMm / 2}" r="${cap.widthMm / 2 - 1.5}" fill="none" stroke-width="3"/>` };
+    if (key === "S25") return { w: 25, h: 21, d: "M0,0 H25 V21 H19.5 V7 H5.5 V21 H0 Z" };
+    if (cap && key !== "ARN") return capShape(cap.widthMm, cap.heightMm, cap.shape !== "rect");
+    const inner = INNER_RAIL_SIZES[key];
+    if (inner) {
+      const { widthMm: w, heightMm: h } = inner;
+      if (key === "PZT" || key === "DZT3") return { w, h, d: `M0,0 H3 V${h - 3} H${w - 3} V0 H${w} V${h} H0 Z` };
+      const slot = key === "DRI2" ? `M${(w - 16) / 2},${h} V${h - 4} H${(w + 16) / 2} V${h}` : "";
+      return { w, h, d: `${rectPath(0, 0, w, h)}`, extra: slot ? `<path d="${slot}" fill="#fff" />` : "" };
+    }
+    const lower = LOWER_RAIL_SIZES[key];
+    if (lower) {
+      const { widthMm: w, heightMm: h } = lower;
+      const m = 19.6;
+      const a = (w - m) / 2;
+      const t = 2.4;
+      if (/mouth down/i.test(name)) return { w, h, d: `M0,${h} H${a} V${h - t} H${t} V${t} H${w - t} V${h - t} H${w - a} V${h} H${w} V0 H0 Z` };
+      return { w, h, d: `M0,0 H${a} V${t} H${t} V${h - t} H${w - t} V${t} H${w - a} V0 H${w} V${h} H0 Z` };
+    }
+    if (key === "DTS3") return { w: 19, h: 16, d: hollow(19, 16, 1.4) };
+    if (key === "DTH") return { w: 19, h: 19, d: hollow(19, 19, 1.4) };
+    if (key === "AIR" || key === "AIR2")
+      return { w: 21.5, h: 9.5, d: "M0,0 H21.5 V1.6 H20.2 V9.5 H18.8 V1.6 H2.7 V9.5 H1.3 V1.6 H0 Z" };
+    if (key === "AIA") return { w: 26, h: 7.5, d: rectPath(0, 0, 26, 7.5), extra: `<circle cx="13" cy="3.75" r="2.4" fill="#fff" />` };
+    if (key === "DIA") return { w: 24, h: 4, d: "M0,1 H2.5 V0 H21.5 V1 H24 V3 H21.5 V4 H2.5 V3 H0 Z" };
+    if (key === "VPE" || key === "VPH2" || key === "VPC") return postShape(50, 40, 0);
+    if (key === "VPM2") return postShape(40, 50, 0);
+    if (key === "APS" || key === "APS2") return postShape(50, 50, 1);
+    if (key === "APE" || key === "APE2" || key === "API" || key === "API2") return postShape(60, 50, /API/.test(key) ? 2 : 1);
+    if (key === "HPH") return postShape(50, 70, 0);
+    if (key === "EPE") return postShape(60, 90, 0);
+    if (key === "HPU" || key === "HPU2") return recessPost(60, 70, 22);
+    if (key === "EPU" || key === "EPU2") return recessPost(60, 90, 22.3);
+    if (key === "HRZ") return hatRail(74, 28);
+    if (key === "ERZ") return hatRail(94, 28);
+    if (key === "APQ2" || key === "APT") return postShape(50, 40, 1);
+    return null;
+  }
+  function sectionSvg(code, name) {
+    const shape = shapeFor(code, name);
+    if (!shape) return '<div class="section-na">No profile<br>picture</div>';
+    const { w, h, d, extra } = shape;
+    return `<svg class="section-id" viewBox="-3 -3 ${w + 6} ${h + 6}" role="img" aria-label="${esc(code)} schematic cross section">
+    <g fill="#283e4f" stroke="#112331" stroke-width="0.5" fill-rule="evenodd" stroke-linejoin="round">
+      <path d="${d}"/>${extra ?? ""}
+    </g></svg>`;
+  }
+
   // src/designer/panorama.ts
   var N07_SPEEDS = [50, 52, 54, 56, 58, 60, 62, 64];
   var NPF_SPEEDS = [38, 40, 42, 44, 46, 48, 50, 52, 54, 56];
@@ -361,116 +983,6 @@
     return `drill the face-fix holes in line with ${rail}, not square to it`;
   }
 
-  // src/designer/profiles.ts
-  var INNER_RAIL_SIZES = {
-    DRH: { widthMm: 54, heightMm: 7 },
-    DRI2: { widthMm: 54, heightMm: 7 },
-    CRF: { widthMm: 54, heightMm: 7.2 },
-    PZT: { widthMm: 54, heightMm: 18 },
-    DZT3: { widthMm: 54, heightMm: 28 },
-    CRH: { widthMm: 44, heightMm: 7 }
-  };
-  var CAP_SIZES = {
-    ART: { widthMm: 84, heightMm: 26, shape: "rect" },
-    PRR: { widthMm: 68, heightMm: 24, shape: "rect" },
-    VRE: { widthMm: 68, heightMm: 26, shape: "ellipse" },
-    VRR: { widthMm: 64, heightMm: 30, shape: "rect" },
-    VRT: { widthMm: 64, heightMm: 38, shape: "rect" },
-    CRT: { widthMm: 50, heightMm: 16, shape: "rect" },
-    CRR: { widthMm: 58, heightMm: 22, shape: "rect" },
-    DRO: { widthMm: 87, heightMm: 40, shape: "rect" },
-    ARN: { widthMm: 39, heightMm: 30, shape: "rect" },
-    ERT: { widthMm: 100, heightMm: 50, shape: "rect" },
-    HRT: { widthMm: 80, heightMm: 44, shape: "rect" },
-    S25: { widthMm: 25, heightMm: 21, shape: "rect" },
-    LRR: { widthMm: 44.5, heightMm: 44.5, shape: "round" }
-  };
-  function capSize(code) {
-    return code && CAP_SIZES[code] || { widthMm: 68, heightMm: 26, shape: "rect" };
-  }
-  function infillWidthMm(input, system) {
-    if (input.slatCode === "STH") return 70;
-    if (input.slatCode === "SAF") return 50;
-    if (system?.code === "extreme") return 19;
-    return 16;
-  }
-  var POWDER_COATS = [
-    { name: "Appliance White", hex: "#f1f1ec", code: "9151274M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Arctic White", hex: "#f5f5f2", code: "91558851", finish: "Satin, Duralloy", category: "PC1" },
-    { name: "Black", hex: "#1d1d1d", code: "9159041M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Bond Rivergum", hex: "#8a8e7e", code: "91552027", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Canvas Cloth", hex: "#cdc4b1", code: "9157327M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Charcoal", hex: "#363839", code: "9159058M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Desert Sand", hex: "#c9b597", code: "9153065M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "FlaxPod", hex: "#3a3c35", code: "9159145M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Ghost Grey", hex: "#c8c9c4", code: "9157401M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Gravel", hex: "#555654", code: "9157404M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Grey Friars", hex: "#484b4e", code: "9157167M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Gull Grey", hex: "#a2a6a3", code: "9157511M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Ironsand", hex: "#413f3b", code: "9158096M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Karaka", hex: "#3e4237", code: "9156064M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Lichen", hex: "#9a9b86", code: "9156101M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Lignite", hex: "#3d3530", code: "9158033M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Metro Coal Dust", hex: "#3b3c3d", code: "12P9069M", finish: "Kinetic matt, Duralloy", category: "PC1" },
-    { name: "Metro Silver Pearl", hex: "#b6b8b9", code: "12P7113S", finish: "Kinetic satin", category: "PC1" },
-    { name: "New Denim Blue", hex: "#4a5a6c", code: "9156063M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Off White", hex: "#ebe8dc", code: "9153144M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Permanent Green", hex: "#2f4a3b", code: "9156102M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Sandstone Grey", hex: "#8a877d", code: "9157217M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Scoria", hex: "#6a3b30", code: "9154114M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Thunder Grey", hex: "#5d5f60", code: "9157324M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Titania", hex: "#dbd7cb", code: "9152068M", finish: "Matt, Duralloy", category: "PC1" },
-    { name: "Window Bronze", hex: "#4b4036", code: "12P8068M", finish: "Kinetic matt, Duralloy", category: "PC1" },
-    { name: "Anotec Mid Bronze", hex: "#5a4a3a", code: "91558751", finish: "Matt, Duralloy", category: "PC2" },
-    { name: "Appliance White PTX", hex: "#f1f1ec", code: "20T1274F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
-    { name: "Arctic White PTX", hex: "#f5f5f2", code: "20T1342F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
-    { name: "Black PTX", hex: "#1d1d1d", code: "20T9215F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
-    { name: "Black Satin", hex: "#1d1d1d", code: "91558651", finish: "Satin, Duralloy", category: "PC2" },
-    { name: "Charcoal PTX", hex: "#363839", code: "20T9081F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
-    { name: "Cloud", hex: "#e6e4dc", code: "9159712S", finish: "Satin, Duralloy", category: "PC2" },
-    { name: "FlaxPod PTX", hex: "#3a3c35", code: "20T9225F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
-    { name: "Flint", hex: "#6d6e6a", code: "9157484M", finish: "Matt, Duralloy", category: "PC2" },
-    { name: "Grey Friars PTX", hex: "#484b4e", code: "20T7167F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
-    { name: "Ironsand PTX", hex: "#413f3b", code: "20T8406F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
-    { name: "Metro Warm White Pearl", hex: "#ece7dc", code: "12P2075S", finish: "Kinetic satin, Duralloy", category: "PC2" },
-    { name: "Metropolis Electric Cow", hex: "#2c2d30", code: "12P8028M", finish: "Kinetic matt, Duralloy", category: "PC2" },
-    { name: "Mist Green", hex: "#9fa894", code: "9156103M", finish: "Matt, Duralloy", category: "PC2" },
-    { name: "Rivergum Beige", hex: "#b8ad94", code: "9153143M", finish: "Matt, Duralloy", category: "PC2" },
-    { name: "Sandstone Grey PTX", hex: "#8a877d", code: "20T7156F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
-    { name: "Silver Star", hex: "#c3c5c6", code: "12P7043S", finish: "Kinetic satin, Duralloy", category: "PC2" },
-    { name: "Titania PTX", hex: "#dbd7cb", code: "20T2068F", finish: "Protexture flat, Duralloy Plus", category: "PC2" },
-    { name: "Warm White Pearl Kinetic", hex: "#ede8dc", code: "12P1176M", finish: "Kinetic matt, Duralloy", category: "PC2" },
-    { name: "Appliance White Duratec", hex: "#f1f1ec", code: "90Z1274M", finish: "Matt, Duratec", category: "PC3" },
-    { name: "Black Duratec", hex: "#1d1d1d", code: "90Z9238M", finish: "Matt, Duratec", category: "PC3" },
-    { name: "Charcoal Duratec", hex: "#363839", code: "90Z9081M", finish: "Matt, Duratec", category: "PC3" },
-    { name: "Dark Bronze", hex: "#3a3028", code: "9068184F", finish: "Kinetic flat, Electro", category: "PC3" },
-    { name: "FlaxPod Duratec", hex: "#3a3c35", code: "90Z9283M", finish: "Matt, Duratec", category: "PC3" },
-    { name: "Grey Friars Duratec", hex: "#484b4e", code: "90Z7A24M", finish: "Matt, Duratec", category: "PC3" },
-    { name: "Gunmetal Metallic", hex: "#54575a", code: "21P8391M", finish: "Kinetic matt, Duralloy Plus", category: "PC3" },
-    { name: "Ironsand Duratec", hex: "#413f3b", code: "90Z8531M", finish: "Matt, Duratec", category: "PC3" },
-    { name: "Metro Coal Dust Duratec", hex: "#3b3c3d", code: "91T9221M", finish: "Kinetic matt, Duratec", category: "PC3" },
-    { name: "Metro Silver Pearl Duratec", hex: "#b6b8b9", code: "91T7831S", finish: "Kinetic satin, Duratec", category: "PC3" },
-    { name: "Electric Cow Duratec", hex: "#2c2d30", code: "91T8153M", finish: "Kinetic matt, Duratec", category: "PC3" },
-    { name: "Palladium Silver", hex: "#a9abab", code: "12P7136S", finish: "Kinetic satin, Duralloy", category: "PC3" },
-    { name: "Sandstone Grey Duratec", hex: "#8a877d", code: "90Z7A23M", finish: "Matt, Duratec", category: "PC3" },
-    { name: "Slate", hex: "#50545a", code: "9157589M", finish: "Matt, Duralloy", category: "PC3" },
-    { name: "Titania Duratec", hex: "#dbd7cb", code: "90Z2332M", finish: "Matt, Duratec", category: "PC3" },
-    { name: "Tui Tuft", hex: "#4a5747", code: "9151266M", finish: "Matt, Duralloy", category: "PC3" },
-    { name: "Window Bronze Duratec", hex: "#4b4036", code: "91T8068M", finish: "Kinetic matt, Duratec", category: "PC3" },
-    { name: "Windsor Grey", hex: "#5c6164", code: "9157590M", finish: "Matt, Duralloy", category: "PC3" }
-  ];
-  var MILL = "#b8bcbf";
-  var DEFAULT_COAT = "#2f3a42";
-  function colourHex(colourName, finishGroup) {
-    const name = (colourName ?? "").trim();
-    if (/^#[0-9a-f]{6}$/i.test(name)) return name.toLowerCase();
-    const key = name.toLowerCase().replace(/\s+/g, " ");
-    const hit = POWDER_COATS.find((coat) => coat.name.toLowerCase() === key) ?? POWDER_COATS.find((coat) => key && key.includes(coat.name.toLowerCase()));
-    if (hit) return hit.hex;
-    if ((finishGroup ?? "").startsWith("MILL") || (finishGroup ?? "").startsWith("ANO")) return MILL;
-    return DEFAULT_COAT;
-  }
-
   // src/designer/svg.ts
   var drawingCount = 0;
   function scoped(id, css) {
@@ -590,7 +1102,7 @@
       if (gap > 0 && !model.bare) {
         if (!model.postless) {
           postIndex += 1;
-          postLayer.push(postShape(ctx, x, yRise, postIndex, model.sections[sectionIndex - 1].pitchDeg));
+          postLayer.push(postShape2(ctx, x, yRise, postIndex, model.sections[sectionIndex - 1].pitchDeg));
         }
         x += gap;
       }
@@ -614,7 +1126,7 @@
             const p = at(along);
             const before = bayIndex === 0 ? model.sections[sectionIndex - 1] : void 0;
             const onLanding = !!before && !top && !before.topLiftPerMm && Math.abs(before.pitchDeg) <= 0.5;
-            postLayer.push(postShape(ctx, p.x, p.rise, postIndex, onLanding ? 0 : section.pitchDeg, top));
+            postLayer.push(postShape2(ctx, p.x, p.rise, postIndex, onLanding ? 0 : section.pitchDeg, top));
           }
           drawBay(ctx, metal, glass, section, bay, along, slope, x0, x1, y0, y1, top);
           along += bay.widthMm;
@@ -622,12 +1134,12 @@
           if (!model.postless && bay.postAtEnd && endOfRun && !model.finishOnRun) {
             postIndex += 1;
             const p = at(along);
-            postLayer.push(postShape(ctx, p.x, p.rise, postIndex, section.pitchDeg, top));
+            postLayer.push(postShape2(ctx, p.x, p.rise, postIndex, section.pitchDeg, top));
           }
         });
         if (section.bays.length === 0 && !model.postless && sectionIndex === 0 && model.startPost !== false) {
           postIndex += 1;
-          postLayer.push(postShape(ctx, x0, y0, postIndex, section.pitchDeg));
+          postLayer.push(postShape2(ctx, x0, y0, postIndex, section.pitchDeg));
         }
         const bareTop = bareGlass(model);
         if (bareTop) {
@@ -872,7 +1384,7 @@
       if (section.cornerAfter) {
         const deg = section.cornerDeg ?? 90;
         const posts = numbered.filter((p) => p.before === index ? p.after !== index : p.after === index + 1 && p.before == null).map((p) => p.number).join("/P");
-        const words = `${posts ? `P${posts} \xB7 ` : ""}${round1(deg)}\xB0 ${section.cornerTurn ?? "turn"}`;
+        const words = `${posts ? `P${posts} \xB7 ` : ""}${round12(deg)}\xB0 ${section.cornerTurn ?? "turn"}`;
         const back = clear(words, dx / len, dy / len);
         const inside = clear(words, nx, ny);
         reach(X(b) - dx / len * back - nx * inside, wide(words));
@@ -1464,8 +1976,8 @@
     const yB = yOf(y0 + (down ? -rise : rise), 0);
     out.push(line(riseX, yA, riseX, yB, "dimline"), tick(riseX, yA, font, true), tick(riseX, yB, font, true));
     if (mode === "rise_going") {
-      out.push(chip(ctx, (x0 + xRight) / 2, yBottom, `${Math.round(going)} going`, { "data-edit": "total_going", "data-section": s2, "data-value": String(round1(going)) }, "middle"));
-      out.push(chip(ctx, riseX, (yA + yB) / 2, `${Math.round(rise)} rise`, { "data-edit": "total_rise", "data-section": s2, "data-value": String(round1(rise)) }, "middle", -90));
+      out.push(chip(ctx, (x0 + xRight) / 2, yBottom, `${Math.round(going)} going`, { "data-edit": "total_going", "data-section": s2, "data-value": String(round12(going)) }, "middle"));
+      out.push(chip(ctx, riseX, (yA + yB) / 2, `${Math.round(rise)} rise`, { "data-edit": "total_rise", "data-section": s2, "data-value": String(round12(rise)) }, "middle", -90));
       out.push(chip(ctx, (x0 + xRight) / 2, yBottom + font * 2, `${steps.length} steps`, { "data-edit": "rg_steps", "data-section": s2, "data-value": String(steps.length) }, "middle", 0, true));
     } else if (mode === "steps") {
       const step = steps[0];
@@ -1495,7 +2007,7 @@
     if (first && model.startEnd === "edge" && model.sections.length === 1) return { dx: -dx, dy: -dy };
     return { dx: 0, dy: 0 };
   }
-  function postShape(ctx, x, rise, index, pitch, topLine) {
+  function postShape2(ctx, x, rise, index, pitch, topLine) {
     const { model, yOf, postW, postTop, base, faceDown, font } = ctx;
     const postStart = faceDown > 0 ? -faceDown : base;
     const plated = model.fixing === "top" && (model.plateAlongMm ?? 0) > 0;
@@ -1936,7 +2448,7 @@
   function line(x1, y1, x2, y2, cls) {
     return `<line class="${cls}" x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" />`;
   }
-  function round1(value) {
+  function round12(value) {
     return Math.round(value * 10) / 10;
   }
   function n(value) {
@@ -2349,7 +2861,7 @@
   }
   function profilePicture(code) {
     const base = code.split(" ")[0];
-    return ["VRE", "DRI2", "VRL3", "DTS3", "VPH2", "VECT"].includes(base) ? `<img class="ws-section" alt="${base} section" src="/app/workshop/profile/${base}">` : "";
+    return ["VRE", "DRI2", "VRL3", "DTS3", "VPH2", "VECT"].includes(base) ? `<img class="ws-section" alt="${base} section" src="/app/workshop/profile/${base}">` : CAP_SIZES[base] ? sectionSvg(base, "").replace('class="section-id"', 'class="ws-section"') : "";
   }
   function wsAngle(value) {
     return value ? Number(value.toFixed(2)) + "\xB0" : "Sq";
@@ -2365,10 +2877,20 @@
   function pairKey(l) {
     return [l.lengthMm, l.endAngleDeg || 0, l.endAngle2Deg || 0].join("/");
   }
-  function workshopSheet(result, ref, run = 1) {
+  function mergeCuts(lines) {
+    const out = /* @__PURE__ */ new Map();
+    for (const l of lines) {
+      const key = JSON.stringify([l.code, l.description, l.lengthMm, l.widthMm, l.heightMm, l.endAngleDeg || 0, l.endAngle2Deg || 0, l.firstCutMm, l.firstCutEndMm, l.holeSpacingMm, l.balusterQty, l.cutNote, l.bendMm, l.landingCentres, l.unit]);
+      const same = out.get(key);
+      out.set(key, same ? { ...same, qty: same.qty + l.qty } : l);
+    }
+    return [...out.values()];
+  }
+  function workshopSheet(result, ref, run = 1, wholeJob) {
     const d = result.drawing;
     if (!d || !d.systemName?.toLowerCase().includes("ascot") || !result.lines.some((l) => l.code === "DRI2 P") || !result.lines.some((l) => l.code.startsWith("VRL3"))) return "";
-    const lines = result.lines.filter((l) => l.qty > 0);
+    const full = siteCapLengths(result.lines).map((f) => wholeJob?.lengths.find((x) => x.code === f.code) ?? f);
+    const lines = mergeCuts(result.lines.filter((l) => l.qty > 0 && !siteCap(l)).map(factoryCut));
     const aluminium = lines.filter((l) => l.category === "aluminium" && l.lengthMm);
     const air = /* @__PURE__ */ new Map();
     for (const l of aluminium.filter((x) => x.code === "AIR")) air.set(pairKey(l), (air.get(pairKey(l)) || 0) + l.qty);
@@ -2387,12 +2909,11 @@
     const bend = lines.find((l) => l.bendMm);
     const plumbTop = lines.some((l) => l.code === "DRI2 P" && l.plumbEnds);
     const mitredTop = lines.some((l) => l.code === "DRI2 P" && l.cornerEnds);
-    const corners = d.sections.filter((s2) => s2.cornerAfter);
-    const turns = corners.length > 0 && corners.every((s2) => s2.cornerTurn) && !renderSwitchedCorner(d);
     const sides = result.meta?.sides || 1;
     const bal = lines.filter((l) => l.code === "DTS3");
     const level = !angled && d.sections.length === 1 && !d.sections[0]?.cornerAfter && !d.sections[0]?.topLiftPerMm && !aluminium.some((l) => l.endAngleDeg || l.endAngle2Deg || /mid[ -]?rail/i.test(l.description + " " + l.role));
     const spacer = level && bal.length && bal.every((l) => l.lengthMm === bal[0]?.lengthMm) && d.postProfile === "VPH2" ? bal[0]?.lengthMm : void 0;
+    const send = full.map((f) => `<div class="ws-send">${profilePicture(f.code)}<span><b>Send with the job, don't cut \xB7 ${f.bars} \xD7 ${f.stockMm} ${wsText(f.code)}</b><br>Corner capping in full lengths, cut on site.${(wholeJob?.runs ?? 1) > 1 ? " Quantity is for the whole job." : ""}</span></div>`).join("");
     const table = rows.map((l, i) => {
       const punched = l.code === "DRI2 P" || l.code === "VRL3 PU";
       const same = rows[i - 1]?.code === l.code;
@@ -2423,10 +2944,10 @@
     <b>${checks.length || ref.includes("DRAFT") ? "REVIEW ONLY \xB7 DO NOT CUT" : "Workshop sheet"}<br>${sides === 2 ? "Both sides \xB7 totals shown" : "All lengths in mm"}</b></header>
     <div class="ws-columns"><div><h3>Elevation</h3><div class="ws-elev">${svg}</div>
       ${detail}
-      <p>${d.freeRailOverhangMm != null ? `VRE + DRI2 \xB7 ${d.freeRailOverhangMm} mm past free post faces along rail. ` : ""}</p>${turns ? `${renderPlan(d).replace("<svg ", '<svg class="ws-plan" ').replace('class="plan" ', "").replace(/data-edit=/g, "data-reference=")}` : ""}${renderSwitchedCorner(d).replace("<svg ", '<svg class="ws-switched" ').replace('class="plan switched" ', "")}
+      <p>${d.freeRailOverhangMm != null ? `VRE + DRI2 \xB7 ${d.freeRailOverhangMm} mm past free post faces along rail. ` : ""}</p>${renderSwitchedCorner(d).replace("<svg ", '<svg class="ws-switched" ').replace('class="plan switched" ', "")}
     </div><div><h3>Cut list</h3>
-      <table><thead><tr><th>Section</th><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Right</th><th>L \xB0</th><th>R \xB0</th></tr></thead><tbody>${table}</tbody></table>
-      <p>VRL3 + AIR \xB7 Cut together per pair. First cut to hole centre from the top long point on VRL3 and ${plumbTop || mitredTop ? `the end shown on DRI2, long point where it is ${[plumbTop ? "cut plumb" : "", mitredTop ? "mitred" : ""].filter(Boolean).join(" or ")}` : "square end on DRI2"}. Right offset from opposite end. ${pitch ? "* Continuous punching assumed at " + pitch + " mm centres. A * hole is the first one punched from that end and can sit empty over or past a post." : ""}${mitredTop ? " A mitred end shows its first baluster hole." : ""}</p>
+      <table><thead><tr><th>Section</th><th>Profile</th><th>Qty</th><th>Length</th><th>First cut</th><th>Right</th><th>L \xB0</th><th>R \xB0</th></tr></thead><tbody>${table}</tbody></table>${send}
+      <p>VRL3 + AIR \xB7 Cut together per pair. First cut to hole centre from the top long point on VRL3 and ${plumbTop ? "the end shown on DRI2, long point where it is cut plumb" : "square end on DRI2"}. Right offset from opposite end. ${pitch ? "* Continuous punching assumed at " + pitch + " mm centres. A * hole is the first one punched from that end and can sit empty over or past a post." : ""}${mitredTop ? " A corner end, mitred on site, shows its first baluster hole." : ""}</p>
       <h3>Components</h3><div class="ws-parts">
       ${plates2 ? `<span>${plates2} \xD7 ${wsText(d.plateCode)} plates${stair && plates2 === (n2 + 1) * sides ? ` \xB7 ${sides} standard P1, ${n2 * sides} angled holes P2\u2013P${n2 + 1}` : ""}</span>` : ""}
       ${hardware.map((l) => `<span>${l.qty} \xD7 ${wsText(l.code)} \xB7 ${wsText(l.description)}</span>`).join("")}
@@ -2443,274 +2964,12 @@
     ${spacer ? `<aside><b>TJN-AL \xB7 ${spacer} mm</b> \xB7 Slide a matching finished baluster into the preset clamp with its fitted offcut. No deduction.</aside>` : ""}
     ${angled ? `<aside><b>Angled posts</b> \xB7 Match the cut baluster and VRL3 for each bay. Fit the spigot and mark on the post. Do not use the straight jig.</aside>` : ""}
     ${!spacer && !angled ? "<p>No preset jig spacer for this combination.</p>" : ""}
-    <p>VRL3 \xB7 Measure from the long point on the top face to the first hole centre. DRI2 \xB7 ${["Square ends", plumbTop ? "cut plumb at the wall mount" : "", mitredTop ? "mitred at the corner end" : ""].filter(Boolean).join(", except ").replace(/, except (.*), except /, ", except $1, and ")}. Cut VRL3 and matching AIR together.${bal.some((l) => (l.endAngleDeg || 0) > 0.05 || (l.endAngle2Deg || 0) > 0.05) ? " DTS3 \xB7 Both ends angled: measure along either edge, not tip to tip, ends cut parallel. Square foot: foot to the long point at the top." : ""}</p>
+    <p>VRL3 \xB7 Measure from the long point on the top face to the first hole centre. DRI2 \xB7 ${plumbTop ? "Square ends, except cut plumb at the wall mount" : "Square ends"}. Cut VRL3 and matching AIR together.${bal.some((l) => (l.endAngleDeg || 0) > 0.05 || (l.endAngle2Deg || 0) > 0.05) ? " DTS3 \xB7 Both ends angled: measure along either edge, not tip to tip, ends cut parallel. Square foot: foot to the long point at the top." : ""}</p>
     ${stair ? "<p>The raked illustration uses a 115 mm minimum plate length.</p>" : ""}
     </div></div>
     ${checks.length ? `<div class="ws-hold">HOLD \xB7 ${checks.join(" ")}</div>` : ""}
   </section>`;
   }
-
-  // src/designer/unex.ts
-  var CAPS = [
-    { code: "ART", label: "ART square", stockMm: 1e4, inserts: ["DRI2", "DRH", "PZT"] },
-    { code: "PRR", label: "PRR rectangular (phasing out, use VRR)", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT"] },
-    { code: "VRE", label: "VRE elliptical", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT"] },
-    { code: "VRR", label: "VRR rectangular", stockMm: 6e3, inserts: ["DRI2", "DRH", "PZT", "CRF"] },
-    { code: "VRT", label: "VRT outer", stockMm: 6e3, inserts: ["DRI2", "DRH", "DZT3"] },
-    { code: "CRT", label: "CRT postless outer", stockMm: 6e3, inserts: ["CRH"] },
-    { code: "DRO", label: "DRO offset", stockMm: 6e3, inserts: ["DRS"] },
-    { code: "HRT", label: "HRT Extreme X1500", stockMm: 6e3, inserts: ["HRZ"] },
-    { code: "ERT", label: "ERT Extreme X3000", stockMm: 6e3, inserts: ["ERZ"] },
-    // Opus S25, slots over the glass with no inner rail. Opus Section 2 p17: 5800 lengths.
-    { code: "S25", label: "S25 stainless link rail (Opus)", stockMm: 5800, inserts: ["GLASS"] }
-  ];
-  function capsForInsert(inserts) {
-    return CAPS.filter((cap) => cap.inserts.some((insert) => inserts.includes(insert)));
-  }
-  function capStockMm(code) {
-    return CAPS.find((cap) => cap.code === code)?.stockMm ?? 6e3;
-  }
-  var SQUARE = ["VPM2", "VPH2", "VPE"];
-  var GLASS_SQUARE = ["VPC", "VPE2", "VPH2", "VPM2"];
-  var RECESS = ["APS2", "APE2", "APQ2"];
-  var FIX_FRAMED = [
-    "Top fix: dry or wet timber on 65 or 90 mm joists, concrete or masonry with epoxy anchors, or steel.",
-    "Side fix: screws or bolts into a 90 or 135 mm edge joist, or epoxy anchors into concrete or masonry. DKG2 is the gutter-bracket side fix.",
-    "The bay cannot be longer than the shorter of the style span and the fixing-spec span."
-  ];
-  function build(partial) {
-    return partial;
-  }
-  var UNEX_BUILD = {
-    ascot: build({
-      manual: "NZBAL-A13.1",
-      insert: "DRI2",
-      insertByCap: { ART: "DRI2 or DRH", PRR: "DRI2 or DRH", VRE: "DRI2 or DRH", VRR: "DRI2 or DRH", VRT: "DRI2 or DRH" },
-      caps: capsForInsert(["DRI2", "DRH"]),
-      capCut: "run",
-      bottom: "VRL3",
-      posts: SQUARE,
-      infill: "DTS3 up to 1100 mm. DTH at 1200 mm when the barrier stops a fall.",
-      residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1500, 1360, 1110] },
-      fixings: FIX_FRAMED,
-      unknown: [
-        "Baluster headroom of 23 mm is the remainder on quote 13158 (1000 \u2212 68 \u2212 24 \u2212 885). It is not a labeled profile size.",
-        "TR 1009, 1049, 39, 79 and POST 1004 are on the V6 sheet and are not reproduced as drill marks.",
-        "A free end still overhangs the post by 25 mm. That is waiting on Matt.",
-        "Crowd classes C1/C2, C5 and D are outside this sheet. Those jobs are Extreme."
-      ]
-    }),
-    windsor: build({
-      manual: "NZBAL-A13.1",
-      insert: "DRH",
-      caps: capsForInsert(["DRH"]),
-      capCut: "section",
-      bottom: "VRL3",
-      mid: "VRL2 with a DIA insert",
-      posts: SQUARE,
-      infill: "DTS3. The sheet does not switch Windsor to DTH at 1200 mm.",
-      residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1410, 1360, 1110] },
-      fixings: FIX_FRAMED,
-      unknown: [
-        "The VD.05 height tables are for level runs on 12 mm base plates. Balusters on a slope are marked HOLD.",
-        "The sheet names VRL2 and DIA. The price list has VRL3 and DIAP, so those are priced: VRL3 PU lower, plain VRL3 mid.",
-        "The cap is still one length per section. It is not yet cut to each DRH piece."
-      ]
-    }),
-    "safa-slat": build({
-      manual: "NZBAL-A13.1",
-      insert: "DRH",
-      caps: capsForInsert(["DRH"]),
-      capCut: "section",
-      posts: RECESS,
-      infill: "SAF slat on an AIA insert. Published gap between slats is 0 to 15 mm.",
-      residentialSpanMm: { APS2: [1280, 1150, 1040], APE2: [1280, 1280, 1280] },
-      fixings: FIX_FRAMED,
-      unknown: [
-        "Spans above are the low-wind residential figures. Higher design wind speeds shorten them, and the designer does not ask for wind speed yet.",
-        "The sheet's posts are APS2 and APE2, with APQ2 at corners. The quote still offers VPH2.",
-        "Horizontal slat screw count and the kerf between pieces are not in the style span table."
-      ]
-    }),
-    keston: build({
-      manual: "NZBAL-A13.1",
-      insert: "CRF",
-      caps: capsForInsert(["CRF"]),
-      capCut: "section",
-      bottom: "VRW with an AIW insert",
-      posts: SQUARE,
-      infill: "DTF2 fins",
-      residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1500, 1360, 1110] },
-      fixings: FIX_FRAMED,
-      unknown: [
-        "Fin cut length is not in the span table, so the quote still does not cut fin bars.",
-        "Only VRR is published on this style. Other caps that fit DRI2 are not listed for Keston."
-      ]
-    }),
-    hampton: build({
-      manual: "NZBAL-A13.1",
-      insert: "CRF",
-      caps: capsForInsert(["CRF"]),
-      capCut: "section",
-      bottom: "VRL3 with AIR2, top fixed. Side fixed uses CRF and VRR as the lower pair.",
-      posts: SQUARE,
-      infill: "SAF used as a fin",
-      fixings: ["Separate top-fix and side-fix style sheets. The same framed fixing families apply."],
-      unknown: ["Span table was not loaded. Hampton is not a current BCL quote."]
-    }),
-    henley: build({
-      manual: "NZBAL-A13.1",
-      insert: "DRS",
-      caps: capsForInsert(["DRS"]),
-      capCut: "section",
-      bottom: "DRS",
-      posts: ["VPH2", "VPE"],
-      infill: "Split DRS rails on the infill panels",
-      fixings: FIX_FRAMED,
-      unknown: ["Span table was not loaded. Henley is not a current BCL quote."]
-    }),
-    extreme: build({
-      manual: "EX-BA.01",
-      insert: "HRZ",
-      insertByCap: { ERT: "ERZ" },
-      caps: capsForInsert(["HRZ", "ERZ"]),
-      capCut: "section",
-      bottom: "ARN",
-      posts: ["HPH", "HPU2", "EPE", "EPU2"],
-      infill: "DTH balusters, 98 apart at the most",
-      fixings: ["Top fix to concrete or steel. Side fix to concrete, steel, or timber with an EKT fascia plate."],
-      unknown: ["AIA length in a recess post with balusters is not given. Full height is assumed.", "Labour is a placeholder at the Ascot rates."]
-    }),
-    "extreme-glass": build({
-      manual: "EX-BA.01",
-      insert: "HRZ",
-      insertByCap: { ERT: "ERZ" },
-      caps: capsForInsert(["HRZ", "ERZ"]),
-      capCut: "section",
-      bottom: "ARN",
-      posts: ["HPU2", "EPU2"],
-      infill: "8 mm toughened glass, held on 4 edges",
-      fixings: ["Top fix to concrete or steel. Side fix to concrete, steel, or timber with an EKT fascia plate."],
-      unknown: ["Labour is a placeholder at the Avon rates."]
-    }),
-    avon: build({
-      manual: "NZBAL-B13.1",
-      insert: "PZT",
-      insertByCap: { VRT: "DZT3" },
-      caps: capsForInsert(["PZT", "DZT3"]),
-      capCut: "section",
-      bottom: "VRL3",
-      posts: GLASS_SQUARE,
-      infill: "Toughened glass. Thickness comes from the wind and height table, not from a single default.",
-      residentialSpanMm: { VPM2: [990, 900, 740], VPH2: [1250, 1130, 930], VPE: [1500, 1360, 1110] },
-      fixings: FIX_FRAMED,
-      unknown: [
-        "Those spans are the low-wind end of the glass table. Wind speed columns reduce them, and the designer does not ask for wind speed.",
-        "The sheet does not print a glass height deduction. The quote still uses the V6 drops: PRR 86, VRE 105, VRR 119.",
-        "The cap is still one length per section, 20 mm short at each outer end. It is not yet matched to each PZT piece."
-      ]
-    }),
-    camden: build({
-      manual: "NZBAL-B13.1",
-      insert: "DRH",
-      caps: capsForInsert(["DRH"]),
-      capCut: "section",
-      bottom: "VRL3",
-      posts: GLASS_SQUARE,
-      infill: "Toughened glass with a gap under the top rail",
-      fixings: FIX_FRAMED,
-      unknown: ["Span and glass-thickness tables were not loaded into the quote. Camden is inactive."]
-    }),
-    spectra: build({
-      manual: "NZBAL-B13.1",
-      insert: "DRH",
-      caps: capsForInsert(["DRH"]),
-      capCut: "section",
-      posts: RECESS,
-      infill: "Toughened glass, recessed into the posts, with a gap under the top rail",
-      fixings: FIX_FRAMED,
-      unknown: [
-        "DRH length still reuses the glazing-rail end formula.",
-        "Fabrication and install minutes are Avon placeholders.",
-        "The cap is still one length per section."
-      ]
-    }),
-    siena: build({
-      manual: "NZBAL-B13.1",
-      insert: "PZT",
-      insertByCap: { VRT: "DZT3" },
-      caps: capsForInsert(["PZT", "DZT3"]),
-      capCut: "section",
-      posts: RECESS,
-      infill: "Toughened glass running up into the top rail, held with bubble rubber",
-      fixings: FIX_FRAMED,
-      unknown: [
-        "Glass height is still the V6 drop of 86 mm.",
-        "The cap is still one length per section, not each PZT piece."
-      ]
-    }),
-    finline: build({
-      manual: "NZBAL-E13.0",
-      insert: "CRH",
-      caps: capsForInsert(["CRH"]),
-      capCut: "section",
-      posts: ["APQ2 at a free end"],
-      infill: "CTL fins. CSL 40 x 12 solid fins at a free end: none at 1000 mm, two at 1100 mm, four at 1200 mm.",
-      residentialSpanMm: { CTL: [110, 100, 75] },
-      fixings: ["Side fix only, into the framed side-fix specifications. Channel is CBC inside and CFC outside."],
-      unknown: ["The quote does not add the solid CSL fins at a free end."]
-    }),
-    topline: build({
-      manual: "NZBAL-E13.0",
-      insert: "CRH",
-      caps: capsForInsert(["CRH"]),
-      capCut: "section",
-      infill: "CTL fins on a CBB75 or CBB90 mounting rail. Same solid-fin rule as Finline at a free end.",
-      posts: [],
-      residentialSpanMm: { CTL: [110, 100, 75] },
-      fixings: ["Top fix only. The mounting rail and the packer depend on the fixing detail."],
-      unknown: ["Labour is a placeholder at the Finline per-fin rates.", "Wet timber (TASG on the coach screws) is not a separate choice."]
-    }),
-    vetro: build({
-      manual: "NZBAL-C13.1",
-      insert: "",
-      caps: [],
-      capCut: "none",
-      posts: RECESS,
-      infill: "Glass in the post recesses. No top rail.",
-      fixings: ["Top fix and side fix. Face fix on a double joist uses a base plate; other face fix does not."],
-      unknown: [
-        "The VRE side rail (AS.35.08S) is in the parts, with its lengths on HOLD. The LRR side rail (AS.35.14S, LRWN8) is not generated: its bracket height and post centres are not on the pages we have."
-      ]
-    }),
-    panorama: build({
-      manual: "NZBAL-D13.1",
-      insert: "PZT",
-      caps: [...capsForInsert(["GLASS"]), ...capsForInsert(["PZT"]).filter((cap) => ["VRE", "ART", "PRR"].includes(cap.code))],
-      capCut: "section",
-      posts: [],
-      infill: "Glass clamped in an AZS3 side channel. No posts. SentryGlas when there is no rail, toughened with a top or side rail.",
-      fixings: [
-        "Side fix. Clamps are double-fixed to timber and centre-fixed to concrete, masonry or steel.",
-        "Glass thickness picks the clamp: 12, 13.52, 14.28, 15 or 16.28 mm."
-      ],
-      unknown: [
-        "There is no Unex height page for the side rail, or for ART and PRR top rails. Those glass heights are on HOLD.",
-        "How far the glass goes up into the Opus S25 link rail is not published, so its glass height is on HOLD. Its bracket and corner sizes are not known either.",
-        "Corners and slopes are on HOLD."
-      ]
-    }),
-    metropolis: build({
-      manual: "NZBAL-D13.1",
-      insert: "PZT",
-      caps: capsForInsert(["PZT"]),
-      capCut: "section",
-      posts: [],
-      infill: "Glass in a top-fixed AZM2 channel. A VRR cap is optional. Q25 and Q40 are glass top rails, not clip-on caps.",
-      fixings: ["Top-fixed channel."],
-      unknown: ["Span table was not loaded. Metropolis is inactive. Q25 and Q40 are not in the cap list."]
-    })
-  };
 
   // src/designer/catalogue.ts
   var POST_LEN = "postLength";
@@ -6512,7 +6771,7 @@
     });
     const panes = buildPanes(lines, input, system);
     drawing.turnedPosts = turnedPosts(drawing, input.turnedPosts);
-    lines.splice(0, lines.length, ...turnPostHoles(lines, drawing));
+    lines.splice(0, lines.length, ...nameMitrePosts(turnPostHoles(lines, drawing), drawing));
     const missing = input.fixing === "face" ? (input.turnedPosts ?? []).filter((p) => !drawing.turnedPosts.includes(p)) : [];
     if (missing.length) warnings.push({ severity: "warning", code: "turned-posts", message: `${missing.map((p) => `P${p}`).join(" and ")} is set to have its fixing switched, but there is no such post in this run now. Check which posts to switch.` });
     if (drawing.fasciaPlate && drawing.turnedPosts.length) warnings.push({ severity: "warning", code: "turned-plate", message: `The fascia plate goes round with the fixing on ${drawing.turnedPosts.map((p) => `P${p}`).join(" and ")}, so the drawing leaves it off there. Check there is timber behind the whole plate on that side.` });
@@ -6592,6 +6851,7 @@
           ...before ? { endAngleDeg: roundAngle(half(i - 1)) } : {},
           ...after ? { endAngle2Deg: roundAngle(half(i)) } : {},
           cornerEnds: { start: before, finish: after },
+          ...mitreTurns(sections, before ? i - 1 : void 0, after ? i : void 0, { section: i, bay: tag.bay.index }),
           cutNote: [line2.cutNote, mitreNote(sections, before ? i - 1 : void 0, after ? i : void 0, line2.lengthMm + start + end, wide)].filter(Boolean).join(". ")
         };
       };
@@ -6614,6 +6874,7 @@
           ...before ? { endAngleDeg: roundAngle(half(i - 1)) } : {},
           ...after ? { endAngle2Deg: roundAngle(half(i)) } : {},
           notes: [line2.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
+          ...mitreTurns(sections, before ? i - 1 : void 0, after ? i : void 0, { section: i }),
           cutNote: [line2.cutNote, mitreNote(sections, before ? i - 1 : void 0, after ? i : void 0, line2.lengthMm + (before ? reach(i - 1) : 0) + (after ? reach(i) : 0), capSize(input.capProfile).widthMm)].filter(Boolean).join(". ")
         };
         tags.set(next, tags.get(line2));
@@ -6655,7 +6916,7 @@
         ...before ? { endAngleDeg: half(i - 1) } : {},
         ...after ? { endAngle2Deg: half(i) } : {},
         notes: [line2.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
-        ...held ? {} : { cutNote: [line2.cutNote, mitreNote(sections, before ? i - 1 : void 0, after ? i : void 0, line2.lengthMm + (before ? past(sections[i].source.insetStartMm, i - 1) : 0) + (after ? past(sections[i].source.insetEndMm, i) : 0), cap.widthMm)].filter(Boolean).join(". ") }
+        ...held ? {} : { ...mitreTurns(sections, before ? i - 1 : void 0, after ? i : void 0, { section: i }), cutNote: [line2.cutNote, mitreNote(sections, before ? i - 1 : void 0, after ? i : void 0, line2.lengthMm + (before ? past(sections[i].source.insetStartMm, i - 1) : 0) + (after ? past(sections[i].source.insetEndMm, i) : 0), cap.widthMm)].filter(Boolean).join(". ") }
       });
     }
     const corners = sections.filter((_, i) => corner(i)).length;
@@ -6675,6 +6936,25 @@
     }
     void system;
     return out;
+  }
+  function mitreTurns(sections, start, end, at) {
+    const turn = (k) => sections[k].source.cornerTurn ?? "either";
+    return { mitre: { ...start != null ? { start: turn(start) } : {}, ...end != null ? { finish: turn(end) } : {}, at: [at] } };
+  }
+  function nameMitrePosts(lines, drawing) {
+    const posts = numberedPosts(drawing);
+    return lines.map((line2) => {
+      if (!line2.mitre?.at) return line2;
+      const { at, ...mitre } = line2.mitre;
+      const names = at.map(({ section, bay }) => {
+        const here = posts.filter((p) => p.before === section || p.after === section).map((p) => p.number);
+        const bays = drawing.sections[section].bays.length;
+        if (here.length !== bays + 1) return "";
+        const first = bay == null ? 0 : bay - drawing.sections.slice(0, section).reduce((n2, s2) => n2 + s2.bays.length, 0);
+        return `P${here[first]} to P${here[bay == null ? bays : first + 1]}`;
+      });
+      return { ...line2, mitre: { ...mitre, ...names.every(Boolean) ? { posts: [...new Set(names)].join(" and ") } : {} } };
+    });
   }
   function mitreNote(sections, start, end, lengthMm, widthMm) {
     const turn = (k) => sections[k].source.cornerTurn;
@@ -7037,7 +7317,7 @@
       if (afterGap != null) s2 += Math.abs(endGap - afterGap);
       return s2;
     };
-    const place = (n2) => {
+    const place2 = (n2) => {
       const span = (n2 - 1) * pitch;
       const centred = Math.floor((total - span) / 2);
       let best = Infinity;
@@ -7056,7 +7336,7 @@
       return found;
     };
     for (let n2 = 1; n2 <= most && !count; n2 += 1) {
-      const found = place(n2);
+      const found = place2(n2);
       if (found) {
         count = n2;
         first = found.first;
@@ -7068,7 +7348,7 @@
         level(first) - width / 2 - (pitch * coses[0] - width),
         levelTotal - level(last) - width / 2 - (pitch * coses[coses.length - 1] - width)
       );
-      const extra = over > POST_GAP_EXTRA_MM ? place(count + 1) : void 0;
+      const extra = over > POST_GAP_EXTRA_MM ? place2(count + 1) : void 0;
       if (extra) {
         count += 1;
         first = extra.first;
@@ -7251,13 +7531,17 @@
         line2.holeSpacingMm ?? "",
         line2.balusterQty ?? "",
         line2.cutNote ?? "",
+        line2.mitre ? `${line2.mitre.start} ${line2.mitre.finish}` : "",
         line2.wallEndCut ? "wall" : "",
         line2.unit,
         line2.description
       ].join("|");
       const prev = map.get(key);
       if (!prev) map.set(key, { ...line2 });
-      else prev.qty = roundQty(line2.unit, prev.qty + line2.qty);
+      else {
+        prev.qty = roundQty(line2.unit, prev.qty + line2.qty);
+        if (prev.mitre?.at && line2.mitre?.at) prev.mitre = { ...prev.mitre, at: [...prev.mitre.at, ...line2.mitre.at] };
+      }
     }
     return [...map.values()];
   }

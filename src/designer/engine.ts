@@ -965,7 +965,7 @@ export function design(system: SystemDef, input: DesignInput): DesignResult {
   });
   const panes = buildPanes(lines, input, system);
   drawing.turnedPosts = turnedPosts(drawing, input.turnedPosts);
-  lines.splice(0, lines.length, ...turnPostHoles(lines, drawing));
+  lines.splice(0, lines.length, ...nameMitrePosts(turnPostHoles(lines, drawing), drawing));
   const missing = input.fixing === "face" ? (input.turnedPosts ?? []).filter((p) => !drawing.turnedPosts!.includes(p)) : [];
   if (missing.length) warnings.push({ severity: "warning", code: "turned-posts", message: `${missing.map((p) => `P${p}`).join(" and ")} is set to have its fixing switched, but there is no such post in this run now. Check which posts to switch.` });
   if (drawing.fasciaPlate && drawing.turnedPosts.length) warnings.push({ severity: "warning", code: "turned-plate", message: `The fascia plate goes round with the fixing on ${drawing.turnedPosts.map((p) => `P${p}`).join(" and ")}, so the drawing leaves it off there. Check there is timber behind the whole plate on that side.` });
@@ -1077,6 +1077,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
         ...(before ? { endAngleDeg: roundAngle(half(i - 1)) } : {}),
         ...(after ? { endAngle2Deg: roundAngle(half(i)) } : {}),
         cornerEnds: { start: before, finish: after },
+        ...mitreTurns(sections, before ? i - 1 : undefined, after ? i : undefined, { section: i, bay: tag.bay!.index }),
         cutNote: [line.cutNote, mitreNote(sections, before ? i - 1 : undefined, after ? i : undefined, line.lengthMm! + start + end, wide!)].filter(Boolean).join(". "),
       };
     };
@@ -1101,6 +1102,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
             ...(before ? { endAngleDeg: roundAngle(half(i - 1)) } : {}),
             ...(after ? { endAngle2Deg: roundAngle(half(i)) } : {}),
             notes: [line.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
+            ...mitreTurns(sections, before ? i - 1 : undefined, after ? i : undefined, { section: i }),
             cutNote: [line.cutNote, mitreNote(sections, before ? i - 1 : undefined, after ? i : undefined, line.lengthMm + (before ? reach(i - 1) : 0) + (after ? reach(i) : 0), capSize(input.capProfile).widthMm)].filter(Boolean).join(". "),
           };
       tags.set(next, tags.get(line)!);
@@ -1145,7 +1147,7 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
       ...(before ? { endAngleDeg: half(i - 1) } : {}),
       ...(after ? { endAngle2Deg: half(i) } : {}),
       notes: [line.notes, "Mitred at the deck corner. Length is to the long point."].filter(Boolean).join(" "),
-      ...(held ? {} : { cutNote: [line.cutNote, mitreNote(sections, before ? i - 1 : undefined, after ? i : undefined, line.lengthMm + (before ? past(sections[i]!.source.insetStartMm, i - 1) : 0) + (after ? past(sections[i]!.source.insetEndMm, i) : 0), cap.widthMm)].filter(Boolean).join(". ") }),
+      ...(held ? {} : { ...mitreTurns(sections, before ? i - 1 : undefined, after ? i : undefined, { section: i }), cutNote: [line.cutNote, mitreNote(sections, before ? i - 1 : undefined, after ? i : undefined, line.lengthMm + (before ? past(sections[i]!.source.insetStartMm, i - 1) : 0) + (after ? past(sections[i]!.source.insetEndMm, i) : 0), cap.widthMm)].filter(Boolean).join(". ") }),
     });
   }
   const corners = sections.filter((_, i) => corner(i)).length;
@@ -1168,6 +1170,28 @@ function applyDeckCorners(lines: BomLine[], tags: Map<BomLine, LineTag>, section
 }
 
 /** Which end is mitred and which way the run turns there. The long point is always on the outside of the turn. */
+function mitreTurns(sections: BuiltSection[], start: number | undefined, end: number | undefined, at: { section: number; bay?: number }): Pick<BomLine, "mitre"> {
+  const turn = (k: number) => sections[k]!.source.cornerTurn ?? "either";
+  return { mitre: { ...(start != null ? { start: turn(start) } : {}), ...(end != null ? { finish: turn(end) } : {}), at: [at] } };
+}
+
+/** Turns the places kept while merging into the post numbers on the drawing: "P1 to P3". */
+function nameMitrePosts(lines: BomLine[], drawing: DrawingModel): BomLine[] {
+  const posts = numberedPosts(drawing);
+  return lines.map((line) => {
+    if (!line.mitre?.at) return line;
+    const { at, ...mitre } = line.mitre;
+    const names = at.map(({ section, bay }) => {
+      const here = posts.filter((p) => p.before === section || p.after === section).map((p) => p.number);
+      const bays = drawing.sections[section]!.bays.length;
+      if (here.length !== bays + 1) return "";
+      const first = bay == null ? 0 : bay - drawing.sections.slice(0, section).reduce((n, s) => n + s.bays.length, 0);
+      return `P${here[first]} to P${here[bay == null ? bays : first + 1]}`;
+    });
+    return { ...line, mitre: { ...mitre, ...(names.every(Boolean) ? { posts: [...new Set(names)].join(" and ") } : {}) } };
+  });
+}
+
 function mitreNote(sections: BuiltSection[], start: number | undefined, end: number | undefined, lengthMm: number, widthMm: number): string {
   const turn = (k: number) => sections[k]!.source.cornerTurn;
   const at = [start, end].filter((k) => k != null) as number[];
@@ -1815,13 +1839,17 @@ function mergeLines(lines: BomLine[]): BomLine[] {
       line.holeSpacingMm ?? "",
       line.balusterQty ?? "",
       line.cutNote ?? "",
+      line.mitre ? `${line.mitre.start} ${line.mitre.finish}` : "",
       line.wallEndCut ? "wall" : "",
       line.unit,
       line.description,
     ].join("|");
     const prev = map.get(key);
     if (!prev) map.set(key, { ...line });
-    else prev.qty = roundQty(line.unit, prev.qty + line.qty);
+    else {
+      prev.qty = roundQty(line.unit, prev.qty + line.qty);
+      if (prev.mitre?.at && line.mitre?.at) prev.mitre = { ...prev.mitre, at: [...prev.mitre.at, ...line.mitre.at] };
+    }
   }
   return [...map.values()];
 }

@@ -344,6 +344,12 @@ export interface BomLine {
   plumbEnds?: { start: boolean; finish: boolean };
   /** An inner top rail's ends mitred in plan at a corner on one post. */
   cornerEnds?: { start: boolean; finish: boolean };
+  /** Ends mitred in plan at a corner, and the way the run turns there walking from P1. "either" when nobody picked. */
+  mitre?: { start?: "left" | "right" | "either"; finish?: "left" | "right" | "either";
+    /** The posts it runs between: "P1 to P3". */
+    posts?: string;
+    /** Only while the lines are being worked out. */
+    at?: Array<{ section: number; bay?: number }> };
   /** Top-rail length still uses the wall-bracket deduction. */
   wallEndCut?: boolean;
   category: LineCategory;

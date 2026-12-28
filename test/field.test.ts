@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { app } from "../src/app";
+import { getSystem } from "../src/designer/catalogue";
+import { design } from "../src/designer/engine";
 import { hashPassword, signSession } from "../src/http/auth";
 import { aucklandToday } from "../src/http/dashboard";
 import { parseJobForm, saveJob, type JobTypeOption } from "../src/http/jobs";
@@ -76,6 +78,18 @@ describe("installer field work", () => {
     const day = aucklandToday();
     expect((await post(db, "/app/schedule", office.cookie, { job_id: String(mine), kind: "install", date: day, start: "09:00", end: "12:00", staff_id: String(installer.id), address: "14 Demo Wharf" })).status).toBe(302);
     expect((await post(db, "/app/schedule", office.cookie, { job_id: String(other), kind: "install", date: day, start: "13:00", end: "15:00", staff_id: String(office.id), address: "8 Sample Crescent" })).status).toBe(302);
+
+    // The site sheet is the installer's: on their own job, with no prices, and only for that job's design.
+    const ascot = getSystem("ascot")!;
+    const drawn = design(ascot, { ...ascot.defaults, heightMm: 1000, sections: [{ lengthMm: 2000, bays: 2, cornerAfter: true }, { lengthMm: 1000, bays: 1 }] } as never);
+    const quote = Number(db.prepare("INSERT INTO quotes (job_id, number) VALUES (?, 'Q-1')").run(mine).lastInsertRowid);
+    const version = Number(db.prepare("INSERT INTO quote_versions (quote_id, version_no, status) VALUES (?, 1, 'accepted')").run(quote).lastInsertRowid);
+    db.prepare("INSERT INTO quote_items (version_id, sort_order, system_code, description, input_json, result_json) VALUES (?, 1, 'ascot', 'Deck', '{}', ?)").run(version, JSON.stringify(drawn));
+    const site = await (await get(db, `/app/jobs/${mine}/site`, installer.cookie)).text();
+    expect(site).toContain("If it turns left");
+    expect(site).not.toContain("$");
+    expect((await get(db, `/app/jobs/${other}/site`, installer.cookie)).status).toBe(404);
+    expect(await (await get(db, `/app/jobs/${other}/site?quote=${version}`, office.cookie)).text()).toContain("No design on this job yet");
 
     const mineNumber = (db.prepare("SELECT number FROM jobs WHERE id = ?").get(mine) as { number: string }).number;
     const otherNumber = (db.prepare("SELECT number FROM jobs WHERE id = ?").get(other) as { number: string }).number;
